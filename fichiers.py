@@ -22,9 +22,23 @@ def _insister(action):
 
 
 def lire_json(chemin):
-    """Contenu du fichier. FileNotFoundError s'il manque, ValueError s'il est abîmé."""
+    """Contenu du fichier. FileNotFoundError s'il manque, ValueError s'il est abîmé.
+
+    Pendant un `replace` Windows, le fichier cible peut disparaître un instant
+    alors que le `.tmp` est encore là : on réessaie au lieu de croire qu'il
+    n'y a plus d'overlay (ce qui relâcherait les filtres)."""
     chemin = Path(chemin)
-    return json.loads(_insister(lambda: chemin.read_text(encoding="utf-8")))
+    tmp = chemin.with_name(chemin.name + ".tmp")
+
+    def _lire():
+        try:
+            return chemin.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            if tmp.is_file():
+                raise PermissionError("remplacement en cours")
+            raise
+
+    return json.loads(_insister(_lire))
 
 
 def ecrire_json(chemin, donnees, indent=None):
