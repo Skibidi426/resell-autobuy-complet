@@ -129,6 +129,13 @@ def correspond(x, regle, budget_c):
         return False
     if prix_article > budget_c:
         return False
+    try:
+        from score_vendeur import autorise_achat_auto
+
+        if not autorise_achat_auto(x):
+            return False
+    except Exception:
+        pass
     return True
 
 

@@ -568,6 +568,10 @@ async def test_commandes_publiees_sur_le_serveur_seulement(tmp_path):
         client.http.bulk_upsert_guild_commands = AsyncMock(return_value=[])
         client.http.bulk_upsert_global_commands = AsyncMock(return_value=[])
         await salons_pilote.installer(client, tmp_path, PROPRIO, searcher.config())
+        from salon_autocop import planifier_sync_commandes
+
+        tache = planifier_sync_commandes(client.tree, client.guilds[0])
+        await tache
         client.http.bulk_upsert_global_commands.assert_not_called()
         publication = client.http.bulk_upsert_guild_commands.await_args
         assert publication.args[:2] == (999, 500)

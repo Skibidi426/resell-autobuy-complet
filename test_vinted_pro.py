@@ -236,7 +236,12 @@ class SeuilsCadenceIsolation(unittest.TestCase):
         self.assertNotEqual(str(profil_navigateur()), str(edge_projet.PROFIL))
 
     def test_cadence_adaptative(self):
-        base = dict(config(), intervalle_recherche_s=25, cadence_adaptative=False)
+        base = dict(
+            config(),
+            intervalle_recherche_s=25,
+            cadence_adaptative=False,
+            scan_adaptatif=False,
+        )
         self.assertEqual(intervalle_effectif(base, maintenant=13.0, jitter=False), 25)
         adapt = dict(base, cadence_adaptative=True)
         pointe = intervalle_effectif(adapt, maintenant=13.0, jitter=False)

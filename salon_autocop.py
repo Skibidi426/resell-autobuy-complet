@@ -1,7 +1,9 @@
-"""Salon Discord #reglages-autocop : presets 1-clic, pause d'urgence, simulateur.
+"""Salon Discord #reglages-autocop : formulaire guidé, presets, simulateur.
 
 Réservé au propriétaire. Activer une règle en mode autocop live exige une
 confirmation en message privé, comme les autres réglages sensibles.
+La publication des commandes /autocop tourne en arrière-plan pour ne jamais
+bloquer le démarrage du bot.
 """
 from __future__ import annotations
 
@@ -13,15 +15,35 @@ from pathlib import Path
 import discord
 from discord import app_commands
 
+from filtre_iphone import LIBELLES_DEFAUTS_FORMULAIRE, RAPPEL_RED_FLAGS
 import regles_autocop as R
 
 SILENCE = discord.AllowedMentions.none()
 NOM_SALON = "reglages-autocop"
 PREFIXE = "**Réglages Autocop**"
+DELAI_SYNC_AUTOCOP = 45
+DELAI_RETRY_SYNC_AUTOCOP = 5
+COULEUR_FORMULAIRE = 0x197968
+
+
+def _couleur_formulaire():
+    try:
+        from style_discord import couleur
+
+        return couleur("SYSTEME")
+    except Exception:
+        return COULEUR_FORMULAIRE
 
 
 def _prix(valeur):
     return f"{float(valeur):.2f} €"
+
+
+def _euro_court(valeur):
+    v = float(valeur)
+    if abs(v - round(v)) < 1e-9:
+        return f"{int(round(v))} €"
+    return f"{v:.2f} €"
 
 
 class ConfirmationAutocop(discord.ui.View):
@@ -134,6 +156,92 @@ def enregistrer_formulaire_regle(root, nom, modeles, prix, defauts, marge, mode=
     return R.upsert(root, data)
 
 
+class EtatFormulaire:
+    """État du formulaire guidé, indépendant de Discord pour les tests."""
+
+    def __init__(self):
+        self.etape = 1
+        self.produit = ""
+        self.modeles_iphone = []
+        self.stockage_min_go = 0
+        self.capacites_ram = []
+        self.formats_ram = []
+        self.modeles_ram = []
+        self.defauts = []
+        self.zero_defaut = False
+        self.prix_max_article = None
+        self.prix_max_livre = None
+        self.marge_min_euros = None
+        self.budget_jour = None
+        self.source_prix = ""
+        self.mode = "autobuy"
+        self.prix_choisi = None
+        self.marge_estimee = None
+
+    def to_dict(self):
+        return dict(
+            produit=self.produit,
+            modeles_iphone=list(self.modeles_iphone),
+            stockage_min_go=self.stockage_min_go,
+            capacites_ram=list(self.capacites_ram),
+            formats_ram=list(self.formats_ram),
+            modeles_ram=list(self.modeles_ram),
+            defauts=list(self.defauts),
+            zero_defaut=self.zero_defaut,
+            prix_max_article=self.prix_max_article,
+            prix_max_livre=self.prix_max_livre,
+            marge_min_euros=self.marge_min_euros,
+            budget_jour=self.budget_jour,
+            source_prix=self.source_prix,
+            mode=self.mode,
+        )
+
+    def conseil(self):
+        modeles = list(self.modeles_iphone) + list(self.modeles_ram) + list(self.capacites_ram)
+        defauts = ["zero"] if self.zero_defaut else list(self.defauts)
+        return R.calculer_prix_max_conseille(self.produit or "iphone", modeles, defauts)
+
+
+def _expand_modeles_iphone(valeurs):
+    noms = []
+    stockage = []
+    for brut in valeurs or []:
+        cle = str(brut)
+        if cle.startswith("stock-"):
+            try:
+                stockage.append(int(cle.split("-", 1)[1]))
+            except ValueError:
+                pass
+            continue
+        for nom in R.GROUPES_MODELES_IPHONE.get(cle, ()):
+            if nom not in noms:
+                noms.append(nom)
+        if cle.startswith("iPhone") and cle not in noms:
+            noms.append(cle)
+    return noms, (min(stockage) if stockage else 0)
+
+
+def _parser_modeles_ram(valeurs):
+    caps, formats, labels = [], [], []
+    for brut in valeurs or []:
+        cle = str(brut)
+        if cle in ("ddr5-16", "16"):
+            if "16" not in caps:
+                caps.append("16")
+            labels.append("DDR5 16 Go")
+        elif cle in ("ddr5-32", "32"):
+            if "32" not in caps:
+                caps.append("32")
+            labels.append("DDR5 32 Go")
+        elif cle in ("dimm", "DIMM"):
+            if "DIMM" not in formats:
+                formats.append("DIMM")
+        elif cle in ("sodimm", "SO-DIMM", "so-dimm"):
+            if "SO-DIMM" not in formats:
+                formats.append("SO-DIMM")
+    return caps, formats, labels
+
+
 class ModalRegle(discord.ui.Modal, title="Créer / éditer une règle"):
     identite = discord.ui.TextInput(
         label="Nom ou identifiant",
@@ -218,6 +326,43 @@ class ModalSimulateur(discord.ui.Modal, title="Tester une annonce"):
         await i.response.send_message(texte, embed=embed, ephemeral=True)
 
 
+class ModalPrixLibre(discord.ui.Modal, title="Prix max personnalisé"):
+    article = discord.ui.TextInput(label="Prix max article (€)", placeholder="190", max_length=12)
+    livre = discord.ui.TextInput(label="Prix max livré (€)", placeholder="205", max_length=12)
+    marge = discord.ui.TextInput(label="Marge min (€)", placeholder="95", max_length=12)
+    budget = discord.ui.TextInput(label="Budget jour (€)", placeholder="200", max_length=12)
+
+    def __init__(self, salon, formulaire):
+        super().__init__(timeout=180)
+        self.salon = salon
+        self.formulaire = formulaire
+        conseil = formulaire.etat.conseil()
+        self.article.default = str(int(conseil["prix_max"]) if conseil["prix_max"] == int(conseil["prix_max"]) else conseil["prix_max"])
+        self.marge.default = str(int(conseil["marge_cible"]) if conseil["marge_cible"] == int(conseil["marge_cible"]) else conseil["marge_cible"])
+        self.budget.default = "50" if formulaire.etat.produit == "ddr5" else "200"
+        livre = float(conseil["prix_max"]) + (
+            R.FRAIS_LIVRAISON_DDR5 if formulaire.etat.produit == "ddr5" else R.FRAIS_LIVRAISON_IPHONE
+        )
+        self.livre.default = str(int(livre) if livre == int(livre) else round(livre, 2))
+
+    async def on_submit(self, i):
+        if i.user.id != self.salon.owner:
+            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        try:
+            self.formulaire.appliquer_prix_libre(
+                self.article.value, self.livre.value, self.marge.value, self.budget.value
+            )
+        except (ValueError, TypeError) as exc:
+            return await i.response.send_message(str(exc) or "Prix refusé.", ephemeral=True)
+        vue = FormulaireAutocopView(self.salon, self.formulaire.etat)
+        kwargs = dict(embed=vue.embed(), view=vue)
+        if i.message is not None:
+            await i.response.defer()
+            await i.message.edit(**kwargs)
+        else:
+            await i.response.send_message(embed=vue.embed(), view=vue, ephemeral=True)
+
+
 class VueModeRegle(discord.ui.View):
     def __init__(self, salon, ident):
         super().__init__(timeout=120)
@@ -253,6 +398,426 @@ class VueModeRegle(discord.ui.View):
         await self.salon.actualiser()
 
 
+class FormulaireAutocopView(discord.ui.View):
+    """Formulaire guidé étape par étape dans #reglages-autocop."""
+
+    def __init__(self, salon, etat=None):
+        super().__init__(timeout=300)
+        self.salon = salon
+        self.etat = etat or EtatFormulaire()
+        self._construire()
+
+    def _construire(self):
+        self.clear_items()
+        etape = self.etat.etape
+        if etape == 1:
+            select = discord.ui.Select(
+                placeholder="Étape 1 — Produit",
+                min_values=1,
+                max_values=1,
+                options=[
+                    discord.SelectOption(label="iPhone", value="iphone", description="iPhone 11 à 15"),
+                    discord.SelectOption(label="RAM DDR5", value="ddr5", description="Barrettes 16 / 32 Go"),
+                    discord.SelectOption(
+                        label="Les deux (iPhone + RAM)",
+                        value="les-deux",
+                        description="Une règle iPhone et une règle DDR5",
+                    ),
+                ],
+            )
+            select.callback = self._produit
+            self.add_item(select)
+        elif etape == 2:
+            options = []
+            if self.etat.produit in ("iphone", "les-deux"):
+                for valeur, label in R.OPTIONS_MODELES_IPHONE:
+                    options.append(discord.SelectOption(label=label, value=valeur))
+                for valeur, label, _go in R.OPTIONS_STOCKAGE:
+                    options.append(discord.SelectOption(label=label, value=valeur, description="Stockage minimum optionnel"))
+            if self.etat.produit in ("ddr5", "les-deux"):
+                for valeur, label in R.OPTIONS_RAM:
+                    options.append(discord.SelectOption(label=label, value=valeur))
+            select = discord.ui.Select(
+                placeholder="Étape 2 — Modèles (choix multiple)",
+                min_values=1,
+                max_values=min(25, len(options)),
+                options=options[:25],
+            )
+            select.callback = self._modeles
+            self.add_item(select)
+            self._bouton_retour()
+        elif etape == 3:
+            options = [
+                discord.SelectOption(label=LIBELLES_DEFAUTS_FORMULAIRE[cle][:100], value=cle)
+                for cle in (
+                    "zero",
+                    "batterie_faible",
+                    "ecran_casse",
+                    "dos_casse",
+                    "camera_micro_connecteur",
+                    "cosmetique",
+                )
+            ]
+            select = discord.ui.Select(
+                placeholder="Étape 3 — Défauts autorisés",
+                min_values=1,
+                max_values=len(options),
+                options=options,
+            )
+            select.callback = self._defauts
+            self.add_item(select)
+            self._bouton_retour()
+        elif etape == 4:
+            conseil = self.etat.conseil()
+            prix = conseil["prix_max"]
+            agressif = conseil["prix_max_agressif"]
+            b1 = discord.ui.Button(
+                label=f"✅ Utiliser le prix max conseillé ({_euro_court(prix)})"[:80],
+                style=discord.ButtonStyle.success,
+            )
+            b1.callback = self._prix_conseille
+            b2 = discord.ui.Button(
+                label=f"⚡ Mode agressif (−15 %) · {_euro_court(agressif)}"[:80],
+                style=discord.ButtonStyle.primary,
+            )
+            b2.callback = self._prix_agressif
+            b3 = discord.ui.Button(
+                label="✏️ Choisir mon propre prix max",
+                style=discord.ButtonStyle.secondary,
+            )
+            b3.callback = self._prix_libre
+            self.add_item(b1)
+            self.add_item(b2)
+            self.add_item(b3)
+            self._bouton_retour()
+        elif etape == 5:
+            select = discord.ui.Select(
+                placeholder="Étape 5 — Mode",
+                min_values=1,
+                max_values=1,
+                options=[
+                    discord.SelectOption(label="Autobuy", value="autobuy", description="Alerte 1 clic"),
+                    discord.SelectOption(label="Autocop", value="autocop", description="Achat auto, confirmation MP"),
+                    discord.SelectOption(label="Surveillance", value="surveillance", description="Veille seule"),
+                ],
+            )
+            select.callback = self._mode
+            self.add_item(select)
+            sauver = discord.ui.Button(
+                label="Enregistrer & Activer",
+                style=discord.ButtonStyle.success,
+            )
+            sauver.callback = self._enregistrer
+            self.add_item(sauver)
+            aussi = discord.ui.Button(
+                label="Enregistrer la règle",
+                style=discord.ButtonStyle.primary,
+            )
+            aussi.callback = self._enregistrer
+            self.add_item(aussi)
+            self._bouton_retour()
+
+    def _bouton_retour(self):
+        b = discord.ui.Button(label="Retour", style=discord.ButtonStyle.secondary)
+        b.callback = self._retour
+        self.add_item(b)
+
+    def embed(self):
+        e = self.etat
+        titres = {
+            1: "Formulaire Autocop · Étape 1/5 — Produit",
+            2: "Formulaire Autocop · Étape 2/5 — Modèles",
+            3: "Formulaire Autocop · Étape 3/5 — Défauts autorisés",
+            4: "Formulaire Autocop · Étape 4/5 — Prix max",
+            5: "Formulaire Autocop · Étape 5/5 — Mode & validation",
+        }
+        emb = discord.Embed(title=titres.get(e.etape, "Formulaire Autocop"), color=_couleur_formulaire())
+        if e.etape == 1:
+            emb.description = (
+                "Choisis le produit à surveiller. Aucune commande à taper : "
+                "le formulaire enregistre directement la règle."
+            )
+        elif e.etape == 2:
+            bits = []
+            if e.produit in ("iphone", "les-deux"):
+                bits.append(
+                    "iPhone : 11, 11 Pro/Max, 12, 12 mini, 12 Pro/Max, 13, 13 mini, "
+                    "13 Pro/Max, 14, 14 Plus, 14 Pro/Max, 15, 15 Plus, 15 Pro/Max. "
+                    "Stockage min optionnel : 64 / 128 / 256 Go."
+                )
+            if e.produit in ("ddr5", "les-deux"):
+                bits.append("RAM : DDR5 16 Go, DDR5 32 Go, DIMM, SO-DIMM.")
+            emb.description = "\n".join(bits)
+        elif e.etape == 3:
+            emb.description = (
+                "Coche les défauts que tu acceptes d'acheter pour réparer.\n"
+                f"**{RAPPEL_RED_FLAGS}**"
+            )
+        elif e.etape == 4:
+            conseil = e.conseil()
+            emb.description = (
+                "Prix max conseillé = revente estimée − coût de réparation − marge cible nette.\n\n"
+                + conseil["explication"]
+            )
+            if e.produit == "les-deux":
+                ddr = (conseil.get("par_niche") or {}).get("ddr5") or {}
+                iph = (conseil.get("par_niche") or {}).get("iphone") or {}
+                extra = []
+                if iph:
+                    extra.append(f"iPhone conseillé : {_euro_court(iph['prix_max'])}")
+                if ddr:
+                    extra.append(f"DDR5 conseillé : {_euro_court(ddr['prix_max'])}")
+                if extra:
+                    emb.add_field(name="Les deux niches", value=" · ".join(extra), inline=False)
+        else:
+            conseil = e.conseil()
+            produit = {"iphone": "iPhone", "ddr5": "RAM DDR5", "les-deux": "iPhone + RAM"}.get(e.produit, e.produit)
+            modeles = ", ".join(e.modeles_iphone + [f"DDR5 {c} Go" for c in e.capacites_ram] + e.formats_ram) or "—"
+            if e.stockage_min_go:
+                modeles += f" · {e.stockage_min_go} Go min"
+            if e.zero_defaut:
+                defauts = "0 défaut (propre + garde-fou anti-vague)"
+            elif e.defauts:
+                defauts = ", ".join(e.defauts)
+            else:
+                defauts = "aucun (RAM)"
+            prix = e.prix_choisi if e.prix_choisi is not None else conseil["prix_max"]
+            marge = e.marge_estimee if e.marge_estimee is not None else conseil["marge_nette_estimee"]
+            mode = {"autobuy": "Autobuy", "autocop": "Autocop", "surveillance": "Surveillance"}.get(e.mode, e.mode)
+            emb.description = "Vérifie le récapitulatif puis enregistre la règle."
+            emb.add_field(name="Produit", value=produit, inline=True)
+            emb.add_field(name="Modèles", value=modeles[:1024], inline=False)
+            emb.add_field(name="Défauts autorisés", value=defauts[:1024], inline=False)
+            emb.add_field(name="Prix max choisi", value=_euro_court(prix), inline=True)
+            emb.add_field(name="Marge nette estimée", value=_euro_court(marge), inline=True)
+            emb.add_field(name="Mode", value=mode, inline=True)
+            if e.produit != "ddr5":
+                emb.add_field(name="Red flags", value=RAPPEL_RED_FLAGS, inline=False)
+        return emb
+
+    def appliquer_produit(self, valeur):
+        valeur = str(valeur or "").strip().lower()
+        if valeur in ("ram", "ram ddr5"):
+            valeur = "ddr5"
+        if valeur in ("les deux", "both", "iphone+ram"):
+            valeur = "les-deux"
+        if valeur not in ("iphone", "ddr5", "les-deux"):
+            raise ValueError("Produit inconnu")
+        self.etat.produit = valeur
+        self.etat.etape = 2
+        return self.etat
+
+    def appliquer_modeles(self, valeurs):
+        valeurs = list(valeurs or [])
+        iphones, stockage = _expand_modeles_iphone(valeurs)
+        caps, formats, labels = _parser_modeles_ram(valeurs)
+        if self.etat.produit in ("iphone", "les-deux") and not iphones:
+            raise ValueError("Choisis au moins un modèle iPhone")
+        if self.etat.produit in ("ddr5", "les-deux") and not caps:
+            raise ValueError("Choisis au moins une capacité DDR5")
+        self.etat.modeles_iphone = iphones
+        self.etat.stockage_min_go = stockage
+        self.etat.capacites_ram = caps
+        self.etat.formats_ram = formats
+        self.etat.modeles_ram = labels
+        self.etat.etape = 4 if self.etat.produit == "ddr5" else 3
+        return self.etat
+
+    def appliquer_defauts(self, valeurs):
+        valeurs = [str(x) for x in (valeurs or [])]
+        if not valeurs:
+            raise ValueError("Choisis au moins un type de défaut")
+        if "zero" in valeurs:
+            self.etat.zero_defaut = True
+            self.etat.defauts = []
+        else:
+            self.etat.zero_defaut = False
+            self.etat.defauts = valeurs
+        self.etat.etape = 4
+        return self.etat
+
+    def appliquer_prix_conseille(self):
+        conseil = self.etat.conseil()
+        self.etat.source_prix = "conseille"
+        self.etat.prix_max_article = float(conseil["prix_max"])
+        self.etat.prix_choisi = float(conseil["prix_max"])
+        self.etat.marge_estimee = float(conseil["marge_nette_estimee"])
+        self.etat.marge_min_euros = float(conseil["marge_cible"])
+        self.etat.etape = 5
+        return self.etat
+
+    def appliquer_prix_agressif(self):
+        conseil = self.etat.conseil()
+        self.etat.source_prix = "agressif"
+        self.etat.prix_max_article = float(conseil["prix_max_agressif"])
+        self.etat.prix_choisi = float(conseil["prix_max_agressif"])
+        # −15 % sur le prix d'achat augmente la marge d'autant.
+        gain = round(float(conseil["prix_max"]) - float(conseil["prix_max_agressif"]), 2)
+        self.etat.marge_estimee = round(float(conseil["marge_nette_estimee"]) + gain, 2)
+        self.etat.marge_min_euros = float(conseil["marge_cible"])
+        self.etat.etape = 5
+        return self.etat
+
+    def appliquer_prix_libre(self, article, livre, marge, budget):
+        def _montant(val, nom):
+            try:
+                n = float(str(val).replace(",", ".").replace("€", "").strip())
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{nom} invalide") from exc
+            if n < 0 or n > 100000:
+                raise ValueError(f"{nom} hors bornes")
+            return round(n, 2)
+
+        self.etat.prix_max_article = _montant(article, "Prix max article")
+        self.etat.prix_max_livre = _montant(livre, "Prix max livré")
+        self.etat.marge_min_euros = _montant(marge, "Marge min")
+        self.etat.budget_jour = _montant(budget, "Budget jour")
+        self.etat.source_prix = "libre"
+        self.etat.prix_choisi = self.etat.prix_max_article
+        conseil = self.etat.conseil()
+        self.etat.marge_estimee = round(
+            float(conseil["revente"]) - float(self.etat.prix_max_article) - float(conseil["cout_reparation"]),
+            2,
+        )
+        self.etat.etape = 5
+        return self.etat
+
+    def appliquer_mode(self, mode):
+        mode = str(mode or "").strip().lower()
+        alias = {"autobuy": "autobuy", "autocop": "autocop", "surveillance": "surveillance"}
+        if mode not in alias:
+            raise ValueError("Mode inconnu")
+        self.etat.mode = alias[mode]
+        return self.etat
+
+    def enregistrer(self):
+        if not self.etat.source_prix:
+            self.appliquer_prix_conseille()
+        # Autocop live : on enregistre d'abord en autobuy, confirmation MP ensuite.
+        mode_sauve = "autobuy" if self.etat.mode == "autocop" else self.etat.mode
+        payload = self.etat.to_dict()
+        payload["mode"] = mode_sauve
+        return R.enregistrer_regles_formulaire(self.salon.root, payload)
+
+    async def interaction_check(self, i):
+        if i.user.id != self.salon.owner:
+            await i.response.send_message("Accès refusé.", ephemeral=True)
+            return False
+        return True
+
+    async def _rafraichir(self, i):
+        vue = FormulaireAutocopView(self.salon, self.etat)
+        await i.response.edit_message(embed=vue.embed(), view=vue)
+
+    async def _produit(self, i):
+        try:
+            self.appliquer_produit(i.data["values"][0])
+        except (ValueError, KeyError, IndexError) as exc:
+            return await i.response.send_message(str(exc), ephemeral=True)
+        await self._rafraichir(i)
+
+    async def _modeles(self, i):
+        try:
+            self.appliquer_modeles(i.data.get("values") or [])
+        except ValueError as exc:
+            return await i.response.send_message(str(exc), ephemeral=True)
+        await self._rafraichir(i)
+
+    async def _defauts(self, i):
+        try:
+            self.appliquer_defauts(i.data.get("values") or [])
+        except ValueError as exc:
+            return await i.response.send_message(str(exc), ephemeral=True)
+        await self._rafraichir(i)
+
+    async def _prix_conseille(self, i):
+        self.appliquer_prix_conseille()
+        await self._rafraichir(i)
+
+    async def _prix_agressif(self, i):
+        self.appliquer_prix_agressif()
+        await self._rafraichir(i)
+
+    async def _prix_libre(self, i):
+        await i.response.send_modal(ModalPrixLibre(self.salon, self))
+
+    async def _mode(self, i):
+        try:
+            self.appliquer_mode(i.data["values"][0])
+        except (ValueError, KeyError, IndexError) as exc:
+            return await i.response.send_message(str(exc), ephemeral=True)
+        await self._rafraichir(i)
+
+    async def _retour(self, i):
+        if self.etat.etape == 4 and self.etat.produit == "ddr5":
+            self.etat.etape = 2
+        elif self.etat.etape > 1:
+            self.etat.etape -= 1
+        await self._rafraichir(i)
+
+    async def _enregistrer(self, i):
+        try:
+            crees = self.enregistrer()
+        except (ValueError, TypeError) as exc:
+            return await i.response.send_message(str(exc) or "Enregistrement refusé.", ephemeral=True)
+        ids = ", ".join(f"`{r['id']}`" for r in crees)
+        if self.etat.mode == "autocop":
+            await self.salon._confirmer(
+                i, dict(genre="mode", id=crees[0]["id"], mode="autocop", ids=[r["id"] for r in crees])
+            )
+            await self.salon.actualiser()
+            return
+        await i.response.send_message(
+            f"Règle enregistrée et activée : {ids}. Visible tout de suite dans le CRM local.",
+            ephemeral=True,
+        )
+        await self.salon.actualiser()
+
+
+class VuePresets(discord.ui.View):
+    def __init__(self, salon):
+        super().__init__(timeout=180)
+        self.salon = salon
+        actifs = {r["id"] for r in R.lister_regles(salon.root) if r.get("actif")}
+        options = []
+        for ident, preset in list(R.PRESETS_AUTOCOP.items())[:25]:
+            options.append(
+                discord.SelectOption(
+                    label=preset["nom"][:100],
+                    value=ident,
+                    description=f"{preset['niche']} · {preset['mode']}"[:100],
+                    default=ident in actifs,
+                )
+            )
+        select = discord.ui.Select(
+            placeholder="Presets 1-clic (iPhone 11–15 / RAM DDR5)",
+            options=options,
+            min_values=0,
+            max_values=len(options),
+        )
+        select.callback = self._presets
+        self.add_item(select)
+
+    async def interaction_check(self, i):
+        if i.user.id != self.salon.owner:
+            await i.response.send_message("Accès refusé.", ephemeral=True)
+            return False
+        return True
+
+    async def _presets(self, i):
+        choisis = list(i.data.get("values") or [])
+        resultat = appliquer_selection_presets(self.salon.root, choisis)
+        msg = "Presets mis à jour : " + (", ".join(resultat["actifs"]) or "aucun")
+        if resultat["attente_autocop"]:
+            msg += (
+                ". Presets autocop activés en autobuy par sécurité : "
+                + ", ".join(resultat["attente_autocop"])
+                + ". Passe-les en autocop avec /autocop mode puis confirme en MP."
+            )
+        await i.response.send_message(msg, ephemeral=True)
+        await self.salon.actualiser()
+
+
 class PanneauAutocop(discord.ui.View):
     def __init__(self, salon):
         super().__init__(timeout=None)
@@ -269,7 +834,7 @@ class PanneauAutocop(discord.ui.View):
                 )
             )
         select = discord.ui.Select(
-            placeholder="Choisir des presets (iPhone 11–15 / RAM DDR5)",
+            placeholder="Presets 1-clic (iPhone 11–15 / RAM DDR5)",
             options=options,
             custom_id="autocop:presets",
             min_values=0,
@@ -277,20 +842,6 @@ class PanneauAutocop(discord.ui.View):
         )
         select.callback = self._presets
         self.add_item(select)
-
-        mode = discord.ui.Select(
-            placeholder="Sélecteur de mode (autocop / autobuy / surveillance)",
-            custom_id="autocop:mode-panneau",
-            min_values=1,
-            max_values=1,
-            options=[
-                discord.SelectOption(label="autobuy", value="autobuy"),
-                discord.SelectOption(label="surveillance", value="surveillance"),
-                discord.SelectOption(label="autocop", value="autocop"),
-            ],
-        )
-        mode.callback = self._mode
-        self.add_item(mode)
 
     async def interaction_check(self, i):
         if i.user.id != self.salon.owner:
@@ -306,40 +857,51 @@ class PanneauAutocop(discord.ui.View):
             msg += (
                 ". Presets autocop activés en autobuy par sécurité : "
                 + ", ".join(resultat["attente_autocop"])
-                + ". Passe-les en autocop avec le sélecteur de mode puis confirme en MP."
+                + ". Passe-les en autocop avec /autocop mode puis confirme en MP."
             )
         await i.response.send_message(msg, ephemeral=True)
         await self.salon.actualiser()
 
-    async def _mode(self, i):
-        self.salon.mode_formulaire = i.data["values"][0]
-        await i.response.send_message(
-            f"Mode du prochain formulaire : **{self.salon.mode_formulaire}**.",
-            ephemeral=True,
-        )
-
     @discord.ui.button(
-        label="Créer / éditer une règle (Formulaire)",
+        label="Configurer une règle",
         style=discord.ButtonStyle.primary,
-        custom_id="autocop:form-regle",
+        custom_id="autocop:form-guide",
+        row=1,
     )
-    async def formulaire(self, i, button):
+    async def formulaire_guide(self, i, button):
         if i.user.id != self.salon.owner:
             return await i.response.send_message("Accès refusé.", ephemeral=True)
-        mode = getattr(self.salon, "mode_formulaire", "autobuy")
-        await i.response.send_modal(ModalRegle(self.salon, mode=mode))
+        vue = FormulaireAutocopView(self.salon)
+        await i.response.send_message(embed=vue.embed(), view=vue, ephemeral=True)
 
     @discord.ui.button(
         label="Tester une annonce (Simulateur)",
         style=discord.ButtonStyle.success,
         custom_id="autocop:form-sim",
+        row=1,
     )
     async def simulateur(self, i, button):
         if i.user.id != self.salon.owner:
             return await i.response.send_message("Accès refusé.", ephemeral=True)
         await i.response.send_modal(ModalSimulateur(self.salon))
 
-    @discord.ui.button(label="Pause d'urgence Autocop", style=discord.ButtonStyle.danger, custom_id="autocop:pause")
+    @discord.ui.button(
+        label="Voir mes règles",
+        style=discord.ButtonStyle.secondary,
+        custom_id="autocop:lister",
+        row=1,
+    )
+    async def lister(self, i, button):
+        if i.user.id != self.salon.owner:
+            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        await i.response.send_message(self.salon.texte_regles(), ephemeral=True)
+
+    @discord.ui.button(
+        label="Pause d'urgence Autocop",
+        style=discord.ButtonStyle.danger,
+        custom_id="autocop:pause",
+        row=2,
+    )
     async def pause(self, i, button):
         if i.user.id != self.salon.owner:
             return await i.response.send_message("Accès refusé.", ephemeral=True)
@@ -347,7 +909,12 @@ class PanneauAutocop(discord.ui.View):
         await i.response.send_message("Autocop en pause d'urgence. Aucun achat automatique.", ephemeral=True)
         await self.salon.actualiser()
 
-    @discord.ui.button(label="Reprendre Autocop règles", style=discord.ButtonStyle.secondary, custom_id="autocop:reprendre")
+    @discord.ui.button(
+        label="Reprendre Autocop règles",
+        style=discord.ButtonStyle.secondary,
+        custom_id="autocop:reprendre",
+        row=2,
+    )
     async def reprendre(self, i, button):
         if i.user.id != self.salon.owner:
             return await i.response.send_message("Accès refusé.", ephemeral=True)
@@ -355,11 +922,17 @@ class PanneauAutocop(discord.ui.View):
         await i.response.send_message("Pause d'urgence levée. Les règles restent soumises à config.autocop.", ephemeral=True)
         await self.salon.actualiser()
 
-    @discord.ui.button(label="Lister les règles", style=discord.ButtonStyle.secondary, custom_id="autocop:lister")
-    async def lister(self, i, button):
+    @discord.ui.button(
+        label="Créer / éditer une règle (Formulaire)",
+        style=discord.ButtonStyle.secondary,
+        custom_id="autocop:form-regle",
+        row=2,
+    )
+    async def formulaire(self, i, button):
         if i.user.id != self.salon.owner:
             return await i.response.send_message("Accès refusé.", ephemeral=True)
-        await i.response.send_message(self.salon.texte_regles(), ephemeral=True)
+        mode = getattr(self.salon, "mode_formulaire", "autobuy")
+        await i.response.send_modal(ModalRegle(self.salon, mode=mode))
 
 
 class SalonAutocop:
@@ -375,6 +948,7 @@ class SalonAutocop:
         self.lock = asyncio.Lock()
         self.mode_formulaire = "autobuy"
         self.vue = PanneauAutocop(self)
+        self.tache_sync = None
 
     def proprietaire(self, i):
         return i.user.id == self.owner
@@ -395,7 +969,7 @@ class SalonAutocop:
     def texte(self):
         return (
             PREFIXE + "\n"
-            "Menu multi-presets, formulaires Discord, simulateur, pause d'urgence.\n"
+            "Formulaire guidé étape par étape, presets 1-clic, simulateur, pause d'urgence.\n"
             "Les presets iPhone restent inactifs tant que tu ne les actives pas.\n"
             "Passer une règle en **autocop** live demande une confirmation en MP.\n\n"
             + self.texte_regles()
@@ -407,14 +981,20 @@ class SalonAutocop:
             R.activer_preset(self.root, action["id"], actif=True, mode=action.get("mode"))
             return f"Preset `{action['id']}` activé."
         if genre == "mode":
-            r = R.trouver(self.root, action["id"])
-            if not r:
+            ids = action.get("ids") or [action["id"]]
+            faits = []
+            for ident in ids:
+                r = R.trouver(self.root, ident)
+                if not r:
+                    continue
+                r["mode"] = action["mode"]
+                if action["mode"] == "autocop":
+                    r["actif"] = True
+                R.upsert(self.root, r)
+                faits.append(ident)
+            if not faits:
                 return "Règle introuvable."
-            r["mode"] = action["mode"]
-            if action["mode"] == "autocop":
-                r["actif"] = True
-            R.upsert(self.root, r)
-            return f"Règle `{action['id']}` → {action['mode']}."
+            return "Règle " + ", ".join(f"`{x}`" for x in faits) + f" → {action['mode']}."
         if genre == "activer":
             r = R.trouver(self.root, action["id"])
             if not r:
@@ -431,13 +1011,21 @@ class SalonAutocop:
         if len(body) > 1900:
             body = body[:1900] + "…"
         self.vue = PanneauAutocop(self)
+        embed = discord.Embed(
+            title="Réglages Autocop",
+            description=(
+                "Configure tes règles avec le formulaire guidé, sans taper de commande.\n"
+                "Presets 1-clic, simulateur, liste des règles et pause d'urgence restent disponibles."
+            ),
+            color=_couleur_formulaire(),
+        )
         try:
             if self.msg is not None:
-                await self.msg.edit(content=body, view=self.vue, allowed_mentions=SILENCE)
+                await self.msg.edit(content=body, embed=embed, view=self.vue, allowed_mentions=SILENCE)
                 return
         except discord.HTTPException:
             self.msg = None
-        self.msg = await self.ch.send(body, view=self.vue, allowed_mentions=SILENCE)
+        self.msg = await self.ch.send(body, embed=embed, view=self.vue, allowed_mentions=SILENCE)
 
     async def demander_preset(self, i, ident):
         preset = R.PRESETS_AUTOCOP.get(ident)
@@ -452,7 +1040,8 @@ class SalonAutocop:
 
     async def _confirmer(self, i, action):
         if self.mp is None:
-            R.activer_preset(self.root, action["id"], actif=True, mode="autobuy") if action.get("genre") == "preset" else None
+            if action.get("genre") == "preset":
+                R.activer_preset(self.root, action["id"], actif=True, mode="autobuy")
             return await i.response.send_message(
                 "MP indisponible : le preset est activé en autobuy par sécurité.",
                 ephemeral=True,
@@ -757,7 +1346,47 @@ def enregistrer_commandes(client, salon_getter, guild=None):
     return tree
 
 
-async def installer(client, root, owner, cfg, prive, guild, mp=None):
+async def synchroniser_commandes_slash(
+    tree, guild, delai=DELAI_SYNC_AUTOCOP, retry=DELAI_RETRY_SYNC_AUTOCOP
+):
+    """Publie les commandes slash du serveur. 45 s, puis un retry après 5 s."""
+    try:
+        await asyncio.wait_for(tree.sync(guild=guild), delai)
+        return True
+    except TimeoutError:
+        logging.warning("Commandes slash : timeout après %s s, nouvel essai.", delai)
+        await asyncio.sleep(retry)
+        try:
+            await asyncio.wait_for(tree.sync(guild=guild), delai)
+            return True
+        except (discord.HTTPException, TimeoutError) as exc:
+            logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
+            return False
+    except discord.HTTPException as exc:
+        logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
+        return False
+
+
+# Alias historique des tests /autocop.
+synchroniser_commandes_autocop = synchroniser_commandes_slash
+
+
+def planifier_sync_commandes(tree, guild, salon=None):
+    """Lance la synchro slash en arrière-plan : le démarrage n'attend pas."""
+
+    async def _tache():
+        try:
+            await synchroniser_commandes_slash(tree, guild)
+        except Exception as exc:
+            logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
+
+    tache = asyncio.create_task(_tache())
+    if salon is not None:
+        salon.tache_sync = tache
+    return tache
+
+
+async def installer(client, root, owner, cfg, prive, guild, mp=None, publier=True):
     matches = [c for c in guild.text_channels if c.name == NOM_SALON]
     if (
         not matches
@@ -780,10 +1409,8 @@ async def installer(client, root, owner, cfg, prive, guild, mp=None):
     R.charger(root)
     if isinstance(client, discord.Client):
         tree = enregistrer_commandes(client, lambda: salon, guild)
-        try:
-            await asyncio.wait_for(tree.sync(guild=guild), 15)
-        except (discord.HTTPException, TimeoutError) as exc:
-            logging.warning("Commandes /autocop non publiées (%s)", type(exc).__name__)
+        if publier:
+            planifier_sync_commandes(tree, guild, salon)
     if ch is None:
         return salon
 

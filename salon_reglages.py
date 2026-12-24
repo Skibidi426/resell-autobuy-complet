@@ -442,11 +442,9 @@ async def publier_commandes(client, guild, salon):
 
     Le bot iPhone utilise la même application Discord : une publication globale
     effacerait toutes ses commandes. Il a déjà /reglage et /filtre, d'où les noms."""
-    tree = enregistrer_commandes(client, lambda: salon, guild)
-    try:
-        await asyncio.wait_for(tree.sync(guild=guild), 15)
-    except (discord.HTTPException, TimeoutError) as exc:
-        logging.warning("Commandes / non publiées (%s)", type(exc).__name__)
+    # Enregistre seulement. La publication slash se fait ensuite en arrière-plan,
+    # une fois /autocop, /revente et /serveur aussi déclarées.
+    enregistrer_commandes(client, lambda: salon, guild)
 
 
 def enregistrer_commandes(client, salon_getter, guild=None):
