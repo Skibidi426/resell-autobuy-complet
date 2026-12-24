@@ -68,9 +68,21 @@ def config():
     c.setdefault("source_annonces", "dossier")
     c.setdefault("intervalle_recherche_s", 25)
     c.setdefault("recherche_vinted", "ddr5 ram")
+    if not c.get("requetes_vinted"):
+        c["requetes_vinted"] = [str(c.get("recherche_vinted") or "ddr5 ram").strip()]
     c.setdefault("budget_jour", "50.00")
     c.setdefault("mots_exclus", [])
+    c.setdefault("avis_vendeur_min", 0)
+    c.setdefault("note_vendeur_min", 0.0)
+    c.setdefault("vendeurs_bloques", [])
     mots = c.get("mots_exclus") or []
+    requetes = c.get("requetes_vinted") or []
+    bloques = c.get("vendeurs_bloques") or []
+    try:
+        avis_min = int(c.get("avis_vendeur_min", 0))
+        note_min = float(c.get("note_vendeur_min", 0.0))
+    except (TypeError, ValueError):
+        raise ValueError("Configuration invalide")
     if (
         type(c["dry_run"]) is not bool
         or type(c["notifications"]) is not bool
@@ -87,11 +99,24 @@ def config():
         or not isinstance(c["recherche_vinted"], str)
         or not c["recherche_vinted"].strip()
         or len(c["recherche_vinted"]) > 80
+        or type(requetes) is not list
+        or not requetes
+        or len(requetes) > 12
+        or any(type(x) is not str or not x.strip() or len(x) > 80 for x in requetes)
         or type(mots) is not list
         or any(type(x) is not str or not x.strip() or len(x) > 40 for x in mots)
         or len(mots) > 40
+        or avis_min < 0
+        or avis_min > 100000
+        or note_min < 0
+        or note_min > 5
+        or type(bloques) is not list
+        or any(type(x) is not str or not str(x).strip() or len(str(x)) > 80 for x in bloques)
+        or len(bloques) > 80
     ):
         raise ValueError("Configuration invalide")
+    c["avis_vendeur_min"] = avis_min
+    c["note_vendeur_min"] = note_min
     # Extensions facultatives : salon autocop, point relais, alerte bancaire.
     if "autocop" in c and type(c["autocop"]) is not bool:
         raise ValueError("Configuration invalide")
@@ -138,15 +163,16 @@ def clean(s):
 
 
 BAD = re.compile(
-    r"\b(?:hs\b|h\.s|casse|defect|abim|panne|incomplet|pour pieces|a reparer|instable|erreur|"
+    r"\b(?:hs\b|h\.s|casse|defect|defectueux|abim|panne|incomplet|pour pieces|a reparer|instable|erreur|"
     r"ne (?:s['’])?(?:fonctionne|marche|demarre|reconn|allume)|(?:fonctionne|marche)\w* (?:pas|plus|mal)|"
     r"non test|pas test|jamais test|non fonction|non reconnu|non detect|grille|plie|probleme|"
-    r"untested|broken|faulty|not working|as is|en l.etat|vide|boite seule|emballage seul|sans ram|"
+    r"untested|broken|faulty|not working|as is|en l.etat|vide|boite vide|boite seule|emballage seul|sans ram|"
+    r"facture seule|radiateur seul|heatsink|ventilateur|waterblock|cle usb|"
     r"(?:une?|1) (?:seule? |sur |/ ?)|pas de (?:barrette|ram|memoire)|(?:boite|emballage) uniquement|"
     r"uniquement (?:la boite|l.emballage)|dummy|factice|photo seule|adaptateur|dissipateur|"
     r"recherche|j.achete|reserve|vendu\b|a l.unite|par barrette|separement|prix unitaire|"
     r"carte (?:mere|graphique)|ssd\b|rtx|processeur|ordinateur complet|pc complet|pc gamer|"
-    r"(?:lp|g)ddr|ddr[ -]?[1-4]|pc[1-4]\b|rdimm|ecc\b)"
+    r"(?:lp|g)ddr|gddr|ddr[ -]?[1-4]|ddr4|ddr3|pc[1-4]\b|rdimm|lrdimm|ecc\b)"
 )
 KIT = re.compile(
     r"(?<!\d)(\d{1,3})\s*(?:x|\*|barrettes? de|modules? de)\s*(\d{1,3})\s*g[ob]\b"
@@ -174,6 +200,98 @@ REF_PORTABLE = re.compile(
 REF_FIXE = re.compile(
     r"\bm323r|\bct\d+g\d\dc\d\du|\bkvr(?:48|52|56)u|\bkf5\d\dc|\bhmcg\w*u0|\bcmk\d+gx5"
 )
+
+
+def extraire_kit(t):
+    """Retourne (total_go, kit_label, valide) à partir du texte nettoyé."""
+    kits = {(int(a), int(b)) for a, b in KIT.findall(t)}
+    kits.update((int(b), int(a)) for a, b in REV.findall(t))
+    rest = REV.sub(" ", KIT.sub(" ", t))
+    sizes = {int(s) for s in re.findall(r"(?<!\d)(\d{1,5})\s*g[ob]\b", rest)}
+    counts = {int(n) for n in re.findall(r"\b(\d+)\s*(?:barrettes?|modules?)\b", t)}
+    label = ""
+    if len(kits) == 1:
+        count, unit = next(iter(kits))
+        total = count * unit
+        valid = (
+            count in (1, 2, 4)
+            and unit in (4, 8, 16, 32)
+            and sizes <= {total}
+            and counts <= {count}
+        )
+        if valid:
+            label = f"{count}x{unit}" if count > 1 else f"{total}"
+    else:
+        valid = not kits and len(sizes) == 1 and counts <= {1}
+        total = next(iter(sizes), 0)
+        if valid and total:
+            label = str(total)
+    if re.search(r"\d\s*(?:g[ob])?\s*\+|\b\d+\s*[x*]\s*\d+|[x*]\s*[24]\b", rest):
+        valid = False
+    return (total if valid else 0), label if valid else "", valid
+
+
+def prix_par_go(prix_centimes, go):
+    if not go or not prix_centimes or prix_centimes <= 0:
+        return None
+    return round((prix_centimes / 100) / go, 2)
+
+
+def score_affaire(prix_go):
+    """Libellé simple à partir du prix au Go."""
+    if prix_go is None:
+        return ""
+    if prix_go <= 2.20:
+        return "EXCELLENTE"
+    if prix_go <= 3.00:
+        return "BONNE"
+    return "CORRECTE"
+
+
+def _meta_vendeur(d):
+    vendeur = (
+        d.get("vendeur")
+        or d.get("vendeur_login")
+        or d.get("seller")
+        or d.get("login")
+        or ""
+    )
+    avis = d.get("avis_vendeur", d.get("nb_avis", d.get("seller_reviews")))
+    note = d.get("note_vendeur", d.get("note", d.get("seller_rating")))
+    return str(vendeur).strip(), avis, note
+
+
+def filtre_vendeur(d, cfg):
+    """Rejette seulement si les métadonnées vendeur sont présentes."""
+    vendeur, avis, note = _meta_vendeur(d)
+    bloques = {
+        clean(x)
+        for x in (cfg.get("vendeurs_bloques") or [])
+        if isinstance(x, str) and clean(x)
+    }
+    if vendeur and clean(vendeur) in bloques:
+        return "Vendeur bloqué"
+    try:
+        avis_min = int(cfg.get("avis_vendeur_min", 0) or 0)
+    except (TypeError, ValueError):
+        avis_min = 0
+    try:
+        note_min = float(cfg.get("note_vendeur_min", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        note_min = 0.0
+    if avis is not None and avis != "" and avis_min > 0:
+        try:
+            if int(avis) < avis_min:
+                return "Vendeur insuffisant"
+        except (TypeError, ValueError):
+            pass
+    if note is not None and note != "" and note_min > 0:
+        try:
+            if float(str(note).replace(",", ".")) < note_min:
+                return "Vendeur insuffisant"
+        except (TypeError, ValueError):
+            pass
+    return ""
 
 
 def inferer_format(t):
@@ -207,6 +325,9 @@ def analyse(d, cfg):
         format="",
         go=0,
         motif="",
+        kit="",
+        prix_par_go=None,
+        score_affaire="",
     )
     if type(item["disponible"]) is not bool:
         raise ValueError("Disponibilité requise")
@@ -217,40 +338,35 @@ def analyse(d, cfg):
         for m in (cfg.get("mots_exclus") or [])
         if isinstance(m, str) and clean(m)
     ]
+    vendeur_motif = filtre_vendeur(d, cfg)
     if not item["disponible"]:
         item["motif"] = "Indisponible"
     elif not 0 < item["prix"] <= plafond_article:
         item["motif"] = "Prix hors budget"
+    elif vendeur_motif:
+        item["motif"] = vendeur_motif
     elif any(mot in t for mot in exclus):
         item["motif"] = "Mot exclu"
     elif not re.search(r"\bddr[ -]?5\b", t) or BAD.search(t):
         item["motif"] = "Type, état ou pertinence"
     else:
         fmt = inferer_format(t)
-        kits = {(int(a), int(b)) for a, b in KIT.findall(t)}
-        kits.update((int(b), int(a)) for a, b in REV.findall(t))
-        rest = REV.sub(" ", KIT.sub(" ", t))
-        sizes = {int(s) for s in re.findall(r"(?<!\d)(\d{1,5})\s*g[ob]\b", rest)}
-        counts = {int(n) for n in re.findall(r"\b(\d+)\s*(?:barrettes?|modules?)\b", t)}
-        if len(kits) == 1:
-            count, unit = kits.pop()
-            total = count * unit
-            valid = (
-                count in (1, 2, 4)
-                and unit in (4, 8, 16, 32)
-                and sizes <= {total}
-                and counts <= {count}
-            )
-        else:
-            valid = not kits and len(sizes) == 1 and counts <= {1}
-            total = next(iter(sizes), 0)
-        if re.search(r"\d\s*(?:g[ob])?\s*\+|\b\d+\s*[x*]\s*\d+|[x*]\s*[24]\b", rest):
-            valid = False
-        item.update(format=fmt or "", go=total if valid else 0)
+        total, kit, valid = extraire_kit(t)
+        item.update(format=fmt or "", go=total if valid else 0, kit=kit)
         if fmt is None or not format_accepte(fmt or "", cfg):
             item["motif"] = "Format absent, ambigu ou exclu"
         elif not valid or total not in cfg["capacites"]:
             item["motif"] = "Capacité ambiguë ou exclue"
+    if item["go"]:
+        item["prix_par_go"] = prix_par_go(item["prix"], item["go"])
+        item["score_affaire"] = score_affaire(item["prix_par_go"])
+    vendeur, avis, note = _meta_vendeur(d)
+    if vendeur:
+        item["vendeur"] = vendeur
+    if avis is not None and avis != "":
+        item["avis_vendeur"] = avis
+    if note is not None and note != "":
+        item["note_vendeur"] = note
     return item
 
 
@@ -263,6 +379,15 @@ def database(root):
         )
         db.execute("CREATE INDEX IF NOT EXISTS by_url ON events(url,id)")
         db.execute("CREATE INDEX IF NOT EXISTS by_time ON events(ts)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS vinted_vus("
+            "id TEXT PRIMARY KEY, prix_centimes INTEGER, ts REAL)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS latences("
+            "id INTEGER PRIMARY KEY, url TEXT, detection_ms REAL, "
+            "checkout_ms REAL, total_ms REAL, ts REAL)"
+        )
         yield db
 
 
@@ -372,6 +497,10 @@ def cfg_live(cfg):
         "intervalle_ms",
         "intervalle_recherche_s",
         "recherche_vinted",
+        "requetes_vinted",
+        "avis_vendeur_min",
+        "note_vendeur_min",
+        "vendeurs_bloques",
         "autocop",
         "alerte_bancaire",
         "point_relais",
