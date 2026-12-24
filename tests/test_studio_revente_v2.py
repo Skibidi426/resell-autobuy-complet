@@ -136,21 +136,25 @@ class SeoVinted(unittest.TestCase):
         self.assertLessEqual(len(a["titre"]), 80)
         self.assertIn("ddr5", texte)
         self.assertIn("so-dimm", texte)
-        self.assertIn("état vérifié", texte)
+        # « Kit testé » est écrit dans les notes ; « état vérifié » ne l'est pas.
+        self.assertIn("article testé", texte)
+        self.assertNotIn("état vérifié", texte)
         self.assertIn("#ddr5", a["description"])
         self.assertNotIn("meilleur prix garanti", texte)
         self.assertNotIn("urgent urgent", texte)
         self.assertLessEqual(a["description"].lower().count("ddr5"), 6)
         self.assertFalse(a["publication_auto"])
 
-    def test_iphone_capacite_et_etat_verifie(self):
+    def test_iphone_capacite_sans_etat_invente(self):
         a = studio_revente.generer_annonce_revente(
             dict(niche="iphone", titre="iPhone 14 256Go", notes="Batterie 89%")
         )
         blob = a["titre"] + " " + a["description"]
         self.assertIn("iPhone 14", blob)
         self.assertIn("256", blob)
-        self.assertIn("état vérifié", blob.lower())
+        self.assertNotIn("état vérifié", blob.lower())
+        self.assertNotIn("testé", blob.lower())
+        self.assertIn("état de l'article", a["a_confirmer"])
         self.assertIn("Capacité", a["description"])
         self.assertNotIn("#reconditionne", a["description"])
 
