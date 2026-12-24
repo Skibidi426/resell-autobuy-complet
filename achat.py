@@ -223,6 +223,18 @@ class Achat:
         puis le salon autocop déjà branché sur `panneaux`.
         """
         texte = str(message)
+        try:
+            from watchdog_resell import noter_alerte
+
+            bas = texte.lower()
+            if "3ds" in bas or "bancaire" in bas:
+                noter_alerte(self.root, self.cfg, type_="3ds", detail=texte)
+            elif "session" in bas:
+                noter_alerte(self.root, self.cfg, type_="expiration_session", detail=texte)
+            elif "captcha" in bas or "vérif" in bas or "verif" in bas:
+                noter_alerte(self.root, self.cfg, type_="captcha", detail=texte)
+        except Exception:
+            pass
         x = getattr(self, "annonce_en_cours", None) or {}
         if x.get("titre") and x["titre"] not in texte:
             prix = x.get("prix")
@@ -526,6 +538,13 @@ class Achat:
         # revalidé dans checkout() contre le budget restant.
         if x["prix"] > dispo:
             return None
+        try:
+            from score_vendeur import autorise_achat_auto
+
+            if not autorise_achat_auto(x):
+                return None
+        except Exception:
+            pass
         if not eligible_autocop_seuil(x, self.cfg):
             return None
         self.regle_auto = regle

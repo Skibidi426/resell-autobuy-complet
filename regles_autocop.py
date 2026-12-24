@@ -816,6 +816,29 @@ def evaluer_annonce_regles(annonce, regles, compteurs_jour=None):
     analyse = _analyse_annonce(annonce)
     flags = list(analyse.get("red_flags") or [])
     expl = []
+    try:
+        from score_vendeur import evaluer_vendeur
+
+        ev_vendeur = evaluer_vendeur(annonce)
+        if ev_vendeur.get("bloquer_autocop"):
+            motif = ev_vendeur.get("motif") or "Vendeur suspect"
+            return DecisionAutocop(
+                decision="rejet",
+                regle=None,
+                defauts=[],
+                red_flags=flags + ["vendeur_suspect"],
+                score_confiance=int(ev_vendeur.get("score") or 0),
+                cout_reparation=0.0,
+                marge_nette=0.0,
+                roi_pct=0.0,
+                raison_downgrade="",
+                explications=[motif],
+                modele=analyse.get("modele") or "",
+                stockage_go=int(analyse.get("stockage_go") or 0),
+                batterie_pct=analyse.get("batterie_pct"),
+            )
+    except Exception:
+        pass
     if flags:
         return DecisionAutocop(
             decision="rejet",
