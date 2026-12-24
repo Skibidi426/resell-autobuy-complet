@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import multiprocessing as mp
 import os
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import salon_reglages as sr
 import salons_pilote
 import searcher
 import vinted_searcher as vs
-from discord_achat import notify
+from discord_achat import attendre_tableau, fermer_tableau, notify
 from fichiers import ecrire_json, lire_json
 
 ICI = Path(__file__).resolve().parent
@@ -192,6 +193,60 @@ class Lanceurs(unittest.TestCase):
                 subprocess.run([str(copie)], check=True, cwd=tempfile.gettempdir(), timeout=20)
                 for mode in ("simulation", "local"):
                     self.assertTrue((Path(d) / mode / marque).is_file(), (nom, mode))
+
+
+def tableau_lent(root, cfg, pret):
+    """Un PC chargé : le tableau n'est prêt qu'après plusieurs secondes."""
+    time.sleep(cfg["lenteur"])
+    assistant_ram.serve(root, cfg, False, pret)
+
+
+class Tableau(Base):
+    def lancer(self, lenteur=0.0, port=0):
+        cfg = dict(searcher.config(), port=port, lenteur=lenteur)
+        pret = mp.Event()
+        p = mp.Process(target=tableau_lent, args=(self.root, cfg, pret))
+        p.start()
+        self.addCleanup(p.terminate)
+        return p, pret
+
+    def importe_encore(self):
+        """Un Searcher orphelin traiterait toujours les fichiers déposés."""
+        entree = self.root / "entree"
+        entree.mkdir(exist_ok=True)
+        (self.root / "STOP").unlink(missing_ok=True)
+        (entree / "apres.json").write_text(json.dumps(RAM), encoding="utf-8")
+        fin = time.monotonic() + 3
+        while time.monotonic() < fin:
+            if not (entree / "apres.json").exists():
+                (self.root / "STOP").touch()
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_demarrage_lent_accepte(self):
+        """Au-delà de 8 s, le bot s'arrêtait en accusant le port."""
+        p, pret = self.lancer(lenteur=9)
+        self.assertTrue(attendre_tableau(p, pret))
+        fermer_tableau(p, pret, self.root / "STOP")
+        self.assertFalse(p.is_alive())
+        self.assertFalse(self.importe_encore())
+
+    def test_port_occupe_signale_vite(self):
+        with assistant_ram.Serveur(("127.0.0.1", 0), assistant_ram.Handler) as occupe:
+            p, pret = self.lancer(port=occupe.server_port)
+            debut = time.monotonic()
+            self.assertFalse(attendre_tableau(p, pret))
+            self.assertLess(time.monotonic() - debut, 40)
+            self.assertFalse(p.is_alive())
+
+    def test_abandon_sans_searcher_orphelin(self):
+        """Prêt seulement pendant la fermeture : le tableau était tué, pas son Searcher."""
+        p, pret = self.lancer(lenteur=3)
+        self.assertFalse(attendre_tableau(p, pret, delai=0.5))
+        fermer_tableau(p, pret, self.root / "STOP", delai=60)
+        self.assertFalse(p.is_alive())
+        self.assertFalse(self.importe_encore())
 
 
 class Moteur(Base):

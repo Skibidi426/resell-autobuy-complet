@@ -614,7 +614,10 @@ class Achat:
             checkout_page = p
         except Exception:
             ctx = getattr(self, "pw_context", None)
-            for i in range(2400):  # 120 s : ouverture déjà vue à ~70 s
+            fin = time.monotonic() + 120  # ouverture déjà vue à ~70 s
+            for i in range(2400):
+                if time.monotonic() > fin:
+                    break
                 await asyncio.sleep(0.05)
                 pret = False
                 try:
@@ -653,10 +656,14 @@ class Achat:
         args = dict(
             id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=f["titre"]
         )
-        # Total stable : lectures rapprochées (0,08 s) bornées à ~20 s de rendu.
+        # Total stable : lectures rapprochées (0,08 s) bornées à 20 s de rendu.
+        # Limite en temps réel : sur un PC chargé, une lecture prend plus de 0,1 s.
         total = None
         prev = None
+        fin = time.monotonic() + 20
         for i in range(250):
+            if time.monotonic() > fin:
+                break
             v = await p.evaluate(CONTROLE, args)
             if v and v == prev:
                 total = v
