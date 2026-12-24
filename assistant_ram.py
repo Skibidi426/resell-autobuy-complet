@@ -147,10 +147,21 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 payload, code = traite
                 return self.reply(payload, code)
+            if chemin in ("/api/compta/export.csv", "/api/compta/export.html"):
+                import serveur_crm
+                return (
+                    serveur_crm.get_export_csv(self)
+                    if chemin.endswith(".csv")
+                    else serveur_crm.get_export_html(self)
+                )
+            if chemin == "/api/stock/kanban":
+                import serveur_crm
+                return serveur_crm.get_stock_kanban(self)
             from serveur_crm import routes_get
 
             if routes_get(self, chemin):
                 return
+
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:
