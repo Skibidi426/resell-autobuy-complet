@@ -100,16 +100,32 @@ def _texte(valeur, maxi=160):
     return " ".join(str(valeur or "").split())[:maxi]
 
 
-def _prix_euros(valeur):
-    """Prix stocké en centimes (int Searcher) ou déjà en euros."""
+def _centimes_vers_euros(valeur):
+    """Convertit un montant explicitement stocké en centimes."""
     if valeur in (None, "") or isinstance(valeur, bool):
         return 0.0
-    if isinstance(valeur, int):
-        return round(valeur / 100.0, 2)
-    n = _nombre(valeur, 0.0)
-    if n >= 200 and abs(n - round(n)) < 1e-9:
-        return round(n / 100.0, 2)
-    return round(n, 2)
+    return round(_nombre(valeur, 0.0) / 100.0, 2)
+
+
+def _prix_euros(valeur):
+    """Montant déjà en euros. Ne divise jamais un float / str / int « 320 » par 100."""
+    if valeur in (None, "") or isinstance(valeur, bool):
+        return 0.0
+    return round(_nombre(valeur, 0.0), 2)
+
+
+def _prix_annonce_euros(item):
+    """Prix d'annonce : champs *_cts / prix Searcher en centimes, sinon euros."""
+    if not isinstance(item, dict):
+        return _prix_euros(item)
+    for cle in ("prix_cts", "prix_cents", "prix_centimes"):
+        if item.get(cle) not in (None, ""):
+            return _centimes_vers_euros(item.get(cle))
+    prix = item.get("prix")
+    # Le Searcher persiste toujours `prix` en centimes entiers.
+    if isinstance(prix, int) and not isinstance(prix, bool):
+        return _centimes_vers_euros(prix)
+    return _prix_euros(prix)
 
 
 def _heures_ok(heures):
@@ -406,18 +422,18 @@ def _detection_ms(item):
 
 def _argus_et_marge(item):
     niche = _niche(item)
-    prix = _prix_euros(item.get("prix"))
+    prix = _prix_annonce_euros(item)
     cout = 0.0
     if item.get("cout_reparation") not in (None, ""):
         cout = _nombre(item.get("cout_reparation"), 0.0)
     elif item.get("cout_piece_cts") not in (None, ""):
-        cout = _prix_euros(item.get("cout_piece_cts"))
+        cout = _centimes_vers_euros(item.get("cout_piece_cts"))
     elif item.get("cout_reparation_estime") not in (None, ""):
         cout = _nombre(item.get("cout_reparation_estime"), 0.0)
 
     argus = 0.0
     if item.get("revente_estimee_cts") not in (None, ""):
-        argus = _prix_euros(item.get("revente_estimee_cts"))
+        argus = _centimes_vers_euros(item.get("revente_estimee_cts"))
     elif item.get("prix_revente") not in (None, ""):
         argus = _nombre(item.get("prix_revente"), 0.0)
     elif item.get("prix_revente_estime") not in (None, ""):
@@ -444,7 +460,7 @@ def _argus_et_marge(item):
     if item.get("marge_nette") not in (None, ""):
         marge = round(_nombre(item.get("marge_nette"), 0.0), 2)
     elif item.get("marge_cts") not in (None, ""):
-        marge = _prix_euros(item.get("marge_cts"))
+        marge = _centimes_vers_euros(item.get("marge_cts"))
     else:
         marge = round(argus - prix - cout, 2)
     ecart = round(argus - prix, 2) if argus else 0.0

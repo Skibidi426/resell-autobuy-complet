@@ -16,6 +16,7 @@ import discord
 from assistant_ram import Handler, Serveur
 from journal_checkout import enregistrer_checkout
 from rapport_nuit import (
+    _prix_euros,
     enregistrer_commandes,
     formater_bilan_discord,
     generer_bilan,
@@ -268,6 +269,30 @@ class BilanGeneration(unittest.TestCase):
         self.assertEqual(bilan["heures"], 12.0)
         trop = generer_bilan(heures=999, root=self.root, cfg=self.cfg)
         self.assertEqual(trop["heures"], 168.0)
+
+    def test_prix_iphone_euros_non_divises_par_cent(self):
+        self.assertEqual(_prix_euros(249.0), 249.0)
+        self.assertEqual(_prix_euros(320), 320.0)
+        self.assertEqual(_prix_euros("320"), 320.0)
+        self.assertEqual(_prix_euros("280 €"), 280.0)
+        item = dict(
+            titre="iPhone 14 Pro 256 Go",
+            url="https://www.vinted.fr/items/iphone-249",
+            prix=249.0,
+            niche="iphone",
+            modele="iPhone 14 Pro",
+            revente_estimee_cts=52000,
+            motif="",
+        )
+        _inserer_event(self.root, item, self.maintenant, ms=18)
+        bilan = generer_bilan(heures=12, root=self.root, cfg=self.cfg, maintenant=self.maintenant)
+        self.assertTrue(bilan["meilleures_affaires"])
+        self.assertEqual(bilan["meilleures_affaires"][0]["prix_euros"], 249.0)
+        item_str = dict(item, url="https://www.vinted.fr/items/iphone-320", prix="320", titre="iPhone 13 128 Go")
+        _inserer_event(self.root, item_str, self.maintenant, ms=16)
+        bilan2 = generer_bilan(heures=12, root=self.root, cfg=self.cfg, maintenant=self.maintenant)
+        prix = {a["titre"]: a["prix_euros"] for a in bilan2["meilleures_affaires"]}
+        self.assertEqual(prix.get("iPhone 13 128 Go"), 320.0)
 
 
 class EmbedEtCommande(unittest.TestCase):
