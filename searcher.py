@@ -461,7 +461,12 @@ def database(root):
         cols = {r[1] for r in db.execute("PRAGMA table_info(latences)")}
         for col, typ in (("niche", "TEXT"), ("statut", "TEXT"), ("raison", "TEXT")):
             if col not in cols:
-                db.execute(f"ALTER TABLE latences ADD COLUMN {col} {typ}")
+                try:
+                    db.execute(f"ALTER TABLE latences ADD COLUMN {col} {typ}")
+                except sqlite3.OperationalError as exc:
+                    # Deux ouvertures concurrentes peuvent migrer la même colonne.
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         yield db
 
 
