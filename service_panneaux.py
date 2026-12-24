@@ -3,14 +3,12 @@ import asyncio
 import json
 import logging
 import sqlite3
-import threading
-import time
-from pathlib import Path
 import discord
 from discord import app_commands
 from acces_discord import connexion
 from searcher import (
     ROOT,
+    arreter_producteur,
     assurer_producteur,
     cfg_live,
     config,
@@ -18,11 +16,13 @@ from searcher import (
     scan,
 )
 from salons_pilote import installer, prive
-from salon_reglages import enregistrer_commandes
+from salon_reglages import alerter_discord, enregistrer_commandes
+from vinted_searcher import definir_alerte
 
 
 def nouveaux(root, cfg, curseur):
-    live = cfg_live(cfg)
+    cfg.update(cfg_live(cfg))  # garde les derniers réglages valides
+    live = cfg
     assurer_producteur(root, live)
     if (root / "PAUSE").exists():
         return []
@@ -64,6 +64,9 @@ async def main():
     from session_discord import reserver
     verrou = reserver(root)
     (root/"STOP_PANNEAUX").unlink(missing_ok=True)
+    # Laissé par chaque arrêt du moteur ou du tableau. Ce service ne paie rien :
+    # le relancer à la main vaut reprise, sinon il tournerait sans rien signaler.
+    (root/"STOP").unlink(missing_ok=True)
     curseur = dernier(root)
     class ClientPanneaux(discord.Client):
         def __init__(self):
@@ -89,16 +92,15 @@ async def main():
             await asyncio.wait_for(c.wait_until_ready(), 30)
             panels = await installer(c, root, owner, cfg)
             c.salon_reglages = getattr(panels, "reglages", None) if panels else None
-            if cfg_live(cfg).get("source_annonces") == "vinted":
-                threading.Thread(
-                    target=assurer_producteur, args=(root, cfg_live(cfg)), daemon=True
-                ).start()
             if not panels or not panels.valide() or not panels.articles:
                 raise SystemExit("Salons manquants ou permissions insuffisantes.")
             for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),
                             (panels.articles.ch, panels.articles.msg)]:
                 saved = await ch.fetch_message(msg.id)
                 print(ch.name, prive(ch, owner), saved.jump_url, len(saved.components), flush=True)
+            boucle = asyncio.get_running_loop()
+            definir_alerte(lambda texte: asyncio.run_coroutine_threadsafe(
+                alerter_discord(texte, owner, cop=panels.cop, root=root), boucle))
             print("Panneaux actifs", flush=True)
             while not task.done() and not (root/"STOP_PANNEAUX").exists():
                 if c.is_ready() and not (root/"STOP").exists():
@@ -108,8 +110,10 @@ async def main():
                         logging.warning("Import suspendu (%s)", type(exc).__name__)
                 await asyncio.sleep(1)
         finally:
+            definir_alerte(None)
             await c.close()
             await asyncio.gather(task, return_exceptions=True)
+            await asyncio.to_thread(arreter_producteur, root, cfg)
             verrou.close()
 
 

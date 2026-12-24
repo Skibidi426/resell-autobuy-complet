@@ -10,7 +10,16 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from searcher import ROOT, analyse, cents, config, database, run
+from searcher import (
+    JOURNAL,
+    ROOT,
+    analyse,
+    cents,
+    config,
+    database,
+    plafond_livre_centimes,
+    run,
+)
 
 
 def reevaluate(data, cfg):
@@ -40,7 +49,7 @@ def check(root, cfg, d):
     total = current["prix"] + delivery + protection
     if total != cents(d["total"]):
         raise ValueError("Le total affiché ne correspond pas au calcul.")
-    return dict(total=total, ok=total <= cents(cfg["plafond_euros"]))
+    return dict(total=total, ok=total <= plafond_livre_centimes(cfg))
 
 
 def history(root, before=0, cfg=None):
@@ -118,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                         token=token,
                         dry=s.cfg["dry_run"],
                         notify=s.cfg["notifications"],
-                        budget=cents(s.cfg["plafond_euros"]),
+                        budget=plafond_livre_centimes(s.cfg),
                         alive=s.worker.is_alive(),
                         errors=sum(1 for _ in (s.root / "entree").glob("*.erreur")),
                     )
@@ -171,14 +180,15 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
+class Serveur(ThreadingHTTPServer):
+    # Sous Windows, SO_REUSEADDR laisserait deux tableaux écouter le même port.
+    allow_reuse_address = os.name != "nt"
+
+
 def serve(root, cfg, open_edge=True, ready=None):
     root.mkdir(exist_ok=True, parents=True)
-    logging.basicConfig(
-        filename=root / "erreurs.log",
-        level=logging.WARNING,
-        format="%(asctime)s %(message)s",
-    )
-    with ThreadingHTTPServer(("127.0.0.1", cfg["port"]), Handler) as s:
+    logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
+    with Serveur(("127.0.0.1", cfg["port"]), Handler) as s:
         s.origin = f"http://127.0.0.1:{s.server_port}"
         s.instance = uuid.uuid4().hex
         s.root, s.cfg, s.timeout = root, cfg, 0.2

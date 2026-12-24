@@ -18,12 +18,12 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
+from fichiers import lire_json
 from searcher import canonical, cents, database, plafond_article_centimes
 
 log = logging.getLogger("vinted_searcher")
 
 VINTED = "https://www.vinted.fr"
-PAUSE_BLOCAGE_S = 300
 BACKOFF_BASE_S = 30
 BACKOFF_MAX_S = 900
 _ALERTE = {"cb": None}
@@ -113,19 +113,14 @@ class BlocageVinted(Exception):
 
 
 def profil_navigateur():
-    """Profil Edge/Chrome dédié du projet (session Vinted persistante)."""
-    try:
-        from edge_projet import PROFIL
+    """Profil réservé à la recherche.
 
-        brut = os.path.expandvars(PROFIL)
-        if brut and "%" not in brut:
-            return Path(brut)
-    except Exception:
-        pass
+    Edge refuse d'ouvrir deux fois le même profil : celui d'edge_projet est tenu
+    par le moteur d'achat pendant toute la session."""
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        return Path(local) / "Resell-Autobuy" / "Edge"
-    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge"
+        return Path(local) / "Resell-Autobuy" / "Edge-Recherche"
+    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge-Recherche"
 
 
 def canal_navigateur():
@@ -333,25 +328,33 @@ def ecrire_annonce(root, data):
     return dest
 
 
-def _migrer_vus_json(root, db):
+def _migrer_vus_json(root):
+    """Importe une seule fois l'ancien vinted_vus.json, puis l'écarte."""
     chemin = Path(root) / "vinted_vus.json"
+    if not chemin.is_file():
+        return
     try:
-        data = json.loads(chemin.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
-        return
-    if not isinstance(data, list):
-        return
-    maintenant = time.time()
-    for ident in data[-4000:]:
-        db.execute(
-            "INSERT OR IGNORE INTO vinted_vus(id,prix_centimes,ts) VALUES(?,?,?)",
-            (str(ident), None, maintenant),
-        )
+        data = lire_json(chemin)
+    except OSError:
+        return  # verrouillé : au prochain passage
+    except ValueError:
+        data = []
+    if isinstance(data, list):
+        maintenant = time.time()
+        with database(root) as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO vinted_vus(id,prix_centimes,ts) VALUES(?,?,?)",
+                [(str(ident), None, maintenant) for ident in data],
+            )
+    try:
+        chemin.replace(chemin.with_suffix(".importe"))
+    except OSError:
+        pass
 
 
 def prix_vu(root, ident):
+    _migrer_vus_json(root)
     with database(root) as db:
-        _migrer_vus_json(root, db)
         row = db.execute(
             "SELECT prix_centimes FROM vinted_vus WHERE id=?", (str(ident),)
         ).fetchone()
@@ -362,8 +365,6 @@ def prix_vu(root, ident):
 
 def marquer_vu(root, ident, prix_centimes=None):
     with database(root) as db:
-        db.execute("BEGIN IMMEDIATE")
-        _migrer_vus_json(root, db)
         db.execute(
             "INSERT INTO vinted_vus(id,prix_centimes,ts) VALUES(?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET prix_centimes=excluded.prix_centimes, ts=excluded.ts",
@@ -388,26 +389,20 @@ def doit_revoir(root, ident, prix_catalogue=None):
 
 
 def _deja_vus(root):
+    _migrer_vus_json(root)
     with database(root) as db:
-        _migrer_vus_json(root, db)
         rows = db.execute("SELECT id FROM vinted_vus").fetchall()
     return {str(r[0]) for r in rows}
 
 
-def _sauver_vus(root, vus):
-    for ident in vus:
-        vu, prix = prix_vu(root, ident)
-        if not vu:
-            marquer_vu(root, ident, prix)
-
-
-def _pause(root, secondes):
+def _pause(root, secondes, arret=None):
+    """Attend. Renvoie False dès que STOP, PAUSE ou un changement de source arrive."""
     fin = time.time() + max(0.0, float(secondes))
     while time.time() < fin:
-        if (Path(root) / "STOP").exists():
+        if _doit_arreter(root, arret):
             return False
-        time.sleep(min(0.5, fin - time.time()))
-    return not (Path(root) / "STOP").exists()
+        time.sleep(max(0.0, min(0.5, fin - time.time())))
+    return not _doit_arreter(root, arret)
 
 
 def _ouvrir_contexte():
@@ -487,14 +482,14 @@ def lire_fiche_page(page, url):
     return fiche
 
 
-def produire_une_fois(root, cfg, page, vus=None, query=None):
+def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
     """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
     vus = _deja_vus(root) if vus is None else vus
     depos = 0
     catalogue = lire_catalogue_page(page, cfg, query=query or prochaine_requete(cfg))
     pause = float(cfg.get("intervalle_recherche_s", 25))
     for item in catalogue:
-        if (Path(root) / "STOP").exists():
+        if _doit_arreter(root, arret):
             break
         ident = str(item["id"])
         prix_cat = item.get("prix") or ""
@@ -508,15 +503,16 @@ def produire_une_fois(root, cfg, page, vus=None, query=None):
         if item.get("titre") and item.get("prix") and item.get("description"):
             fiche = item
         else:
-            if not _pause(root, min(pause, 8)):
+            if not _pause(root, min(pause, 8), arret):
                 break
             fiche = lire_fiche_page(page, item["url"])
         prix_connu = None
         try:
-            if fiche and fiche.get("prix"):
-                prix_connu = cents(_prix_texte(fiche.get("prix")))
-            elif prix_cat:
+            # Le prix du catalogue d'abord : c'est lui que doit_revoir compare.
+            if prix_cat:
                 prix_connu = cents(prix_cat)
+            elif fiche and fiche.get("prix"):
+                prix_connu = cents(_prix_texte(fiche.get("prix")))
         except (TypeError, ValueError):
             prix_connu = None
         if not fiche:
@@ -533,7 +529,6 @@ def produire_une_fois(root, cfg, page, vus=None, query=None):
         vus.add(ident)
         marquer_vu(root, ident, prix_connu)
         depos += 1
-    _sauver_vus(root, vus)
     return depos
 
 
@@ -543,10 +538,16 @@ def _doit_arreter(root, arret=None):
     return bool(arret is not None and arret.is_set())
 
 
+_BLOCAGE = {"fin": 0.0}
+
+
 def boucle_sync(root, cfg, arret=None):
     """Boucle producteur. S'arrête sur STOP, PAUSE ou changement de source."""
     root = Path(root)
     pw = ctx = page = None
+    # Pause puis reprise n'abrège pas l'attente due après un refus de Vinted.
+    if not _pause(root, _BLOCAGE["fin"] - time.time(), arret):
+        return
     try:
         while not _doit_arreter(root, arret):
             try:
@@ -561,11 +562,12 @@ def boucle_sync(root, cfg, arret=None):
                 intervalle = float(cfg.get("intervalle_recherche_s", 25))
                 if page is None:
                     pw, ctx, page = _ouvrir_contexte()
-                produire_une_fois(root, cfg, page)
+                produire_une_fois(root, cfg, page, arret=arret)
                 _ECHECS["n"] = 0
             except BlocageVinted as exc:
                 _ECHECS["n"] += 1
                 delai = delai_backoff(_ECHECS["n"])
+                _BLOCAGE["fin"] = time.time() + delai
                 log.warning(
                     "Vinted a demandé une pause (%s). Backoff %.1fs. Aucun contournement.",
                     exc,
@@ -575,7 +577,7 @@ def boucle_sync(root, cfg, arret=None):
                     f"URGENT · Vinted bloqué ({exc}). Pause recherche {delai:.0f}s. "
                     "Aucun contournement de captcha ni de challenge."
                 )
-                if not _pause(root, delai):
+                if not _pause(root, delai, arret):
                     break
                 continue
             except Exception:
@@ -592,7 +594,7 @@ def boucle_sync(root, cfg, arret=None):
                         pass
                 pw = ctx = page = None
             intervalle = float(cfg.get("intervalle_recherche_s", 25))
-            if not _pause(root, intervalle) or _doit_arreter(root, arret):
+            if not _pause(root, intervalle, arret):
                 break
     finally:
         if ctx is not None:

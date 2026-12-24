@@ -9,20 +9,21 @@ Bot local pour surveiller des barrettes DDR5, alerter le propriétaire et, seule
 
 ```bat
 python -m pip install -r requirements.txt
-python -m playwright install
 ```
 
-3. `Tester.bat` ou `python -m pytest -q -k "not edge"` lance les scénarios hors ligne. Aucune clé requise.
+Sous Windows, le bot pilote l’Edge déjà installé : `python -m playwright install` n’est utile que sur un autre système.
+
+3. `Tester.bat` ou `python -m pytest` lance tous les scénarios hors ligne (ajouter `-k "not edge"` sans Edge). Aucune clé requise, les réglages enregistrés ne sont ni lus ni modifiés. `test_demarrage_discord.py` démarre les deux bots sur un faux Discord local.
 
 ## Modes
 
 - `dry_run = true` (défaut) : simulation, aucun achat.
 - `source_annonces = "dossier"` : le Searcher lit les JSON déposés dans `simulation/entree` ou `local/entree`.
-- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Les requêtes `requetes_vinted` tournent avec `order=newest_first`. Les IDs déjà vus restent en SQLite après redémarrage ; une baisse de prix peut relancer l’annonce. En cas de 403, 429 ou captcha, alerte urgente puis pause avec backoff. Aucun contournement.
+- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Il utilise son propre profil Edge (`Edge-Recherche`), car celui du moteur d’achat reste occupé. Les requêtes `requetes_vinted` tournent avec `order=newest_first`. Les IDs déjà vus restent en SQLite après redémarrage ; une baisse de prix peut relancer l’annonce. En cas de 403, 429 ou captcha, alerte urgente puis pause avec backoff. Aucun contournement.
 - Les alertes indiquent `prix_par_go` et `score_affaire` (`EXCELLENTE` / `BONNE` / `CORRECTE`). Les filtres vendeur (`avis_vendeur_min`, `note_vendeur_min`, `vendeurs_bloques`) restent permissifs à 0.
 - Le moteur conserve la page Edge ouverte entre deux annonces et journalise `detection_ms`, `checkout_ms` et `total_ms`.
 
-Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` borne les achats automatiques de la journée.
+Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` fixe le budget de départ des achats automatiques ; ensuite, c’est la valeur choisie dans Discord qui s’applique, et `/statut` l’affiche.
 
 ## Discord
 
@@ -31,6 +32,7 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 - Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message.
 - Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots exclus, `dry_run`, source, pause / reprise.
 - Commandes slash réservées au propriétaire : `/reglage`, `/filtre`, `/statut`.
+- Changer le budget jour ou le plafond livré suspend le pilote automatique : le réactiver dans **#autocop**.
 - Les bascules sensibles (`dry_run = false`, source Vinted, reprise en mode réel) demandent une confirmation privée.
 - Un 3DS ou un captcha envoie tout de suite une alerte au propriétaire en MP et dans **#autocop**, avec titre, prix et lien. La validation reste manuelle.
 

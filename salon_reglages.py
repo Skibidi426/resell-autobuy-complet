@@ -11,7 +11,7 @@ from discord import app_commands
 
 import pilote
 import reglages
-from searcher import config
+from searcher import cfg_live
 
 SILENCE = discord.AllowedMentions.none()
 PING = discord.AllowedMentions(everyone=False, roles=False, replied_user=False)
@@ -22,6 +22,12 @@ def propre(value):
     if reglages.SECRET.search(text):
         return "Contenu masqué"
     return discord.utils.escape_markdown(text[:180])
+
+
+async def accuser(i):
+    """Discord abandonne une interaction sans réponse au bout de 3 secondes."""
+    if not i.response.is_done():
+        await i.response.defer(ephemeral=True, thinking=True)
 
 
 async def repondre(i, text, view=None):
@@ -64,8 +70,13 @@ class Confirmation(discord.ui.View):
         self.salon.pending = None
         self.stop()
         if accept:
-            self.salon.appliquer(self.proposition)
-            msg = "Réglage sensible enregistré.\n" + self.salon.texte()
+            erreur = self.salon.appliquer(self.proposition)
+            if erreur:
+                msg = erreur
+            else:
+                msg = "Réglage sensible enregistré.\n" + self.salon.texte()
+                if self.proposition.get("dry_run") is False:
+                    msg += "\nRelance le bot pour passer réellement hors simulation."
         else:
             msg = "Modification annulée."
         await i.response.edit_message(content=msg, view=None)
@@ -83,7 +94,11 @@ class SaisieMontant(discord.ui.Modal):
         super().__init__(title=titre, timeout=180)
         self.salon = salon
         self.cle = cle
-        self.valeur.default = str(salon.cfg_live().get(cle, ""))
+        if cle == "budget_jour":
+            centimes = reglages.budget_jour_centimes(salon.root, salon.cfg_live())
+            self.valeur.default = f"{centimes / 100:.2f}"
+        else:
+            self.valeur.default = str(salon.cfg_live().get(cle, ""))
 
     async def on_submit(self, i):
         if not self.salon.proprietaire(i):
@@ -95,7 +110,7 @@ class SaisieFiltre(discord.ui.Modal, title="Mots exclus"):
     texte = discord.ui.TextInput(
         label="Mots séparés par des virgules",
         style=discord.TextStyle.paragraph,
-        max_length=400,
+        max_length=1700,  # 40 mots de 40 caractères et leurs séparateurs
         required=False,
     )
 
@@ -124,11 +139,9 @@ class SalonReglages:
         self.lock = asyncio.Lock()
 
     def cfg_live(self):
-        try:
-            live = config()
-        except (OSError, ValueError):
-            live = dict(self.cfg)
-        self.cfg.update(live)
+        # self.cfg est partagé avec le moteur : proprietaire_id et mp_id, vérifiés
+        # au démarrage, ne doivent pas être écrasés par les valeurs de config.toml.
+        self.cfg.update(cfg_live(self.cfg))
         return self.cfg
 
     def texte(self):
@@ -148,25 +161,36 @@ class SalonReglages:
         return True
 
     def appliquer(self, proposition):
+        """Enregistre. Renvoie None, ou la raison du refus à afficher."""
         pause = proposition["pause"] if "pause" in proposition else None
         propres = {k: v for k, v in proposition.items() if k != "pause"}
-        overlay = None
-        if propres:
-            overlay = reglages.enregistrer(propres, cfg=self.cfg_live())
-            live = self.cfg_live()
-            if "budget_jour" in propres:
-                etat = pilote.charger(self.root)
-                etat["budget_euros"] = float(live["budget_jour"])
-                pilote.sauvegarder(self.root, etat)
-        if pause is True:
-            reglages.pauser(self.root)
-        elif pause is False:
-            reglages.reprendre(self.root)
-        return overlay
+        try:
+            if propres:
+                reglages.enregistrer(propres, cfg=self.cfg_live())
+                live = self.cfg_live()
+                if {"budget_jour", "plafond_livre_euros"} & set(propres):
+                    # Limite d'achat modifiée : le pilote attend une nouvelle
+                    # activation confirmée, comme depuis le salon autocop.
+                    etat = pilote.charger(self.root)
+                    if "budget_jour" in propres:
+                        etat["budget_euros"] = float(live["budget_jour"])
+                    etat.update(arme=False, confirme=False)
+                    pilote.sauvegarder(self.root, etat)
+            if pause is True:
+                reglages.pauser(self.root)
+            elif pause is False:
+                reglages.reprendre(self.root)
+        except ValueError as exc:
+            return str(exc) or "Valeur refusée."
+        except OSError as exc:
+            logging.warning("Réglage non enregistré (%s)", type(exc).__name__)
+            return "Fichier de réglages verrouillé par un autre programme. Réessaie."
+        return None
 
     async def proposer(self, i, proposition, pause=None):
         if not self.proprietaire(i, salon_ok=False):
             return await repondre(i, "Accès refusé.")
+        await accuser(i)
         if pause is not None:
             proposition = dict(proposition, pause=pause)
         try:
@@ -197,9 +221,10 @@ class SalonReglages:
                 self.pending = None
                 return await repondre(i, "Message privé impossible. Aucun changement.")
             return await repondre(i, "Confirme en message privé sous 60 secondes.")
-        self.appliquer(proposition)
-        await self.actualiser()
-        return await repondre(i, "Réglage enregistré.\n" + self.texte())
+        erreur = self.appliquer(proposition)
+        await repondre(i, erreur or "Réglage enregistré.\n" + self.texte())
+        if not erreur:
+            await self.actualiser()
 
     async def ouvrir_montant(self, i, cle, titre):
         if not self.proprietaire(i):
@@ -264,6 +289,13 @@ class SalonReglages:
         return view
 
     async def actualiser(self):
+        """Rafraîchit ce panneau, et ceux du pilote qui montrent les mêmes limites."""
+        if getattr(self.panneaux, "reglages", None) is self:
+            await self.panneaux.actualiser()
+        else:
+            await self.afficher()
+
+    async def afficher(self):
         if self.ch is None or not self.prive(self.ch, self.owner):
             return
         body = self.texte()

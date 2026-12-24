@@ -368,9 +368,12 @@ class Achat:
         return self.page
 
     async def rechauffer_page(self):
-        """Après un abort, quitte /checkout pour garder une page Vinted prête."""
+        """Après un abort, quitte /checkout pour garder une page Vinted prête.
+
+        Une vérification affichée reste à l'écran : l'alerte vient de demander
+        une validation manuelle dans cette fenêtre."""
         page = await self.assurer_page()
-        if page is None:
+        if page is None or await self.defi_visible(page):
             return
         try:
             chemin = urlsplit(page.url).path
@@ -611,7 +614,7 @@ class Achat:
             checkout_page = p
         except Exception:
             ctx = getattr(self, "pw_context", None)
-            for i in range(800):
+            for i in range(2400):  # 120 s : ouverture déjà vue à ~70 s
                 await asyncio.sleep(0.05)
                 pret = False
                 try:
@@ -650,10 +653,10 @@ class Achat:
         args = dict(
             id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=f["titre"]
         )
-        # Total stable : lectures rapprochées (0,25 s) bornées à ~20 s de rendu.
+        # Total stable : lectures rapprochées (0,08 s) bornées à ~20 s de rendu.
         total = None
         prev = None
-        for i in range(80):
+        for i in range(250):
             v = await p.evaluate(CONTROLE, args)
             if v and v == prev:
                 total = v
@@ -718,12 +721,15 @@ class Achat:
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x):
             return "Ordre bloqué ou déjà enregistré."
+        # Engagé AVANT le clic : si la page navigue aussitôt, la réponse se perd
+        # alors que le paiement est parti. Seul un refus explicite libère le moteur.
+        self._paiement_engage = True
         if (
             await p.evaluate(CONTROLE, {**args, "attendu": total, "payer": True})
             != total
         ):
+            self._paiement_engage = False
             return "Contrôle final refusé. Vérifie Edge."
-        self._paiement_engage = True
         motif = await self.defi_visible(p)
         if not motif:
             motif = await self.surveiller_defi(p, tours=4)

@@ -7,7 +7,7 @@ capacites = [16, 32]
 plafond_euros = "50.00"
 # Plafond du total livré (article + port + protection). Défaut = plafond_euros.
 plafond_livre_euros = "50.00"
-# Budget quotidien des achats automatiques.
+# Budget quotidien de départ des achats automatiques (ensuite réglé depuis Discord).
 budget_jour = "50.00"
 # Mots supplémentaires qui rejettent une annonce (en plus de la liste interne).
 mots_exclus = []
