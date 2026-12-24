@@ -128,6 +128,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._autocop_get(chemin)
             if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
                 return self._revente_get(chemin)
+            if chemin in ("/api/compta/export.csv", "/api/compta/export.html"):
+                import serveur_crm
+                return (
+                    serveur_crm.get_export_csv(self)
+                    if chemin.endswith(".csv")
+                    else serveur_crm.get_export_html(self)
+                )
+            if chemin == "/api/stock/kanban":
+                import serveur_crm
+                return serveur_crm.get_stock_kanban(self)
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:
