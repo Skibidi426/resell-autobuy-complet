@@ -432,6 +432,17 @@ async def test_la_veille_suit_les_reglages_sans_relance(tmp_path):
         await alerte(fiche(6, titre="Corsair DDR5 16 Go SO-DIMM", description="Emballage ABIME"), attendue=False)
         await alerte(fiche(7, titre="Corsair DDR5 16 Go SO-DIMM"))
         reglages.enregistrer({"mots_inclus": "kingston"})  # par un autre programme
+        # Windows : replace + mtime parfois retardés. On n'importe la fiche
+        # suivante que lorsque l'overlay live et le cfg moteur ont kingston.
+        fin = time.monotonic() + 2
+        while time.monotonic() < fin:
+            live = searcher.config()
+            reglages.relire(s.moteur.cfg)
+            if live.get("mots_inclus") == ["kingston"] and s.moteur.cfg.get("mots_inclus") == ["kingston"]:
+                break
+            await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("mots_inclus kingston non rechargé")
         await alerte(fiche(8, titre="Corsair DDR5 32 Go SO-DIMM"), attendue=False)
         await alerte(fiche(9, titre="Kingston DDR5 32 Go SO-DIMM"))
         await cliquer(s, "Pause")

@@ -207,6 +207,12 @@ class Handler(BaseHTTPRequestHandler):
         if chemin.startswith("/api/autocop/"):
             return self._autocop_write(chemin, d)
         if chemin.startswith("/api/revente/"):
+            from serveur_crm import traiter_post
+
+            traite = traiter_post(chemin, d, s.root, s.cfg)
+            if traite is not None:
+                payload, code = traite
+                return self.reply(payload, code)
             return self._revente_write(chemin, d)
         if (s.root / "STOP").exists() or not s.worker.is_alive():
             return self.reply({"error": "Searcher arrêté"}, 503)
