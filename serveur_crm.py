@@ -1,12 +1,18 @@
-"""Routes JSON du CRM local : santé système, scoring vendeurs, historique checkout.
+"""Routes JSON du CRM local : santé, vendeurs, checkouts, compta, argus et réparation.
 
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
-uniquement les payloads, sans secret et sans modifier le tableau HTML.
+les payloads et traite les routes Argus / coûts de réparation, sans secret
+et sans modifier le tableau HTML. Contrôles Host/Origin et réponses restent
+gérés par le Handler existant.
 
-Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`)
-et la synthèse kanban (`/api/stock/kanban`) sont aussi exposés ici pour
+Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`),
+la synthèse kanban (`/api/stock/kanban`) et le repricing stock
+(`/api/stock/repricing`) sont aussi exposés ici pour
 ``Handler.dispatch`` ; ils réutilisent ``self.reply`` et respectent donc
 les en-têtes (CSP, cache…) déjà posés par ce dernier.
+
+Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
+suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -105,6 +111,51 @@ def payload_historique(root, cfg=None, limite=50):
     )
 
 
+def _query_params(chemin):
+    from urllib.parse import parse_qs, urlparse
+
+    brut = str(chemin or "")
+    if "?" not in brut:
+        return {}
+    return {k: v[0] for k, v in parse_qs(urlparse(brut).query).items() if v}
+
+
+def payload_repricing(root, cfg=None, jours_stagnation=5, jours_retard_colis=7, marge_min_eur=10.0):
+    from repricing_stock import analyser_stock
+
+    cfg = cfg or {}
+    relais = None
+    points = cfg.get("point_relais") or []
+    if isinstance(points, (list, tuple)) and points:
+        relais = str(points[0])
+    elif isinstance(points, str) and points.strip():
+        relais = points.strip()
+    resultat = analyser_stock(
+        root,
+        jours_stagnation=jours_stagnation,
+        jours_retard_colis=jours_retard_colis,
+        marge_min_eur=marge_min_eur,
+        point_relais=relais,
+    )
+    resultat["ok"] = True
+    resultat["dry_run"] = bool(cfg.get("dry_run", True))
+    resultat["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
+    resultat["autocop"] = bool(cfg.get("autocop", False))
+    return resultat
+
+
+def payload_bilan(root, cfg=None, heures=12, depuis=None):
+    from rapport_nuit import generer_bilan
+
+    return generer_bilan(heures=heures, depuis=depuis, root=root, cfg=cfg or {})
+
+
+def payload_manifeste():
+    from rapport_nuit import manifeste_pwa
+
+    return manifeste_pwa()
+
+
 def payload_croissance(root, cfg=None, query=None):
     """GET /api/croissance/simulation — projection compounding, stock tolérant."""
     from simulateur_croissance import payload_simulation
@@ -119,10 +170,13 @@ def payload_opportunites(root, cfg=None, query=None):
     return payload_classement(root, query=query or {}, cfg=cfg)
 
 
-def traiter_get(chemin, root, cfg=None, limite=50, query=None):
-    """Retourne (payload, code) pour les GET JSON connus, sinon None."""
+def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query=None):
+    """Retourne (payload, code) pour les routes CRM JSON connues, sinon None."""
+    params = _query_params(chemin)
     chemin = str(chemin or "").split("?", 1)[0]
     query = dict(query or {})
+    for cle, valeur in params.items():
+        query.setdefault(cle, valeur)
     if limite not in (None, "") and "limite" not in query:
         query["limite"] = limite
     if chemin == "/api/systeme/sante":
@@ -135,6 +189,25 @@ def traiter_get(chemin, root, cfg=None, limite=50, query=None):
         return payload_historique(root, cfg, limite=limite), 200
     if chemin.startswith("/api/checkouts/"):
         return {}, 404
+    if chemin == "/api/stock/repricing":
+        return (
+            payload_repricing(
+                root,
+                cfg,
+                jours_stagnation=query.get("jours_stagnation", params.get("jours_stagnation", 5)),
+                jours_retard_colis=query.get(
+                    "jours_retard_colis", params.get("jours_retard_colis", 7)
+                ),
+                marge_min_eur=query.get("marge_min_eur", params.get("marge_min_eur", 10.0)),
+            ),
+            200,
+        )
+    if chemin == "/api/rapport/bilan":
+        return payload_bilan(root, cfg, heures=heures, depuis=depuis), 200
+    if chemin.startswith("/api/rapport/"):
+        return {}, 404
+    if chemin == "/manifest.json":
+        return payload_manifeste(), 200
     if chemin == "/api/croissance/simulation":
         return payload_croissance(root, cfg, query), 200
     if chemin.startswith("/api/croissance/"):
@@ -264,4 +337,75 @@ def get_stock_kanban(handler):
     import compta_export
 
     handler.reply(compta_export.synthese_kanban(handler.server.root))
+
+
+def get_stock_repricing(handler):
+    """GET /api/stock/repricing — propositions de baisse et alertes colis (JSON)."""
+    q = handler._qs()
+    handler.reply(
+        payload_repricing(
+            handler.server.root,
+            handler.server.cfg,
+            jours_stagnation=q.get("jours_stagnation", 5),
+            jours_retard_colis=q.get("jours_retard_colis", 7),
+            marge_min_eur=q.get("marge_min_eur", 10.0),
+        )
+    )
+
+
+def _limite(brut, defaut=500):
+    if brut in (None, ""):
+        return defaut
+    try:
+        return max(0, min(int(brut), 5000))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Limite invalide") from exc
+
+
+def routes_get(handler, chemin):
+    """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
+    racine = handler.server.root
+    q = handler._qs()
+    if chemin == "/api/argus/resume":
+        import argus_vinted
+
+        regles = q.get("regles")
+        if regles in (None, ""):
+            regles = None
+        elif str(regles).lower() in ("1", "true", "oui"):
+            import regles_autocop
+
+            regles = regles_autocop.lister_regles(racine)
+        else:
+            regles = []
+        handler.reply(argus_vinted.resume(racine, regles=regles, limite=_limite(q.get("limite"), 200)))
+        return True
+    if chemin == "/api/reparation/couts":
+        import couts_reparation
+
+        handler.reply(couts_reparation.couts_publics())
+        return True
+    return False
+
+
+def routes_post(handler, chemin, data):
+    """Traite un POST Argus ; renvoie True si la route est prise en charge."""
+    if chemin != "/api/argus/backtest":
+        return False
+    import argus_vinted
+
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    regles = data.get("regles")
+    if regles is None:
+        regles = []
+    if not isinstance(regles, list):
+        raise ValueError("regles doit être une liste")
+    handler.reply(
+        argus_vinted.simuler_backtest(
+            handler.server.root, regles, limite=_limite(data.get("limite"))
+        )
+    )
+    return True
+
 
