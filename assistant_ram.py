@@ -128,6 +128,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._autocop_get(chemin)
             if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
                 return self._revente_get(chemin)
+            from serveur_crm import routes_get
+
+            if routes_get(self, chemin):
+                return
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:
@@ -179,6 +183,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._autocop_write(chemin, d)
         if chemin.startswith("/api/revente/"):
             return self._revente_write(chemin, d)
+        from serveur_crm import routes_post
+
+        if routes_post(self, chemin, d):
+            return
         if (s.root / "STOP").exists() or not s.worker.is_alive():
             return self.reply({"error": "Searcher arrêté"}, 503)
         if chemin == "/ajout":
