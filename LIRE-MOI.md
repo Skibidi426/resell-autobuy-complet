@@ -19,7 +19,9 @@ Sous Windows, le bot pilote l’Edge déjà installé : `python -m playwright in
 
 - `dry_run = true` (défaut) : simulation, aucun achat.
 - `source_annonces = "dossier"` : le Searcher lit les JSON déposés dans `simulation/entree` ou `local/entree`.
-- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Il utilise son propre profil Edge (`Edge-Recherche`), car celui du moteur d’achat reste occupé. En cas de 403, 429 ou captcha, il pause. Aucun contournement.
+- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Il utilise son propre profil Edge (`Edge-Recherche`), car celui du moteur d’achat reste occupé. Les requêtes `requetes_vinted` tournent avec `order=newest_first`. Les IDs déjà vus restent en SQLite après redémarrage ; une baisse de prix peut relancer l’annonce. En cas de 403, 429 ou captcha, alerte urgente puis pause avec backoff. Aucun contournement.
+- Les alertes indiquent `prix_par_go` et `score_affaire` (`EXCELLENTE` / `BONNE` / `CORRECTE`). Les filtres vendeur (`avis_vendeur_min`, `note_vendeur_min`, `vendeurs_bloques`) restent permissifs à 0.
+- Le moteur conserve la page Edge ouverte entre deux annonces et journalise `detection_ms`, `checkout_ms` et `total_ms`.
 
 Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` fixe le budget de départ des achats automatiques ; ensuite, c’est la valeur choisie dans Discord qui s’applique, et `/statut` l’affiche.
 

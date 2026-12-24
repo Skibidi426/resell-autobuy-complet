@@ -60,6 +60,7 @@ class ChaineVinted(unittest.TestCase):
             patch.object(vs, "_pause", pause),
             patch.dict(os.environ, LOCALAPPDATA=str(self.dossier)),
             patch.dict(vs._BLOCAGE, fin=0.0),
+            patch.dict(vs._ECHECS, n=0),
         ):
             p.start()
             self.addCleanup(p.stop)

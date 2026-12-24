@@ -26,4 +26,11 @@ alerte_bancaire = true
 source_annonces = "dossier"
 # Pause polie entre deux lectures Vinted (secondes). Aucun contournement anti-bot.
 intervalle_recherche_s = 25
+# Requête unique historique. Conservée si requetes_vinted est absent.
 recherche_vinted = "ddr5 ram"
+# Rotation de requêtes catalogue (order=newest_first).
+requetes_vinted = ["ddr5 16go", "ram ddr5", "ddr5 2x8"]
+# Filtres vendeur permissifs par défaut (0 / 0.0 = aucun rejet).
+avis_vendeur_min = 0
+note_vendeur_min = 0.0
+vendeurs_bloques = []

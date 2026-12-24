@@ -261,6 +261,22 @@ def resume(root, cfg):
     reste_txt = "inconnu" if reste is None else f"{reste / 100:.2f} €"
     mots = cfg.get("mots_exclus") or []
     alertes = [_abreger(a, 110) for a in dernieres_alertes(root)]
+    latence_txt = "aucune"
+    try:
+        from searcher import database
+
+        with database(root) as db:
+            row = db.execute(
+                "SELECT detection_ms, checkout_ms, total_ms FROM latences "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if row:
+            latence_txt = (
+                f"détection {row[0]:.0f} ms · checkout {row[1]:.0f} ms · "
+                f"total {row[2]:.0f} ms"
+            )
+    except Exception:
+        pass
     lignes = [
         f"**{etat}** · "
         f"{'Simulation' if cfg.get('dry_run', True) else 'ACHATS RÉELS'}",
@@ -270,6 +286,7 @@ def resume(root, cfg):
         f"Budget jour restant · {reste_txt} / {budget_jour_centimes(root, cfg) / 100:.2f} €",
         f"Format RAM · `{str(cfg.get('format_ram', 'any')).strip().lower()}`",
         "Mots exclus · " + (_abreger(", ".join(mots), 500) if mots else "aucun"),
+        "Dernière latence · " + latence_txt,
         "Dernières alertes · " + (" | ".join(alertes) if alertes else "aucune"),
     ]
     return "\n".join(lignes)

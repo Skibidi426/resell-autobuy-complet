@@ -169,6 +169,10 @@ class Clic(unittest.IsolatedAsyncioTestCase):
                     await route.fulfill(
                         content_type="text/html; charset=utf-8", body=cart
                     )
+                elif url == "https://www.vinted.fr/":
+                    # Retour à l'accueil après un refus. Même origine : un clic
+                    # Payer resterait visible dans sessionStorage.
+                    await route.fulfill(content_type="text/html", body="<p>Accueil</p>")
                 else:
                     await route.abort()
 
@@ -184,6 +188,7 @@ class Clic(unittest.IsolatedAsyncioTestCase):
                 await page.goto("about:blank")
                 self.engine = Achat(self.root, self.cfg, page)
                 await (await self.button()).callback(self.i)
+                self.assertEqual(page.url, "https://www.vinted.fr/")
                 self.assertIsNone(await page.evaluate("sessionStorage.payer"))
                 self.assertTrue(latest(self.root, self.x))
             cart = paiement("50,00", "7,50")

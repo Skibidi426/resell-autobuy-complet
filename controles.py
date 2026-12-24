@@ -1,4 +1,5 @@
 # Contrôles de fiche et récapitulatif du projet initial.
+CHECKOUT_PRET = r"""() => location.origin==='https://www.vinted.fr' && /^\/checkout(?:\/|$)/.test(location.pathname)"""
 SESSION = r"""() => {
  if ((document.body?.innerText || "").trim().slice(0,250).includes("Ta session a été bloquée")) return "bloque";
  if (location.origin !== "https://www.vinted.fr") return "autre";

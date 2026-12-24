@@ -16,7 +16,8 @@ from searcher import (
     scan,
 )
 from salons_pilote import installer, prive
-from salon_reglages import enregistrer_commandes
+from salon_reglages import alerter_discord, enregistrer_commandes
+from vinted_searcher import definir_alerte
 
 
 def nouveaux(root, cfg, curseur):
@@ -97,6 +98,9 @@ async def main():
                             (panels.articles.ch, panels.articles.msg)]:
                 saved = await ch.fetch_message(msg.id)
                 print(ch.name, prive(ch, owner), saved.jump_url, len(saved.components), flush=True)
+            boucle = asyncio.get_running_loop()
+            definir_alerte(lambda texte: asyncio.run_coroutine_threadsafe(
+                alerter_discord(texte, owner, cop=panels.cop, root=root), boucle))
             print("Panneaux actifs", flush=True)
             while not task.done() and not (root/"STOP_PANNEAUX").exists():
                 if c.is_ready() and not (root/"STOP").exists():
@@ -106,6 +110,7 @@ async def main():
                         logging.warning("Import suspendu (%s)", type(exc).__name__)
                 await asyncio.sleep(1)
         finally:
+            definir_alerte(None)
             await c.close()
             await asyncio.gather(task, return_exceptions=True)
             await asyncio.to_thread(arreter_producteur, root, cfg)

@@ -22,6 +22,7 @@ import reglages
 import searcher
 import service_panneaux
 import session_discord
+import vinted_searcher
 from faux_discord import INTRUS, JETON, faux_discord
 
 RAM = dict(
@@ -221,6 +222,12 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
             self.deposer(titre="iPhone 14 Pro", description="Parfait état", prix="150")
             await attendre(lambda: len(faux.dans("autop")) == 2, "Alerte article absente")
             self.assertIn("150.00 €", faux.dans("autop")[1]["content"])
+
+            # Vinted bloque la recherche : le service prévient, comme le moteur.
+            await asyncio.to_thread(vinted_searcher.alerter_blocage, "URGENT · Vinted bloqué (HTTP 429)")
+            await attendre(lambda: "HTTP 429" in faux.dans("autocop")[-1]["content"], "Blocage non signalé")
+            r = await faux.commande("statut")
+            self.assertIn("HTTP 429", r["texte"])
 
     async def test_moteur_en_simulation(self):
         async with self.moteur() as (faux, _):

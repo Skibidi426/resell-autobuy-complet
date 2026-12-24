@@ -257,7 +257,7 @@ class ProducteurVinted(Base):
 
     def passe(self, fiche, arret=None):
         with (
-            patch.object(vs, "lire_catalogue_page", lambda *_: self.CATALOGUE),
+            patch.object(vs, "lire_catalogue_page", lambda *_, **__: self.CATALOGUE),
             patch.object(vs, "lire_fiche_page", fiche),
             patch.object(vs.time, "sleep", lambda _: None),
         ):
@@ -268,7 +268,7 @@ class ProducteurVinted(Base):
         for geste in ("PAUSE", "STOP", "source"):
             with self.subTest(geste=geste):
                 lues, arret = [], threading.Event()
-                (self.root / "vinted_vus.json").unlink(missing_ok=True)
+                (self.root / "ram.sqlite").unlink(missing_ok=True)
 
                 def fiche(page, url):
                     lues.append(url)
@@ -288,11 +288,6 @@ class ProducteurVinted(Base):
         with self.assertRaises(vs.BlocageVinted):
             self.passe(fiche)
         self.assertEqual(vs._deja_vus(self.root), {"1", "2"})
-
-    def test_la_coupe_garde_les_plus_recentes(self):
-        neuves = {str(11_256_000_000 + n) for n in range(50)}
-        vs._sauver_vus(self.root, {str(9_000_000_000 + n) for n in range(4000)} | neuves)
-        self.assertLessEqual(neuves, vs._deja_vus(self.root))
 
     def test_attente_apres_refus_conservee(self):
         """Pause puis Reprendre relançait aussitôt une lecture malgré le refus de Vinted."""

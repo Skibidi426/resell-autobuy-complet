@@ -6,7 +6,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from controles import CONTROLE, FICHE, SESSION
+from controles import CHECKOUT_PRET, CONTROLE, FICHE, SESSION
 from searcher import (
     cents,
     database,
@@ -121,6 +121,9 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
             db.execute("ALTER TABLE orders ADD COLUMN total_centimes INTEGER")
         if "auto" not in cols:
             db.execute("ALTER TABLE orders ADD COLUMN auto INTEGER")
+        for col in ("detection_ms", "checkout_ms", "total_ms"):
+            if col not in cols:
+                db.execute(f"ALTER TABLE orders ADD COLUMN {col} REAL")
         row = db.execute(
             "SELECT id,data FROM events WHERE url=? ORDER BY id DESC LIMIT 1",
             (item["url"],),
@@ -179,6 +182,10 @@ class Achat:
         self.alerte_urgente = None
         self._paiement_engage = False
         self.annonce_en_cours = None
+        self.derniere_latence = None
+        self._t_exec = None
+        self._t_detect = None
+        self._t_checkout = None
 
     def relais_autorises(self):
         r = self.cfg.get("point_relais")
@@ -276,6 +283,108 @@ class Achat:
             db.execute("ALTER TABLE orders ADD COLUMN total_centimes INTEGER")
         if "auto" not in cols:
             db.execute("ALTER TABLE orders ADD COLUMN auto INTEGER")
+        for col in ("detection_ms", "checkout_ms", "total_ms"):
+            if col not in cols:
+                db.execute(f"ALTER TABLE orders ADD COLUMN {col} REAL")
+
+    def enregistrer_latence(self, url, detection_ms, checkout_ms, total_ms):
+        metrics = dict(
+            detection_ms=round(float(detection_ms or 0), 1),
+            checkout_ms=round(float(checkout_ms or 0), 1),
+            total_ms=round(float(total_ms or 0), 1),
+        )
+        self.derniere_latence = metrics
+        try:
+            with database(self.root) as db:
+                db.execute(
+                    "INSERT INTO latences(url,detection_ms,checkout_ms,total_ms,ts) "
+                    "VALUES(?,?,?,?,?)",
+                    (
+                        url,
+                        metrics["detection_ms"],
+                        metrics["checkout_ms"],
+                        metrics["total_ms"],
+                        time.time(),
+                    ),
+                )
+                cols = {r[1] for r in db.execute("PRAGMA table_info(orders)")}
+                if {"detection_ms", "checkout_ms", "total_ms"} <= cols:
+                    db.execute(
+                        "UPDATE orders SET detection_ms=?, checkout_ms=?, total_ms=? WHERE url=?",
+                        (
+                            metrics["detection_ms"],
+                            metrics["checkout_ms"],
+                            metrics["total_ms"],
+                            url,
+                        ),
+                    )
+        except Exception:
+            pass
+        return metrics
+
+    def _clore_latence(self, x, t_detect, t_checkout=None, detection_ms=None):
+        now = time.perf_counter()
+        if detection_ms is None:
+            detection_ms = (now - t_detect) * 1000 if t_detect else 0.0
+        checkout_ms = (now - t_checkout) * 1000 if t_checkout else 0.0
+        debut = self._t_exec or t_detect or now
+        total_ms = (now - debut) * 1000
+        url = (x or {}).get("url") or ""
+        return self.enregistrer_latence(url, detection_ms, checkout_ms, total_ms)
+
+    def texte_latence(self, metrics=None):
+        m = metrics or self.derniere_latence
+        if not m:
+            return ""
+        return (
+            f"détection {m['detection_ms']:.0f} ms · "
+            f"checkout {m['checkout_ms']:.0f} ms · "
+            f"total {m['total_ms']:.0f} ms"
+        )
+
+    async def assurer_page(self):
+        """Réutilise le contexte/page déjà ouverts. Ne relance pas le navigateur."""
+        page = self.page
+        if page is not None:
+            try:
+                if not page.is_closed():
+                    return page
+            except Exception:
+                pass
+        ctx = getattr(self, "pw_context", None)
+        if ctx is None:
+            return None
+        try:
+            ouvertes = [q for q in ctx.pages if not q.is_closed()]
+        except Exception:
+            ouvertes = []
+        if ouvertes:
+            self.page = ouvertes[0]
+            return self.page
+        try:
+            self.page = await ctx.new_page()
+        except Exception:
+            self.page = None
+        return self.page
+
+    async def rechauffer_page(self):
+        """Après un abort, quitte /checkout pour garder une page Vinted prête.
+
+        Une vérification affichée reste à l'écran : l'alerte vient de demander
+        une validation manuelle dans cette fenêtre."""
+        page = await self.assurer_page()
+        if page is None or await self.defi_visible(page):
+            return
+        try:
+            chemin = urlsplit(page.url).path
+            if chemin.startswith(("/checkout", "/payment")) or page.url in ("", "about:blank"):
+                await page.goto(
+                    "https://www.vinted.fr/",
+                    wait_until="domcontentloaded",
+                    timeout=7000,
+                )
+        except Exception:
+            pass
 
     def depense_journaliere(self):
         """Somme des totaux réels des ordres AUTO du jour, en centimes.
@@ -411,17 +520,25 @@ class Achat:
                 return "Annonce expirée, modifiée ou déjà traitée."
             if self.cfg["dry_run"]:
                 return "Simulation uniquement. Aucun accès à Vinted ni achat."
-            if not permitted(self.cfg) or self.page is None:
+            page = await self.assurer_page()
+            if not permitted(self.cfg) or page is None:
                 return "Achat désactivé."
+            self.page = page
             self._paiement_engage = False
+            self._t_exec = time.perf_counter()
             try:
                 async with asyncio.timeout(150):
-                    return await self.checkout(x)
+                    resultat = await self.checkout(x)
+                latence = self.texte_latence()
+                if latence and latence not in str(resultat):
+                    return f"{resultat} · {latence}"
+                return resultat
             finally:
                 # Un échec / abort ne doit jamais laisser pending=True.
                 # Après un clic Payer, pending reste True : la session est engagée.
                 if not self._paiement_engage:
                     self.pending = False
+                    await self.rechauffer_page()
 
     async def checkout(self, x):
         p = self.page
@@ -433,7 +550,18 @@ class Achat:
                 self.pending = False
 
     async def _checkout(self, x, p):
-        if p.is_closed() or urlsplit(p.url).path.startswith(("/checkout", "/payment")):
+        t_detect = time.perf_counter()
+        self._t_checkout = None
+        self._detection_ms = None
+        try:
+            return await self._checkout_parcours(x, p, t_detect)
+        finally:
+            self._clore_latence(
+                x, t_detect, self._t_checkout, self._detection_ms
+            )
+
+    async def _checkout_parcours(self, x, p, t_detect):
+        if p is None or p.is_closed() or urlsplit(p.url).path.startswith(("/checkout", "/payment")):
             return "Vérifie la fenêtre Edge avant tout achat."
         self.annonce_en_cours = x
         ident = x["url"].rsplit("/", 1)[1]
@@ -449,7 +577,7 @@ class Achat:
             )
             return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         f = await (
-            await p.wait_for_function(READY, arg=ident, polling=40, timeout=4000)
+            await p.wait_for_function(READY, arg=ident, polling=20, timeout=4000)
         ).json_value()
         protege = cents(f["protege"]) if f.get("protege") else None
         if (
@@ -471,20 +599,29 @@ class Achat:
             return "La fiche ou le prix diffère de l’alerte. Arrêt."
         if not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto) or not self.valid(x):
             return "Alerte révoquée."
+        detection_ms = (time.perf_counter() - t_detect) * 1000
+        self._detection_ms = detection_ms
         self.pending = True
+        t_checkout = time.perf_counter()
+        self._t_checkout = t_checkout
+        # Titre / prix / état validés : clic Acheter immédiat pour réserver.
         if not await p.evaluate(VERIFY, dict(id=ident, snapshot=f)):
             return "Fiche non vérifiable."
-        # Checkout : même onglet ou nouvel onglet (Vinted 2026, parfois ~70 s).
-        # Réaction rapide : wait_for_url (événement) + scrutation 0,2 s du contexte.
+        # Checkout : même onglet ou nouvel onglet. Réaction rapide.
         checkout_page = None
         try:
             await p.wait_for_url(CHECKOUT, wait_until="commit", timeout=8000)
             checkout_page = p
         except Exception:
             ctx = getattr(self, "pw_context", None)
-            for i in range(600):
-                await asyncio.sleep(0.2)
-                if CHECKOUT.match(p.url):
+            for i in range(2400):  # 120 s : ouverture déjà vue à ~70 s
+                await asyncio.sleep(0.05)
+                pret = False
+                try:
+                    pret = bool(CHECKOUT.match(p.url)) or bool(await p.evaluate(CHECKOUT_PRET))
+                except Exception:
+                    pret = bool(CHECKOUT.match(getattr(p, "url", "")))
+                if pret:
                     checkout_page = p
                     break
                 if ctx is not None:
@@ -494,7 +631,7 @@ class Achat:
                             break
                     if checkout_page:
                         break
-                if i % 25 == 24 and p.is_closed():
+                if i % 40 == 39 and p.is_closed():
                     break
         if not checkout_page:
             return "Le récapitulatif ne s'est pas ouvert. Aucun paiement."
@@ -516,16 +653,16 @@ class Achat:
         args = dict(
             id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=f["titre"]
         )
-        # Total stable : lectures rapprochées (0,25 s) bornées à ~20 s de rendu.
+        # Total stable : lectures rapprochées (0,08 s) bornées à ~20 s de rendu.
         total = None
         prev = None
-        for i in range(80):
+        for i in range(250):
             v = await p.evaluate(CONTROLE, args)
             if v and v == prev:
                 total = v
                 break
             prev = v
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.08)
         if not total:
             return "Récapitulatif non vérifiable. Aucun paiement."
         if total > cap_livre:
@@ -584,12 +721,15 @@ class Achat:
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x):
             return "Ordre bloqué ou déjà enregistré."
+        # Engagé AVANT le clic : si la page navigue aussitôt, la réponse se perd
+        # alors que le paiement est parti. Seul un refus explicite libère le moteur.
+        self._paiement_engage = True
         if (
             await p.evaluate(CONTROLE, {**args, "attendu": total, "payer": True})
             != total
         ):
+            self._paiement_engage = False
             return "Contrôle final refusé. Vérifie Edge."
-        self._paiement_engage = True
         motif = await self.defi_visible(p)
         if not motif:
             motif = await self.surveiller_defi(p, tours=4)

@@ -11,19 +11,24 @@ import html
 import json
 import logging
 import os
+import random
 import re
 import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fichiers import ecrire_json, lire_json
-from searcher import canonical, cents, plafond_article_centimes
+from fichiers import lire_json
+from searcher import canonical, cents, database, plafond_article_centimes
 
 log = logging.getLogger("vinted_searcher")
 
 VINTED = "https://www.vinted.fr"
-PAUSE_BLOCAGE_S = 300
+BACKOFF_BASE_S = 30
+BACKOFF_MAX_S = 900
+_ALERTE = {"cb": None}
+_ROTATION = {"i": 0}
+_ECHECS = {"n": 0}
 RE_ID_LIEN = re.compile(r"/items/([1-9][0-9]{0,17})")
 RE_PRIX = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€")
 RE_IMG = re.compile(
@@ -134,14 +139,62 @@ def canal_navigateur():
     return None
 
 
-def url_recherche(cfg):
+def requetes_catalogue(cfg):
+    """Liste de requêtes. `requetes_vinted` prime ; sinon `recherche_vinted`."""
+    brutes = cfg.get("requetes_vinted") if isinstance(cfg, dict) else None
+    propres = []
+    if isinstance(brutes, (list, tuple)):
+        for q in brutes:
+            texte = str(q).strip()
+            if texte and texte not in propres:
+                propres.append(texte)
+    if propres:
+        return propres
+    unique = str((cfg or {}).get("recherche_vinted") or "ddr5 ram").strip()
+    return [unique or "ddr5 ram"]
+
+
+def prochaine_requete(cfg):
+    qs = requetes_catalogue(cfg)
+    i = _ROTATION["i"] % len(qs)
+    _ROTATION["i"] = i + 1
+    return qs[i]
+
+
+def url_recherche(cfg, query=None):
     prix_max = plafond_article_centimes(cfg) / 100
+    texte = str(query or requetes_catalogue(cfg)[0]).strip()
     params = {
-        "search_text": str(cfg.get("recherche_vinted") or "ddr5 ram").strip(),
+        "search_text": texte,
         "order": "newest_first",
         "price_to": f"{prix_max:.2f}",
     }
     return f"{VINTED}/catalog?" + urlencode(params)
+
+
+def definir_alerte(callback):
+    """Branche le callback d'alerte urgente (DM + #autocop côté Discord)."""
+    _ALERTE["cb"] = callback
+
+
+def alerter_blocage(message):
+    texte = str(message)
+    cb = _ALERTE.get("cb")
+    if callable(cb):
+        try:
+            cb(texte)
+        except Exception:
+            log.exception("Alerte Vinted impossible")
+        return True
+    return False
+
+
+def delai_backoff(echecs, base=BACKOFF_BASE_S, plafond=BACKOFF_MAX_S, jitter=True):
+    n = max(1, int(echecs or 1))
+    expo = min(float(plafond), float(base) * (2 ** (n - 1)))
+    if jitter:
+        expo += random.uniform(0, max(0.5, expo * 0.25))
+    return expo
 
 
 def page_bloquee(contenu, statut=None):
@@ -242,13 +295,26 @@ def fiche_vers_json(url, fiche):
     if not titre or not description or not prix:
         raise ValueError("Fiche incomplète")
     cents(prix)
-    return {
+    payload = {
         "url": canonical(url),
         "titre": titre[:250],
         "description": description[:5000],
         "disponible": bool(fiche.get("disponible", True)),
         "prix": f"{cents(prix) // 100}.{cents(prix) % 100:02d}",
     }
+    vendeur = (
+        fiche.get("vendeur")
+        or fiche.get("vendeur_login")
+        or fiche.get("seller")
+        or ""
+    )
+    if str(vendeur).strip():
+        payload["vendeur"] = str(vendeur).strip()[:80]
+    if fiche.get("avis_vendeur") not in (None, ""):
+        payload["avis_vendeur"] = fiche.get("avis_vendeur")
+    if fiche.get("note_vendeur") not in (None, ""):
+        payload["note_vendeur"] = fiche.get("note_vendeur")
+    return payload
 
 
 def ecrire_annonce(root, data):
@@ -262,23 +328,71 @@ def ecrire_annonce(root, data):
     return dest
 
 
-def _deja_vus(root):
+def _migrer_vus_json(root):
+    """Importe une seule fois l'ancien vinted_vus.json, puis l'écarte."""
     chemin = Path(root) / "vinted_vus.json"
+    if not chemin.is_file():
+        return
     try:
         data = lire_json(chemin)
-        if isinstance(data, list):
-            return set(str(x) for x in data[-4000:])
-    except (OSError, ValueError):
+    except OSError:
+        return  # verrouillé : au prochain passage
+    except ValueError:
+        data = []
+    if isinstance(data, list):
+        maintenant = time.time()
+        with database(root) as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO vinted_vus(id,prix_centimes,ts) VALUES(?,?,?)",
+                [(str(ident), None, maintenant) for ident in data],
+            )
+    try:
+        chemin.replace(chemin.with_suffix(".importe"))
+    except OSError:
         pass
-    return set()
 
 
-def _sauver_vus(root, vus):
-    chemin = Path(root) / "vinted_vus.json"
-    # Tri numérique : en tri de texte « 9… » passe après « 11… » et la coupe
-    # jetterait les annonces les plus récentes, relues ensuite sans fin.
-    recents = sorted((x for x in vus if str(x).isdigit()), key=int)[-4000:]
-    ecrire_json(chemin, recents)
+def prix_vu(root, ident):
+    _migrer_vus_json(root)
+    with database(root) as db:
+        row = db.execute(
+            "SELECT prix_centimes FROM vinted_vus WHERE id=?", (str(ident),)
+        ).fetchone()
+    if not row:
+        return False, None
+    return True, row[0]
+
+
+def marquer_vu(root, ident, prix_centimes=None):
+    with database(root) as db:
+        db.execute(
+            "INSERT INTO vinted_vus(id,prix_centimes,ts) VALUES(?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET prix_centimes=excluded.prix_centimes, ts=excluded.ts",
+            (str(ident), prix_centimes, time.time()),
+        )
+
+
+def doit_revoir(root, ident, prix_catalogue=None):
+    """True si l'annonce est nouvelle, ou si le prix catalogue a baissé."""
+    vu, ancien = prix_vu(root, ident)
+    if not vu:
+        return True
+    if prix_catalogue in (None, ""):
+        return False
+    try:
+        actuel = cents(prix_catalogue)
+    except (TypeError, ValueError):
+        return False
+    if ancien is None:
+        return False
+    return actuel < int(ancien)
+
+
+def _deja_vus(root):
+    _migrer_vus_json(root)
+    with database(root) as db:
+        rows = db.execute("SELECT id FROM vinted_vus").fetchall()
+    return {str(r[0]) for r in rows}
 
 
 def _pause(root, secondes, arret=None):
@@ -328,8 +442,10 @@ def _verifier_page(page, response=None):
         raise BlocageVinted(etat if etat != "ok" else f"HTTP {statut}")
 
 
-def lire_catalogue_page(page, cfg):
-    response = page.goto(url_recherche(cfg), wait_until="domcontentloaded", timeout=30000)
+def lire_catalogue_page(page, cfg, query=None):
+    response = page.goto(
+        url_recherche(cfg, query=query), wait_until="domcontentloaded", timeout=30000
+    )
     _verifier_page(page, response)
     try:
         bruts = page.evaluate(EXTRAIRE_CATALOGUE)
@@ -366,25 +482,22 @@ def lire_fiche_page(page, url):
     return fiche
 
 
-def produire_une_fois(root, cfg, page, vus=None, arret=None):
+def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
     """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
     vus = _deja_vus(root) if vus is None else vus
-    try:
-        return _passe(root, cfg, page, vus, arret)
-    finally:
-        # Même après un blocage : ne pas rouvrir les fiches déjà lues.
-        _sauver_vus(root, vus)
-
-
-def _passe(root, cfg, page, vus, arret):
     depos = 0
-    catalogue = lire_catalogue_page(page, cfg)
+    catalogue = lire_catalogue_page(page, cfg, query=query or prochaine_requete(cfg))
     pause = float(cfg.get("intervalle_recherche_s", 25))
     for item in catalogue:
         if _doit_arreter(root, arret):
             break
         ident = str(item["id"])
-        if ident in vus:
+        prix_cat = item.get("prix") or ""
+        if ident in vus and not doit_revoir(root, ident, prix_cat):
+            continue
+        if not doit_revoir(root, ident, prix_cat) and ident not in vus:
+            # SQLite a déjà l'ID (redémarrage) sans baisse de prix.
+            vus.add(ident)
             continue
         fiche = None
         if item.get("titre") and item.get("prix") and item.get("description"):
@@ -393,16 +506,28 @@ def _passe(root, cfg, page, vus, arret):
             if not _pause(root, min(pause, 8), arret):
                 break
             fiche = lire_fiche_page(page, item["url"])
+        prix_connu = None
+        try:
+            # Le prix du catalogue d'abord : c'est lui que doit_revoir compare.
+            if prix_cat:
+                prix_connu = cents(prix_cat)
+            elif fiche and fiche.get("prix"):
+                prix_connu = cents(_prix_texte(fiche.get("prix")))
+        except (TypeError, ValueError):
+            prix_connu = None
         if not fiche:
             vus.add(ident)
+            marquer_vu(root, ident, prix_connu)
             continue
         try:
             payload = fiche_vers_json(item["url"], fiche)
         except (ValueError, TypeError):
             vus.add(ident)
+            marquer_vu(root, ident, prix_connu)
             continue
         ecrire_annonce(root, payload)
         vus.add(ident)
+        marquer_vu(root, ident, prix_connu)
         depos += 1
     return depos
 
@@ -438,10 +563,21 @@ def boucle_sync(root, cfg, arret=None):
                 if page is None:
                     pw, ctx, page = _ouvrir_contexte()
                 produire_une_fois(root, cfg, page, arret=arret)
+                _ECHECS["n"] = 0
             except BlocageVinted as exc:
-                log.warning("Vinted a demandé une pause (%s). Aucun contournement.", exc)
-                _BLOCAGE["fin"] = time.time() + PAUSE_BLOCAGE_S
-                if not _pause(root, PAUSE_BLOCAGE_S, arret):
+                _ECHECS["n"] += 1
+                delai = delai_backoff(_ECHECS["n"])
+                _BLOCAGE["fin"] = time.time() + delai
+                log.warning(
+                    "Vinted a demandé une pause (%s). Backoff %.1fs. Aucun contournement.",
+                    exc,
+                    delai,
+                )
+                alerter_blocage(
+                    f"URGENT · Vinted bloqué ({exc}). Pause recherche {delai:.0f}s. "
+                    "Aucun contournement de captcha ni de challenge."
+                )
+                if not _pause(root, delai, arret):
                     break
                 continue
             except Exception:
