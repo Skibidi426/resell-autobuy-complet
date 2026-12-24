@@ -1,13 +1,18 @@
-"""Routes JSON du CRM local : santé système, scoring vendeurs, historique checkout.
+"""Routes JSON du CRM local : santé, vendeurs, checkouts, compta, argus et réparation.
 
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
-uniquement les payloads, sans secret et sans modifier le tableau HTML.
+les payloads et traite les routes Argus / coûts de réparation, sans secret
+et sans modifier le tableau HTML. Contrôles Host/Origin et réponses restent
+gérés par le Handler existant.
 
 Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`),
 la synthèse kanban (`/api/stock/kanban`) et le repricing stock
 (`/api/stock/repricing`) sont aussi exposés ici pour
 ``Handler.dispatch`` ; ils réutilisent ``self.reply`` et respectent donc
 les en-têtes (CSP, cache…) déjà posés par ce dernier.
+
+Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
+suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -139,8 +144,20 @@ def payload_repricing(root, cfg=None, jours_stagnation=5, jours_retard_colis=7, 
     return resultat
 
 
-def traiter_get(chemin, root, cfg=None, limite=50):
-    """Retourne (payload, code) pour /api/systeme/*, /api/checkouts/* et /api/stock/repricing, sinon None."""
+def payload_bilan(root, cfg=None, heures=12, depuis=None):
+    from rapport_nuit import generer_bilan
+
+    return generer_bilan(heures=heures, depuis=depuis, root=root, cfg=cfg or {})
+
+
+def payload_manifeste():
+    from rapport_nuit import manifeste_pwa
+
+    return manifeste_pwa()
+
+
+def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
+    """Retourne (payload, code) pour les routes CRM JSON connues, sinon None."""
     params = _query_params(chemin)
     chemin = str(chemin or "").split("?", 1)[0]
     if chemin == "/api/systeme/sante":
@@ -164,6 +181,12 @@ def traiter_get(chemin, root, cfg=None, limite=50):
             ),
             200,
         )
+    if chemin == "/api/rapport/bilan":
+        return payload_bilan(root, cfg, heures=heures, depuis=depuis), 200
+    if chemin.startswith("/api/rapport/"):
+        return {}, 404
+    if chemin == "/manifest.json":
+        return payload_manifeste(), 200
     return None
 
 
@@ -299,4 +322,61 @@ def get_stock_repricing(handler):
             marge_min_eur=q.get("marge_min_eur", 10.0),
         )
     )
+
+
+def _limite(brut, defaut=500):
+    if brut in (None, ""):
+        return defaut
+    try:
+        return max(0, min(int(brut), 5000))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Limite invalide") from exc
+
+
+def routes_get(handler, chemin):
+    """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
+    racine = handler.server.root
+    q = handler._qs()
+    if chemin == "/api/argus/resume":
+        import argus_vinted
+
+        regles = q.get("regles")
+        if regles in (None, ""):
+            regles = None
+        elif str(regles).lower() in ("1", "true", "oui"):
+            import regles_autocop
+
+            regles = regles_autocop.lister_regles(racine)
+        else:
+            regles = []
+        handler.reply(argus_vinted.resume(racine, regles=regles, limite=_limite(q.get("limite"), 200)))
+        return True
+    if chemin == "/api/reparation/couts":
+        import couts_reparation
+
+        handler.reply(couts_reparation.couts_publics())
+        return True
+    return False
+
+
+def routes_post(handler, chemin, data):
+    """Traite un POST Argus ; renvoie True si la route est prise en charge."""
+    if chemin != "/api/argus/backtest":
+        return False
+    import argus_vinted
+
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    regles = data.get("regles")
+    if regles is None:
+        regles = []
+    if not isinstance(regles, list):
+        raise ValueError("regles doit être une liste")
+    handler.reply(
+        argus_vinted.simuler_backtest(
+            handler.server.root, regles, limite=_limite(data.get("limite"))
+        )
+    )
+    return True
+
 
