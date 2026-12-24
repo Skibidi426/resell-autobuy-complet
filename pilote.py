@@ -116,8 +116,12 @@ def correspond(x, regle, budget_c):
     rf = regle.get("format")
     if rf and x.get("format") != rf:
         return False
-    if x.get("prix", 10**9) > regle.get("max_centimes", 10**9):
+    # Les max de règle / budget portent sur le PRIX ARTICLE (hors frais).
+    # Le total livré (article + port + protection) est revérifié au checkout
+    # contre le plafond livré et le budget quotidien restant.
+    prix_article = x.get("prix", 10**9)
+    if prix_article > regle.get("max_centimes", 10**9):
         return False
-    if x.get("prix", 10**9) > budget_c:
+    if prix_article > budget_c:
         return False
     return True

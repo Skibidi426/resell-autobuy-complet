@@ -1,9 +1,10 @@
-"""Surveillance locale sans accès réseau."""
+"""Surveillance locale : dossier JSON, et producteur Vinted optionnel."""
 
 import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 import tomllib
 import unicodedata
@@ -11,6 +12,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+FORMATS_RAM = {"any", "dimm", "sodimm"}
+SOURCES = {"dossier", "vinted"}
 
 
 def cents(value):
@@ -21,16 +24,62 @@ def cents(value):
     return int(a) * 100 + int(b.ljust(2, "0"))
 
 
+def plafond_article_centimes(cfg):
+    """Prix article maximum (hors frais). Nécessaire, jamais suffisant pour payer."""
+    return cents(cfg["plafond_euros"])
+
+
+def plafond_livre_centimes(cfg):
+    """Total livré maximum (article + port + protection)."""
+    return cents(cfg.get("plafond_livre_euros", cfg["plafond_euros"]))
+
+
+def format_ram_effectif(cfg):
+    raw = str(cfg.get("format_ram", "any")).strip().lower().replace("-", "")
+    if raw in ("sodimm", "so dimm"):
+        return "sodimm"
+    if raw == "dimm":
+        return "dimm"
+    return "any"
+
+
+def format_accepte(fmt, cfg):
+    """True si le format lu (DIMM, SO-DIMM ou '') est autorisé par la config."""
+    voulu = format_ram_effectif(cfg)
+    formats = set(cfg.get("formats") or [])
+    if fmt == "DIMM":
+        return voulu in ("any", "dimm") and "DIMM" in formats
+    if fmt == "SO-DIMM":
+        return voulu in ("any", "sodimm") and "SO-DIMM" in formats
+    if fmt:
+        return False
+    # Format non précisé : accepté seulement en mode any, et si les deux formats
+    # restent autorisés (un filtre DIMM-only ne doit pas avaler l'inconnu).
+    return voulu == "any" and formats == {"DIMM", "SO-DIMM"}
+
+
 def config():
     c = tomllib.loads((ROOT / "config.toml").read_text("utf-8-sig"))
+    c.setdefault("format_ram", "any")
+    c.setdefault("plafond_livre_euros", c.get("plafond_euros"))
+    c.setdefault("source_annonces", "dossier")
+    c.setdefault("intervalle_recherche_s", 25)
+    c.setdefault("recherche_vinted", "ddr5 ram")
     if (
         type(c["dry_run"]) is not bool
         or type(c["notifications"]) is not bool
         or not 0 < cents(c["plafond_euros"]) <= 5000
+        or not 0 < cents(c["plafond_livre_euros"]) <= 5000
         or not 100 <= c["intervalle_ms"] <= 5000
         or not 1024 <= c["port"] <= 65535
         or not set(c["formats"]) <= {"DIMM", "SO-DIMM"}
         or not set(c["capacites"]) <= {16, 32}
+        or format_ram_effectif(c) not in FORMATS_RAM
+        or str(c["source_annonces"]).strip().lower() not in SOURCES
+        or not 5 <= float(c["intervalle_recherche_s"]) <= 600
+        or not isinstance(c["recherche_vinted"], str)
+        or not c["recherche_vinted"].strip()
+        or len(c["recherche_vinted"]) > 80
     ):
         raise ValueError("Configuration invalide")
     # Extensions facultatives : salon autocop, point relais, alerte bancaire.
@@ -43,6 +92,14 @@ def config():
         or any(type(x) is not str for x in c["point_relais"])
         or len(c["point_relais"]) > 20
         or any(not x.strip() or len(x) > 200 for x in c["point_relais"])
+    ):
+        raise ValueError("Configuration invalide")
+    if "format_ram" in c and str(c["format_ram"]).strip().lower() not in (
+        "any",
+        "dimm",
+        "sodimm",
+        "so-dimm",
+        "so_dimm",
     ):
         raise ValueError("Configuration invalide")
     return c
@@ -86,6 +143,44 @@ KIT = re.compile(
 )
 REV = re.compile(r"(?<!\d)(\d{1,3})\s*g[ob]\s*[x*]\s*(\d{1,3})\b")
 
+# Indices de format repris du parseur RAM de référence (sources/, lecture seule).
+PORTABLE = re.compile(
+    r"\bso[ -]?dimms?\b|\bsodimm\b|\bsodi(?:m|um)\b|\bportables?\b|\blaptops?\b|"
+    r"\bnotebooks?\b|\bpc portable\b|\b260 ?-?(?:pin|broches)\b|\bnuc\b"
+)
+FIXE = re.compile(
+    r"\bu[ -]?dimms?\b|(?<!so)(?<!so )(?<!so-)\bdimms?\b|\bpc (?:fixe|de bureau)\b|"
+    r"\bdesktop\b|\b288 ?-?(?:pin|broches)\b|\btour\b"
+)
+GAMER = re.compile(
+    r"vengeance|trident|ripjaws|fury (?:beast|renegade)|hyper ?x|predator|savage|"
+    r"ballisti[xc]|dominator|t-?force|delta|viper|venom|aegis|flare|\brgb\b|\blpx\b|"
+    r"\bxpg\b|\bxmp\b|\bexpo\b"
+)
+# Références fabricant fréquentes : format déduit sans jeton DIMM dans le titre.
+REF_PORTABLE = re.compile(
+    r"\bm425r|\bct\d+g\d\dc\d\ds|\bkvr(?:48|52|56)s|\bkf5\d\ds|\bhmcg\w*s0|\bcms[xo]\d+gx5"
+)
+REF_FIXE = re.compile(
+    r"\bm323r|\bct\d+g\d\dc\d\du|\bkvr(?:48|52|56)u|\bkf5\d\dc|\bhmcg\w*u0|\bcmk\d+gx5"
+)
+
+
+def inferer_format(t):
+    """DIMM / SO-DIMM / '' (inconnu) / None (ambigu DIMM et SO-DIMM)."""
+    sans_so = re.sub(r"\bso[ -]?dimms?\b|\bsodimm\b", " ", t)
+    mobile = bool(PORTABLE.search(t) or REF_PORTABLE.search(t))
+    desktop = bool(FIXE.search(sans_so) or REF_FIXE.search(t))
+    if mobile and desktop:
+        return None
+    if mobile:
+        return "SO-DIMM"
+    if desktop:
+        return "DIMM"
+    if GAMER.search(t):
+        return "DIMM"
+    return ""
+
 
 def analyse(d, cfg):
     if not isinstance(d, dict) or any(
@@ -106,18 +201,15 @@ def analyse(d, cfg):
     if type(item["disponible"]) is not bool:
         raise ValueError("Disponibilité requise")
     t = clean(item["titre"] + " " + item["description"])
+    plafond_article = plafond_article_centimes(cfg)
     if not item["disponible"]:
         item["motif"] = "Indisponible"
-    elif not 0 < item["prix"] <= cents(cfg["plafond_euros"]):
+    elif not 0 < item["prix"] <= plafond_article:
         item["motif"] = "Prix hors budget"
     elif not re.search(r"\bddr[ -]?5\b", t) or BAD.search(t):
         item["motif"] = "Type, état ou pertinence"
     else:
-        mobile = bool(re.search(r"\bso[ -]?dimms?\b", t))
-        desktop = bool(
-            re.search(r"\bu?[ -]?dimms?\b", re.sub(r"\bso[ -]?dimms?\b", "", t))
-        )
-        fmt = ("SO-DIMM" if mobile else "DIMM") if mobile != desktop else ""
+        fmt = inferer_format(t)
         kits = {(int(a), int(b)) for a, b in KIT.findall(t)}
         kits.update((int(b), int(a)) for a, b in REV.findall(t))
         rest = REV.sub(" ", KIT.sub(" ", t))
@@ -137,8 +229,8 @@ def analyse(d, cfg):
             total = next(iter(sizes), 0)
         if re.search(r"\d\s*(?:g[ob])?\s*\+|\b\d+\s*[x*]\s*\d+|[x*]\s*[24]\b", rest):
             valid = False
-        item.update(format=fmt, go=total if valid else 0)
-        if fmt not in cfg["formats"]:
+        item.update(format=fmt or "", go=total if valid else 0)
+        if fmt is None or not format_accepte(fmt or "", cfg):
             item["motif"] = "Format absent, ambigu ou exclu"
         elif not valid or total not in cfg["capacites"]:
             item["motif"] = "Capacité ambiguë ou exclue"
@@ -164,7 +256,13 @@ def ingest(root, d, cfg, start=None):
         import pilote
         state = pilote.charger(root)
         if state.get("arme") and state.get("confirme") and "plafond_euros" in state:
-            candidate = analyse(d, dict(cfg, plafond_euros=state["plafond_euros"]))
+            # Le plafond pilote est un plafond PAR COMMANDE livrée ; le prix
+            # article doit déjà tenir dedans, le total réel est revérifié au checkout.
+            plafond_auto = state["plafond_euros"]
+            candidate = analyse(
+                d,
+                dict(cfg, plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
+            )
             if not candidate["motif"]:
                 x["auto_eligible"] = candidate
     data = json.dumps(x, ensure_ascii=False)
@@ -199,12 +297,22 @@ def scan(root, cfg):
             f.replace(f.with_suffix(".erreur"))
 
 
+def source_vinted_active(cfg):
+    return str(cfg.get("source_annonces", "dossier")).strip().lower() == "vinted"
+
+
 def run(root, cfg):
     logging.basicConfig(
         filename=root / "erreurs.log",
         level=logging.WARNING,
         format="%(asctime)s %(message)s",
     )
+    if source_vinted_active(cfg):
+        from vinted_searcher import boucle_sync
+
+        threading.Thread(
+            target=boucle_sync, args=(root, cfg), name="vinted-searcher", daemon=True
+        ).start()
     while not (root / "STOP").exists():
         try:
             scan(root, cfg)

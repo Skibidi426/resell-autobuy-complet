@@ -42,6 +42,8 @@ class Tests(unittest.TestCase):
             ("DDR5 8GB x 2 sodimm", 16),
             ("DDR5 4x8 Go DIMM", 32),
             ("DDR5 2 barrettes de 8 Go DIMM", 16),
+            ("DDR5 16Go", 16),
+            ("Barrette RAM DDR5 16 Go", 16),
         ]:
             with self.subTest(title=title):
                 x = analyse(dict(ITEM, titre=title, prix="50,00"), C)
@@ -54,7 +56,6 @@ class Tests(unittest.TestCase):
             "DDR4 16Go DIMM",
             "DDR5 64Go DIMM",
             "GDDR5 16Go DIMM",
-            "DDR5 16Go",
             "DDR5 2x8Go 32Go DIMM",
             "DDR5 16Go DIMM SO-DIMM",
             "DDR5 16Go + 8Go DIMM",
