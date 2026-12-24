@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'",
         )
         self.end_headers()
         self.wfile.write(body)
@@ -147,6 +147,33 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 payload, code = traite
                 return self.reply(payload, code)
+            if chemin.startswith("/api/rapport/"):
+                from serveur_crm import traiter_get
+
+                q = self._qs()
+                traite = traiter_get(
+                    chemin,
+                    s.root,
+                    s.cfg,
+                    heures=q.get("heures", 12),
+                    depuis=q.get("depuis"),
+                )
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
+            if chemin == "/manifest.json":
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(chemin, s.root, s.cfg)
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(
+                    payload,
+                    code,
+                    content_type="application/manifest+json; charset=utf-8",
+                )
             if chemin in ("/api/compta/export.csv", "/api/compta/export.html"):
                 import serveur_crm
                 return (

@@ -7,6 +7,9 @@ Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`)
 et la synthèse kanban (`/api/stock/kanban`) sont aussi exposés ici pour
 ``Handler.dispatch`` ; ils réutilisent ``self.reply`` et respectent donc
 les en-têtes (CSP, cache…) déjà posés par ce dernier.
+
+Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
+suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -105,8 +108,20 @@ def payload_historique(root, cfg=None, limite=50):
     )
 
 
-def traiter_get(chemin, root, cfg=None, limite=50):
-    """Retourne (payload, code) pour /api/systeme/* et /api/checkouts/*, sinon None."""
+def payload_bilan(root, cfg=None, heures=12, depuis=None):
+    from rapport_nuit import generer_bilan
+
+    return generer_bilan(heures=heures, depuis=depuis, root=root, cfg=cfg or {})
+
+
+def payload_manifeste():
+    from rapport_nuit import manifeste_pwa
+
+    return manifeste_pwa()
+
+
+def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
+    """Retourne (payload, code) pour les routes CRM JSON connues, sinon None."""
     chemin = str(chemin or "").split("?", 1)[0]
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
@@ -118,6 +133,12 @@ def traiter_get(chemin, root, cfg=None, limite=50):
         return payload_historique(root, cfg, limite=limite), 200
     if chemin.startswith("/api/checkouts/"):
         return {}, 404
+    if chemin == "/api/rapport/bilan":
+        return payload_bilan(root, cfg, heures=heures, depuis=depuis), 200
+    if chemin.startswith("/api/rapport/"):
+        return {}, 404
+    if chemin == "/manifest.json":
+        return payload_manifeste(), 200
     return None
 
 

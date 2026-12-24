@@ -446,6 +446,7 @@ async def main():
             try:
                 from style_discord import enregistrer_commandes as enregistrer_serveur
                 from studio_revente import enregistrer_commandes as enregistrer_revente
+                from rapport_nuit import enregistrer_commandes as enregistrer_bilan
 
                 guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
                 if len(guilds) == 1:
@@ -453,9 +454,16 @@ async def main():
                     enregistrer_revente(
                         client, channel.recipient.id, lambda: engine.root, guilds[0]
                     )
+                    enregistrer_bilan(
+                        client,
+                        channel.recipient.id,
+                        lambda: engine.root,
+                        lambda: cfg,
+                        guilds[0],
+                    )
             except Exception as exc:
-                logging.warning("Commandes revente/serveur indisponibles (%s)", type(exc).__name__)
-            # Une seule synchro après /reglages /statut /autocop /revente /serveur.
+                logging.warning("Commandes revente/serveur/bilan indisponibles (%s)", type(exc).__name__)
+            # Une seule synchro après /reglages /statut /autocop /revente /serveur /bilan.
             # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
             try:
                 from salon_autocop import planifier_sync_commandes
