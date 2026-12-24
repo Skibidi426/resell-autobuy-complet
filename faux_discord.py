@@ -81,7 +81,8 @@ class FauxDiscord:
         self.intrus = utilisateur(INTRUS, "intrus_test")
         self.salons = {SALON_BOTS: self._salon(SALON_BOTS, "general", [])}
         self.messages = {}
-        self.commandes = []
+        self.commandes = []  # publiées sur ce serveur
+        self.globales = [dict(name="stats")]  # bot iPhone, même application Discord
         self.reponses = {}
         self.refus = []
         self.pannes = 0
@@ -187,13 +188,18 @@ class FauxDiscord:
             return dict(id=str(MP), type=1, last_message_id=None, recipients=[self.proprio])
         if c[0] == "users":
             return next(u for u in (self.proprio, self.intrus) if u["id"] == c[1])
-        if c[0] == "applications" and c[2] == "commands" and methode == "PUT":
+        if c[0] == "applications" and c[-1] == "commands" and methode == "PUT":
             for n in d:
                 if not 1 <= len(n.get("description") or "x") <= 100:
                     raise Refus("description de commande invalide")
-            self.commandes = [dict(n, id=str(self.ident()), application_id=str(BOT_ID),
-                                   version="1", default_member_permissions=None) for n in d]
-            return self.commandes
+            publiees = [dict(n, id=str(self.ident()), application_id=str(BOT_ID),
+                             version="1", default_member_permissions=None) for n in d]
+            # Une publication remplace toute la liste, comme sur Discord.
+            if c[2] == "guilds":
+                self.commandes = [dict(n, guild_id=c[3]) for n in publiees]
+                return self.commandes
+            self.globales = publiees
+            return self.globales
         if c[0] == "guilds" and c[2] == "channels" and methode == "POST":
             ident = self.ident()
             droits = [dict(o, id=str(o["id"]), allow=str(o["allow"]), deny=str(o["deny"]))
@@ -256,6 +262,9 @@ class FauxDiscord:
         verifier_message(d)
         if r["type"] is None:
             raise Refus("webhook inconnu", 404, 10015)
+        if methode == "PATCH" and r["type"] == 6:
+            self.messages[r["message"]].update(
+                content=d.get("content") or "", components=d.get("components") or [])
         r["textes"].append(d.get("content") or "")
         r["fait"].set()
         return dict(id=str(self.ident()), channel_id=str(SALON_BOTS), author=self.moi,
@@ -298,7 +307,7 @@ class FauxDiscord:
         if sous:
             opts = [dict(name=sous, type=1, options=opts)]
         return await self._interaction(
-            2, dict(id=fiche["id"], name=nom, type=1, options=opts), salon, qui)
+            2, dict(id=fiche["id"], name=nom, type=1, options=opts, guild_id=fiche["guild_id"]), salon, qui)
 
     def bouton(self, salon, libelle):
         for m in reversed(self.dans(salon)):

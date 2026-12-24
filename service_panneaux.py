@@ -4,24 +4,23 @@ import json
 import logging
 import sqlite3
 import discord
-from discord import app_commands
 from acces_discord import connexion
+import reglages
 from searcher import (
     ROOT,
     arreter_producteur,
     assurer_producteur,
-    cfg_live,
     config,
     database,
     scan,
 )
 from salons_pilote import installer, prive
-from salon_reglages import alerter_discord, enregistrer_commandes
+from salon_reglages import alerter_discord
 from vinted_searcher import definir_alerte
 
 
 def nouveaux(root, cfg, curseur):
-    cfg.update(cfg_live(cfg))  # garde les derniers réglages valides
+    reglages.relire(cfg)  # garde les derniers réglages valides
     live = cfg
     assurer_producteur(root, live)
     if (root / "PAUSE").exists():
@@ -68,20 +67,7 @@ async def main():
     # le relancer à la main vaut reprise, sinon il tournerait sans rien signaler.
     (root/"STOP").unlink(missing_ok=True)
     curseur = dernier(root)
-    class ClientPanneaux(discord.Client):
-        def __init__(self):
-            super().__init__(intents=discord.Intents(guilds=True))
-            self.tree = app_commands.CommandTree(self)
-            self.salon_reglages = None
-
-        async def setup_hook(self):
-            enregistrer_commandes(self, lambda: self.salon_reglages)
-            try:
-                await self.tree.sync()
-            except Exception:
-                logging.warning("Synchronisation des commandes slash impossible.")
-
-    async with ClientPanneaux() as c:
+    async with discord.Client(intents=discord.Intents(guilds=True)) as c:
         await connexion(c)
         app = await c.application_info()
         owner = app.team.owner_id if app.team else app.owner.id
@@ -91,7 +77,6 @@ async def main():
         try:
             await asyncio.wait_for(c.wait_until_ready(), 30)
             panels = await installer(c, root, owner, cfg)
-            c.salon_reglages = getattr(panels, "reglages", None) if panels else None
             if not panels or not panels.valide() or not panels.articles:
                 raise SystemExit("Salons manquants ou permissions insuffisantes.")
             for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),
