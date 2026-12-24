@@ -157,6 +157,19 @@ class Handler(BaseHTTPRequestHandler):
             if chemin == "/api/stock/kanban":
                 import serveur_crm
                 return serveur_crm.get_stock_kanban(self)
+            if chemin.startswith("/api/croissance/") or chemin.startswith(
+                "/api/opportunites/"
+            ):
+                from serveur_crm import traiter_get
+
+                q = self._qs()
+                traite = traiter_get(
+                    chemin, s.root, s.cfg, limite=q.get("limite", 25), query=q
+                )
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:

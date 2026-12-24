@@ -105,9 +105,26 @@ def payload_historique(root, cfg=None, limite=50):
     )
 
 
-def traiter_get(chemin, root, cfg=None, limite=50):
-    """Retourne (payload, code) pour /api/systeme/* et /api/checkouts/*, sinon None."""
+def payload_croissance(root, cfg=None, query=None):
+    """GET /api/croissance/simulation — projection compounding, stock tolérant."""
+    from simulateur_croissance import payload_simulation
+
+    return payload_simulation(root, query=query or {}, cfg=cfg)
+
+
+def payload_opportunites(root, cfg=None, query=None):
+    """GET /api/opportunites/classement — score 0–100, bases absentes tolérées."""
+    from simulateur_croissance import payload_classement
+
+    return payload_classement(root, query=query or {}, cfg=cfg)
+
+
+def traiter_get(chemin, root, cfg=None, limite=50, query=None):
+    """Retourne (payload, code) pour les GET JSON connus, sinon None."""
     chemin = str(chemin or "").split("?", 1)[0]
+    query = dict(query or {})
+    if limite not in (None, "") and "limite" not in query:
+        query["limite"] = limite
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
     if chemin == "/api/systeme/vendeurs":
@@ -117,6 +134,14 @@ def traiter_get(chemin, root, cfg=None, limite=50):
     if chemin == "/api/checkouts/historique":
         return payload_historique(root, cfg, limite=limite), 200
     if chemin.startswith("/api/checkouts/"):
+        return {}, 404
+    if chemin == "/api/croissance/simulation":
+        return payload_croissance(root, cfg, query), 200
+    if chemin.startswith("/api/croissance/"):
+        return {}, 404
+    if chemin == "/api/opportunites/classement":
+        return payload_opportunites(root, cfg, query), 200
+    if chemin.startswith("/api/opportunites/"):
         return {}, 404
     return None
 
