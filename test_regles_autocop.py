@@ -2,6 +2,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
@@ -22,6 +23,11 @@ from filtre_iphone import (
 from searcher import config
 import regles_autocop as R
 from salon_autocop import (
+    DELAI_RETRY_SYNC_AUTOCOP,
+    DELAI_SYNC_AUTOCOP,
+    EtatFormulaire,
+    FormulaireAutocopView,
+    ModalPrixLibre,
     ModalRegle,
     ModalSimulateur,
     PanneauAutocop,
@@ -29,9 +35,12 @@ from salon_autocop import (
     VueModeRegle,
     appliquer_selection_presets,
     enregistrer_formulaire_regle,
+    planifier_sync_commandes,
     simuler,
+    synchroniser_commandes_autocop,
     traiter_commande,
 )
+from filtre_iphone import RAPPEL_RED_FLAGS
 import discord
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -645,28 +654,35 @@ class FormulairesDiscord(unittest.TestCase):
     def test_select_multi_presets(self):
         vue = PanneauAutocop(self.salon)
         selects = [c for c in vue.children if isinstance(c, discord.ui.Select)]
-        self.assertGreaterEqual(len(selects), 2)
+        self.assertGreaterEqual(len(selects), 1)
         presets = next(s for s in selects if s.custom_id == "autocop:presets")
-        self.assertEqual(presets.placeholder, "Choisir des presets (iPhone 11–15 / RAM DDR5)")
+        self.assertEqual(presets.placeholder, "Presets 1-clic (iPhone 11–15 / RAM DDR5)")
         self.assertGreaterEqual(presets.max_values, 2)
         self.assertEqual(presets.min_values, 0)
         self.assertGreaterEqual(len(presets.options), 12)
         ids = {o.value for o in presets.options}
         self.assertIn("iphone13-propre", ids)
         self.assertIn("ddr5-16go-pepite", ids)
-        modes = next(s for s in selects if s.custom_id == "autocop:mode-panneau")
-        self.assertEqual({o.value for o in modes.options}, {"autocop", "autobuy", "surveillance"})
 
     def test_boutons_ouvrent_modales(self):
         vue = PanneauAutocop(self.salon)
         labels = [c.label for c in vue.children if isinstance(c, discord.ui.Button)]
-        self.assertIn("Créer / éditer une règle (Formulaire)", labels)
+        self.assertIn("Configurer une règle", labels)
         self.assertIn("Tester une annonce (Simulateur)", labels)
+        self.assertIn("Voir mes règles", labels)
+        self.assertIn("Pause d'urgence Autocop", labels)
+        self.assertIn("Créer / éditer une règle (Formulaire)", labels)
         i = _interaction()
+        bouton_guide = next(c for c in vue.children if getattr(c, "custom_id", "") == "autocop:form-guide")
+        asyncio.run(bouton_guide.callback(i))
+        i.response.send_message.assert_awaited()
+        vue_form = i.response.send_message.call_args.kwargs.get("view")
+        self.assertIsInstance(vue_form, FormulaireAutocopView)
+        i_regle = _interaction()
         bouton_regle = next(c for c in vue.children if getattr(c, "custom_id", "") == "autocop:form-regle")
-        asyncio.run(bouton_regle.callback(i))
-        i.response.send_modal.assert_awaited()
-        modal = i.response.send_modal.call_args.args[0]
+        asyncio.run(bouton_regle.callback(i_regle))
+        i_regle.response.send_modal.assert_awaited()
+        modal = i_regle.response.send_modal.call_args.args[0]
         self.assertIsInstance(modal, ModalRegle)
         i2 = _interaction()
         bouton_sim = next(c for c in vue.children if getattr(c, "custom_id", "") == "autocop:form-sim")
@@ -766,6 +782,346 @@ class FormulairesDiscord(unittest.TestCase):
         asyncio.run(bouton.callback(i))
         i.response.send_modal.assert_not_called()
         i.response.send_message.assert_awaited()
+
+
+class PrixMaxConseille(unittest.TestCase):
+    def test_iphone13_batterie_exemple(self):
+        calc = R.calculer_prix_max_conseille("iphone", ["iPhone 13"], ["batterie_faible"])
+        self.assertEqual(calc["prix_max"], 190.0)
+        self.assertEqual(calc["revente"], 310.0)
+        self.assertEqual(calc["cout_reparation"], 25.0)
+        self.assertEqual(calc["marge_cible"], 95.0)
+        self.assertIn("iPhone 13 (batterie à changer)", calc["explication"])
+        self.assertIn("revente ~310 €", calc["explication"])
+        self.assertIn("pièce ~25 €", calc["explication"])
+        self.assertIn("marge cible 95 €", calc["explication"])
+        self.assertIn("prix max conseillé : 190 €", calc["explication"])
+        self.assertEqual(calc["prix_max_agressif"], 161.5)
+
+    def test_ddr5_16go_38(self):
+        calc = R.calculer_prix_max_conseille("ddr5", ["DDR5 16 Go"], [])
+        self.assertEqual(calc["prix_max"], 38.0)
+        self.assertIn("38 €", calc["explication"])
+
+    def test_plusieurs_modeles_prend_le_plus_prudent(self):
+        calc = R.calculer_prix_max_conseille(
+            "iphone", ["iPhone 13", "iPhone 11"], ["batterie_faible"]
+        )
+        seul11 = R.calculer_prix_max_conseille("iphone", ["iPhone 11"], ["batterie_faible"])
+        self.assertEqual(calc["prix_max"], seul11["prix_max"])
+        self.assertLess(calc["prix_max"], 190.0)
+
+    def test_les_deux_niches(self):
+        calc = R.calculer_prix_max_conseille(
+            "les-deux", ["iPhone 13", "16"], ["batterie_faible"]
+        )
+        self.assertIn("iphone", calc["par_niche"])
+        self.assertIn("ddr5", calc["par_niche"])
+        self.assertEqual(calc["par_niche"]["iphone"]["prix_max"], 190.0)
+        self.assertEqual(calc["par_niche"]["ddr5"]["prix_max"], 38.0)
+        self.assertEqual(calc["prix_max"], 38.0)
+
+    def test_zero_defaut_sans_piece(self):
+        calc = R.calculer_prix_max_conseille("iphone", ["iPhone 13"], ["zero"])
+        self.assertEqual(calc["cout_reparation"], 0.0)
+        self.assertEqual(calc["prix_max"], 215.0)
+        self.assertTrue(calc["zero_defaut"])
+
+
+class FormulaireGuide(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        R.charger(self.root)
+        self.salon = SalonAutocop(self.root, 1, {}, None, lambda *_: True)
+
+    def _vue(self):
+        return FormulaireAutocopView(self.salon, EtatFormulaire())
+
+    def test_etape1_select_produit(self):
+        vue = self._vue()
+        selects = [c for c in vue.children if isinstance(c, discord.ui.Select)]
+        self.assertEqual(len(selects), 1)
+        self.assertEqual(selects[0].placeholder, "Étape 1 — Produit")
+        labels = {o.label for o in selects[0].options}
+        self.assertEqual(labels, {"iPhone", "RAM DDR5", "Les deux (iPhone + RAM)"})
+        self.assertIn("Étape 1/5", vue.embed().title)
+
+    def test_etape2_iphone_modeles_et_stockage(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue = FormulaireAutocopView(self.salon, vue.etat)
+        select = next(c for c in vue.children if isinstance(c, discord.ui.Select))
+        labels = [o.label for o in select.options]
+        for attendu in (
+            "iPhone 11",
+            "iPhone 11 Pro/Max",
+            "iPhone 12 mini",
+            "iPhone 13 Pro/Max",
+            "iPhone 14 Plus",
+            "iPhone 15 Pro/Max",
+            "64 Go min",
+            "128 Go min",
+            "256 Go min",
+        ):
+            self.assertIn(attendu, labels)
+        self.assertGreaterEqual(select.max_values, 2)
+        self.assertLessEqual(len(select.options), 25)
+
+    def test_etape2_ram_et_les_deux(self):
+        vue = self._vue()
+        vue.appliquer_produit("ddr5")
+        vue = FormulaireAutocopView(self.salon, vue.etat)
+        labels = [o.label for o in next(c for c in vue.children if isinstance(c, discord.ui.Select)).options]
+        self.assertEqual(labels, ["DDR5 16 Go", "DDR5 32 Go", "DIMM", "SO-DIMM"])
+        vue2 = self._vue()
+        vue2.appliquer_produit("les-deux")
+        vue2 = FormulaireAutocopView(self.salon, vue2.etat)
+        labels2 = [o.label for o in next(c for c in vue2.children if isinstance(c, discord.ui.Select)).options]
+        self.assertIn("iPhone 13", labels2)
+        self.assertIn("DDR5 16 Go", labels2)
+        self.assertLessEqual(len(labels2), 25)
+
+    def test_etape3_defauts_et_rappel_red_flags(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13", "stock-128"])
+        self.assertEqual(vue.etat.etape, 3)
+        vue = FormulaireAutocopView(self.salon, vue.etat)
+        labels = [o.label for o in next(c for c in vue.children if isinstance(c, discord.ui.Select)).options]
+        self.assertIn("0 défaut (Propre + garde-fou anti-vague)", labels)
+        self.assertIn("Batterie à changer (< 80% / service)", labels)
+        self.assertIn("Écran cassé / fissuré", labels)
+        self.assertIn("Vitre arrière cassée", labels)
+        self.assertIn("Caméra / micro / connecteur", labels)
+        self.assertIn("Cosmétique / rayures", labels)
+        self.assertIn(RAPPEL_RED_FLAGS, vue.embed().description)
+        self.assertIn("iCloud", vue.embed().description)
+        self.assertIn("simlock", vue.embed().description)
+
+    def test_ram_saute_etape_defauts(self):
+        vue = self._vue()
+        vue.appliquer_produit("ddr5")
+        vue.appliquer_modeles(["ddr5-16", "sodimm"])
+        self.assertEqual(vue.etat.etape, 4)
+        self.assertEqual(vue.etat.capacites_ram, ["16"])
+        self.assertEqual(vue.etat.formats_ram, ["SO-DIMM"])
+
+    def test_etape4_boutons_prix(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13"])
+        vue.appliquer_defauts(["batterie_faible"])
+        vue = FormulaireAutocopView(self.salon, vue.etat)
+        labels = [c.label for c in vue.children if isinstance(c, discord.ui.Button)]
+        self.assertTrue(any(l.startswith("✅ Utiliser le prix max conseillé") for l in labels))
+        self.assertTrue(any("190" in l for l in labels))
+        self.assertTrue(any(l.startswith("⚡ Mode agressif") for l in labels))
+        self.assertIn("✏️ Choisir mon propre prix max", labels)
+        self.assertIn("revente ~310 €", vue.embed().description)
+        i = _interaction()
+        bouton = next(c for c in vue.children if getattr(c, "label", "") == "✏️ Choisir mon propre prix max")
+        asyncio.run(bouton.callback(i))
+        self.assertIsInstance(i.response.send_modal.call_args.args[0], ModalPrixLibre)
+
+    def test_flux_iphone_prix_conseille_persiste(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13", "stock-128"])
+        vue.appliquer_defauts(["batterie_faible"])
+        vue.appliquer_prix_conseille()
+        vue.appliquer_mode("autobuy")
+        recap = FormulaireAutocopView(self.salon, vue.etat).embed()
+        noms = [f.name for f in recap.fields]
+        for champ in ("Produit", "Modèles", "Défauts autorisés", "Prix max choisi", "Marge nette estimée", "Mode"):
+            self.assertIn(champ, noms)
+        crees = vue.enregistrer()
+        self.assertEqual(crees[0]["id"], "guide-iphone")
+        sauve = R.trouver(self.root, "guide-iphone")
+        self.assertEqual(sauve["prix_max_article"], 190.0)
+        self.assertEqual(sauve["modeles"], ["iPhone 13"])
+        self.assertEqual(sauve["stockage_min_go"], 128)
+        self.assertIn("batterie_faible", sauve["defauts_autorises"])
+        self.assertTrue(sauve["actif"])
+        brut = json.loads((self.root / "regles_autocop.json").read_text(encoding="utf-8"))
+        self.assertTrue(any(r["id"] == "guide-iphone" for r in brut["regles"]))
+        snap = R.snapshot(self.root)
+        self.assertTrue(any(r["id"] == "guide-iphone" for r in snap["regles"]))
+
+    def test_flux_ram_seule(self):
+        vue = self._vue()
+        vue.appliquer_produit("ddr5")
+        vue.appliquer_modeles(["ddr5-16", "dimm"])
+        vue.appliquer_prix_conseille()
+        vue.appliquer_mode("surveillance")
+        vue.enregistrer()
+        sauve = R.trouver(self.root, "guide-ddr5")
+        self.assertEqual(sauve["prix_max_article"], 38.0)
+        self.assertEqual(sauve["modeles"], ["16"])
+        self.assertEqual(sauve["formats"], ["DIMM"])
+        self.assertEqual(sauve["mode"], "surveillance")
+        self.assertIsNone(R.trouver(self.root, "guide-iphone"))
+
+    def test_flux_les_deux(self):
+        vue = self._vue()
+        vue.appliquer_produit("les-deux")
+        vue.appliquer_modeles(["iphone-13", "iphone-14", "ddr5-16", "ddr5-32", "sodimm"])
+        vue.appliquer_defauts(["zero"])
+        vue.appliquer_prix_conseille()
+        vue.appliquer_mode("autobuy")
+        crees = vue.enregistrer()
+        ids = {r["id"] for r in crees}
+        self.assertEqual(ids, {"guide-iphone", "guide-ddr5"})
+        iphone = R.trouver(self.root, "guide-iphone")
+        ddr = R.trouver(self.root, "guide-ddr5")
+        self.assertTrue(iphone["exiger_zero_defaut"])
+        self.assertEqual(iphone["prix_max_article"], 215.0)
+        self.assertEqual(ddr["prix_max_article"], 38.0)
+        self.assertEqual(set(ddr["modeles"]), {"16", "32"})
+        self.assertIn("iPhone 14", iphone["modeles"])
+
+    def test_flux_prix_libre_modal(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13"])
+        vue.appliquer_defauts(["ecran_casse"])
+        modal = ModalPrixLibre(self.salon, vue)
+        labels = [modal.article.label, modal.livre.label, modal.marge.label, modal.budget.label]
+        self.assertEqual(
+            labels,
+            ["Prix max article (€)", "Prix max livré (€)", "Marge min (€)", "Budget jour (€)"],
+        )
+        self.assertLessEqual(len(modal.title), 45)
+        vue.appliquer_prix_libre("120", "135", "40", "180")
+        vue.appliquer_mode("autobuy")
+        vue.enregistrer()
+        sauve = R.trouver(self.root, "guide-iphone")
+        self.assertEqual(sauve["prix_max_article"], 120.0)
+        self.assertEqual(sauve["prix_max_livre"], 135.0)
+        self.assertEqual(sauve["marge_min_euros"], 40.0)
+        self.assertEqual(sauve["budget_jour_regle"], 180.0)
+        self.assertIn("ecran_casse", sauve["defauts_autorises"])
+
+    def test_mode_agressif(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13"])
+        vue.appliquer_defauts(["batterie_faible"])
+        vue.appliquer_prix_agressif()
+        self.assertEqual(vue.etat.prix_choisi, 161.5)
+        vue.enregistrer()
+        self.assertEqual(R.trouver(self.root, "guide-iphone")["prix_max_article"], 161.5)
+
+    def test_mise_a_jour_formulaire(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13"])
+        vue.appliquer_defauts(["batterie_faible"])
+        vue.appliquer_prix_conseille()
+        vue.enregistrer()
+        vue2 = self._vue()
+        vue2.appliquer_produit("iphone")
+        vue2.appliquer_modeles(["iphone-14"])
+        vue2.appliquer_defauts(["zero"])
+        vue2.appliquer_prix_conseille()
+        vue2.enregistrer()
+        sauve = R.trouver(self.root, "guide-iphone")
+        self.assertEqual(sauve["modeles"], ["iPhone 14"])
+        self.assertTrue(sauve["exiger_zero_defaut"])
+        self.assertEqual(len([r for r in R.lister_regles(self.root) if r["id"] == "guide-iphone"]), 1)
+
+    def test_boutons_enregistrer_presents(self):
+        vue = self._vue()
+        vue.appliquer_produit("iphone")
+        vue.appliquer_modeles(["iphone-13"])
+        vue.appliquer_defauts(["zero"])
+        vue.appliquer_prix_conseille()
+        vue = FormulaireAutocopView(self.salon, vue.etat)
+        labels = [c.label for c in vue.children if isinstance(c, discord.ui.Button)]
+        self.assertIn("Enregistrer & Activer", labels)
+        self.assertIn("Enregistrer la règle", labels)
+        select = next(c for c in vue.children if isinstance(c, discord.ui.Select))
+        self.assertEqual({o.label for o in select.options}, {"Autobuy", "Autocop", "Surveillance"})
+
+
+class SyncCommandesAutocop(unittest.IsolatedAsyncioTestCase):
+    def test_delais_sync(self):
+        self.assertEqual(DELAI_SYNC_AUTOCOP, 45)
+        self.assertEqual(DELAI_RETRY_SYNC_AUTOCOP, 5)
+
+    async def test_sync_retry_apres_timeout(self):
+        appels = {"n": 0}
+
+        async def sync(**_kw):
+            appels["n"] += 1
+            if appels["n"] == 1:
+                raise TimeoutError
+            return []
+
+        tree = NS(sync=sync)
+        ok = await synchroniser_commandes_autocop(tree, guild=NS(id=1), delai=1, retry=0)
+        self.assertTrue(ok)
+        self.assertEqual(appels["n"], 2)
+
+    async def test_planifier_ne_bloque_pas(self):
+        commence = asyncio.Event()
+        fini = asyncio.Event()
+
+        async def sync(**_kw):
+            commence.set()
+            await asyncio.sleep(0.4)
+            fini.set()
+            return []
+
+        tree = NS(sync=sync)
+        salon = NS(tache_sync=None)
+        t0 = time.perf_counter()
+        tache = planifier_sync_commandes(tree, NS(id=1), salon)
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.2)
+        self.assertIs(salon.tache_sync, tache)
+        self.assertFalse(tache.done())
+        await asyncio.wait_for(commence.wait(), 1)
+        self.assertFalse(fini.is_set())
+        await asyncio.wait_for(tache, 2)
+        self.assertTrue(fini.is_set())
+
+    async def test_installer_ne_attend_pas_la_sync(self):
+        import salon_autocop as SA
+
+        lent = asyncio.Event()
+
+        async def sync_lente(tree, guild, delai=45, retry=5):
+            await lent.wait()
+            return True
+
+        guild = NS(
+            id=1,
+            text_channels=[],
+            me=NS(guild_permissions=NS(manage_channels=False), id=1),
+            owner_id=1,
+        )
+        client = discord.Client(intents=discord.Intents.none())
+        salon = None
+        with tempfile.TemporaryDirectory() as tmp:
+            original = SA.synchroniser_commandes_autocop
+            SA.synchroniser_commandes_autocop = sync_lente
+            try:
+                t0 = time.perf_counter()
+                salon = await SA.installer(client, tmp, 1, {}, lambda *_: True, guild)
+                elapsed = time.perf_counter() - t0
+            finally:
+                SA.synchroniser_commandes_autocop = original
+                lent.set()
+                if getattr(salon, "tache_sync", None):
+                    salon.tache_sync.cancel()
+                    try:
+                        await salon.tache_sync
+                    except (asyncio.CancelledError, Exception):
+                        pass
+        self.assertLess(elapsed, 0.5)
+        self.assertIsNotNone(salon)
 
 
 class ConfigDefaut(unittest.TestCase):

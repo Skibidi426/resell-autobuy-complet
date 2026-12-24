@@ -435,6 +435,8 @@ async def main():
                         guilds[0],
                         mp=channel,
                     )
+                    # La synchro /autocop tourne en tâche de fond : ne pas la
+                    # surveiller comme une tâche vitale, sa fin n'arrête pas le bot.
             except Exception as exc:
                 logging.warning("Salon reglages-autocop indisponible (%s)", type(exc).__name__)
             salon = getattr(engine.panneaux, "reglages", None)
@@ -477,6 +479,9 @@ async def main():
         finally:
             if ready.is_set():
                 (root / "STOP").touch()
+            tache_sync = getattr(getattr(engine, "salon_autocop", None), "tache_sync", None)
+            if tache_sync is not None:
+                tache_sync.cancel()
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
