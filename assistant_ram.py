@@ -184,6 +184,9 @@ class Handler(BaseHTTPRequestHandler):
             if chemin == "/api/stock/kanban":
                 import serveur_crm
                 return serveur_crm.get_stock_kanban(self)
+            if chemin == "/api/stock/repricing":
+                import serveur_crm
+                return serveur_crm.get_stock_repricing(self)
             from serveur_crm import routes_get
 
             if routes_get(self, chemin):
