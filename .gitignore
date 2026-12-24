@@ -1,0 +1,48 @@
+# Secrets / env
+.env
+.env.*
+*.env
+!.env.example
+unaligned.key
+*.key
+
+# Dépendances
+node_modules/
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+
+# Cookies, profils navigateur, débogage
+Edge/
+Chrome/
+playwright_chromiumdev_profile*/
+*.localStorage
+*.sessionstorage
+
+# Données d'exécution et bases locales
+local/
+simulation/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-shm
+*.db-wal
+
+# Journaux et traces
+*.log
+latence-test.log
+autobuy-test.log
+
+# États du pilote
+autopilote.json
+autopilote.json.tmp
+
+# OS / éditeur
+Thumbs.db
+Desktop.ini
+.DS_Store

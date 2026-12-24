@@ -1,0 +1,182 @@
+# Modèle sans secret. Copie-le en config.toml et ajoute ton token.
+# Réglages de départ du Chasseur d'iPhone.
+# La plupart se changent ensuite directement sur Discord avec /reglage (pas besoin de toucher ce fichier).
+# Si tu modifies ce fichier : arreter.bat puis lancer.bat.
+
+# Token de ton bot Discord, entre les guillemets (voir LISEZMOI.md, étape 1). NE LE PARTAGE JAMAIS.
+token_discord = ""
+
+# Identifiants Discord des admins du bot (en plus de toi, le créateur du bot, et des gérants du serveur).
+# Exemple : admins = [123]
+admins = []
+
+# Marge minimale (en €) pour une alerte dans le salon.          Discord : /reglage marge
+marge_min = 40
+
+# Marge à partir de laquelle c'est une « pépite » : MP + ping.   Discord : /reglage pepite
+marge_mp = 70
+
+# Secondes entre deux tours (minimum 30).                         Discord : /reglage intervalle
+# Avec une seule recherche « iphone », 30 s = 2 pages Vinted par minute.
+# Plus bas ou plus de recherches = plus de risque que Vinted bloque le bot (il se met alors en pause tout seul).
+intervalle = 60
+
+# Frais de port que tu payes en plus du prix.                     Discord : /reglage port
+frais_port = 5
+
+# Prix minimum : en dessous, ce sont presque toujours des coques ou des arnaques.
+prix_min = 40
+
+# true = annonces à risque (iCloud, Face ID HS, eau...) cachées.  Discord : /reglage risques
+ignorer_risques = true
+
+# Ignorer les vendeurs avec moins d'avis (0 = pas de filtre).     Discord : /reglage avis_min
+avis_min = 0
+
+# Nombre maximum de fiches d'annonce ouvertes par tour (pour rester discret).
+fiches_max = 8
+
+# Heure du résumé quotidien (0 à 23, -1 pour le désactiver).
+heure_resume = 21
+
+# En dessous de ce % de santé batterie, le bot compte une batterie à changer.
+seuil_batterie = 82
+
+# Prix de revente appris = médiane des prix demandés sur Vinted × ce coefficient
+# (un prix demandé est plus haut qu'un prix vendu, et ton iPhone réparé affichera « pièce inconnue »).
+coef_prix_appris = 0.9
+
+# Prix des pièces (en €). L'écran dépend du modèle : réglé plus bas.   Discord : /reglage piece, /reglage ecran
+[couts_reparation]
+batterie = 20
+dos = 40
+connecteur_charge = 15
+camera = 35
+vitre_camera = 8
+haut_parleur = 12
+micro = 15
+boutons = 15
+
+# Valeur en plus selon la capacité (comparée à la capacité de base du modèle).
+[bonus_stockage]
+"64" = 0
+"128" = 15
+"256" = 35
+"512" = 60
+"1024" = 90
+
+# ---------------------------------------------------------------------------
+# Recherches Vinted de départ (lues seulement au tout premier lancement).
+# Ensuite, gère-les sur Discord : /recherche ajouter, /recherche liste, /recherche supprimer
+# ---------------------------------------------------------------------------
+# Une seule recherche « iphone » couvre tous les modèles (le bot garde ceux de la liste plus bas).
+[[recherches]]
+texte = "iphone"
+
+# ---------------------------------------------------------------------------
+# Modèles suivis.
+# revente = prix de revente estimé, une fois réparé avec un écran qui n'est pas d'origine
+#           (sert tant que le bot n'a pas assez d'annonces pour apprendre le vrai prix)
+# ecran = prix d'un écran OLED de remplacement
+# stockage_base = capacité de base du modèle (en Go)
+# dos = (facultatif) prix de la vitre arrière pour ce modèle, sinon celui de [couts_reparation]
+# marge_min = (facultatif) marge minimale pour ce modèle, à la place de celle du salon
+# Ce sont des estimations de départ : ajuste-les avec ce que tu vois vraiment se vendre.
+# ---------------------------------------------------------------------------
+[modeles."iPhone 12 mini"]
+revente = 110
+ecran = 45
+stockage_base = 64
+
+[modeles."iPhone 12"]
+revente = 135
+ecran = 50
+stockage_base = 64
+
+[modeles."iPhone 12 Pro"]
+revente = 170
+ecran = 50
+stockage_base = 128
+
+[modeles."iPhone 12 Pro Max"]
+revente = 210
+ecran = 70
+stockage_base = 128
+
+[modeles."iPhone 13 mini"]
+revente = 180
+ecran = 55
+stockage_base = 128
+
+[modeles."iPhone 13"]
+revente = 190
+ecran = 60
+stockage_base = 128
+
+[modeles."iPhone 13 Pro"]
+revente = 260
+ecran = 90
+stockage_base = 128
+
+[modeles."iPhone 13 Pro Max"]
+revente = 300
+ecran = 100
+stockage_base = 128
+
+# iPhone 11 : écran LCD, donc pas cher. Petite marge par téléphone mais beaucoup d'annonces.
+[modeles."iPhone 11"]
+revente = 105
+ecran = 20
+stockage_base = 64
+
+# iPhone 14 et 14 Plus : la vitre arrière se démonte comme l'écran (pas besoin de laser),
+# d'où un dos bien moins cher que sur les 12 et 13.
+[modeles."iPhone 14"]
+revente = 235
+ecran = 60
+stockage_base = 128
+dos = 20
+
+[modeles."iPhone 14 Plus"]
+revente = 280
+ecran = 70
+stockage_base = 128
+dos = 22
+
+# iPhone 14 Pro : écran cher (Dynamic Island) et plus d'argent en jeu,
+# donc alerte seulement quand il est VRAIMENT pas cher (marge_min propre à ce modèle).
+[modeles."iPhone 14 Pro"]
+revente = 310
+ecran = 100
+stockage_base = 128
+marge_min = 90
+
+# iPhone 15 (23/12/2026) : prix des pièces trouvés chez des vendeurs français, joint et petites fournitures compris.
+# Le dos se démonte tout seul, difficulté modérée (iFixit). Reventes prudentes, sous le milieu des prix demandés.
+[modeles."iPhone 15"]
+revente = 320
+ecran = 60
+dos = 55
+stockage_base = 128
+marge_min = 40
+
+[modeles."iPhone 15 Plus"]
+revente = 330
+ecran = 60
+dos = 55
+stockage_base = 128
+marge_min = 40
+
+[modeles."iPhone 15 Pro"]
+revente = 400
+ecran = 60
+dos = 55
+stockage_base = 128
+marge_min = 40
+
+[modeles."iPhone 15 Pro Max"]
+revente = 480
+ecran = 110
+dos = 65
+stockage_base = 256
+marge_min = 40

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resell bot</title>
+<meta name="claude:search" content="Tableau de bord d'achat-revente : argent placé, plan de revente du stock, calculateur de marge avec frais et port, prix par référence (RAM, SSD, PC, iPhone) et dernières alertes. Page sobre avec chiffres clés, formulaire et tables à filtrer.">
+<style>
+:root{color-scheme:light dark;--fond:light-dark(#f4f5f1,#111613);--carte:light-dark(#fff,#1a211d);--encre:light-dark(#16201b,#eaf0ec);--doux:light-dark(#5d6b63,#9dada4);--trait:light-dark(#dfe3dc,#2c3630);--vert:light-dark(#0b7a4b,#4fd39a);--vert-fond:light-dark(#e2f3ea,#173527);--rouge:light-dark(#b3372b,#ff8d7e);--ambre:light-dark(#8a5a00,#f0c264);--ambre-fond:light-dark(#fbf0d6,#3a2e12);--ombre:0 1px 2px #16201b14}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--fond);color:var(--encre);font:16px/1.5 system-ui,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 72px}
+header{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin-bottom:22px}
+h1{font-size:26px;letter-spacing:-.02em;margin:0}
+h2{font-size:18px;margin:0 0 4px;letter-spacing:-.01em}
+h3{font-size:15px;margin:0 0 6px}
+p{margin:0 0 12px}.phare{font-size:clamp(26px,5vw,42px);line-height:1.1;letter-spacing:-.03em;font-weight:650;max-width:30ch;margin:4px 0 22px;text-wrap:balance}.doux{color:var(--doux);font-size:14px}
+section{background:var(--carte);border:1px solid var(--trait);border-radius:14px;padding:20px;margin-top:18px;box-shadow:var(--ombre)}
+.chiffres{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.chiffre{background:var(--carte);border:1px solid var(--trait);border-radius:14px;padding:14px 16px;box-shadow:var(--ombre)}
+.chiffre b{display:block;font-size:26px;letter-spacing:-.02em;line-height:1.2}.chiffre span{color:var(--doux);font-size:13px}
+.plus{color:var(--vert)}.moins{color:var(--rouge)}
+.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:18px}
+label{display:block;font-size:13px;color:var(--doux);margin-bottom:12px}
+input,select{display:block;width:100%;min-height:44px;margin-top:4px;padding:10px 12px;font:inherit;color:var(--encre);background:var(--fond);border:1px solid var(--trait);border-radius:9px}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--vert);outline-offset:2px}
+.resultat{background:var(--vert-fond);border-radius:12px;padding:16px}.resultat.non{background:var(--ambre-fond)}
+.resultat b.gros{font-size:32px;letter-spacing:-.02em;display:block;line-height:1.2}
+.filtres{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.filtres input{flex:1 1 220px;width:auto;margin:0}
+button{font:inherit;font-size:14px;min-height:44px;padding:8px 16px;border-radius:99px;border:1px solid var(--trait);background:transparent;color:var(--encre);cursor:pointer}
+button[aria-pressed=true]{background:var(--encre);color:var(--carte);border-color:var(--encre)}
+.table{overflow-x:auto;margin:0 -20px;padding:0 20px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{text-align:right;font-weight:600;color:var(--doux);font-size:12.5px;padding:8px 10px;border-bottom:1px solid var(--trait);white-space:nowrap}
+td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--trait);white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0;white-space:normal;min-width:180px}
+tr:last-child td{border-bottom:0}
+@media (max-width:560px){.large{display:none}th:first-child,td:first-child{min-width:130px}}
+a{color:inherit;text-underline-offset:3px;text-decoration-color:var(--doux)}
+.etat{font-size:12.5px;padding:2px 9px;border-radius:99px;border:1px solid var(--trait);color:var(--doux)}
+.etat.vendue{background:var(--vert-fond);color:var(--vert);border-color:transparent}
+details{border-top:1px solid var(--trait);margin-top:12px;padding-top:12px}summary{cursor:pointer;font-weight:600;min-height:28px}ol{margin:8px 0 0;padding-left:22px}li{margin-bottom:6px}
+.option{border-top:1px solid var(--trait);padding:12px 0 2px;display:flex;flex-wrap:wrap;gap:4px 20px;justify-content:space-between}
+@media (max-width:560px){main{padding:20px 14px 60px}section{padding:16px}.table{margin:0 -16px;padding:0 16px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Resell bot</h1><span class="doux" id="date"></span></header>
+<p class="phare" id="phare"></p>
+<div class="chiffres" id="chiffres"></div>
+<section id="stock"><h2>Ce que tu as à revendre</h2><div id="liste-stock"></div></section>
+<section>
+<h2>Est-ce que ça vaut le coup ?</h2>
+<p class="doux">Choisis l'objet, mets le prix affiché sur Vinted. Frais et port sont comptés.</p>
+<div class="deux">
+<div><label>Objet<select id="objet"></select></label><label>Prix affiché (€)<input id="prix" type="number" min="0" step="1" value="30" inputmode="decimal"></label><label>Réparations ou pièces (€)<input id="pieces" type="number" min="0" step="1" value="0" inputmode="decimal"></label></div>
+<div class="resultat" id="resultat" aria-live="polite"></div>
+</div>
+</section>
+<section>
+<h2>iPhone cassés : ne paie jamais plus que ça</h2>
+<p class="doux" id="regle-casses"></p>
+<div class="table"><table><thead><tr><th>iPhone 128 Go</th><th>Écran</th><th>Écran + dos</th><th>Dos</th><th>Batterie</th><th class="large">Revente intact</th></tr></thead><tbody id="casses"></tbody></table></div>
+</section>
+<section>
+<h2>Les prix, référence par référence</h2>
+<p class="doux">« Revente » est le prix prudent que le bot utilise. « Vendues » vient du tracker : des annonces relues plus tard et parties pour de vrai.</p>
+<div class="filtres"><input id="chercher" type="search" placeholder="Chercher : ddr5, iphone 13, rtx…" aria-label="Chercher une référence"><span id="types" class="filtres" style="margin:0"></span></div>
+<div class="table"><table><thead><tr><th>Référence</th><th>Demandé</th><th class="large">Les moins chers</th><th>Revente</th><th>Vendues</th></tr></thead><tbody id="refs"></tbody></table></div>
+<p class="doux" id="nb-refs" style="margin:12px 0 0"></p>
+</section>
+<section>
+<h2>Les dernières alertes</h2>
+<p class="doux" id="bilan-alertes"></p>
+<div class="table"><table><thead><tr><th>Annonce</th><th>Prix</th><th>Marge estimée</th><th class="large">Vue</th><th>Devenue</th></tr></thead><tbody id="alertes"></tbody></table></div>
+</section>
+</main>
+<script>
+{
+const D = /*DONNEES*/null;
+const $ = (i) => document.getElementById(i);
+const eur = (x) => (Math.round(x * 100) / 100).toLocaleString("fr-FR", { minimumFractionDigits: Number.isInteger(Math.round(x * 100) / 100) ? 0 : 2 }) + "\u00a0€";
+const signe = (x) => (x >= 0 ? "+" : "−") + eur(Math.abs(x));
+const el = (nom, texte, classe) => { const e = document.createElement(nom); if (texte != null) e.textContent = texte; if (classe) e.className = classe; return e; };
+const cellules = (cachee, ...l) => { const tr = document.createElement("tr"); tr.cachee = cachee; l.forEach((c, i) => { const td = document.createElement("td"); if (i === tr.cachee) td.className = "large"; td.append(c); tr.append(td); }); return tr; };
+D.refs.sort((a, b) => a.type.localeCompare(b.type) || a.nom.localeCompare(b.nom, "fr", { numeric: true }));
+const NOMS = { ram: "RAM", ssd: "SSD", pc: "PC", iphone: "iPhone" };
+const ETATS = { vendue: "vendue", supprimee: "supprimée", en_ligne: "en ligne", restee: "toujours là", reservee: "réservée" };
+
+$("date").textContent = "Mis à jour le " + new Date(D.fait_le * 1000).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+
+// -- la phrase du haut : ce que tu peux faire de mieux avec ton stock
+{
+  const p = D.suivi.find((s) => s.prix_vente == null && s.plan)?.plan.options[0];
+  $("phare").textContent = p ? p.gain > 0 ? `Ton stock peut te rapporter environ ${Math.round(p.gain)}\u00a0€${p.pire > 0 ? `, ou ${Math.round(p.pire)}\u00a0€ si tu baisses tes prix de 25\u00a0%` : ""}.` : "À ces prix, garde ton stock : tu perdrais de l'argent." : D.vendues ? `${D.vendues.toLocaleString("fr-FR")} vraies ventes observées pour fixer tes prix.` : "Tes prix, ton stock, tes alertes.";
+}
+
+// -- ton argent
+const stock = D.suivi.filter((s) => s.prix_vente == null), vendus = D.suivi.filter((s) => s.prix_vente != null);
+const place = stock.reduce((t, s) => t + s.prix_achat + (s.pieces || 0), 0), gagne = vendus.reduce((t, s) => t + s.prix_vente - (s.frais_vente || 0) - s.prix_achat - (s.pieces || 0), 0);
+for (const [v, t, c] of [[eur(place), `placés dans ${stock.length} achat${stock.length > 1 ? "s" : ""}`], [vendus.length ? signe(gagne) : "0 €", vendus.length ? `gagnés sur ${vendus.length} vente${vendus.length > 1 ? "s" : ""}` : "gagnés, aucune vente notée", vendus.length ? (gagne >= 0 ? "plus" : "moins") : ""],
+  [D.annonces.toLocaleString("fr-FR"), "annonces lues par le bot"], [D.vendues.toLocaleString("fr-FR"), `ventes vues sur ${D.suivies.toLocaleString("fr-FR")} suivies`]]) {
+  const d = el("div", null, "chiffre"); d.append(el("b", v, c), el("span", t)); $("chiffres").append(d);
+}
+
+// -- stock
+if (!stock.length) $("liste-stock").append(el("p", "Rien en stock. Clique « Acheté » sous une alerte pour suivre un achat.", "doux"));
+for (const s of stock) {
+  const cout = s.prix_achat + (s.pieces || 0), d = el("div");
+  d.append(el("h3", s.modele), el("p", `Payé ${eur(cout)}` + (s.plan ? `, soit ${eur(s.plan.seuil)} la barrette : en dessous tu perds.` : ".") + (s.note ? " " + s.note : ""), "doux"));
+  (s.plan ? s.plan.options : []).forEach((o, i) => {
+    const l = el("div", null, "option"), g = el("div"), r = el("div");
+    g.append(el("b", o.nom + (i ? "" : " (mon conseil)")), el("div", `${o.detail} = ${eur(o.total)} · ${o.envois} envois`, "doux"));
+    r.append(el("b", signe(o.gain), o.gain >= 0 ? "plus" : "moins"), el("div", `si tu baisses de 25 % : ${signe(o.pire)}`, "doux"));
+    l.append(g, r); d.append(l);
+  });
+  if (s.plan) {
+    const f = document.createElement("details"); f.append(el("summary", "Quand le colis arrive : quoi vérifier"));
+    const u = el("ol");
+    for (const x of ["Ne valide pas la commande tout de suite : après la livraison, tu as 2 jours pour signaler un problème.",
+      "Compare les numéros de série avec les photos de l'annonce. S'ils sont différents, ce ne sont pas les barrettes montrées.",
+      "Teste chaque barrette seule : le PC démarre et affiche la bonne capacité. Puis lance « Diagnostic de mémoire Windows ».",
+      "Garde une capture par barrette et refais tes propres photos : c'est ce qui rassure ton acheteur.",
+      "Une barrette morte ? Signale-la sur Vinted avec la capture, avant de valider."]) u.append(el("li", x));
+    f.append(u); d.append(f);
+  }
+  $("liste-stock").append(d);
+}
+
+// -- calculateur
+for (const t of Object.keys(NOMS)) {
+  const l = D.refs.filter((r) => r.type === t); if (!l.length) continue;
+  const g = document.createElement("optgroup"); g.label = NOMS[t];
+  for (const r of l) { const o = el("option", r.nom); o.value = D.refs.indexOf(r); g.append(o); }
+  $("objet").append(g);
+}
+$("objet").value = Math.max(0, D.refs.findIndex((r) => r.nom.startsWith("DDR4 8 Go PC portable")));
+function calculer() {
+  const r = D.refs[$("objet").value], prix = Math.max(0, +$("prix").value || 0), pieces = Math.max(0, +$("pieces").value || 0), z = $("resultat");
+  if (!r) return;
+  const port = r.type === "pc" ? 7 : r.type === "iphone" ? 5 : D.port, cout = prix * 1.05 + 0.7 + port + pieces, marge = r.revente - cout, pire = r.revente * 0.85 - cout;
+  const max = Math.max(0, (r.revente * 0.8 - port - pieces - 0.7) / 1.05), bon = pire > 0;
+  z.className = "resultat" + (bon ? "" : " non"); z.replaceChildren(
+    el("b", signe(marge), "gros " + (marge >= 0 ? "plus" : "moins")), el("p", bon ? "Même en vendant 15 % moins cher, tu ne perds pas." : marge > 0 ? "Trop juste : si tu vends 15 % moins cher, tu perds." : "Tu perds de l'argent à ce prix."),
+    el("div", `Tu paies ${eur(cout)} tout compris, tu revends vers ${eur(r.revente)}.`), el("div", `Pire cas : ${signe(pire)}.`), el("div", `Ne dépasse pas ${eur(Math.floor(max))} affichés pour garder 20 % de marge.`),
+    ...(r.n < 12 ? [el("p", `Seulement ${r.n} annonces vues : prix peu sûr.`, "doux")] : []));
+}
+for (const i of ["objet", "prix", "pieces"]) $(i).addEventListener("input", calculer);
+calculer();
+
+// -- iPhone cassés
+$("regle-casses").textContent = `Prix affiché maximum sur Vinted pour qu'il te reste ${eur(D.gain)} une fois la pièce, les frais et le port payés. Face ID mort, iCloud ou carte mère : laisse, quel que soit le prix.`;
+const plafond = (x) => (x >= 15 ? eur(x) : "laisse");
+$("casses").replaceChildren(...D.casses.map((c) => cellules(5, c.nom, el("b", plafond(c.ecran)), plafond(c.ecran_dos), plafond(c.dos), plafond(c.batterie), eur(c.revente))));
+
+// -- références
+let type = "";
+for (const [t, n] of [["", "Tout"], ...Object.entries(NOMS)]) {
+  if (t && !D.refs.some((r) => r.type === t)) continue;
+  const b = el("button", n); b.type = "button"; b.setAttribute("aria-pressed", t === ""); b.onclick = () => { type = t; for (const x of $("types").children) x.setAttribute("aria-pressed", x === b); lister(); }; $("types").append(b);
+}
+const simple = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function lister() {
+  const mots = simple($("chercher").value).split(/\s+/).filter(Boolean);
+  const l = D.refs.filter((r) => (!type || r.type === type) && mots.every((m) => simple(NOMS[r.type] + " " + r.nom).includes(m)));
+  $("refs").replaceChildren(...l.map((r) => cellules(2, r.nom, eur(r.demande), eur(r.bas), el("b", eur(r.vendu ?? r.revente)), r.suivies ? `${r.vendues} sur ${r.suivies}` : "pas encore")));
+  $("nb-refs").textContent = l.length ? `${l.length} référence${l.length > 1 ? "s" : ""}. Les prix demandés viennent de ${l.reduce((t, r) => t + r.n, 0).toLocaleString("fr-FR")} annonces.` : "Aucune référence ne correspond.";
+}
+$("chercher").addEventListener("input", lister); lister();
+
+// -- alertes
+const m = D.mes_alertes;
+$("bilan-alertes").textContent = m.suivies >= 5 ? `Le tracker en a relu ${m.suivies} : ${m.vendues} étaient parties, dont ${m.vite} % dès le premier contrôle.` : "Le tracker relit les alertes le lendemain pour voir si elles sont parties.";
+$("alertes").replaceChildren(...D.alertes.map((a) => {
+  let t = a.titre || a.modele; if (a.url) { t = el("a", t); t.href = a.url; t.target = "_blank"; t.rel = "noopener"; }
+  return cellules(3, t, eur(a.prix), el("span", a.marge == null ? "?" : signe(a.marge), a.marge >= 0 ? "plus" : "moins"), new Date(a.vu_le * 1000).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+    el("span", ETATS[a.statut] || "pas relue", "etat " + (a.statut || "")));
+}));
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||e.id)was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

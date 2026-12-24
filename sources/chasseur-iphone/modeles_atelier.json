@@ -1,0 +1,54 @@
+[
+  {
+    "modele": "iPhone 11 Pro",
+    "stockage": 64,
+    "cible": 135,
+    "ecran": 39.9,
+    "source": "Simulation · 65 % du tarif pro, arrondi inférieur à 5 €",
+    "prix_pro": 215,
+    "url_pro": "https://www.backmarket.fr/fr-fr/price-guide/iphone-11-pro",
+    "qualite": "OLED hard",
+    "entree": 29.9,
+    "url_ecran": "https://www.brico-phone.com/ecrans-pour-iphone-11-pro-4650",
+    "date": "2026-12-23"
+  },
+  {
+    "modele": "iPhone 11 Pro Max",
+    "stockage": 64,
+    "cible": 180,
+    "ecran": 54.9,
+    "source": "Simulation · 65 % du tarif pro, arrondi inférieur à 5 €",
+    "prix_pro": 281,
+    "url_pro": "https://www.backmarket.fr/fr-fr/price-guide/iphone-11-pro-max",
+    "qualite": "OLED hard",
+    "entree": 29.9,
+    "url_ecran": "https://www.brico-phone.com/ecrans-pour-iphone-11-pro-max-4672",
+    "date": "2026-12-23"
+  },
+  {
+    "modele": "iPhone 14 Pro Max",
+    "stockage": 128,
+    "cible": 335,
+    "ecran": 89.9,
+    "source": "Simulation · 65 % du tarif pro, arrondi inférieur à 5 €",
+    "prix_pro": 520,
+    "url_pro": "https://www.backmarket.fr/fr-fr/price-guide/iphone-14-pro-max",
+    "qualite": "OLED soft",
+    "entree": 59.9,
+    "url_ecran": "https://www.brico-phone.com/ecrans-iphone-14-pro-max-7152",
+    "date": "2026-12-23"
+  },
+  {
+    "modele": "iPhone 16",
+    "stockage": 128,
+    "cible": 380,
+    "ecran": 79.9,
+    "source": "Simulation · 65 % du tarif pro, arrondi inférieur à 5 €",
+    "prix_pro": 591,
+    "url_pro": "https://www.backmarket.fr/fr-fr/p/go/06832958-15c7-4784-83c3-5d768671079c",
+    "qualite": "OLED soft",
+    "entree": 49.9,
+    "url_ecran": "https://www.brico-phone.com/ecrans-iphone-16-7408",
+    "date": "2026-12-23"
+  }
+]

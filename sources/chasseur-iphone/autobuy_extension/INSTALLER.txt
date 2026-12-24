@@ -1,0 +1,4 @@
+Version 1.5 — SIMULATION
+Le bot lance lui-même Edge hors ligne. Aucune extension à installer.
+Si la version 1.4 est encore chargée, désactive-la. Le bot ne lui envoie plus de commandes.
+Ne partage pas config.js ni le ZIP qui contient ta clé.

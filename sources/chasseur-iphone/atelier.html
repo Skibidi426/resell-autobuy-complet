@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reprise · Atelier</title><link rel="stylesheet" href="/atelier.css"><script defer src="/atelier.js"></script><script defer src="/atelier_flux.js"></script></head>
+<body><aside><div class="brand"><svg viewBox="0 0 42 42" width="36" height="36" aria-hidden="true"><rect width="42" height="42" rx="12" fill="#c1f572"/><path d="M10 28L26 12M14 12H30V28M22 30L30 22" fill="none" stroke="#142922" stroke-width="4"/></svg>Reprise</div><small>MON ATELIER</small><nav id="nav" aria-label="Sections"></nav><div class="bottom"><b>● &nbsp; Mode local</b><p>Stock local · captures expert transmises à Codex<br>Recherche désactivée<br><span id="copie"></span></p></div></aside>
+<main><header><div><div id="date"></div><h1 id="titre">Vue d’ensemble</h1></div><div class="actions"><button id="refresh" title="Actualiser" aria-label="Actualiser">↻</button><button id="coller">Coller une annonce</button><button class="primary" id="new">＋ Nouvelle fiche</button></div></header>
+<div id="demo" class="bandeau" role="note" hidden>Démonstration : données inventées, effacées à la fermeture. Ton vrai stock n’est pas ici.</div><div id="perime" class="bandeau" role="status" hidden></div><div id="alert" class="bandeau" role="status" hidden></div><section id="vue"><p class="empty">Chargement…</p></section></main>
+<dialog id="fiche"><form id="form"><header><h2 id="edit">Nouvelle fiche</h2><button type="button" class="ferme" aria-label="Fermer">×</button></header>
+<div class="colonnes"><div>
+<div class="grille"><label>Modèle<input name="modele" autocomplete="off" list="liste" required maxlength="120" placeholder="iPhone 13"></label><label>Stockage en Go<input name="stockage" type="number" min="1" max="65536" placeholder="128"></label>
+<label>Étape<select name="statut"></select></label><label>Prochaine relance<input type="date" name="relance"></label>
+<label class="large">Diagnostic<input name="panne" placeholder="Écran cassé, batterie faible, Face ID…" maxlength="200"></label></div>
+<h3>Prix et coûts</h3><div id="couts" class="grille"></div>
+<label class="ecart">Écran du catalogue<select id="piece"></select></label>
+<div id="extras"></div>
+<label class="ecart">Notes et échanges<textarea rows="3" maxlength="2000" name="note"></textarea></label>
+<label class="ecart">Photos · 8 au plus, 12 Mo chacune<input type="file" id="photos" multiple accept="image/jpeg,image/png,image/webp"></label><div class="row" id="galerie"></div>
+<div id="trace"></div></div>
+<div class="cote-droit"><div id="lu" class="boite" hidden></div><div id="simulation" aria-live="polite"></div><div id="conseil"></div></div></div>
+<div id="doublon" class="bandeau" hidden></div><div id="err" role="alert"></div><footer><button type="button" class="ferme">Annuler</button><button class="primary" id="save">Enregistrer</button></footer></form></dialog>
+<datalist id="liste"></datalist>
+<dialog id="collage"><form id="collageform"><header><h2>Coller une annonce</h2><button type="button" class="ferme" aria-label="Fermer">×</button></header><p class="sub">Copie le titre, le prix et la description de l’annonce, puis colle-les ici. La lecture se fait sur ce PC, sans rien ouvrir ni envoyer.</p><textarea name="texte" rows="12" maxlength="20000" required aria-label="Texte de l’annonce" placeholder="iPhone 13 128 Go écran cassé&#10;80 €&#10;Le téléphone fonctionne, seul l’écran est fissuré…"></textarea><p id="collageerr" class="erreur" role="alert"></p><footer><button type="button" class="ferme">Annuler</button><button class="primary">Lire l’annonce</button></footer></form></dialog>
+<dialog id="lot"><form id="venteLot"><header><h2>Vendre sur le lot</h2><button type="button" class="ferme">×</button></header><p id="lotnom"></p><div class="grille"><label>Quantité vendue<input type="number" name="n" min="1" value="1" required></label><label>Prix total reçu (€)<input type="number" name="prix" min="0" step=".01" required></label><label>Frais de vente (€)<input type="number" name="frais" min="0" step=".01" value="0" required></label></div><p id="loterr"></p><footer><button class="primary">Enregistrer la vente</button></footer></form></dialog>
+<dialog id="draft"><form id="draftform"><header><h2>Brouillon local</h2><button class="ferme" type="button">X</button></header><div id="editeur"></div><p id="derreur"></p><footer><button id="sauveDraft" class="primary">Enregistrer le brouillon</button></footer></form></dialog></body></html>

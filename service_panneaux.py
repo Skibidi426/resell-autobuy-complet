@@ -1,0 +1,85 @@
+"""Service Discord des réglages et des alertes locales, sans moteur de paiement."""
+import asyncio
+import json
+import logging
+import sqlite3
+import time
+from pathlib import Path
+import discord
+from acces_discord import connexion
+from searcher import config, ROOT, database, scan
+from salons_pilote import installer, prive
+
+
+def nouveaux(root, cfg, curseur):
+    if (root / "entree").is_dir():
+        scan(root, cfg)
+    if not (root / "ram.sqlite").is_file():
+        return []
+    with database(root) as db:
+        return db.execute(
+            """SELECT id, data FROM events e WHERE id > ?
+               AND NOT EXISTS (SELECT 1 FROM events n WHERE n.url=e.url AND n.id>e.id)
+               ORDER BY id LIMIT 100""", (curseur,)
+        ).fetchall()
+
+
+def dernier(root):
+    if not (root / "ram.sqlite").is_file():
+        return 0
+    with database(root) as db:
+        return db.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+
+
+async def diffuser(root, cfg, panels, curseur):
+    for ident, data in await asyncio.to_thread(nouveaux, root, cfg, curseur):
+        try:
+            annonce = json.loads(data)
+            if isinstance(annonce, dict):
+                await panels.signaler(annonce)
+        except (ValueError, TypeError):
+            logging.warning("Annonce locale illisible, numéro %s", ident)
+        curseur = ident
+    return curseur
+
+
+async def main():
+    cfg = config()
+    root = ROOT / ("simulation" if cfg["dry_run"] else "local")
+    root.mkdir(exist_ok=True)
+    from session_discord import reserver
+    verrou = reserver(root)
+    (root/"STOP_PANNEAUX").unlink(missing_ok=True)
+    curseur = dernier(root)
+    async with discord.Client(intents=discord.Intents(guilds=True)) as c:
+        await connexion(c)
+        app = await c.application_info()
+        owner = app.team.owner_id if app.team else app.owner.id
+        if cfg.get("proprietaire_id") not in (0, None, owner):
+            raise SystemExit("Propriétaire différent.")
+        task = asyncio.create_task(c.connect())
+        try:
+            await asyncio.wait_for(c.wait_until_ready(), 30)
+            panels = await installer(c, root, owner, cfg)
+            if not panels or not panels.valide() or not panels.articles:
+                raise SystemExit("Salons manquants ou permissions insuffisantes.")
+            for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),
+                            (panels.articles.ch, panels.articles.msg)]:
+                saved = await ch.fetch_message(msg.id)
+                print(ch.name, prive(ch, owner), saved.jump_url, len(saved.components), flush=True)
+            print("Panneaux actifs", flush=True)
+            while not task.done() and not (root/"STOP_PANNEAUX").exists():
+                if c.is_ready() and not (root/"STOP").exists():
+                    try:
+                        curseur = await diffuser(root, cfg, panels, curseur)
+                    except (OSError, sqlite3.Error) as exc:
+                        logging.warning("Import suspendu (%s)", type(exc).__name__)
+                await asyncio.sleep(1)
+        finally:
+            await c.close()
+            await asyncio.gather(task, return_exceptions=True)
+            verrou.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

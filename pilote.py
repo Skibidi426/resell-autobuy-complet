@@ -1,0 +1,123 @@
+"""Pilote automatique (autocop) : budget et règles de référence, sous contrôle du propriétaire.
+
+État persisté dans <racine>/autopilote.json. Aucune règle n'achète si le pilote
+n'est pas ARMÉ explicitement, et le plafond dur du moteur reste valable.
+"""
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+FICHIER = "autopilote.json"
+BUDGET_MAX_GLOBAL = 500000  # 5 000,00 € — garde-fou anti-erreur de saisie
+
+PAR_DEFAUT = {"budget_euros": 50.0, "arme": False, "regles": []}
+
+
+def normaliser(s):
+    s = unicodedata.normalize("NFKD", str(s or ""))
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return s.replace("\u00a0", " ").replace("\u202f", " ").strip()
+
+
+def charger(root):
+    p = Path(root) / FICHIER
+    try:
+        etat = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(etat, dict):
+            raise ValueError
+        etat.setdefault("budget_euros", PAR_DEFAUT["budget_euros"])
+        etat.setdefault("arme", False)
+        etat.setdefault("regles", [])
+        return etat
+    except (OSError, ValueError, json.JSONDecodeError):
+        return dict(PAR_DEFAUT, regles=[])
+
+
+def sauvegarder(root, etat):
+    p = Path(root) / FICHIER
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(etat, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def budget_centimes(etat):
+    try:
+        c = round(float(etat.get("budget_euros", 50)) * 100)
+    except (TypeError, ValueError):
+        c = 5000
+    return max(100, min(c, BUDGET_MAX_GLOBAL))
+
+
+def centimes(s):
+    try:
+        f = float(str(s).replace(",", "."))
+        return int(round(f * 100))
+    except (TypeError, ValueError):
+        return None
+
+
+def analyser_reference(texte):
+    """«ddr5 ram 16go en dessous de 70€» -> règle structurée.
+
+    Extrait capacité (go), format (dimm/sodimm) et prix maximal (marqueur
+    «sous / max / moins de / inférieur à / <» ou montant suivi de €).
+    """
+    t = normaliser(texte)
+    gos = [int(g) for g in re.findall(r"(\d{1,3})\s*(?:go|gb|g)\b", t)]
+    fmt = (
+        "SO-DIMM"
+        if re.search(r"so[\s-]?dimm", t)
+        else ("DIMM" if re.search(r"\bdimm\b|\budimm\b", t) else None)
+    )
+    max_c = None
+    m = re.search(
+        r"(?:sous|max(?:imum)?|moins de|inferieur a|max\b|<)\s*(:?\d+(?:[.,]\d{1,2})?)", t
+    )
+    if m:
+        max_c = centimes(m.group(1))
+    if max_c is None:
+        m = re.search(r"(\d+(?:[.,]\d{1,2})?)\s*(?:€|eur\b|euros?\b)", t)
+        if m:
+            max_c = centimes(m.group(1))
+    if max_c is None:
+        max_c = BUDGET_MAX_GLOBAL
+    # Cœur descriptif : sans la phrase de prix, sans la capacité déjà extraite
+    # et sans mots-outils («dessous», «en dessous de», unités…).
+    coeur = re.sub(r"(?:sous|max(?:imum)?|moins de|inferieur a)\s+\d+(?:[.,]\d{1,2})?\s*(?:€|eur\b|euros?\b)?", " ", t)
+    coeur = re.sub(r"\d+(?:[.,]\d{1,2})?\s*(?:€|eur\b|euros?\b)", " ", coeur)
+    coeur = re.sub(r"\b\d{1,3}\s*(?:go|gb|g)\b", " ", coeur)
+    coeur = re.sub(r"\b(?:en\s+)?dessous\b|\ben?\s+dessous\b|\bmax(?:imum)?\b|\bmoins de\b|\binferieur a\b", " ", coeur)
+    mots = [
+        w
+        for w in re.split(r"[^\w]+", coeur)
+        if len(w) >= 3
+        and w not in ("ddr5", "ram", "memoire", "barrette", "pour", "les", "des", "une", "octet")
+    ]
+    return {
+        "reference": str(texte).strip(),
+        "coeur": " ".join(mots),
+        "go": gos[-1] if gos else None,
+        "format": fmt,
+        "max_centimes": max_c,
+    }
+
+
+def correspond(x, regle, budget_c):
+    """Une annonce correspond si le cœur descriptif est couvert, capacité/format
+    compatibles et prix sous le max de la règle ET du budget global."""
+    texte = normaliser(x.get("titre", "") + " " + x.get("description", ""))
+    for mot in regle.get("coeur", "").split():
+        if mot not in texte:
+            return False
+    rg = regle.get("go")
+    if rg and x.get("go") != rg:
+        return False
+    rf = regle.get("format")
+    if rf and x.get("format") != rf:
+        return False
+    if x.get("prix", 10**9) > regle.get("max_centimes", 10**9):
+        return False
+    if x.get("prix", 10**9) > budget_c:
+        return False
+    return True

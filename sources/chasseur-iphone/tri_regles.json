@@ -1,0 +1,77 @@
+[
+ {
+  "motif": "^(?:(?:je |on )?(?:re)?cherche|a la recherche (?:de|d)|(?:i (?:am |m )?)?looking for|wanted|wtb|(?:ich )?suche|gesucht|cerco|cercasi|busco|se busca|compro|procuro|a procura de|(?:ik )?zoek|gezocht|op zoek naar)\\b(?! a vendre)",
+  "raison": "Annonce de recherche, pas une vente",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "\\b(?:boite (?:vide|seule)|(?:juste|uniquement) (?:la )?boite|empty (?:box|packaging)|box only|(?:leere[rs]?|nur(?: die| der| den)?) (?:ovp|karton|verpackung|schachtel)|scatola (?:vuota|sola)|solo (?:la )?(?:scatola|caja)|caja vacia|caixa vazia|(?:so|apenas) (?:a )?caixa|lege doos|alleen (?:de )?doos)\\b",
+  "raison": "Boîte ou emballage vendu seul",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "^(?:chas{1,2}i{1,2}s?|coque|vitre arriere|carcasa|carcaca|back glass|back cover|housing|midframe|frame|gehause|ruckseite|ruckglas|rahmen|telaio|scocca|vetro posteriore|tapa trasera|cristal trasero|tampa traseira|vidro traseiro|behuizing|achterkant|achterglas|achterklep)\\b",
+  "raison": "Châssis ou dos vendu comme pièce",
+  "s_applique_a": "iphone"
+ },
+ {
+  "motif": "^(?:(?:bloc|module|kit|assembly|unidad|blocco|grupo|bloco|eenheid) )?(?:(?:complet[aeo]?|komplett(?:e[rs]?)?|vervangend|replacement|lcd|oled) )?(?:ecran|dalle|screen|display(?:einheit)?|bildschirm|schermo|pantalla|tela|ecra|scherm|beeldscherm)\\b",
+  "raison": "Écran vendu séparément",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "\\b(?:pour (?:les )?pieces|pour (?:la )?reparation|pieces detachees|a reparer|for (?:parts|spares|repair)|(?:parts|spares) (?:only|or repair)|ersatzteil(?:e|spender)|zum ausschlachten|bastler(?:gerat)?|fur bastler|per (?:pezzi|ricambi)|pezzi (?:di ricambio|o riparazione)|da riparare|para (?:piezas|repuestos|despiece|reparar|pecas|conserto|reparacao)|pecas (?:ou|para) reparacao|voor (?:onderdelen|reparatie)|slooptoestel)\\b",
+  "raison": "Pour pièces ou réparation indéterminée",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "\\b(?:ne (?:s allume|demarre|charge|fonctionne|marche) (?:plus|pas)|(?:won t|wont|doesn t|does not|not) (?:turn on|power on|boot|charg(?:e|ing)|work(?:ing)?)|no power|(?:geht|schaltet|startet|ladt|funktioniert) nicht(?: mehr)?(?: an| ein)?|lasst sich nicht einschalten|non (?:si accende|funziona|carica)|no (?:enciende|se enciende|arranca|funciona|carga)|nao (?:liga|carrega|funciona|acende)|(?:gaat|start|laadt|werkt) niet(?: meer)?(?: aan| op)?)\\b",
+  "raison": "Panne de fonctionnement, démarrage ou charge",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "(?<!sans )(?<!aucun )(?<!no )(?<!not )(?<!kein )(?<!nicht )(?<!non )(?<!sin )(?<!sem )(?<!geen )(?<!niet )\\b(?:hs|hors service|en panne|defaut|defectueux|defectueuse|defect(?:ive)?|faulty|damaged|defekt|beschadigt|difettos[oa]|guast[oa]|averiad[oa]|defectuos[oa]|danad[oa]|defeituos[oa]|danificad[oa]|com defeito|kapot|beschadigd)$",
+  "raison": "Défectueux ou endommagé sans diagnostic précis",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "\\b(?:(?:lire|lis|lisez|voir) (?:la )?description|(?:read|see|check) (?:the )?description|beschreibung (?:bitte )?(?:beachten|lesen)|(?:siehe|lies) (?:die )?beschreibung|(?:leggi|leggere|vedi) (?:la )?descrizione|(?:leer?|lea|ver|mirar) (?:la )?descripcion|(?:ler|leia|ver) (?:a )?descricao|(?:lees|zie|bekijk) (?:de )?(?:omschrijving|beschrijving))\\b",
+  "raison": "Description indispensable avant décision",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "\\b(?:hors|sans|pas de|pas sur|pas par|en dehors de|no|not on|not via|outside|kein|ohne|nicht uber|nicht auf|ausserhalb von|fuori da|non su|non tramite|sin|fuera de|nao por|nao pela|fora da|fora do|sem|buiten|geen|niet op|niet via) vinted\\b",
+  "raison": "Transaction hors Vinted",
+  "s_applique_a": "tous"
+ },
+ {
+  "motif": "^[^0-9]+$",
+  "raison": "PC sans aucune référence numérique ni configuration chiffrée",
+  "s_applique_a": "pc"
+ },
+ {
+  "motif": "^(?:apple )?i ?phone$",
+  "raison": "Génération d'iPhone absente",
+  "s_applique_a": "iphone"
+ },
+ {
+  "motif": "^(?:[a-z]+ )*(?:[0-9]+ *x *)?[0-9]+ *(?:g[bo]|gigas?)(?: [a-z]+)*$",
+  "raison": "RAM sans génération ni référence technique",
+  "s_applique_a": "ram"
+ },
+ {
+  "motif": "\\b(?:l?rdimm|reg(?:istered)? ecc|ecc reg(?:istered)?|fully buffered|fb dimm|serveur|server(?:ram|speicher)?|servidor(?:es)?|memoria registrata|pc[345] ?[0-9]{4,5}[a-z]? ?r)\\b",
+  "raison": "Mémoire serveur ou enregistrée",
+  "s_applique_a": "ram"
+ },
+ {
+  "motif": "\\b(?:icloud (?:lock(?:ed)?|bloque|verrouille|gesperrt|sperre|bloccato|bloqueado|geblokkeerd)|(?:bloque|verrouille|locked|gesperrt|bloccato|bloqueado|geblokkeerd) (?:(?:sur|par|by|con|por|no|op) )?icloud|activation lock(?:ed)?|verrouillage d activation|aktivierungssperre|blocco di attivazione|bloqueo de activacion|bloqueio de ativacao|activeringsslot)\\b(?! (?:off|desactive|disabled|aus|uit))",
+  "raison": "Verrouillage iCloud ou activation à vérifier",
+  "s_applique_a": "iphone"
+ },
+ {
+  "motif": "\\b(?:non teste[es]*|pas teste[es]*|untested|not tested|ungepruft|ungetestet|nicht getestet|non testat[oa]|sin probar|no probad[oa]|nao testad[oa]|por testar|ongetest|niet getest)\\b",
+  "raison": "Matériel non testé",
+  "s_applique_a": "tous"
+ }
+]

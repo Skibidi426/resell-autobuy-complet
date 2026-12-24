@@ -1,0 +1,56 @@
+{
+ "ouverture": {
+  "fr": "Bonjour ! Vous accepteriez {p} € ? Je peux payer tout de suite.",
+  "it": "Ciao! Accetteresti {p} €? Posso pagare subito.",
+  "de": "Hi! Wären {p} € für dich okay? Ich kann direkt bezahlen.",
+  "es": "¡Hola! ¿Aceptarías {p} €? Puedo pagar ahora mismo.",
+  "pt": "Olá! Aceitas {p} €? Posso pagar já.",
+  "nl": "Hoi! Is € {p} voor jou oké? Ik kan meteen betalen.",
+  "en": "Hi! Would you take €{p}? I can pay right away."
+ },
+ "relance": {
+  "fr": "Bonjour ! Mon offre de {p} € tient toujours si ça vous intéresse.",
+  "it": "Ciao! Se ti interessa, la mia offerta di {p} € è ancora valida.",
+  "de": "Hi! Mein Angebot von {p} € steht noch, falls du Interesse hast.",
+  "es": "¡Hola! Mi oferta de {p} € sigue en pie por si te interesa.",
+  "pt": "Olá! Se te interessar, mantenho a minha oferta de {p} €.",
+  "nl": "Hoi! Mijn bod van € {p} staat nog, mocht je interesse hebben.",
+  "en": "Hi! My offer of €{p} still stands if you're interested."
+ },
+ "contre": {
+  "fr": "Merci pour votre réponse ! On pourrait se rejoindre à {p} € ?",
+  "it": "Grazie per la proposta! Riusciamo a metterci d'accordo su {p} €?",
+  "de": "Danke für dein Angebot! Können wir uns auf {p} € einigen?",
+  "es": "¡Gracias por la propuesta! ¿Lo dejamos en {p} €?",
+  "pt": "Obrigado pela proposta! Consegues fazer {p} €?",
+  "nl": "Bedankt voor je tegenbod! Kunnen we er € {p} van maken?",
+  "en": "Thanks for the counteroffer! Could we meet at €{p}?"
+ },
+ "dernier": {
+  "fr": "Mon maximum, c'est {p} €. Pas de souci si ça ne vous convient pas !",
+  "it": "Al massimo posso offrire {p} €. Se non ti va bene, nessun problema!",
+  "de": "Mehr als {p} € kann ich leider nicht bieten. Kein Problem, wenn das für dich nicht passt!",
+  "es": "Lo máximo que puedo ofrecer son {p} €. Si no te encaja, no pasa nada.",
+  "pt": "O máximo que posso oferecer é {p} €. Se não der, não há problema!",
+  "nl": "Ik kan maximaal € {p} bieden. Geen probleem als dat voor jou te laag is!",
+  "en": "€{p} is the most I can offer. No worries if that doesn't work for you!"
+ },
+ "accord": {
+  "fr": "D'accord pour {p} € ! Vous pouvez accepter mon offre ou baisser le prix de l'annonce pour que je puisse payer ?",
+  "it": "Per me {p} € vanno bene! Puoi accettare la mia offerta o abbassare il prezzo dell'annuncio così posso pagare?",
+  "de": "{p} € passen für mich! Kannst du mein Angebot annehmen oder den Preis in der Anzeige senken, damit ich bezahlen kann?",
+  "es": "¡Perfecto, lo dejamos en {p} €! ¿Puedes aceptar mi oferta o bajar el precio del anuncio para que pueda pagar?",
+  "pt": "Combinado, {p} €! Podes aceitar a minha proposta ou baixar o preço do anúncio para eu poder pagar?",
+  "nl": "€ {p} is prima! Kun je mijn bod accepteren of de vraagprijs verlagen? Dan kan ik afrekenen.",
+  "en": "€{p} works for me! Could you accept my offer or lower the price on the listing so I can pay?"
+ },
+ "merci": {
+  "fr": "Merci quand même ! C'est un peu au-dessus de mon budget. Si vous changez d'avis, n'hésitez pas à me le dire.",
+  "it": "Grazie comunque! È un po' troppo per me, ma se cambi idea fammi sapere.",
+  "de": "Danke trotzdem! Das ist mir leider etwas zu teuer. Falls du es dir anders überlegst, meld dich gerne.",
+  "es": "¡Gracias de todas formas! Se me va de presupuesto, pero si cambias de opinión, avísame.",
+  "pt": "Obrigado na mesma! Fica um pouco acima do meu orçamento, mas se mudares de ideias, diz-me.",
+  "nl": "Toch bedankt! Dat is voor mij iets te duur. Laat het gerust weten als je je bedenkt.",
+  "en": "Thanks anyway! That's a bit over my budget, but let me know if you change your mind."
+ }
+}

@@ -1,0 +1,15 @@
+dry_run = false
+formats = ["DIMM", "SO-DIMM"]
+capacites = [16, 32]
+plafond_euros = "50.00"
+intervalle_ms = 100
+notifications = true
+port = 47832
+proprietaire_id = 0
+autorisation_plateforme = true
+# Salon autocop : achats autonomes désactivés par défaut (armement explicite).
+autocop = false
+# Points de relais acceptés (liste blanche, vide = aucun filtre supplémentaire).
+point_relais = ["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"]
+# Alerte validation bancaire (3DS) : le bot s'arrête, la validation reste manuelle.
+alerte_bancaire = true

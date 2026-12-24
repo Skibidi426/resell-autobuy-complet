@@ -1,0 +1,317 @@
+"""Bot Discord uniquement sur clic. Aucun import du bot historique."""
+
+import asyncio
+from acces_discord import connexion
+import json
+import logging
+import multiprocessing as mp
+import time
+
+import discord
+from playwright.async_api import async_playwright
+
+from achat import Achat, permitted
+from assistant_ram import serve
+from searcher import ROOT, cents, config, database
+
+LOG = logging.getLogger("achat")
+
+
+def fresh(root, after):
+    with database(root) as db:
+        data = db.execute(
+            """SELECT id,data,ts FROM events a WHERE ts>=? AND
+          NOT EXISTS(SELECT 1 FROM events b WHERE b.url=a.url AND b.id>a.id)
+          ORDER BY id DESC""",
+            (max(after, time.time() - 90),),
+        ).fetchall()
+    return [dict(json.loads(row), id=i, ts=t) for i, row, t in data]
+
+
+class Ping(discord.ui.View):
+    def __init__(self, engine, x):
+        super().__init__(timeout=90)
+        self.engine, self.x = engine, x
+        self.message_id = None
+        self.used = False
+        if engine.cfg["dry_run"]:
+            self.buy.label = "AUTOBUY · simulation"
+
+    @discord.ui.button(label="AUTOBUY", style=discord.ButtonStyle.danger)
+    async def buy(self, i, button):
+        start = time.perf_counter()
+        cfg = self.engine.cfg
+        if (
+            i.user.id != cfg["proprietaire_id"]
+            or i.guild_id is not None
+            or i.channel_id != cfg["mp_id"]
+            or not i.message
+            or not self.message_id
+            or i.message.id != self.message_id
+            or i.message.author.id != i.client.user.id
+            or self.used
+        ):
+            await i.response.send_message(
+                "Clic non autorisé ou déjà utilisé.", ephemeral=True
+            )
+            return
+        self.used = True
+        try:
+            await i.response.defer(ephemeral=True, thinking=True)
+        except Exception:
+            LOG.warning("Accusé Discord impossible. Achat annulé.")
+            return
+        try:
+            result = await self.engine.execute(self.x)
+        except Exception as exc:
+            LOG.warning("Interruption %s", type(exc).__name__)
+            result = "Parcours interrompu. Vérifie Edge avant tout autre achat. Aucun nouvel essai automatique."
+        LOG.info(
+            "Version %s, clic → résultat %.1f ms",
+            self.x["id"],
+            (time.perf_counter() - start) * 1000,
+        )
+        try:
+            await i.followup.send(result, ephemeral=True)
+        except discord.HTTPException:
+            LOG.warning("Résultat non remis. Vérifier Edge.")
+        button.disabled = True
+        self.stop()
+        try:
+            await i.message.edit(view=self)
+        except discord.HTTPException:
+            pass
+
+
+async def notify(channel, engine, x):
+    if not engine.valid(x):
+        return
+    cfg = engine.cfg
+    owner = discord.Object(id=cfg["proprietaire_id"])
+    view = Ping(engine, x)
+    cap = cents(cfg["plafond_euros"]) / 100
+    title = discord.utils.escape_markdown(x["titre"])
+    desc = discord.utils.escape_markdown(x["description"][:550])
+    action = (
+        "Simulation sans commande"
+        if cfg["dry_run"]
+        else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
+    )
+    card = discord.Embed(
+        title=f"DDR5 · {x['go']} Go · {x['format']} · {x['prix'] / 100:.2f} € hors frais",
+        description=f"**{title}**\n{desc}\n\n**{action}**",
+        color=0x197968,
+    )
+    if not cfg["dry_run"]:
+        card.url = x["url"]
+    card.set_footer(text="Valable 90 secondes après import · Clic unique")
+    msg = await channel.send(
+        content=f"<@{owner.id}>",
+        embed=card,
+        view=view,
+        allowed_mentions=discord.AllowedMentions(
+            users=[owner], roles=False, everyone=False, replied_user=False
+        ),
+    )
+    view.message_id = msg.id
+    LOG.info(
+        "Version %s, import → ping %.1f ms", x["id"], (time.time() - x["ts"]) * 1000
+    )
+
+
+async def private_channel(client, cfg, confirm=input):
+    info = await client.application_info()
+    owner = info.team.owner_id if info.team else info.owner.id
+    if cfg.get("proprietaire_id") not in (0, None, owner):
+        raise SystemExit("Propriétaire Discord différent de la configuration.")
+    user = await client.fetch_user(owner)
+    if user.bot or user.id != owner:
+        raise SystemExit("Compte propriétaire invalide.")
+    print(f"Bot Discord {client.user} · Destinataire unique @{user} ({owner})")
+    if await asyncio.to_thread(
+        confirm, "Si c’est ton compte, recopie son nom Discord sans @ : "
+    ) != str(user):
+        raise SystemExit("Compte non confirmé. Aucun MP envoyé.")
+    channel = await user.create_dm()
+    if (
+        channel.type != discord.ChannelType.private
+        or not channel.recipient
+        or channel.recipient.id != owner
+    ):
+        raise SystemExit("Conversation privée non vérifiée.")
+    cfg.update(proprietaire_id=owner, mp_id=channel.id)
+    return channel
+
+
+async def watch(client, engine, start, channel):
+    await client.wait_until_ready()
+    if (
+        channel.type != discord.ChannelType.private
+        or channel.recipient.id != engine.cfg["proprietaire_id"]
+        or channel.id != engine.cfg["mp_id"]
+    ):
+        raise SystemExit("Envoi refusé hors du MP du propriétaire.")
+    mode = (
+        "Simulation, aucun achat."
+        if engine.cfg["dry_run"]
+        else f"Un clic sur AUTOBUY autorise un paiement jusqu’à {cents(engine.cfg['plafond_euros']) / 100:.2f} € livré."
+    )
+    await channel.send(
+        "Veille DDR5 prête pour les nouvelles fiches importées. " + mode,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+    seen = set()
+    print("Discord prêt. Seules les nouvelles fiches seront signalées.")
+    derniere_batterie = 0.0
+    while not (engine.root / "STOP").exists():
+        t = time.perf_counter()
+        batch = await asyncio.to_thread(fresh, engine.root, start)
+        seen.intersection_update(x["id"] for x in batch)
+        for x in batch:
+            if x["id"] in seen:
+                continue
+            seen.add(x["id"])
+            if engine.panneaux is not None:
+                await engine.panneaux.signaler(x)
+            if not engine.pending:
+                await notify(channel, engine, x)
+                # AUTOCOP : achat 100 % automatique si une règle armée correspond.
+                if engine.autocop_actif():
+                    if x.get("auto_eligible"):
+                        x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
+                    if x.get("motif"):
+                        continue
+                    import pilote as P
+
+                    etat = P.charger(engine.root)
+                    if etat.get("arme") and etat.get("confirme"):
+                        regle = next(
+                            (
+                                r
+                                for r in etat.get("regles", [])
+                                if P.correspond(x, r, P.budget_centimes(etat))
+                            ),
+                            None,
+                        )
+                        if regle and engine.panneaux is not None:
+                            resultat = await engine.executer_autocop(
+                                x, regle=regle, etat=etat,
+                                panneaux=engine.panneaux,
+                            )
+                            if resultat and engine.trace:
+                                await engine.trace(x["titre"], x["prix"], str(resultat))
+        # Boucle ~50 ms : réaction quasi instantanée à l'import.
+        reste = 0.05 - (time.perf_counter() - t)
+        if reste > 0:
+            await asyncio.sleep(reste)
+
+
+async def main():
+    cfg = config()
+    if not cfg["dry_run"] and not permitted(cfg):
+        raise SystemExit("Mode réel bloqué sans autorisation de la plateforme.")
+    root = ROOT / ("simulation" if cfg["dry_run"] else "local")
+    root.mkdir(exist_ok=True)
+    from session_discord import reserver
+    verrou = reserver(root)
+    logging.basicConfig(
+        filename=root / "discord.log",
+        level=logging.INFO,
+        format="%(asctime)s %(message)s",
+    )
+    async with (
+        async_playwright() as pw,
+        discord.Client(intents=discord.Intents(guilds=True)) as client,
+    ):
+        await connexion(client)
+        channel = await private_channel(client, cfg)
+        engine = Achat(root, cfg, None)
+        engine.edge_ctx = None
+        engine.pw_context = None
+        page = None
+        if permitted(cfg):
+            import edge_projet
+
+            pw_stop, ctx, page = await edge_projet.ouvrir()
+            await asyncio.to_thread(
+                input,
+                "Connecte-toi à Vinted dans la fenêtre Edge du projet (une seule fois, la session reste) puis Entrée. ",
+            )
+            engine.edge_ctx = (pw_stop, ctx)
+            engine.pw_context = ctx
+            engine.page = page
+        ready = mp.Event()
+        dashboard = mp.Process(target=serve, args=(root, cfg, True, ready))
+        dashboard.start()
+        tasks = []
+        try:
+            if not await asyncio.to_thread(ready.wait, 8):
+                raise SystemExit("Tableau indisponible. Vérifie le port.")
+            # Salons autobuy/autocop : connect() lancé UNE fois d'abord, l'attente
+            # de la passerelle se fait via la tâche déjà créée (jamais avant connect).
+            installer = None
+            try:
+                from salons_pilote import installer as _installer_fn
+                installer = _installer_fn
+            except ImportError:
+                logging.info("salons_pilote absent : panneaux non installés.")
+            tasks = [
+                asyncio.create_task(client.connect()),
+
+            ]
+
+            async def _installer_salons():
+                if installer is None:
+                    return None
+                try:
+                    await client.wait_until_ready()
+                    return await installer(
+                        client, engine.root, channel.recipient.id, cfg
+                    )
+                except Exception as exc:
+                    logging.warning("Panneaux indisponibles (%s)", type(exc).__name__)
+                    return None
+
+            debut_veille = time.time()
+            engine.panneaux = await asyncio.wait_for(_installer_salons(), timeout=45)
+
+            async def trace(titre, prix, resultat):
+                if engine.panneaux is not None:
+                    await engine.panneaux.trace(titre, prix, resultat)
+
+            engine.trace = trace
+            tasks.append(asyncio.create_task(watch(client, engine, debut_veille, channel)))
+            while dashboard.is_alive() and not (root / "STOP").exists():
+                for t in tasks:
+                    if t.done():
+                        t.result()
+                        return
+                await asyncio.sleep(0.1)
+        finally:
+            if ready.is_set():
+                (root / "STOP").touch()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.to_thread(dashboard.join, 8)
+            if dashboard.is_alive():
+                dashboard.terminate()
+            if page and engine.pending and not page.is_closed():
+                await asyncio.to_thread(
+                    input,
+                    "Bot arrêté. Vérifie la commande dans Edge puis Entrée pour fermer.",
+                )
+            if engine.edge_ctx:
+                import edge_projet
+
+                await edge_projet.fermer(*engine.edge_ctx)
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:
+        print("Bot arrêté.", type(exc).__name__)
+        raise SystemExit(1) from None
