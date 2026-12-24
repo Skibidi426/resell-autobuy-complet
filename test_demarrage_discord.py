@@ -125,9 +125,16 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
         return self.bot(discord_achat, "STOP",
                         lambda f: any("Veille DDR5 prête" in m["content"] for m in f.dans("mp")))
 
+    async def accorder(self, faux, r):
+        """Accepte la confirmation privée demandée par la réponse r."""
+        self.assertIn("Confirme en message privé", r["texte"])
+        return await faux.cliquer("mp", "Confirmer")
+
     async def test_service_panneaux(self):
         async with self.service() as (faux, tache):
-            self.assertEqual({c["name"] for c in faux.commandes}, {"reglage", "filtre", "statut"})
+            self.assertEqual({c["name"] for c in faux.commandes}, {"reglages", "statut"})
+            # Même application Discord : les commandes du bot iPhone restent en place.
+            self.assertEqual(faux.globales, [dict(name="stats")])
             for nom, texte in (("autocop", "Règles automatiques"), ("autop", "Mes articles"),
                                ("reglages", "Salon de réglages")):
                 self.assertIn(texte, faux.dans(nom)[0]["content"])
@@ -155,7 +162,9 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
                 ("reprendre", {}, "En cours"),
             ):
                 with self.subTest(sous=sous):
-                    r = await faux.commande("reglage", sous, **options)
+                    r = await faux.commande("reglages", sous, **options)
+                    if "montant" in options:
+                        r = await self.accorder(faux, r)
                     self.assertIn(attendu, r["texte"])
             sauve = json.loads(reglages.FICHIER.read_text(encoding="utf-8"))
             self.assertEqual(sauve["plafond_euros"], "42.50")
@@ -164,32 +173,37 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
 
             for montant in ("abc", "49.99", "5000"):
                 with self.subTest(montant=montant):
-                    r = await faux.commande("reglage", "plafond", montant=montant)
+                    r = await faux.commande("reglages", "plafond", montant=montant)
                     self.assertTrue(r["texte"], "aucune réponse à la commande")
                     self.assertNotIn("enregistré", r["texte"])
+                    self.assertNotIn("Confirme", r["texte"])
 
-            r = await faux.commande("filtre", action="ajouter", mot="rgb")
+            r = await faux.commande("reglages", "filtre", action="ajouter", mot="rgb")
+            self.assertIn("Mots exclus · rgb", r["texte"])
+            r = await faux.commande("reglages", "filtre", action="ajouter", mot="corsair", liste="mots_inclus")
+            self.assertIn("Mots obligatoires · corsair", r["texte"])
+            r = await faux.commande("reglages", "filtre", action="liste")
             self.assertIn("rgb", r["texte"])
-            r = await faux.commande("filtre", action="liste")
-            self.assertIn("rgb", r["texte"])
-            r = await faux.commande("filtre", action="retirer", mot="RGB")
-            self.assertIn("aucun", r["texte"])
-            r = await faux.commande("filtre", action="ajouter", mot="rgb", qui=INTRUS)
+            r = await faux.commande("reglages", "filtre", action="retirer", mot="RGB")
+            self.assertIn("Mots exclus · aucun", r["texte"])
+            r = await faux.commande("reglages", "filtre", action="ajouter", mot="rgb", qui=INTRUS)
             self.assertIn("refusé", r["texte"])
             self.assertEqual(searcher.config()["mots_exclus"], [])
 
     async def test_boutons_et_modales(self):
         async with self.service() as (faux, _):
-            for libelle, valeur, attendu in (
-                ("Plafond article", "38", "Plafond article · 38.00 €"),
-                ("Plafond livré", "44", "Plafond livré · 44.00 €"),
-                ("Budget jour", "90", "90.00 €"),
-                ("Mots exclus", "rgb gaming, kit incomplet", "rgb gaming, kit incomplet"),
+            for libelle, valeurs, attendu in (
+                ("Plafond article", ["38"], "Plafond article · 38.00 €"),
+                ("Plafond livré", ["44"], "Plafond livré · 44.00 €"),
+                ("Budget jour", ["90"], "90.00 €"),
+                ("Mots-clés", ["corsair", "rgb gaming, kit incomplet"], "rgb gaming, kit incomplet"),
             ):
                 with self.subTest(libelle=libelle):
                     r = await faux.cliquer("reglages", libelle)
                     self.assertIsNotNone(r["modale"], faux.refus)
-                    r = await faux.remplir("reglages", r["modale"], valeur)
+                    r = await faux.remplir("reglages", r["modale"], *valeurs)
+                    if libelle != "Mots-clés":
+                        r = await self.accorder(faux, r)
                     self.assertIn(attendu, r["texte"])
             for libelle, attendu in (("Format DIMM", "`dimm`"), ("Format SO-DIMM", "`sodimm`"),
                                      ("Format any", "`any`"), ("Simulation", "Simulation"),
@@ -247,10 +261,11 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
             self.deposer(url="https://www.vinted.fr/items/4244")
             await attendre(lambda: len(faux.dans("mp")) > avant, "Le bot ne signale plus rien")
 
-            r = await faux.commande("reglage", "budget", montant="60")
+            r = await self.accorder(faux, await faux.commande("reglages", "budget", montant="60"))
             self.assertIn("60.00 €", r["texte"])
             r = await faux.commande("statut")
             self.assertIn("En cours", r["texte"])
+            self.assertIn("RAM · RAM DDR5 16 Go SO-DIMM · 40.00 €", r["texte"])
 
 
 if __name__ == "__main__":

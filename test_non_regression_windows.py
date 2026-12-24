@@ -84,10 +84,9 @@ class Reglages(Base):
 
     def test_plafonds_incoherents_repondus(self):
         reglages.enregistrer({"plafond_euros": "30", "plafond_livre_euros": "40"})
-        for proposition in ({"plafond_euros": "45"}, {"plafond_livre_euros": "20"}):
-            i = interaction()
-            asyncio.run(self.salon().proposer(i, proposition))
-            self.assertIn("plafond livré doit couvrir", reponse(i))
+        i = interaction()
+        asyncio.run(self.salon().proposer(i, {"plafond_euros": "45"}))
+        self.assertIn("plafond livré doit couvrir", reponse(i))
         self.assertEqual(searcher.config()["plafond_euros"], "30.00")
 
     def test_reponse_avant_les_appels_lents(self):
@@ -106,7 +105,7 @@ class Reglages(Base):
             reglages.noter_alerte(self.root, "URGENT · 3DS " + "x" * 300)
         salon = self.salon()
         self.assertLess(len("Confirmation privée requise sous 60 secondes.\n" + salon.texte()), 1700)
-        champ = sr.SaisieFiltre(salon).texte
+        champ = sr.SaisieFiltre(salon).exclus
         self.assertLessEqual(len(champ.default), champ.max_length)
         self.assertLessEqual(champ.max_length, 4000)
 

@@ -174,6 +174,7 @@ class Articles:
         url=x.get("url","")
         link=url if re.fullmatch(r"https://www\.vinted\.fr/items/\d+(?:-[\w-]+)?",url) else ""
         await self.ch.send(f"**{x['prix']/100:.2f} €** · {ligne(r)}\n{link}",allowed_mentions=NONE)
+        return True
 
 
 async def installer_articles(parent,prive,guild):

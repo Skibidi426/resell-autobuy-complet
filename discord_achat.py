@@ -8,13 +8,13 @@ import multiprocessing as mp
 import time
 
 import discord
-from discord import app_commands
 from playwright.async_api import async_playwright
 
+import reglages
 from achat import Achat, permitted
 from assistant_ram import serve
 from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
-from salon_reglages import brancher_alertes, enregistrer_commandes
+from salon_reglages import brancher_alertes
 
 LOG = logging.getLogger("achat")
 
@@ -36,7 +36,8 @@ class Ping(discord.ui.View):
         self.engine, self.x = engine, x
         self.message_id = None
         self.used = False
-        if engine.cfg["dry_run"]:
+        self.simulation = engine.cfg["dry_run"]
+        if self.simulation:
             self.buy.label = "AUTOBUY · simulation"
 
     @discord.ui.button(label="AUTOBUY", style=discord.ButtonStyle.danger)
@@ -55,6 +56,12 @@ class Ping(discord.ui.View):
         ):
             await i.response.send_message(
                 "Clic non autorisé ou déjà utilisé.", ephemeral=True
+            )
+            return
+        if self.simulation != cfg["dry_run"]:
+            # Un bouton affiché « simulation » ne doit jamais payer après un passage en réel.
+            await i.response.send_message(
+                "Le mode a changé depuis cette alerte. Attends la suivante.", ephemeral=True
             )
             return
         self.used = True
@@ -130,6 +137,7 @@ async def notify(channel, engine, x):
     LOG.info(
         "Version %s, import → ping %.1f ms", x["id"], (time.time() - x["ts"]) * 1000
     )
+    reglages.noter_alerte(engine.root, f"RAM · {x['titre']} · {x['prix'] / 100:.2f} €")
 
 
 async def private_channel(client, cfg, confirm=input):
@@ -178,23 +186,7 @@ async def watch(client, engine, start, channel):
     derniere_batterie = 0.0
     while not (engine.root / "STOP").exists():
         t = time.perf_counter()
-        try:
-            live = config()
-            for cle in (
-                "dry_run",
-                "plafond_euros",
-                "plafond_livre_euros",
-                "budget_jour",
-                "format_ram",
-                "mots_exclus",
-                "source_annonces",
-                "autocop",
-                "alerte_bancaire",
-            ):
-                if cle in live:
-                    engine.cfg[cle] = live[cle]
-        except (OSError, ValueError):
-            pass
+        reglages.relire(engine.cfg)
         if (engine.root / "PAUSE").exists():
             await asyncio.sleep(0.2)
             continue
@@ -206,6 +198,8 @@ async def watch(client, engine, start, channel):
             seen.add(x["id"])
             if engine.panneaux is not None:
                 await engine.panneaux.signaler(x)
+            if not reglages.mots_inclus_ok(x, engine.cfg):
+                continue
             if not engine.pending:
                 try:
                     await notify(channel, engine, x)
@@ -284,22 +278,9 @@ async def main():
     logging.basicConfig(
         filename=root / "discord.log", **dict(JOURNAL, level=logging.INFO)
     )
-    class ClientAchat(discord.Client):
-        def __init__(self):
-            super().__init__(intents=discord.Intents(guilds=True))
-            self.tree = app_commands.CommandTree(self)
-            self.salon_reglages = None
-
-        async def setup_hook(self):
-            enregistrer_commandes(self, lambda: self.salon_reglages)
-            try:
-                await self.tree.sync()
-            except Exception:
-                logging.warning("Synchronisation des commandes slash impossible.")
-
     async with (
         async_playwright() as pw,
-        ClientAchat() as client,
+        discord.Client(intents=discord.Intents(guilds=True)) as client,
     ):
         await connexion(client)
         channel = await private_channel(client, cfg)
@@ -356,11 +337,11 @@ async def main():
 
             debut_veille = time.time()
             engine.panneaux = await asyncio.wait_for(_installer_salons(), timeout=45)
-            if engine.panneaux is not None:
-                client.salon_reglages = getattr(engine.panneaux, "reglages", None)
-                if client.salon_reglages is not None:
-                    client.salon_reglages.mp = channel
-                    client.salon_reglages.panneaux = engine.panneaux
+            salon = getattr(engine.panneaux, "reglages", None)
+            if salon is not None:
+                salon.mp = channel
+                salon.moteur = engine
+                await salon.actualiser()
             brancher_alertes(
                 engine,
                 channel.recipient.id,
