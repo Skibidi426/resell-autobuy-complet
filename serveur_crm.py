@@ -1,4 +1,4 @@
-"""Routes JSON système du CRM local : santé watchdog et scoring vendeurs.
+"""Routes JSON du CRM local : santé système, scoring vendeurs, historique checkout.
 
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
 uniquement les payloads, sans secret et sans modifier le tableau HTML.
@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from horaires_scan import planning_actif
+from journal_checkout import lister_checkouts, stats_latence
 from score_vendeur import stats_vendeurs
 from watchdog_resell import demarrer, snapshot
 
@@ -81,13 +82,36 @@ def payload_vendeurs(root, cfg=None, limite=80):
     return stats
 
 
-def traiter_get(chemin, root, cfg=None):
-    """Retourne (payload, code) pour les routes /api/systeme/*, sinon None."""
+def payload_historique(root, cfg=None, limite=50):
+    cfg = cfg or {}
+    try:
+        n = int(limite)
+    except (TypeError, ValueError):
+        n = 50
+    rows = lister_checkouts(limite=n, root=root)
+    return dict(
+        ok=True,
+        dry_run=bool(cfg.get("dry_run", True)),
+        source_annonces=str(cfg.get("source_annonces", "dossier")),
+        autocop=bool(cfg.get("autocop", False)),
+        limite=n,
+        checkouts=rows,
+        stats=stats_latence(root=root),
+    )
+
+
+def traiter_get(chemin, root, cfg=None, limite=50):
+    """Retourne (payload, code) pour /api/systeme/* et /api/checkouts/*, sinon None."""
+    chemin = str(chemin or "").split("?", 1)[0]
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
     if chemin == "/api/systeme/vendeurs":
         return payload_vendeurs(root, cfg), 200
-    if str(chemin or "").startswith("/api/systeme/"):
+    if chemin.startswith("/api/systeme/"):
+        return {}, 404
+    if chemin == "/api/checkouts/historique":
+        return payload_historique(root, cfg, limite=limite), 200
+    if chemin.startswith("/api/checkouts/"):
         return {}, 404
     return None
 
