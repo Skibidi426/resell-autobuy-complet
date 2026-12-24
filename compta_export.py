@@ -194,58 +194,67 @@ def export_html(root, mois=None):
         for libelle, valeur in kpis
     )
     if lignes:
-        corps = "".join(
-            "<tr>"
-            f"<td>{html.escape(str(r.get('titre') or ''))}</td>"
-            f"<td><span class=\"pastille\">{html.escape(str(r.get('statut') or ''))
-            }</span></td>"
-            f"<td class=\"n\">{_mois_de(r)}</td>"
-            f"<td class=\"n\">{_eur(crm.cout_total_cts(r))}</td>"
-            "<td class=\"n\">"
-            + (
-                _eur(int(r["prix_revente_reel_cts"]))
-                if r.get("prix_revente_reel_cts") not in (None, "")
-                else "—"
+        rangees = []
+        for r in lignes:
+            titre = html.escape(str(r.get("titre") or ""))
+            statut = html.escape(str(r.get("statut") or ""))
+            mois_ligne = _mois_de(r)
+            cout = _eur(crm.cout_total_cts(r))
+            if r.get("prix_revente_reel_cts") not in (None, ""):
+                revente = _eur(int(r["prix_revente_reel_cts"]))
+            else:
+                revente = "—"
+            marge = _eur(int(r.get("marge_realisee_cts") or 0))
+            rangees.append(
+                "<tr>"
+                "<td>" + titre + "</td>"
+                '<td><span class="pastille">' + statut + "</span></td>"
+                '<td class="n">' + mois_ligne + "</td>"
+                '<td class="n">' + cout + "</td>"
+                '<td class="n">' + revente + "</td>"
+                '<td class="n">' + marge + "</td>"
+                "</tr>"
             )
-            + "</td>"
-            f"<td class=\"n\">{_eur(int(r.get('marge_realisee_cts') or 0))}</td>"
-            "</tr>"
-            for r in lignes
-        )
+        corps = "".join(rangees)
     else:
         corps = '<tr><td class="vide" colspan="6">Aucune opération sur la période.</td></tr>'
-    return f"""<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Export comptable — {periode}</title>
-<style>{_STYLE_CSS}</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="bandeau">
-    <h1>Export comptable — {periode}</h1>
-    <p>{html.escape(sous_titre)}</p>
-  </div>
-  <div class="carte">
-    <div class="kpi-grille">{cartes_kpi}</div>
-  </div>
-  <div class="carte">
-    <table>
-      <thead><tr>
-        <th>Titre</th><th>Statut</th><th class="n">Mois</th>
-        <th class="n">Coût total</th><th class="n">Revente réelle</th>
-        <th class="n">Marge</th>
-      </tr></thead>
-      <tbody>{corps}</tbody>
-    </table>
-  </div>
-  <p class="note">Document généré localement (crm.sqlite) — aucune donnée transmise.</p>
-</div>
-</body>
-</html>
-"""
+    sous_titre_html = html.escape(sous_titre)
+    return "\n".join(
+        [
+            "<!DOCTYPE html>",
+            '<html lang="fr">',
+            "<head>",
+            '<meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            "<title>Export comptable — " + periode + "</title>",
+            "<style>" + _STYLE_CSS + "</style>",
+            "</head>",
+            "<body>",
+            '<div class="wrap">',
+            '  <div class="bandeau">',
+            "    <h1>Export comptable — " + periode + "</h1>",
+            "    <p>" + sous_titre_html + "</p>",
+            "  </div>",
+            '  <div class="carte">',
+            '    <div class="kpi-grille">' + cartes_kpi + "</div>",
+            "  </div>",
+            '  <div class="carte">',
+            "    <table>",
+            "      <thead><tr>",
+            '        <th>Titre</th><th>Statut</th><th class="n">Mois</th>',
+            '        <th class="n">Coût total</th><th class="n">Revente réelle</th>',
+            '        <th class="n">Marge</th>',
+            "      </tr></thead>",
+            "      <tbody>" + corps + "</tbody>",
+            "    </table>",
+            "  </div>",
+            '  <p class="note">Document généré localement (crm.sqlite) — aucune donnée transmise.</p>',
+            "</div>",
+            "</body>",
+            "</html>",
+            "",
+        ]
+    )
 
 
 def synthese_kanban(root):
