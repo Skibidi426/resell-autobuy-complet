@@ -6,8 +6,14 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from controles import CONTROLE, FICHE
-from searcher import cents, database
+from controles import CONTROLE, FICHE, SESSION
+from searcher import (
+    cents,
+    database,
+    format_accepte,
+    plafond_article_centimes,
+    plafond_livre_centimes,
+)
 
 CHECKOUT = re.compile(r"^https://www\.vinted\.fr/checkout(?:[/?#]|$)")
 VERIFY = (
@@ -45,11 +51,18 @@ CARTE_VISIBLE = r"""() => {
  });
 }"""
 
-# Point relais : liste blanche (normalisée sans accents, comparaison souple).
+# Point relais : liste blanche. Correspondance réelle après normalisation
+# (accents, casse, ponctuation). Un préfixe de 12 caractères ne suffit plus.
 RELAIS_OK = r"""liste=>{
- const n=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- const t=n(document.body ? document.body.innerText : '');
- return liste.some(x=>{const k=n(String(x));return k&&(t.includes(k)||k.slice(0,12)&&t.includes(k.slice(0,12)))});
+ const n=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
+ const compact=s=>n(s).replace(/ /g,'');
+ const brut=document.body ? document.body.innerText : '';
+ const t=n(brut), tc=compact(brut);
+ return liste.some(x=>{
+  const k=n(String(x));
+  if(!k || k.length<8) return false;
+  return t.includes(k) || tc.includes(compact(k));
+ });
 }"""
 
 # Détection d'une authentification bancaire (3DS) : le bot s'arrête, la validation reste manuelle.
@@ -58,6 +71,36 @@ ALERTE_3DS = r"""() => {
  return /(?:validez|confirmez|autorisez|approuvez|authentifiez|valider|confirmer|approve|confirm|authorize).{0,110}(?:application bancaire|votre banque|appli bancaire|banking app|bank app)|(?:ouvrez|ouvrez votre|open).{0,50}(?:application bancaire|appli bancaire|application de votre banque|banking app)|(?:3[- ]?d[- ]?secure|authentification forte|authentification bancaire).{0,50}(?:requise?|necessaire|en cours|required|challenge)|(?:saisissez|entrez|enter).{0,35}(?:code de securite|code de verification|one.time password|code recu par sms)/i.test(t)
  || [...document.querySelectorAll('iframe')].some(f=> f.getClientRects().length && /3[- ]?d[- ]?s(?:ecure)?|acs[-_ ]?challenge/i.test(f.title+' '+f.name));
 }"""
+
+# CAPTCHA / session bloquée : pause propre, aucun contournement.
+ALERTE_CAPTCHA = r"""() => {
+ const visible=e=>e&&e.getClientRects().length&&e.checkVisibility({opacityProperty:true,visibilityProperty:true});
+ const t=(document.body?.innerText||'');
+ if(/ta session a été bloquée/i.test(t.slice(0,400))) return true;
+ return [...document.querySelectorAll('iframe[src*="captcha-delivery"],iframe[src*="captcha/"],[data-testid="captcha"]')].some(visible);
+}"""
+
+
+def normaliser_relais(s):
+    import unicodedata
+
+    t = unicodedata.normalize("NFD", str(s or ""))
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower()
+    t = re.sub(r"[^a-z0-9]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def relais_autorise(texte_page, liste):
+    """True seulement si une entrée normalisée complète apparaît dans la page."""
+    page = normaliser_relais(texte_page)
+    compact_page = page.replace(" ", "")
+    for brut in liste or []:
+        k = normaliser_relais(brut)
+        if not k or len(k) < 8:
+            continue
+        if k in page or k.replace(" ", "") in compact_page:
+            return True
+    return False
 
 
 def latest(root, item, reserve=False, total_centimes=None, auto=None):
@@ -132,7 +175,9 @@ class Achat:
         self.trace = None
         self.mode_auto = False
         self.panneaux = None
-        self.mode_auto = False
+        self.notifier = None
+        self.alerte_urgente = None
+        self._paiement_engage = False
 
     def relais_autorises(self):
         r = self.cfg.get("point_relais")
@@ -143,6 +188,71 @@ class Achat:
 
     def alerte_3ds(self):
         return bool(self.cfg.get("alerte_bancaire", True))
+
+    async def alerter_urgence(self, message):
+        """Envoie une alerte urgente (3DS / captcha) sans contourner le défi.
+
+        Ordre : callback async `notifier` / `alerte_urgente`, puis `trace`,
+        puis le salon autocop déjà branché sur `panneaux`.
+        """
+        texte = str(message)
+        for nom in ("notifier", "alerte_urgente"):
+            cb = getattr(self, nom, None)
+            if callable(cb):
+                res = cb(texte)
+                if asyncio.iscoroutine(res):
+                    await res
+                return True
+        if callable(getattr(self, "trace", None)):
+            try:
+                await self.trace("URGENCE", 0, texte)
+                return True
+            except Exception:
+                pass
+        panneaux = getattr(self, "panneaux", None)
+        canal = getattr(panneaux, "cop", None) or getattr(panneaux, "buy", None)
+        if canal is not None and hasattr(canal, "send"):
+            try:
+                await canal.send(texte)
+                return True
+            except Exception:
+                pass
+        return False
+
+    async def defi_visible(self, page):
+        """Retourne '3ds', 'captcha' ou None. Lecture seule."""
+        if page is None or page.is_closed():
+            return None
+        try:
+            if await page.evaluate(ALERTE_CAPTCHA):
+                return "captcha"
+        except Exception:
+            pass
+        try:
+            etat = await page.evaluate(SESSION)
+            if etat == "verification":
+                return "captcha"
+            if etat == "bloque":
+                return "captcha"
+        except Exception:
+            pass
+        if self.alerte_3ds():
+            try:
+                if await page.evaluate(ALERTE_3DS):
+                    return "3ds"
+            except Exception:
+                pass
+        return None
+
+    async def surveiller_defi(self, page, tours=8):
+        for _ in range(tours):
+            if page is None or page.is_closed():
+                return None
+            motif = await self.defi_visible(page)
+            if motif:
+                return motif
+            await asyncio.sleep(0.5)
+        return None
 
     @staticmethod
     def _migrer_orders(db):
@@ -205,9 +315,9 @@ class Achat:
         # Budget QUOTIDIEN indépendant (etat['budget_euros']).
         budget_quotidien = P.budget_centimes(etat)
         # Plafond PAR COMMANDE auto : etat['plafond_euros'] sinon config.
-        plafond_cmd = P.centimes(etat["plafond_euros"]) if "plafond_euros" in etat else cents(self.cfg["plafond_euros"])
+        plafond_cmd = P.centimes(etat["plafond_euros"]) if "plafond_euros" in etat else plafond_livre_centimes(self.cfg)
         if plafond_cmd is None:
-            plafond_cmd = cents(self.cfg["plafond_euros"])
+            plafond_cmd = plafond_livre_centimes(self.cfg)
         # Deux bornes distinctes et cumulatives.
         return max(0, min(plafond_cmd, budget_quotidien - depense))
 
@@ -238,24 +348,40 @@ class Achat:
         dispo = self.budget_autocop_disponible()
         if dispo is None or dispo <= 0:
             return None
-        estimation_total = x["prix"]
-        if estimation_total > dispo:
+        # Garde préliminaire sur le prix ARTICLE. Le total livré réel est
+        # revalidé dans checkout() contre le budget restant.
+        if x["prix"] > dispo:
             return None
         self.regle_auto = regle
         self.mode_auto = True
         try:
+            if x["prix"] > self.plafond_article_actuel():
+                return None
             return await self.execute(x)
         finally:
             self.mode_auto = False
 
     def plafond_actuel(self):
+        """Plafond PAR COMMANDE historique : total livré en mode auto pilote."""
+        return self.plafond_livre_actuel()
+
+    def plafond_article_actuel(self):
+        """Prix article max. Un article déjà au-dessus du plafond livré est hors jeu."""
+        if self.mode_auto:
+            # En auto, le plafond pilote PAR COMMANDE (livré) borne aussi l'article.
+            return self.plafond_livre_actuel()
+        return plafond_article_centimes(self.cfg)
+
+    def plafond_livre_actuel(self):
+        """Total livré max (article + port + protection)."""
         if self.mode_auto:
             import pilote
             state = pilote.charger(self.root)
             if not (state.get("arme") and state.get("confirme")):
                 return 0
-            return cents(state.get("plafond_euros", self.cfg["plafond_euros"]))
-        return cents(self.cfg["plafond_euros"])
+            brut = state.get("plafond_euros", self.cfg.get("plafond_livre_euros", self.cfg["plafond_euros"]))
+            return cents(brut)
+        return plafond_livre_centimes(self.cfg)
 
     def valid(self, x):
         return (
@@ -263,9 +389,9 @@ class Achat:
             and 0 <= time.time() - x["ts"] <= 90
             and not x["motif"]
             and x["disponible"] is True
-            and x["format"] in self.cfg["formats"]
+            and format_accepte(x.get("format") or "", self.cfg)
             and x["go"] in self.cfg["capacites"]
-            and 0 < x["prix"] <= self.plafond_actuel()
+            and 0 < x["prix"] <= self.plafond_article_actuel()
         )
 
     async def execute(self, x):
@@ -278,21 +404,44 @@ class Achat:
                 return "Simulation uniquement. Aucun accès à Vinted ni achat."
             if not permitted(self.cfg) or self.page is None:
                 return "Achat désactivé."
-            async with asyncio.timeout(150):
-                return await self.checkout(x)
+            self._paiement_engage = False
+            try:
+                async with asyncio.timeout(150):
+                    return await self.checkout(x)
+            finally:
+                # Un échec / abort ne doit jamais laisser pending=True.
+                # Après un clic Payer, pending reste True : la session est engagée.
+                if not self._paiement_engage:
+                    self.pending = False
 
     async def checkout(self, x):
         p = self.page
+        self._paiement_engage = False
+        try:
+            return await self._checkout(x, p)
+        finally:
+            if not self._paiement_engage:
+                self.pending = False
+
+    async def _checkout(self, x, p):
         if p.is_closed() or urlsplit(p.url).path.startswith(("/checkout", "/payment")):
             return "Vérifie la fenêtre Edge avant tout achat."
         ident = x["url"].rsplit("/", 1)[1]
-        cap = self.plafond_actuel()
+        cap_article = self.plafond_article_actuel()
+        cap_livre = self.plafond_livre_actuel()
         response = await p.goto(x["url"], wait_until="domcontentloaded", timeout=7000)
         if not response or response.status != 200:
             return "Annonce inaccessible. Aucun nouvel essai."
+        defi = await self.defi_visible(p)
+        if defi:
+            await self.alerter_urgence(
+                f"URGENT · {defi.upper()} détecté avant achat. Validation manuelle requise. Aucun contournement."
+            )
+            return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         f = await (
             await p.wait_for_function(READY, arg=ident, polling=40, timeout=4000)
         ).json_value()
+        protege = cents(f["protege"]) if f.get("protege") else None
         if (
             f["titre"] != x["titre"]
             or f["description"] != x["description"]
@@ -305,14 +454,15 @@ class Achat:
             )
             or cents(f["prix"]) != x["prix"]
             or cents(f["affiche"]) != x["prix"]
-            or not x["prix"] <= cents(f["protege"]) <= cap
+            or x["prix"] > cap_article
+            or protege is None
+            or not x["prix"] <= protege <= cap_livre
         ):
             return "La fiche ou le prix diffère de l’alerte. Arrêt."
         if not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto) or not self.valid(x):
             return "Alerte révoquée."
         self.pending = True
         if not await p.evaluate(VERIFY, dict(id=ident, snapshot=f)):
-            self.pending = False
             return "Fiche non vérifiable."
         # Checkout : même onglet ou nouvel onglet (Vinted 2026, parfois ~70 s).
         # Réaction rapide : wait_for_url (événement) + scrutation 0,2 s du contexte.
@@ -337,9 +487,14 @@ class Achat:
                 if i % 25 == 24 and p.is_closed():
                     break
         if not checkout_page:
-            self.pending = False
             return "Le récapitulatif ne s'est pas ouvert. Aucun paiement."
         p = checkout_page
+        defi = await self.defi_visible(p)
+        if defi:
+            await self.alerter_urgence(
+                f"URGENT · {defi.upper()} détecté au récapitulatif. Validation manuelle requise. Aucun contournement."
+            )
+            return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         # Empreinte d'identité : posée APRÈS vérification de la fiche, sur la page de
         # checkout (sessionStorage survit à la navigation dans le même onglet).
         # Best-effort : certains documents refusent sessionStorage ; l'identité reste
@@ -348,7 +503,9 @@ class Achat:
             await p.evaluate("id=>sessionStorage.setItem('__autobuyIdentity', String(id))", ident)
         except Exception:
             pass
-        args = dict(id=ident, prix=x["prix"], max=cap, payer=False, attendu=None, titre=f["titre"])
+        args = dict(
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=f["titre"]
+        )
         # Total stable : lectures rapprochées (0,25 s) bornées à ~20 s de rendu.
         total = None
         prev = None
@@ -360,8 +517,9 @@ class Achat:
             prev = v
             await asyncio.sleep(0.25)
         if not total:
-            self.pending = False
             return "Récapitulatif non vérifiable. Aucun paiement."
+        if total > cap_livre:
+            return "Total livré au-dessus du plafond. Aucun paiement."
         if await p.evaluate(CONTROLE, args) != total or not self.valid(x):
             return "Total instable ou arrêt demandé. Aucun paiement."
         # Point relais : vérifier la liste blanche avant tout paiement.
@@ -386,14 +544,14 @@ class Achat:
             if depense is None:
                 return "Dépense du jour incertaine. Blocage prudent. Aucun paiement."
             budget_quotidien = P.budget_centimes(etat)
-            # Plafond PAR COMMANDE auto : etat['plafond_euros'] sinon config.
+            # Plafond PAR COMMANDE auto : total LIVRÉ, etat['plafond_euros'] sinon config.
             plafond_cmd = (
                 P.centimes(etat["plafond_euros"])
                 if "plafond_euros" in etat
-                else cents(self.cfg["plafond_euros"])
+                else plafond_livre_centimes(self.cfg)
             )
             if plafond_cmd is None:
-                plafond_cmd = cents(self.cfg["plafond_euros"])
+                plafond_cmd = plafond_livre_centimes(self.cfg)
             reste = min(plafond_cmd, budget_quotidien - depense)
             if total > reste:
                 return "Total au-dessus du budget quotidien restant. Aucun paiement."
@@ -406,6 +564,12 @@ class Achat:
                     return "Panneaux injoignables. Blocage prudent. Aucun paiement."
             else:
                 return "Aucun canal de traçabilité. Aucun paiement automatique."
+        defi = await self.defi_visible(p)
+        if defi:
+            await self.alerter_urgence(
+                f"URGENT · {defi.upper()} détecté avant paiement. Validation manuelle requise. Aucun contournement."
+            )
+            return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x):
@@ -415,17 +579,17 @@ class Achat:
             != total
         ):
             return "Contrôle final refusé. Vérifie Edge."
-        if self.alerte_3ds():
-            # Suivi 3DS : si la page demande une validation bancaire, prévenir puis s'arrêter.
-            async def _alerte():
-                for _ in range(8):
-                    if p.is_closed():
-                        return
-                    try:
-                        if await p.evaluate(ALERTE_3DS):
-                            return
-                    except Exception:
-                        return
-                    await asyncio.sleep(0.5)
-            asyncio.create_task(_alerte())
+        self._paiement_engage = True
+        motif = await self.defi_visible(p)
+        if not motif:
+            motif = await self.surveiller_defi(p, tours=4)
+        if motif:
+            await self.alerter_urgence(
+                f"URGENT · {motif.upper()} après demande de paiement. "
+                "Valide manuellement dans Edge / ta banque. Aucun contournement."
+            )
+            return (
+                f"Paiement demandé pour {total / 100:.2f} € livré. "
+                f"{motif.upper()} détecté : pause, validation manuelle. Achat non confirmé."
+            )
         return f"Paiement demandé pour {total / 100:.2f} € livré. Vérifie Edge et ta banque. Achat non confirmé."

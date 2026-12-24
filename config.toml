@@ -1,7 +1,12 @@
-dry_run = false
+dry_run = true
 formats = ["DIMM", "SO-DIMM"]
+# any = DIMM, SO-DIMM ou format non précisé ; dimm / sodimm = filtre strict.
+format_ram = "any"
 capacites = [16, 32]
+# Plafond du prix article (hors frais). Un article déjà au-dessus ne peut pas passer.
 plafond_euros = "50.00"
+# Plafond du total livré (article + port + protection). Défaut = plafond_euros.
+plafond_livre_euros = "50.00"
 intervalle_ms = 100
 notifications = true
 port = 47832
@@ -13,3 +18,8 @@ autocop = false
 point_relais = ["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"]
 # Alerte validation bancaire (3DS) : le bot s'arrête, la validation reste manuelle.
 alerte_bancaire = true
+# Source des annonces : "dossier" (JSON local / simulation) ou "vinted" (recherche Playwright).
+source_annonces = "dossier"
+# Pause polie entre deux lectures Vinted (secondes). Aucun contournement anti-bot.
+intervalle_recherche_s = 25
+recherche_vinted = "ddr5 ram"

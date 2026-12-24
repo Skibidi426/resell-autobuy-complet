@@ -78,6 +78,7 @@ CONTROLE = r"""({id,prix,max,attendu,payer,titre,simulation})=>{
  })();
  const port=lire(/^(?:Livraison|Frais de port|Frais d.envoi|Frais de livraison)\s*:?\s*(?=\d|$)/i);
  const protection=lire(/^(?:Frais de protection acheteurs?|Protection acheteurs?|Frais Vinted)\s*:?\s*(?=\d|$)/i);
+ // max = plafond du TOTAL LIVRÉ (article + port + protection), pas le prix article seul.
  if(article===null||article!==prix||port===null||protection===null||!total||total>max||total!==article+port+protection)return null;
  // Identité de l'article.
  //  - PAIEMENT : exige UN lien visible unique vers /items/<id> correspondant. Le titre
