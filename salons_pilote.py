@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 import discord
 import pilote
+import reglages
 
 SILENCE = discord.AllowedMentions.none()
 BUDGETS = (20, 30, 50, 70)
@@ -132,7 +133,8 @@ class Panneaux:
     async def signaler(self, x):
         if self.articles:
             try:
-                await self.articles.signaler(x)
+                if await self.articles.signaler(x):
+                    reglages.noter_alerte(self.root, f"ARTICLE · {x['titre']} · {x['prix']/100:.2f} €")
             except (discord.HTTPException, OSError, ValueError):
                 logging.warning("Alerte article indisponible.")
 
@@ -265,6 +267,7 @@ class Panneaux:
                 result = "résultat à vérifier"
             await self.cop.send(f"{propre(titre)} · {int(prix_centimes)/100:.2f} € · {result}",
                                 allowed_mentions=SILENCE)
+            reglages.noter_alerte(self.root, f"AUTOCOP · {titre} · {int(prix_centimes)/100:.2f} € · {result}")
 
 
 async def installer(client, root, owner, cfg):

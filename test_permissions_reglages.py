@@ -26,6 +26,7 @@ def interaction(uid=1, ch=21, guild=True):
             edit_message=AsyncMock(),
         ),
         followup=NS(send=AsyncMock()),
+        edit_original_response=AsyncMock(),
     )
 
 

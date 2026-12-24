@@ -11,41 +11,68 @@ from discord import app_commands
 
 import pilote
 import reglages
-from searcher import cfg_live
 
 SILENCE = discord.AllowedMentions.none()
-PING = discord.AllowedMentions(everyone=False, roles=False, replied_user=False)
+DEJA_REPONDU = 40060  # code Discord : interaction déjà accusée
+VERROUILLE = "Fichier de réglages verrouillé par un autre programme. Vérifie avec /statut, puis réessaie."
+AUTOCOP_ARRETE = "Autocop est arrêté. Réactive-le dans #autocop."
+LIBELLES = {
+    "plafond_euros": "Plafond article",
+    "plafond_livre_euros": "Plafond livré",
+    "budget_jour": "Budget Autocop par jour",
+    "format_ram": "Format RAM",
+    "mots_inclus": "Mots obligatoires",
+    "mots_exclus": "Mots exclus",
+    "dry_run": "Mode",
+    "source_annonces": "Source",
+    "pause": "Surveillance",
+}
 
 
-def propre(value):
-    text = " ".join(str(value).split())
-    if reglages.SECRET.search(text):
-        return "Contenu masqué"
-    return discord.utils.escape_markdown(text[:180])
+def lisible(cle, valeur):
+    if cle in reglages.MONTANTS:
+        return f"{valeur} €"
+    if cle in ("mots_inclus", "mots_exclus"):
+        return reglages.abreger(discord.utils.escape_markdown(", ".join(valeur)), 500) or "aucun"
+    if cle == "dry_run":
+        return "simulation" if valeur else "ACHATS RÉELS"
+    if cle == "pause":
+        return "en pause" if valeur else "en cours"
+    return str(valeur)
 
 
-async def accuser(i):
-    """Discord abandonne une interaction sans réponse au bout de 3 secondes."""
-    if not i.response.is_done():
-        await i.response.defer(ephemeral=True, thinking=True)
+async def accuser(i, **kwargs):
+    """Accuse réception : Discord attend une réponse en 3 secondes.
+
+    Le bot iPhone utilise la même application Discord. S'il tourne aussi, il reçoit la
+    commande et peut répondre avant nous. La suite passe quand même par followup."""
+    try:
+        await i.response.defer(**kwargs)
+    except discord.HTTPException as exc:
+        if exc.code != DEJA_REPONDU:
+            raise
 
 
 async def repondre(i, text, view=None):
     kwargs = dict(content=text, ephemeral=True, allowed_mentions=SILENCE)
     if view is not None:
         kwargs["view"] = view
-    if i.response.is_done():
-        await i.followup.send(**kwargs)
-    else:
-        await i.response.send_message(**kwargs)
+    if not i.response.is_done():
+        try:
+            return await i.response.send_message(**kwargs)
+        except discord.HTTPException as exc:
+            if exc.code != DEJA_REPONDU:
+                raise
+    await i.followup.send(**kwargs)
 
 
 class Confirmation(discord.ui.View):
-    def __init__(self, salon, proposition, resume):
+    """Accord en message privé : une minute, une seule fois, propriétaire seulement."""
+
+    def __init__(self, salon, proposition):
         super().__init__(timeout=60)
         self.salon = salon
         self.proposition = proposition
-        self.resume = resume
         self.limit = time.monotonic() + 60
 
     async def interaction_check(self, i):
@@ -63,24 +90,18 @@ class Confirmation(discord.ui.View):
         await self._decider(i, False)
 
     async def _decider(self, i, accept):
-        if i.guild is not None or i.user.id != self.salon.owner:
+        salon = self.salon
+        if i.guild is not None or not salon.proprietaire(i, salon_ok=False):
             return await repondre(i, "Accès refusé.")
-        if self.salon.pending is not self or time.monotonic() >= self.limit:
-            return await repondre(i, "Demande périmée.")
-        self.salon.pending = None
-        self.stop()
-        if accept:
-            erreur = self.salon.appliquer(self.proposition)
-            if erreur:
-                msg = erreur
-            else:
-                msg = "Réglage sensible enregistré.\n" + self.salon.texte()
-                if self.proposition.get("dry_run") is False:
-                    msg += "\nRelance le bot pour passer réellement hors simulation."
-        else:
-            msg = "Modification annulée."
-        await i.response.edit_message(content=msg, view=None)
-        await self.salon.actualiser()
+        await accuser(i)
+        async with salon.lock:
+            if salon.pending is not self or time.monotonic() >= self.limit:
+                return await repondre(i, "Demande périmée.")
+            salon.pending = None
+            self.stop()
+            msg = salon.appliquer(self.proposition) if accept else "Modification annulée."
+        await i.edit_original_response(content=msg, view=None)
+        await salon.actualiser()
 
     async def on_timeout(self):
         if self.salon.pending is self:
@@ -94,11 +115,7 @@ class SaisieMontant(discord.ui.Modal):
         super().__init__(title=titre, timeout=180)
         self.salon = salon
         self.cle = cle
-        if cle == "budget_jour":
-            centimes = reglages.budget_jour_centimes(salon.root, salon.cfg_live())
-            self.valeur.default = f"{centimes / 100:.2f}"
-        else:
-            self.valeur.default = str(salon.cfg_live().get(cle, ""))
+        self.valeur.default = str(salon.actuels().get(cle, ""))
 
     async def on_submit(self, i):
         if not self.salon.proprietaire(i):
@@ -106,23 +123,36 @@ class SaisieMontant(discord.ui.Modal):
         await self.salon.proposer(i, {self.cle: self.valeur.value})
 
 
-class SaisieFiltre(discord.ui.Modal, title="Mots exclus"):
-    texte = discord.ui.TextInput(
-        label="Mots séparés par des virgules",
+class SaisieFiltre(discord.ui.Modal, title="Mots-clés (RAM)"):
+    # 1800 caractères : 40 mots de 40 lettres. Discord refuse une modale déjà trop remplie.
+    inclus = discord.ui.TextInput(
+        label="Obligatoires : au moins un doit être présent",
         style=discord.TextStyle.paragraph,
-        max_length=1700,  # 40 mots de 40 caractères et leurs séparateurs
+        placeholder="corsair, kingston",
+        max_length=1800,
+        required=False,
+    )
+    exclus = discord.ui.TextInput(
+        label="Exclus, séparés par des virgules",
+        style=discord.TextStyle.paragraph,
+        placeholder="reconditionné, sans garantie",
+        max_length=1800,
         required=False,
     )
 
     def __init__(self, salon):
         super().__init__(timeout=180)
         self.salon = salon
-        self.texte.default = ", ".join(salon.cfg_live().get("mots_exclus") or [])
+        cfg = salon.cfg_live()
+        self.inclus.default = ", ".join(cfg.get("mots_inclus") or [])
+        self.exclus.default = ", ".join(cfg.get("mots_exclus") or [])
 
     async def on_submit(self, i):
         if not self.salon.proprietaire(i):
             return await repondre(i, "Accès refusé.")
-        await self.salon.proposer(i, {"mots_exclus": self.texte.value})
+        await self.salon.proposer(
+            i, {"mots_inclus": self.inclus.value, "mots_exclus": self.exclus.value}
+        )
 
 
 class SalonReglages:
@@ -136,16 +166,22 @@ class SalonReglages:
         self.mp = mp
         self.msg = None
         self.pending = None
-        self.lock = asyncio.Lock()
+        # Même verrou que #autobuy et #autocop : les trois modifient le pilote.
+        self.lock = panneaux.lock if panneaux is not None else asyncio.Lock()
+        self.moteur = None  # moteur d'achat, s'il tourne dans ce programme
+        self.avertissement = ""
 
     def cfg_live(self):
-        # self.cfg est partagé avec le moteur : proprietaire_id et mp_id, vérifiés
-        # au démarrage, ne doivent pas être écrasés par les valeurs de config.toml.
-        self.cfg.update(cfg_live(self.cfg))
+        """Relit les réglages dans self.cfg, le dictionnaire que lit aussi le moteur."""
+        lisibles = reglages.relire(self.cfg)
+        self.avertissement = (
+            "" if lisibles else "⚠️ Réglages illisibles, les dernières valeurs lues restent en service.\n"
+        )
         return self.cfg
 
     def texte(self):
-        return "**Salon de réglages**\n" + reglages.resume(self.root, self.cfg_live())
+        etat = reglages.resume(self.root, self.cfg_live(), self.moteur)
+        return "**Salon de réglages**\n" + self.avertissement + etat
 
     def proprietaire(self, i, salon_ok=True):
         if i.user.id != self.owner:
@@ -160,22 +196,47 @@ class SalonReglages:
             return False
         return True
 
-    def appliquer(self, proposition):
-        """Enregistre. Renvoie None, ou la raison du refus à afficher."""
-        pause = proposition["pause"] if "pause" in proposition else None
-        propres = {k: v for k, v in proposition.items() if k != "pause"}
+    def actuels(self):
+        """Valeurs enregistrées, comparables à une proposition."""
+        cfg = self.cfg_live()
+        return dict(
+            cfg,
+            dry_run=cfg.get("dry_run_choisi", cfg.get("dry_run", True)),
+            budget_jour=f"{reglages.budget_jour_centimes(self.root, cfg) / 100:.2f}",
+            pause=reglages.pause_active(self.root),
+        )
+
+    def arreter_autocop(self):
+        """Arrête Autocop et périme son activation en attente. Vrai s'il était actif."""
+        if self.panneaux is not None:
+            self.panneaux.pending = None
+        etat = pilote.charger(self.root)
+        if not (etat.get("arme") or etat.get("confirme")):
+            return False
+        pilote.sauvegarder(self.root, dict(etat, arme=False, confirme=False))
+        return True
+
+    def appliquer(self, changements):
+        """Enregistre des changements vérifiés. Renvoie la réponse à afficher."""
+        pause = changements.get("pause")
+        propres = {k: v for k, v in changements.items() if k != "pause"}
+        lignes = ["Réglage enregistré."]
         try:
             if propres:
+                # Arrêté d'abord : jamais actif avec des limites que personne n'a confirmées.
+                if self.arreter_autocop():
+                    lignes.append(AUTOCOP_ARRETE)
                 reglages.enregistrer(propres, cfg=self.cfg_live())
-                live = self.cfg_live()
-                if {"budget_jour", "plafond_livre_euros"} & set(propres):
-                    # Limite d'achat modifiée : le pilote attend une nouvelle
-                    # activation confirmée, comme depuis le salon autocop.
-                    etat = pilote.charger(self.root)
-                    if "budget_jour" in propres:
-                        etat["budget_euros"] = float(live["budget_jour"])
-                    etat.update(arme=False, confirme=False)
-                    pilote.sauvegarder(self.root, etat)
+                # Le moteur lit les limites d'Autocop dans le pilote, pas dans reglages.json.
+                etat = pilote.charger(self.root)
+                limites = {}
+                if "budget_jour" in propres:
+                    limites["budget_euros"] = float(propres["budget_jour"])
+                if "plafond_livre_euros" in propres and "plafond_euros" in etat:
+                    livre = float(propres["plafond_livre_euros"])
+                    limites["plafond_euros"] = min(float(etat["plafond_euros"]), livre)
+                if limites:
+                    pilote.sauvegarder(self.root, {**etat, **limites})
             if pause is True:
                 reglages.pauser(self.root)
             elif pause is False:
@@ -184,47 +245,74 @@ class SalonReglages:
             return str(exc) or "Valeur refusée."
         except OSError as exc:
             logging.warning("Réglage non enregistré (%s)", type(exc).__name__)
-            return "Fichier de réglages verrouillé par un autre programme. Réessaie."
-        return None
+            return VERROUILLE
+        if self.cfg_live()["dry_run"] and propres.get("dry_run") is False:
+            lignes.append("Relance Lancer-Autobuy.bat pour l'appliquer. D'ici là, tout reste en simulation.")
+        if (pause or propres.get("dry_run")) and reglages.achat_en_cours(self.moteur):
+            lignes.append("⚠️ Un achat est déjà lancé. Vérifie Edge et Vinted.")
+        return "\n".join([*lignes, self.texte()])
 
     async def proposer(self, i, proposition, pause=None):
+        """Passage unique des boutons, modales et commandes."""
         if not self.proprietaire(i, salon_ok=False):
             return await repondre(i, "Accès refusé.")
-        await accuser(i)
         if pause is not None:
             proposition = dict(proposition, pause=pause)
-        try:
-            if any(k != "pause" for k in proposition):
-                reglages.valider({k: v for k, v in proposition.items() if k != "pause"})
-        except ValueError as exc:
-            return await repondre(i, str(exc) or "Valeur refusée.")
-        sensible = False
-        if proposition.get("dry_run") is False:
-            sensible = True
-        if str(proposition.get("source_annonces", "")).lower() == "vinted":
-            sensible = True
-        if pause is False and not self.cfg_live().get("dry_run", True):
-            sensible = True
-        if sensible:
-            vue = Confirmation(self, proposition, self.texte())
-            self.pending = vue
+        await accuser(i, ephemeral=True, thinking=True)
+        async with self.lock:
             try:
-                await i.user.send(
-                    "Confirmation privée requise sous 60 secondes.\n"
-                    + self.texte()
-                    + "\nNouveau réglage · "
-                    + propre(proposition),
-                    view=vue,
-                    allowed_mentions=SILENCE,
-                )
-            except discord.HTTPException:
-                self.pending = None
-                return await repondre(i, "Message privé impossible. Aucun changement.")
-            return await repondre(i, "Confirme en message privé sous 60 secondes.")
-        erreur = self.appliquer(proposition)
-        await repondre(i, erreur or "Réglage enregistré.\n" + self.texte())
-        if not erreur:
-            await self.actualiser()
+                reponse = await self.traiter(i, proposition)
+            except OSError as exc:
+                logging.warning("Réglage non traité (%s)", type(exc).__name__)
+                reponse = VERROUILLE
+        await repondre(i, reponse)
+        await self.actualiser()
+
+    async def traiter(self, i, proposition):
+        """Applique un changement, ou demande l'accord en privé s'il est sensible."""
+        actuels = self.actuels()
+        propres = {k: v for k, v in proposition.items() if k != "pause"}
+        try:
+            changements = reglages.preparer(propres, actuels) if propres else {}
+        except ValueError as exc:
+            return str(exc) or "Valeur refusée."
+        if "pause" in proposition:
+            changements["pause"] = proposition["pause"]
+        self.pending = None  # toute nouvelle demande remplace la précédente
+        changements = {k: v for k, v in changements.items() if v != actuels.get(k)}
+        if not changements:
+            return "C'est déjà réglé comme ça.\n" + self.texte()
+        reprise_reelle = changements.get("pause") is False and not self.cfg.get("dry_run", True)
+        if not reglages.sensible(changements) and not reprise_reelle:
+            return self.appliquer(changements)
+        # Comme dans #autocop, une modification arrête Autocop sans attendre l'accord.
+        arret = ""
+        if not reprise_reelle and self.arreter_autocop():
+            arret = AUTOCOP_ARRETE + "\n"
+        demande = [
+            f"{LIBELLES[k]} : {lisible(k, actuels.get(k))} → **{lisible(k, v)}**"
+            for k, v in changements.items()
+        ]
+        if changements.get("dry_run") is False:
+            demande.append(
+                f"Un clic sur AUTOBUY pourra payer jusqu'à {actuels['plafond_livre_euros']} € livré, "
+                "sans autre question."
+            )
+        if changements.get("source_annonces") == "vinted":
+            demande.append("Le bot ouvrira lui-même des pages Vinted.")
+        if reprise_reelle:
+            demande.append("Autocop reprendra s'il était actif.")
+        vue = Confirmation(self, changements)
+        try:
+            await i.user.send(
+                "**Confirmation privée requise sous 60 secondes.**\n" + "\n".join(demande),
+                view=vue,
+                allowed_mentions=SILENCE,
+            )
+        except discord.HTTPException:
+            return arret + "Message privé impossible. Aucun changement."
+        self.pending = vue
+        return arret + "Confirme en message privé sous 60 secondes."
 
     async def ouvrir_montant(self, i, cle, titre):
         if not self.proprietaire(i):
@@ -268,7 +356,7 @@ class SalonReglages:
             ("Format any", "format", "any", discord.ButtonStyle.secondary),
             ("Format DIMM", "format", "dimm", discord.ButtonStyle.secondary),
             ("Format SO-DIMM", "format", "sodimm", discord.ButtonStyle.secondary),
-            ("Mots exclus", "filtre", None, discord.ButtonStyle.secondary),
+            ("Mots-clés", "filtre", None, discord.ButtonStyle.secondary),
             ("Simulation", "dry", True, discord.ButtonStyle.success),
             ("Mode réel", "dry", False, discord.ButtonStyle.danger),
             ("Source dossier", "source", "dossier", discord.ButtonStyle.secondary),
@@ -289,11 +377,16 @@ class SalonReglages:
         return view
 
     async def actualiser(self):
-        """Rafraîchit ce panneau, et ceux du pilote qui montrent les mêmes limites."""
-        if getattr(self.panneaux, "reglages", None) is self:
-            await self.panneaux.actualiser()
-        else:
-            await self.afficher()
+        """Rafraîchit ce panneau, et ceux du pilote qui montrent les mêmes limites.
+
+        Le réglage est déjà enregistré : un panneau en retard n'est pas un échec."""
+        try:
+            if getattr(self.panneaux, "reglages", None) is self:
+                await self.panneaux.actualiser()
+            else:
+                await self.afficher()
+        except discord.HTTPException as exc:
+            logging.warning("Panneaux non rafraîchis (%s)", type(exc).__name__)
 
     async def afficher(self):
         if self.ch is None or not self.prive(self.ch, self.owner):
@@ -327,10 +420,12 @@ async def installer_reglages(client, root, owner, cfg, prive, guild, panneaux=No
                 "reglages", overwrites=perms, reason="Réglages privés Autobuy"
             )
         ]
-    if len(matches) != 1 or not prive(matches[0], int(owner)):
-        salon = SalonReglages(root, owner, cfg, None, prive, panneaux, mp)
+    ch = matches[0] if len(matches) == 1 and prive(matches[0], int(owner)) else None
+    salon = SalonReglages(root, owner, cfg, ch, prive, panneaux, mp)
+    if isinstance(client, discord.Client):
+        await publier_commandes(client, guild, salon)
+    if ch is None:
         return salon
-    salon = SalonReglages(root, owner, cfg, matches[0], prive, panneaux, mp)
     if salon.ch.permissions_for(guild.me).read_message_history:
         async for message in salon.ch.history(limit=50):
             if message.author.id == client.user.id and message.content.startswith(
@@ -342,11 +437,30 @@ async def installer_reglages(client, root, owner, cfg, prive, guild, panneaux=No
     return salon
 
 
-def enregistrer_commandes(client, salon_getter):
+async def publier_commandes(client, guild, salon):
+    """Publie /statut et /reglages sur ce serveur seulement.
+
+    Le bot iPhone utilise la même application Discord : une publication globale
+    effacerait toutes ses commandes. Il a déjà /reglage et /filtre, d'où les noms."""
+    tree = enregistrer_commandes(client, lambda: salon, guild)
+    try:
+        await asyncio.wait_for(tree.sync(guild=guild), 15)
+    except (discord.HTTPException, TimeoutError) as exc:
+        logging.warning("Commandes / non publiées (%s)", type(exc).__name__)
+
+
+def enregistrer_commandes(client, salon_getter, guild=None):
+    """Déclare les commandes, sur un seul serveur si guild est donné."""
+    portee = {} if guild is None else {"guild": guild}
     tree = getattr(client, "tree", None)
     if tree is None:
         tree = app_commands.CommandTree(client)
         client.tree = tree
+
+    @tree.error
+    async def erreur(interaction: discord.Interaction, error: app_commands.AppCommandError):
+        if not isinstance(error, app_commands.CommandNotFound):  # commande du bot iPhone
+            logging.error("Commande en échec", exc_info=error)
 
     def salon():
         s = salon_getter()
@@ -361,59 +475,69 @@ def enregistrer_commandes(client, salon_getter):
             return None
         return s
 
-    @tree.command(name="statut", description="État live du bot Autobuy")
+    groupe = app_commands.Group(
+        name="reglages",
+        description="Réglages live Autobuy DDR5",
+        default_permissions=discord.Permissions(administrator=True),
+    )
+
+    @tree.command(name="statut", description="État live de l'Autobuy DDR5", **portee)
+    @app_commands.default_permissions(administrator=True)
     async def statut(interaction: discord.Interaction):
         s = await garde(interaction)
         if s is None:
             return
-        await interaction.response.send_message(
-            s.texte(), ephemeral=True, allowed_mentions=SILENCE
-        )
+        await repondre(interaction, s.texte())
 
-    @tree.command(name="filtre", description="Gérer les mots exclus")
-    @app_commands.describe(action="ajouter, retirer ou liste", mot="Mot à ajouter ou retirer")
+    @groupe.command(name="filtre", description="Gérer les mots exclus et les mots obligatoires")
+    @app_commands.describe(
+        action="ajouter, retirer ou liste",
+        mot="Mot à ajouter ou retirer",
+        liste="Mots exclus par défaut",
+    )
     @app_commands.choices(
         action=[
             app_commands.Choice(name="liste", value="liste"),
             app_commands.Choice(name="ajouter", value="ajouter"),
             app_commands.Choice(name="retirer", value="retirer"),
-        ]
+        ],
+        liste=[
+            app_commands.Choice(name="mots exclus", value="mots_exclus"),
+            app_commands.Choice(name="mots obligatoires (au moins un)", value="mots_inclus"),
+        ],
     )
     async def filtre(
         interaction: discord.Interaction,
         action: app_commands.Choice[str],
         mot: str | None = None,
+        liste: app_commands.Choice[str] | None = None,
     ):
         s = await garde(interaction)
         if s is None:
             return
-        actuel = list(s.cfg_live().get("mots_exclus") or [])
+        cfg = s.cfg_live()
+        cle = liste.value if liste else "mots_exclus"
+        actuel = list(cfg.get(cle) or [])
         if action.value == "liste":
-            return await interaction.response.send_message(
-                "Mots exclus · " + (", ".join(actuel) if actuel else "aucun"),
-                ephemeral=True,
-                allowed_mentions=SILENCE,
-            )
+            lignes = [
+                f"{LIBELLES[k]} · {lisible(k, cfg.get(k) or [])}"
+                for k in ("mots_inclus", "mots_exclus")
+            ]
+            return await repondre(interaction, "\n".join(lignes))
         if not mot:
-            return await interaction.response.send_message(
-                "Indique un mot.", ephemeral=True, allowed_mentions=SILENCE
-            )
+            return await repondre(interaction, "Indique un mot.")
         if action.value == "ajouter":
-            actuel.append(mot)
+            actuel = ", ".join([*actuel, mot])  # plusieurs mots possibles, séparés par des virgules
         else:
             actuel = [m for m in actuel if m.lower() != mot.strip().lower()]
-        await s.proposer(interaction, {"mots_exclus": actuel})
-
-    groupe = app_commands.Group(name="reglage", description="Réglages live Autobuy")
+        await s.proposer(interaction, {cle: actuel})
 
     @groupe.command(name="voir", description="Afficher les réglages actuels")
     async def voir(interaction: discord.Interaction):
         s = await garde(interaction)
         if s is None:
             return
-        await interaction.response.send_message(
-            s.texte(), ephemeral=True, allowed_mentions=SILENCE
-        )
+        await repondre(interaction, s.texte())
 
     @groupe.command(name="plafond", description="Plafond du prix article")
     async def plafond(interaction: discord.Interaction, montant: str):
@@ -484,14 +608,15 @@ def enregistrer_commandes(client, salon_getter):
             return
         await s.proposer(interaction, {}, pause=False)
 
-    tree.add_command(groupe)
+    tree.add_command(groupe, **portee)
     return tree
 
 
 async def alerter_discord(texte, owner_id, mp=None, cop=None, root=None):
     """Alerte urgente 3DS/captcha : MP propriétaire + salon autocop."""
     owner = discord.Object(id=int(owner_id))
-    contenu = f"<@{owner.id}> **URGENCE AUTOBUY**\n{texte}"
+    # Le titre vient du vendeur : un lien déguisé ne doit pas s'afficher dans une urgence.
+    contenu = f"<@{owner.id}> **URGENCE AUTOBUY**\n{discord.utils.escape_markdown(str(texte))}"
     mentions = discord.AllowedMentions(
         users=[owner], roles=False, everyone=False, replied_user=False
     )

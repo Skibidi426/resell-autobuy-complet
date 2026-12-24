@@ -30,10 +30,14 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 - `Lancer-Panneaux.bat` ouvre les salons privés sans moteur de paiement. `Arreter-Panneaux.bat` le ferme.
 - `Lancer-Autobuy.bat` démarre le moteur, le Searcher et les salons.
 - Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message.
-- Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots exclus, `dry_run`, source, pause / reprise.
-- Commandes slash réservées au propriétaire : `/reglage`, `/filtre`, `/statut`.
-- Changer le budget jour ou le plafond livré suspend le pilote automatique : le réactiver dans **#autocop**.
-- Les bascules sensibles (`dry_run = false`, source Vinted, reprise en mode réel) demandent une confirmation privée.
+- Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots-clés, `dry_run`, source, pause / reprise.
+- Commandes slash réservées au propriétaire, à taper sur le serveur : `/statut` et `/reglages` (`voir`, `plafond`, `livre`, `budget`, `format`, `filtre`, `dry_run`, `source`, `pause`, `reprendre`).
+- **Mots exclus** : une annonce qui en contient un est rejetée. **Mots obligatoires** : l’annonce doit en contenir au moins un pour déclencher une alerte RAM ou un achat automatique. Le tableau local, lui, continue de l’afficher. Liste vide : aucun filtre.
+- Montants, mode réel, source Vinted et reprise en mode réel demandent une confirmation privée : « avant → après », 60 secondes, un seul usage. Le reste s’applique tout de suite.
+- Toute modification, sauf Pause et Reprendre, arrête Autocop : le réactiver dans **#autocop**.
+- Un bot lancé en simulation y reste jusqu’au prochain `Lancer-Autobuy.bat`, même si le mode réel est choisi entre-temps. Le retour en simulation est immédiat.
+- `/statut` montre le mode actif, le budget restant et les cinq dernières alertes. Un `reglages.json` abîmé est signalé ; au démarrage, il arrête le bot au lieu de remettre les limites de `config.toml`.
+- Les commandes sont publiées sur le serveur seulement. Le bot iPhone utilise la même application Discord : une publication globale effacerait les siennes.
 - Un 3DS ou un captcha envoie tout de suite une alerte au propriétaire en MP et dans **#autocop**, avec titre, prix et lien. La validation reste manuelle.
 
 Dans **#autocop**, **Plafond et budget** règle encore le pilote automatique. Dans **#autop**, les filtres d’articles restent des alertes sans paiement.

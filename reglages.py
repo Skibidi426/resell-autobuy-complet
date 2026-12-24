@@ -6,8 +6,10 @@ Aucun jeton, cookie ou mot de passe n'est lu ni écrit ici.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
+import time
 from pathlib import Path
 
 from fichiers import ecrire_json, lire_json
@@ -21,11 +23,12 @@ CLES = (
     "plafond_livre_euros",
     "budget_jour",
     "format_ram",
+    "mots_inclus",
     "mots_exclus",
     "dry_run",
     "source_annonces",
 )
-SENSIBLES = {"dry_run", "source_annonces"}
+MONTANTS = ("plafond_euros", "plafond_livre_euros", "budget_jour")
 FORMATS = {"any", "dimm", "sodimm"}
 SOURCES = {"dossier", "vinted"}
 SECRET = re.compile(
@@ -44,13 +47,14 @@ def lire_overlay(fichier=None):
     chemin = _chemin(fichier)
     try:
         data = lire_json(chemin)
+        if not isinstance(data, dict):
+            raise ValueError
+        connus = {k: data[k] for k in CLES if k in data}
+        return valider(connus) if connus else {}
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
-        data = None
-    if not isinstance(data, dict):
-        raise ValueError(f"{chemin.name} illisible : corrige-le ou supprime-le.")
-    return {k: data[k] for k in CLES if k in data}
+    except (OSError, TypeError, ValueError):
+        raise ValueError(f"{chemin.name} illisible : corrige-le ou supprime-le.") from None
 
 
 def fusionner(cfg, overlay=None, fichier=None):
@@ -61,6 +65,7 @@ def fusionner(cfg, overlay=None, fichier=None):
         if cle in extra:
             out[cle] = extra[cle]
     out.setdefault("budget_jour", out.get("budget_jour", "50.00"))
+    out["mots_inclus"] = _mots(out.get("mots_inclus") or [])
     out.setdefault("mots_exclus", list(out.get("mots_exclus") or []))
     out.setdefault("plafond_livre_euros", out.get("plafond_euros"))
     out.setdefault("format_ram", "any")
@@ -76,11 +81,11 @@ def _cents(value):
     return int(a) * 100 + int(b.ljust(2, "0"))
 
 
-def _montant(valeur, maximum=5000):
+def _montant(valeur, maximum=5000, minimum=1):
     texte = str(valeur).strip().removesuffix("€").strip().replace(",", ".")
     n = _cents(texte)
-    if not 0 < n <= maximum:
-        raise ValueError("Montant hors bornes")
+    if not minimum <= n <= maximum:
+        raise ValueError(f"Montant refusé : entre {minimum / 100:g} et {maximum / 100:g} €")
     return f"{n // 100}.{n % 100:02d}"
 
 
@@ -93,12 +98,12 @@ def _mots(valeur):
         raise ValueError("Liste de mots invalide")
     propres = []
     for mot in brut:
-        if SECRET.search(mot) or len(mot) < 2 or len(mot) > 40:
-            raise ValueError("Mot exclu invalide ou sensible")
+        if SECRET.search(mot) or len(mot) > 40 or not re.search(r"\w{2}", mot):
+            raise ValueError("Mot refusé : 2 à 40 caractères, rien de sensible")
         if mot.lower() not in {m.lower() for m in propres}:
             propres.append(mot)
     if len(propres) > 40:
-        raise ValueError("Trop de mots exclus")
+        raise ValueError("40 mots maximum par liste")
     return propres
 
 
@@ -114,7 +119,7 @@ def valider(mises_a_jour):
     if "plafond_livre_euros" in mises_a_jour:
         out["plafond_livre_euros"] = _montant(mises_a_jour["plafond_livre_euros"], 5000)
     if "budget_jour" in mises_a_jour:
-        out["budget_jour"] = _montant(mises_a_jour["budget_jour"], 500000)
+        out["budget_jour"] = _montant(mises_a_jour["budget_jour"], 500000, 100)
     if "format_ram" in mises_a_jour:
         brut = str(mises_a_jour["format_ram"]).strip().lower().replace("-", "")
         if brut in ("sodimm", "so dimm"):
@@ -122,8 +127,9 @@ def valider(mises_a_jour):
         if brut not in FORMATS:
             raise ValueError("format_ram doit être any, dimm ou sodimm")
         out["format_ram"] = brut
-    if "mots_exclus" in mises_a_jour:
-        out["mots_exclus"] = _mots(mises_a_jour["mots_exclus"])
+    for cle in ("mots_inclus", "mots_exclus"):
+        if cle in mises_a_jour:
+            out[cle] = _mots(mises_a_jour[cle])
     if "dry_run" in mises_a_jour:
         v = mises_a_jour["dry_run"]
         if isinstance(v, str):
@@ -146,9 +152,30 @@ def valider(mises_a_jour):
     return out
 
 
+def preparer(mises_a_jour, cfg):
+    """Vérifie des changements par rapport aux réglages en service, sans rien écrire."""
+    propres = valider(mises_a_jour)
+    actuel = {**cfg, **propres}
+    article = actuel.get("plafond_euros", "50")
+    livre = actuel.get("plafond_livre_euros", article)
+    if _cents(article) > _cents(livre):
+        if "plafond_euros" in propres:
+            raise ValueError("Le plafond livré doit couvrir le prix article. Monte-le d'abord.")
+        if "plafond_livre_euros" in propres:
+            # Un article plus cher que le total livré ne passe jamais : il baisse avec lui.
+            propres["plafond_euros"] = livre
+    communs = {m.lower() for m in actuel.get("mots_inclus") or []} & {
+        m.lower() for m in actuel.get("mots_exclus") or []
+    }
+    if communs:
+        raise ValueError(f"« {min(communs)} » ne peut pas être à la fois obligatoire et exclu.")
+    if propres.get("dry_run") is False and cfg.get("autorisation_plateforme") is not True:
+        raise ValueError("Mode réel bloqué : autorisation_plateforme n'est pas à true dans config.toml.")
+    return propres
+
+
 def enregistrer(mises_a_jour, fichier=None, cfg=None):
     """Persiste l'overlay. Refuse toute clé hors liste blanche."""
-    propres = valider(mises_a_jour)
     if cfg is None:
         try:
             from searcher import config as charger
@@ -160,28 +187,54 @@ def enregistrer(mises_a_jour, fichier=None, cfg=None):
                 "plafond_livre_euros": "50.00",
                 "budget_jour": "50.00",
             }
-    actuel = fusionner(cfg, lire_overlay(fichier), fichier=fichier)
-    actuel.update(propres)
-    if _cents(actuel.get("plafond_euros", "50")) > _cents(
-        actuel.get("plafond_livre_euros", actuel.get("plafond_euros", "50"))
-    ):
-        raise ValueError("Le plafond livré doit couvrir le prix article")
     overlay = lire_overlay(fichier)
-    overlay.update(propres)
+    overlay.update(preparer(mises_a_jour, fusionner(cfg, overlay)))
     ecrire_json(_chemin(fichier), overlay, indent=2)
     return overlay
 
 
-def sensible(mises_a_jour):
-    cles = set(mises_a_jour)
-    if "dry_run" in cles and mises_a_jour.get("dry_run") is False:
-        return True
-    if str(mises_a_jour.get("source_annonces", "")).strip().lower() == "vinted":
-        return True
-    return bool(cles & SENSIBLES and (
-        mises_a_jour.get("dry_run") is False
-        or str(mises_a_jour.get("source_annonces", "")).lower() == "vinted"
-    ))
+def relire(cfg):
+    """Met cfg à jour. Faux si un réglage est illisible : les derniers valides restent.
+
+    cfg est partagé avec le moteur : le propriétaire, son MP et le port, fixés au
+    démarrage, ne changent jamais ici.
+
+    Un programme lancé en simulation y reste jusqu'au prochain lancement : Edge n'est
+    pas ouvert et ses données sont dans simulation/. dry_run_choisi garde le choix fait."""
+    from searcher import config
+
+    lance_en_simulation = cfg.get("lance_en_simulation", cfg.get("dry_run", True))
+    try:
+        live = config()
+    except (OSError, ValueError):
+        return False
+    cfg.update((k, v) for k, v in live.items() if k not in ("proprietaire_id", "mp_id", "port"))
+    cfg.update(
+        lance_en_simulation=lance_en_simulation,
+        dry_run_choisi=live["dry_run"],
+        dry_run=lance_en_simulation or live["dry_run"],
+    )
+    return True
+
+
+def sensible(changements):
+    """Argent, mode réel ou recherche Vinted : une confirmation privée est exigée."""
+    return (
+        any(cle in changements for cle in MONTANTS)
+        or changements.get("dry_run") is False
+        or changements.get("source_annonces") == "vinted"
+    )
+
+
+def mots_inclus_ok(x, cfg):
+    """Vrai si l'annonce contient un des mots obligatoires, ou si aucun n'est demandé.
+
+    Même comparaison que les mots exclus du Searcher : sans accents ni majuscules."""
+    from searcher import clean
+
+    texte = clean(f"{x.get('titre', '')} {x.get('description', '')}")
+    mots = cfg.get("mots_inclus") or []
+    return not mots or any(clean(mot) in texte for mot in mots)
 
 
 def pause_active(root):
@@ -198,6 +251,7 @@ def reprendre(root):
 
 
 def noter_alerte(root, texte):
+    """Garde une alerte envoyée. Une trace perdue ne doit jamais arrêter la veille."""
     chemin = Path(root) / "alertes.json"
     try:
         data = lire_json(chemin)
@@ -205,9 +259,12 @@ def noter_alerte(root, texte):
             data = []
     except (OSError, ValueError):
         data = []
-    ligne = " ".join(str(texte).split())[:240]
+    ligne = time.strftime("%d/%m %H:%M · ") + " ".join(str(texte).split())[:240]
     data.append(ligne)
-    ecrire_json(chemin, data[-20:])
+    try:
+        ecrire_json(chemin, data[-20:])
+    except OSError as exc:
+        logging.warning("Alerte non notée (%s)", type(exc).__name__)
     return data[-20:]
 
 
@@ -247,20 +304,43 @@ def budget_restant_centimes(root, cfg):
     return max(0, total - depense)
 
 
-def _abreger(texte, maximum):
+def achat_en_cours(moteur):
+    return moteur is not None and (moteur.lock.locked() or moteur.pending)
+
+
+def abreger(texte, maximum):
     return texte if len(texte) <= maximum else texte[: maximum - 1].rstrip(" ,") + "…"
 
 
-def resume(root, cfg):
-    """État affiché dans Discord, toujours sous la limite de 2000 caractères."""
+def resume(root, cfg, moteur=None):
+    """État affiché dans Discord, toujours sous la limite de 2000 caractères.
+
+    moteur : moteur d'achat lancé dans ce programme, None pour les panneaux seuls."""
+    from discord.utils import escape_markdown
+
+    import pilote
+
     if (Path(root) / "STOP").exists():
         etat = "Arrêt demandé (STOP) · relance le bot pour reprendre"
     else:
         etat = "Pause" if pause_active(root) else "En cours"
     reste = budget_restant_centimes(root, cfg)
     reste_txt = "inconnu" if reste is None else f"{reste / 100:.2f} €"
-    mots = cfg.get("mots_exclus") or []
-    alertes = [_abreger(a, 110) for a in dernieres_alertes(root)]
+    livre = cfg.get("plafond_livre_euros", cfg.get("plafond_euros"))
+    simulation = cfg.get("dry_run", True)
+    reel_prevu = simulation and not cfg.get("dry_run_choisi", True)
+    if moteur is None:
+        programme = "panneaux seuls, aucun achat possible"
+    else:
+        programme = "moteur d'achat lancé" + (", ACHAT EN COURS" if achat_en_cours(moteur) else "")
+    if cfg.get("autocop"):
+        auto = pilote.charger(root)
+        actif = auto.get("arme") and auto.get("confirme")
+        autocop = f"{'actif' if actif else 'arrêté'}, {auto.get('plafond_euros', livre)} € par achat"
+    else:
+        autocop = "désactivé dans config.toml"
+    # Les titres viennent des vendeurs : aucun lien déguisé dans le panneau.
+    alertes = [abreger(escape_markdown(a), 110) for a in reversed(dernieres_alertes(root))]
     latence_txt = "aucune"
     try:
         from searcher import database
@@ -278,15 +358,18 @@ def resume(root, cfg):
     except Exception:
         pass
     lignes = [
-        f"**{etat}** · "
-        f"{'Simulation' if cfg.get('dry_run', True) else 'ACHATS RÉELS'}",
+        f"**{etat}** · {'Simulation' if simulation else 'ACHATS RÉELS'}"
+        + (" (réel au prochain Lancer-Autobuy.bat)" if reel_prevu else ""),
+        f"Programme · {programme}",
         f"Source · `{cfg.get('source_annonces', 'dossier')}`",
         f"Plafond article · {cfg.get('plafond_euros')} € · "
-        f"Plafond livré · {cfg.get('plafond_livre_euros', cfg.get('plafond_euros'))} €",
+        f"Plafond livré · {livre} €",
+        f"Autocop · {autocop}",
         f"Budget jour restant · {reste_txt} / {budget_jour_centimes(root, cfg) / 100:.2f} €",
         f"Format RAM · `{str(cfg.get('format_ram', 'any')).strip().lower()}`",
-        "Mots exclus · " + (_abreger(", ".join(mots), 500) if mots else "aucun"),
+        "Mots obligatoires · " + (abreger(", ".join(cfg.get("mots_inclus") or []), 300) or "aucun"),
+        "Mots exclus · " + (abreger(", ".join(cfg.get("mots_exclus") or []), 300) or "aucun"),
         "Dernière latence · " + latence_txt,
-        "Dernières alertes · " + (" | ".join(alertes) if alertes else "aucune"),
+        "Dernières alertes · " + ("\n".join(["", *alertes]) if alertes else "aucune"),
     ]
     return "\n".join(lignes)
