@@ -210,6 +210,10 @@ async def watch(client, engine, start, channel):
             await asyncio.sleep(0.2)
             continue
         batch = await asyncio.to_thread(fresh, engine.root, start)
+        # Relire APRÈS l'I/O disque : un autre programme a pu écrire reglages.json
+        # pendant le thread. Sinon une fiche neuve serait filtrée avec d'anciens
+        # mots_inclus, marquée vue, puis plus jamais réévaluée (course Windows).
+        reglages.relire(engine.cfg)
         seen.intersection_update(x["id"] for x in batch)
         for x in batch:
             if x["id"] in seen:
@@ -217,6 +221,7 @@ async def watch(client, engine, start, channel):
             seen.add(x["id"])
             if engine.panneaux is not None:
                 await engine.panneaux.signaler(x)
+            reglages.relire(engine.cfg)
             if not reglages.mots_inclus_ok(x, engine.cfg):
                 continue
             if not engine.pending:

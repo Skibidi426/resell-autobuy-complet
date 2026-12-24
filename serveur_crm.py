@@ -142,6 +142,99 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
     return None
 
 
+_PHOTO_OK = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _dans_brouillons(root, candidat):
+    """Résout un chemin et refuse toute sortie de brouillons_vinted/."""
+    base = (Path(root) / "brouillons_vinted").resolve()
+    try:
+        cible = Path(candidat).resolve()
+        cible.relative_to(base)
+    except (OSError, ValueError):
+        raise ValueError("Chemin photo hors brouillons_vinted") from None
+    if cible == base:
+        raise ValueError("Chemin photo hors brouillons_vinted")
+    return base, cible
+
+
+def resoudre_photo_brouillon(root, data):
+    """Photo locale déjà présente dans brouillons_vinted/. Anti path-traversal strict."""
+    data = data or {}
+    brut = data.get("chemin") or data.get("photo") or data.get("fichier") or ""
+    ident = str(data.get("id") or data.get("brouillon") or "").strip()
+    nom = str(data.get("fichier") or "").strip()
+    if ident and nom and not data.get("chemin"):
+        if "/" in nom or "\\" in nom or nom in {".", ".."}:
+            raise ValueError("Nom de fichier photo invalide")
+        brut = str(Path("brouillons_vinted") / ident / nom)
+    texte = str(brut or "").strip()
+    if not texte or "\x00" in texte:
+        raise ValueError("Chemin photo requis")
+    if texte.startswith("~"):
+        raise ValueError("Chemin photo invalide")
+    relatif = Path(texte)
+    if relatif.is_absolute():
+        candidat = relatif
+    else:
+        # Refuse les segments « .. » avant même de résoudre.
+        if any(part in {"..", ""} for part in relatif.parts):
+            raise ValueError("Chemin photo invalide")
+        if relatif.parts and relatif.parts[0] == "brouillons_vinted":
+            candidat = Path(root) / relatif
+        else:
+            candidat = Path(root) / "brouillons_vinted" / relatif
+    _base, cible = _dans_brouillons(root, candidat)
+    if cible.suffix.lower() not in _PHOTO_OK:
+        raise ValueError("Format photo non pris en charge")
+    if not cible.is_file():
+        raise ValueError("Photo introuvable")
+    return cible
+
+
+def payload_courbe_prix(data):
+    from studio_revente import estimer_courbe_prix_revente
+
+    data = data or {}
+    return estimer_courbe_prix_revente(
+        data.get("categorie") or data.get("niche") or "ddr5",
+        data.get("modele") or data.get("titre") or "",
+        data.get("etat") or "",
+        data.get("prix_achat", data.get("prix", 0)),
+        data.get("cout_pieces", 0.0),
+    )
+
+
+def payload_optimiser_photo(root, data):
+    from studio_revente import optimiser_photo_naturelle
+
+    source = resoudre_photo_brouillon(root, data)
+    dest_nom = str((data or {}).get("sortie") or "").strip()
+    if dest_nom:
+        if "/" in dest_nom or "\\" in dest_nom or dest_nom in {".", ".."}:
+            raise ValueError("Nom de sortie invalide")
+        dest = source.with_name(dest_nom)
+    else:
+        dest = source.with_name(source.stem + "_naturelle.jpg")
+    _base, dest = _dans_brouillons(root, dest)
+    if dest.suffix.lower() not in {".jpg", ".jpeg"}:
+        dest = dest.with_suffix(".jpg")
+        _dans_brouillons(root, dest)
+    resultat = optimiser_photo_naturelle(source, dest)
+    resultat["source"] = str(source)
+    resultat["publication_auto"] = False
+    return resultat
+
+
+def traiter_post(chemin, data, root, cfg=None):
+    """Retourne (payload, code) pour les POST studio v2, sinon None."""
+    if chemin == "/api/revente/courbe-prix":
+        return payload_courbe_prix(data), 200
+    if chemin == "/api/revente/optimiser-photo":
+        return payload_optimiser_photo(root, data), 200
+    return None
+
+
 def get_export_csv(handler):
     """GET /api/compta/export.csv — CSV UTF-8 (BOM) séparateur « ; »."""
     import compta_export
@@ -167,3 +260,4 @@ def get_stock_kanban(handler):
     import compta_export
 
     handler.reply(compta_export.synthese_kanban(handler.server.root))
+
