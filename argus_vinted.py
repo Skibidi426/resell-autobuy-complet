@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from filtre_iphone import detecter_modele, detecter_stockage, normaliser
+from filtre_iphone import detecter_modele
 
 ETATS = ("neuf", "tres_bon", "bon", "correct", "defectueux")
 MARGE_CIBLE_CTS = 1500

@@ -860,8 +860,13 @@ def catalogue_junk(titre, texte=""):
 
 def intervalle_effectif(cfg, maintenant=None, jitter=True):
     """Cadence polie. Adaptative : plus rapide en heures de pointe, plus lente la nuit."""
-    base = float((cfg or {}).get("intervalle_recherche_s", 25))
-    if not (cfg or {}).get("cadence_adaptative"):
+    cfg = cfg or {}
+    if cfg.get("scan_adaptatif", True):
+        from horaires_scan import intervalle_scan
+
+        return intervalle_scan(maintenant, jitter=jitter)
+    base = float(cfg.get("intervalle_recherche_s", 25))
+    if not cfg.get("cadence_adaptative"):
         return base
     maintenant = maintenant or time.localtime()
     if hasattr(maintenant, "tm_hour"):
@@ -1068,6 +1073,12 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
         crm.noter_sante(root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)")
     except Exception:
         pass
+    try:
+        from watchdog_resell import noter_scan
+
+        noter_scan(root, cfg, source="edge_recherche")
+    except Exception:
+        pass
     return depos
 
 
@@ -1140,6 +1151,18 @@ def boucle_sync(root, cfg, arret=None):
                     "Aucun contournement de captcha ni de challenge.",
                     root=root,
                 )
+                try:
+                    from watchdog_resell import noter_alerte, noter_erreur
+
+                    texte = str(exc).lower()
+                    if "captcha" in texte or "vérif" in texte or "verif" in texte:
+                        noter_alerte(root, cfg, type_="captcha", detail=str(exc))
+                    elif "session" in texte:
+                        noter_alerte(root, cfg, type_="expiration_session", detail=str(exc))
+                    else:
+                        noter_erreur(root, cfg, detail=str(exc))
+                except Exception:
+                    pass
                 try:
                     import crm
 

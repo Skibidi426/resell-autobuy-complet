@@ -130,11 +130,13 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
     def service(self):
         return self.bot(service_panneaux, "STOP_PANNEAUX",
                         lambda f: any(s["name"] == "reglages" for s in f.salons.values())
-                        and f.dans("reglages"))
+                        and f.dans("reglages")
+                        and {c["name"] for c in f.commandes} >= {"reglages", "statut"})
 
     def moteur(self):
         return self.bot(discord_achat, "STOP",
-                        lambda f: any("Veille DDR5 prête" in m["content"] for m in f.dans("mp")))
+                        lambda f: any("Veille DDR5 prête" in m["content"] for m in f.dans("mp"))
+                        and {c["name"] for c in f.commandes} >= {"reglages", "statut", "autocop", "revente", "serveur"})
 
     async def accorder(self, faux, r):
         """Accepte la confirmation privée demandée par la réponse r."""
@@ -143,6 +145,10 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_panneaux(self):
         async with self.service() as (faux, tache):
+            await attendre(
+                lambda: {c["name"] for c in faux.commandes} >= {"reglages", "statut"},
+                "Commandes /reglages et /statut non publiées",
+            )
             self.assertEqual({c["name"] for c in faux.commandes}, {"reglages", "statut"})
             # Même application Discord : les commandes du bot iPhone restent en place.
             self.assertEqual(faux.globales, [dict(name="stats")])

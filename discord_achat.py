@@ -230,7 +230,7 @@ async def watch(client, engine, start, channel):
                 if engine.autocop_actif():
                     if x.get("auto_eligible"):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
-                    if x.get("motif"):
+                    if x.get("motif") or x.get("blocage_autocop"):
                         continue
                     from achat import eligible_autocop_seuil
 
@@ -439,6 +439,7 @@ async def main():
                         salon_prive,
                         guilds[0],
                         mp=channel,
+                        publier=False,
                     )
             except Exception as exc:
                 logging.warning("Salon reglages-autocop indisponible (%s)", type(exc).__name__)
@@ -452,11 +453,19 @@ async def main():
                     enregistrer_revente(
                         client, channel.recipient.id, lambda: engine.root, guilds[0]
                     )
-                    tree = getattr(client, "tree", None)
-                    if tree is not None:
-                        await asyncio.wait_for(tree.sync(guild=guilds[0]), 15)
             except Exception as exc:
                 logging.warning("Commandes revente/serveur indisponibles (%s)", type(exc).__name__)
+            # Une seule synchro après /reglages /statut /autocop /revente /serveur.
+            # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
+            try:
+                from salon_autocop import planifier_sync_commandes
+
+                guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
+                tree = getattr(client, "tree", None)
+                if tree is not None and len(guilds) == 1:
+                    engine.tache_sync = planifier_sync_commandes(tree, guilds[0])
+            except Exception as exc:
+                logging.warning("Synchro des commandes slash indisponible (%s)", type(exc).__name__)
             salon = getattr(engine.panneaux, "reglages", None)
             if salon is not None:
                 salon.mp = channel
@@ -497,6 +506,13 @@ async def main():
         finally:
             if ready.is_set():
                 (root / "STOP").touch()
+            for tache_sync in (
+                getattr(engine, "tache_sync", None),
+                getattr(getattr(engine, "salon_autocop", None), "tache_sync", None),
+                getattr(getattr(engine.panneaux, "reglages", None), "tache_sync", None),
+            ):
+                if tache_sync is not None:
+                    tache_sync.cancel()
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

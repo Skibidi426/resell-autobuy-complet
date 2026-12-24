@@ -1,11 +1,121 @@
-"""Routes HTTP Argus / coûts de réparation, branchées dans assistant_ram.dispatch.
+"""Routes JSON du CRM local : santé, vendeurs, checkouts, argus et réparation.
 
-Contrôles Host/Origin et réponses restent gérés par le Handler existant.
+Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
+les payloads et traite les routes Argus / coûts de réparation, sans secret
+et sans modifier le tableau HTML. Contrôles Host/Origin et réponses restent
+gérés par le Handler existant.
 """
 from __future__ import annotations
 
-import couts_reparation
-import argus_vinted
+import json
+from pathlib import Path
+
+from horaires_scan import planning_actif
+from journal_checkout import lister_checkouts, stats_latence
+from score_vendeur import stats_vendeurs
+from watchdog_resell import demarrer, snapshot
+
+
+def _annonces_recentes(root, limite=80):
+    root = Path(root)
+    rows = []
+    try:
+        from searcher import database
+
+        with database(root) as db:
+            data = db.execute(
+                "SELECT data FROM events ORDER BY id DESC LIMIT ?",
+                (int(limite),),
+            ).fetchall()
+        for (brut,) in data:
+            try:
+                item = json.loads(brut)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if isinstance(item, dict):
+                rows.append(item)
+    except Exception:
+        rows = []
+    if rows:
+        return rows
+    try:
+        import crm
+
+        for flux in crm.lister_flux(root, limite=limite) or []:
+            rows.append(flux)
+    except Exception:
+        pass
+    return rows
+
+
+def payload_sante(root, cfg=None):
+    cfg = cfg or {}
+    try:
+        demarrer(root, cfg)
+    except Exception:
+        pass
+    live = snapshot(root, cfg)
+    horaire = planning_actif(cfg)
+    stats = dict(live.get("watchdog") or {})
+    return dict(
+        ok=True,
+        dry_run=bool(cfg.get("dry_run", True)),
+        source_annonces=str(cfg.get("source_annonces", "dossier")),
+        autocop=bool(cfg.get("autocop", False)),
+        uptime_s=live.get("uptime_s"),
+        dernier_scan_edge_recherche=live.get("dernier_scan_edge_recherche"),
+        dernier_scan_iso=live.get("dernier_scan_iso") or "",
+        latence_moyenne_detection_ms=live.get("latence_moyenne_detection_ms") or 0.0,
+        session_checkout_perso=live.get("session_checkout_perso") or {},
+        erreurs_consecutives=int(live.get("erreurs_consecutives") or 0),
+        alertes=live.get("alertes") or {},
+        dernieres_alertes=live.get("dernieres_alertes") or [],
+        horaire_adaptatif=horaire,
+        watchdog=stats,
+        sante=live,
+    )
+
+
+def payload_vendeurs(root, cfg=None, limite=80):
+    annonces = _annonces_recentes(root, limite=limite)
+    stats = stats_vendeurs(annonces)
+    stats["ok"] = True
+    stats["limite"] = int(limite)
+    return stats
+
+
+def payload_historique(root, cfg=None, limite=50):
+    cfg = cfg or {}
+    try:
+        n = int(limite)
+    except (TypeError, ValueError):
+        n = 50
+    rows = lister_checkouts(limite=n, root=root)
+    return dict(
+        ok=True,
+        dry_run=bool(cfg.get("dry_run", True)),
+        source_annonces=str(cfg.get("source_annonces", "dossier")),
+        autocop=bool(cfg.get("autocop", False)),
+        limite=n,
+        checkouts=rows,
+        stats=stats_latence(root=root),
+    )
+
+
+def traiter_get(chemin, root, cfg=None, limite=50):
+    """Retourne (payload, code) pour /api/systeme/* et /api/checkouts/*, sinon None."""
+    chemin = str(chemin or "").split("?", 1)[0]
+    if chemin == "/api/systeme/sante":
+        return payload_sante(root, cfg), 200
+    if chemin == "/api/systeme/vendeurs":
+        return payload_vendeurs(root, cfg), 200
+    if chemin.startswith("/api/systeme/"):
+        return {}, 404
+    if chemin == "/api/checkouts/historique":
+        return payload_historique(root, cfg, limite=limite), 200
+    if chemin.startswith("/api/checkouts/"):
+        return {}, 404
+    return None
 
 
 def _limite(brut, defaut=500):
@@ -18,10 +128,12 @@ def _limite(brut, defaut=500):
 
 
 def routes_get(handler, chemin):
-    """Traite un GET ; renvoie True si la route est prise en charge."""
+    """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
     q = handler._qs()
     if chemin == "/api/argus/resume":
+        import argus_vinted
+
         regles = q.get("regles")
         if regles in (None, ""):
             regles = None
@@ -34,15 +146,19 @@ def routes_get(handler, chemin):
         handler.reply(argus_vinted.resume(racine, regles=regles, limite=_limite(q.get("limite"), 200)))
         return True
     if chemin == "/api/reparation/couts":
+        import couts_reparation
+
         handler.reply(couts_reparation.couts_publics())
         return True
     return False
 
 
 def routes_post(handler, chemin, data):
-    """Traite un POST ; renvoie True si la route est prise en charge."""
+    """Traite un POST Argus ; renvoie True si la route est prise en charge."""
     if chemin != "/api/argus/backtest":
         return False
+    import argus_vinted
+
     if not isinstance(data, dict):
         raise ValueError("Corps JSON attendu")
     regles = data.get("regles")

@@ -255,6 +255,12 @@ def analyse_iphone(d, cfg):
         item["avis_vendeur"] = avis
     if note is not None and note != "":
         item["note_vendeur"] = note
+    try:
+        from score_vendeur import attacher_evaluation
+
+        attacher_evaluation(item, d)
+    except Exception:
+        pass
     return item
 
 
