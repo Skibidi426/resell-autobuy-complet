@@ -127,6 +127,7 @@ class Panneaux:
         self.pending = None
         self.messages = {}
         self.articles = None
+        self.reglages = None
 
     async def signaler(self, x):
         if self.articles:
@@ -298,4 +299,13 @@ async def installer(client, root, owner, cfg):
         panels.articles = await installer_articles(panels, prive, guild)
     except (discord.HTTPException, OSError, ValueError):
         logging.warning("Installation du salon autop impossible.")
+    try:
+        from salon_reglages import installer_reglages
+
+        panels.reglages = await installer_reglages(
+            client, root, owner, cfg, prive, guild, panneaux=panels
+        )
+    except (discord.HTTPException, OSError, ValueError, AttributeError):
+        logging.warning("Installation du salon reglages impossible.")
+        panels.reglages = None
     return panels if panels.articles or panels.valide() else None

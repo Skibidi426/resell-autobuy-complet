@@ -400,14 +400,28 @@ def produire_une_fois(root, cfg, page, vus=None):
     return depos
 
 
-def boucle_sync(root, cfg):
-    """Boucle producteur. S'arrête sur STOP. Pause longue si Vinted bloque."""
+def _doit_arreter(root, arret=None):
+    if (Path(root) / "STOP").exists() or (Path(root) / "PAUSE").exists():
+        return True
+    return bool(arret is not None and arret.is_set())
+
+
+def boucle_sync(root, cfg, arret=None):
+    """Boucle producteur. S'arrête sur STOP, PAUSE ou changement de source."""
     root = Path(root)
-    intervalle = float(cfg.get("intervalle_recherche_s", 25))
     pw = ctx = page = None
     try:
-        while not (root / "STOP").exists():
+        while not _doit_arreter(root, arret):
             try:
+                from searcher import config, source_vinted_active
+
+                try:
+                    cfg = config()
+                except (OSError, ValueError):
+                    pass
+                if not source_vinted_active(cfg):
+                    break
+                intervalle = float(cfg.get("intervalle_recherche_s", 25))
                 if page is None:
                     pw, ctx, page = _ouvrir_contexte()
                 produire_une_fois(root, cfg, page)
@@ -429,7 +443,8 @@ def boucle_sync(root, cfg):
                     except Exception:
                         pass
                 pw = ctx = page = None
-            if not _pause(root, intervalle):
+            intervalle = float(cfg.get("intervalle_recherche_s", 25))
+            if not _pause(root, intervalle) or _doit_arreter(root, arret):
                 break
     finally:
         if ctx is not None:

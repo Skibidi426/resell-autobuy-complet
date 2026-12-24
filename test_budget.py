@@ -10,7 +10,7 @@ V6  ordre auto enregistré avec total réel + auto=1
 import asyncio, sys, tempfile
 from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-sys.path.insert(0, r"C:\Users\rocke\Documents\Resell-Autobuy")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import unittest
 from searcher import config

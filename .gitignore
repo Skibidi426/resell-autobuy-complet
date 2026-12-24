@@ -16,6 +16,10 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .ruff_cache/
+.pytest_cache/
+
+# Verrous d'exécution
+*.lock
 
 # Cookies, profils navigateur, débogage
 Edge/
@@ -32,6 +36,9 @@ simulation/
 *.db
 *.db-shm
 *.db-wal
+reglages.json
+reglages.json.tmp
+alertes.json
 
 # Journaux et traces
 *.log

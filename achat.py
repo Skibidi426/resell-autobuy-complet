@@ -178,6 +178,7 @@ class Achat:
         self.notifier = None
         self.alerte_urgente = None
         self._paiement_engage = False
+        self.annonce_en_cours = None
 
     def relais_autorises(self):
         r = self.cfg.get("point_relais")
@@ -196,6 +197,13 @@ class Achat:
         puis le salon autocop déjà branché sur `panneaux`.
         """
         texte = str(message)
+        x = getattr(self, "annonce_en_cours", None) or {}
+        if x.get("titre") and x["titre"] not in texte:
+            prix = x.get("prix")
+            prix_txt = f"{int(prix) / 100:.2f} €" if isinstance(prix, int) else str(prix or "")
+            texte = (
+                f"{texte}\n{x.get('titre')} · {prix_txt}\n{x.get('url', '')}"
+            ).strip()
         for nom in ("notifier", "alerte_urgente"):
             cb = getattr(self, nom, None)
             if callable(cb):
@@ -386,6 +394,7 @@ class Achat:
     def valid(self, x):
         return (
             not (self.root / "STOP").exists()
+            and not (self.root / "PAUSE").exists()
             and 0 <= time.time() - x["ts"] <= 90
             and not x["motif"]
             and x["disponible"] is True
@@ -426,6 +435,7 @@ class Achat:
     async def _checkout(self, x, p):
         if p.is_closed() or urlsplit(p.url).path.startswith(("/checkout", "/payment")):
             return "Vérifie la fenêtre Edge avant tout achat."
+        self.annonce_en_cours = x
         ident = x["url"].rsplit("/", 1)[1]
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
