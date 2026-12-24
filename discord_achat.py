@@ -157,6 +157,16 @@ async def notify(channel, engine, x):
         "Version %s, import → ping %.1f ms", x["id"], (time.time() - x["ts"]) * 1000
     )
     reglages.noter_alerte(engine.root, f"RAM · {x['titre']} · {x['prix'] / 100:.2f} €")
+    if cfg.get("ia_active"):
+        # Après l'alerte, sans l'attendre : ni le ping ni l'achat ne dépendent de l'IA.
+        try:
+            from second_avis import SecondAvis
+
+            if getattr(engine, "second_avis", None) is None:
+                engine.second_avis = SecondAvis()
+            engine.second_avis.planifier(cfg, channel, x)
+        except Exception as exc:
+            LOG.warning("Second avis indisponible (%s)", type(exc).__name__)
 
 
 async def private_channel(client, cfg, confirm=input):

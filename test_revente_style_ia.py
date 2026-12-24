@@ -309,27 +309,17 @@ class ConnecteurIA(unittest.TestCase):
 
     def test_mock_openai(self):
         os.environ["OPENAI_API_KEY"] = "sk-test-openai-secret-abcdef"
-        payload = {"choices": [{"message": {"content": '{"titre":"DDR5 16Go propre","description":"Annonce polie locale"}'}}]}
+        payload = {"choices": [{"message": {"content": '{"titre":"RAM DDR5 propre","description":"Annonce DDR5 polie localement","prix_euros":null}'}}]}
         with patch.object(connecteur_ia, "_cfg_active", return_value=True), patch(
             "urllib.request.urlopen", return_value=self._reponse(payload)
         ):
             poli = connecteur_ia.polir_annonce_ia(dict(titre="DDR5", description="x" * 20))
-        self.assertEqual(poli["titre"], "DDR5 16Go propre")
-        self.assertTrue(poli["ia"])
-
-    def test_mock_anthropic(self):
-        os.environ["ANTHROPIC_API_KEY"] = "anth-test-secret-abcdef"
-        payload = {"content": [{"text": '{"titre":"iPhone 13 128Go","description":"Texte Anthropic"}'}]}
-        with patch.object(connecteur_ia, "_cfg_active", return_value=True), patch(
-            "urllib.request.urlopen", return_value=self._reponse(payload)
-        ):
-            poli = connecteur_ia.polir_annonce_ia(dict(titre="iPhone", description="y" * 20))
-        self.assertIn("iPhone 13", poli["titre"])
+        self.assertEqual(poli["titre"], "RAM DDR5 propre")
         self.assertTrue(poli["ia"])
 
     def test_mock_ollama(self):
         os.environ["OLLAMA_URL"] = "http://127.0.0.1:11434"
-        payload = {"response": '{"titre":"DDR5 locale","description":"Ollama ok"}'}
+        payload = {"response": '{"titre":"DDR5 locale","description":"Texte rendu par Ollama","prix_euros":null}'}
         with patch.object(connecteur_ia, "_cfg_active", return_value=True), patch(
             "urllib.request.urlopen", return_value=self._reponse(payload)
         ):

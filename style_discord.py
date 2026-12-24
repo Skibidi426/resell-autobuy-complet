@@ -6,6 +6,7 @@ supprimés ni renommés.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 # Palette par statut (entiers Discord).
@@ -257,6 +258,30 @@ def embed_succes_revente(annonce, *, niche=None, quand=None):
     )
 
 
+def _texte_ia(texte, maxi):
+    """Texte produit à partir d'une annonce inconnue : ni lien cliquable ni mise en forme."""
+    sans_lien = re.sub(r"(?i)(?:https?://|www\.|discord\.gg/)\S+", "(lien retiré)", str(texte or ""))
+    return _discord().utils.escape_markdown(" ".join(sans_lien.split()))[:maxi]
+
+
+def embed_second_avis(annonce, avis, *, quand=None):
+    """Avis de l'IA sur une annonce ambiguë. N'achète rien, ne bloque rien."""
+    x = dict(annonce or {})
+    vigilance = {"faible": "faible", "moyenne": "moyenne", "elevee": "élevée"}.get(avis.get("vigilance"), "inconnue")
+    lignes = [f"**{_texte_ia(x.get('titre'), 200)}**", _texte_ia(avis.get("avis"), 600)]
+    questions = [f"• {_texte_ia(q, 220)}" for q in avis.get("questions") or []]
+    if questions:
+        lignes += ["", "**À demander au vendeur**", *questions]
+    return _embed(
+        "URGENT_3DS_CAPTCHA" if vigilance == "élevée" else "REJET_INFO",
+        f"Second avis IA · vigilance {vigilance}",
+        "\n".join(lignes),
+        niche=x.get("niche") or "ddr5",
+        footer_extra="Information seulement, le filtre local décide",
+        quand=quand,
+    )
+
+
 def embed_systeme(titre, texte="", *, niche=None, quand=None):
     return _embed(
         "SYSTEME",
@@ -418,16 +443,18 @@ def enregistrer_commandes(client, owner_getter, guild=None, guild_getter=None):
         if owner is None or interaction.user.id != owner:
             await interaction.response.send_message("Accès refusé.", ephemeral=True)
             return
+        # Discord n'attend que 3 s ; ranger cinq salons en demande souvent plus.
+        await interaction.response.defer(ephemeral=True, thinking=True)
         cible = interaction.guild
         if cible is None and guild_getter is not None:
             cible = guild_getter()
         resultat = await styliser_serveur_discord(cible, owner_id=owner)
         if not resultat.get("ok"):
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 resultat.get("raison") or "Stylisation impossible.", ephemeral=True
             )
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Serveur organisé. Aucun salon critique n'a été renommé ni supprimé.",
             embed=embed_systeme("Serveur stylisé", GUIDE_ACCUEIL),
             ephemeral=True,

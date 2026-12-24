@@ -49,3 +49,5 @@ requetes_pepites = []
 # Connecteur IA optionnel. La clé n'est jamais lue ici : OPENAI_API_KEY /
 # ANTHROPIC_API_KEY / OLLAMA_URL ou le coffre Windows uniquement.
 ia_active = false
+# Vide : la première clé trouvée. Sinon "openai", "anthropic" ou "ollama".
+ia_fournisseur = ""
