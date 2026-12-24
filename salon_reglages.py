@@ -442,11 +442,9 @@ async def publier_commandes(client, guild, salon):
 
     Le bot iPhone utilise la même application Discord : une publication globale
     effacerait toutes ses commandes. Il a déjà /reglage et /filtre, d'où les noms."""
-    tree = enregistrer_commandes(client, lambda: salon, guild)
-    try:
-        await asyncio.wait_for(tree.sync(guild=guild), 15)
-    except (discord.HTTPException, TimeoutError) as exc:
-        logging.warning("Commandes / non publiées (%s)", type(exc).__name__)
+    # Enregistre seulement. La publication slash se fait ensuite en arrière-plan,
+    # une fois /autocop, /revente et /serveur aussi déclarées.
+    enregistrer_commandes(client, lambda: salon, guild)
 
 
 def enregistrer_commandes(client, salon_getter, guild=None):
@@ -620,16 +618,29 @@ async def alerter_discord(texte, owner_id, mp=None, cop=None, root=None):
     mentions = discord.AllowedMentions(
         users=[owner], roles=False, everyone=False, replied_user=False
     )
+    embed = None
+    try:
+        from style_discord import embed_urgent
+
+        embed = embed_urgent(discord.utils.escape_markdown(str(texte)))
+    except Exception:
+        embed = None
     envoyes = 0
     if mp is not None:
         try:
-            await mp.send(contenu, allowed_mentions=mentions)
+            kwargs = dict(allowed_mentions=mentions)
+            if embed is not None:
+                kwargs["embed"] = embed
+            await mp.send(contenu, **kwargs)
             envoyes += 1
         except Exception:
             logging.warning("Alerte MP impossible.")
     if cop is not None:
         try:
-            await cop.send(contenu, allowed_mentions=mentions)
+            kwargs = dict(allowed_mentions=mentions)
+            if embed is not None:
+                kwargs["embed"] = embed
+            await cop.send(contenu, **kwargs)
             envoyes += 1
         except Exception:
             logging.warning("Alerte autocop impossible.")

@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'none'",
         )
         self.end_headers()
         self.wfile.write(body)
@@ -126,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._crm_get(chemin)
             if chemin.startswith("/api/autocop/"):
                 return self._autocop_get(chemin)
+            if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
+                return self._revente_get(chemin)
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:
@@ -162,7 +164,8 @@ class Handler(BaseHTTPRequestHandler):
         d = {}
         if self.command != "DELETE":
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 65536:
+            limite = 8_000_000 if chemin == "/api/revente/photo" else 65536
+            if not 0 < size <= limite:
                 return self.reply({}, 413)
             d = json.loads(self.rfile.read(size))
             if not isinstance(d, dict):
@@ -174,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._crm_write(chemin, d)
         if chemin.startswith("/api/autocop/"):
             return self._autocop_write(chemin, d)
+        if chemin.startswith("/api/revente/"):
+            return self._revente_write(chemin, d)
         if (s.root / "STOP").exists() or not s.worker.is_alive():
             return self.reply({"error": "Searcher arrêté"}, 503)
         if chemin == "/ajout":
@@ -290,6 +295,63 @@ class Handler(BaseHTTPRequestHandler):
         if chemin == "/api/autocop/pause" and self.command == "POST":
             actif = bool(data.get("actif", True))
             return self.reply(dict(pause_urgence=R.pause_urgence(s.root, actif)))
+        return self.reply({}, 404)
+
+    def _revente_get(self, chemin):
+        import studio_revente
+        from connecteur_ia import statut_ia
+
+        s = self.server
+        if chemin == "/api/ia/statut":
+            return self.reply(statut_ia(s.cfg))
+        if chemin == "/api/revente/brouillons":
+            return self.reply(studio_revente.lister_brouillons(s.root))
+        return self.reply({}, 404)
+
+    def _revente_write(self, chemin, data):
+        import base64
+        import crm
+        import studio_revente
+
+        s = self.server
+        if chemin == "/api/revente/generer" and self.command == "POST":
+            article = dict(data or {})
+            ident = article.pop("inventaire_id", None) or article.pop("id", None)
+            if ident not in (None, ""):
+                deals = [d for d in crm.lister_inventaire(s.root) if str(d.get("id")) == str(ident)]
+                if not deals:
+                    raise ValueError("Deal introuvable")
+                fusion = dict(deals[0])
+                fusion.update({k: v for k, v in article.items() if v not in (None, "")})
+                article = fusion
+            sauver = bool(article.pop("sauver", False) or data.get("brouillon"))
+            photos = data.get("photos") or []
+            if sauver:
+                brouillon = studio_revente.creer_brouillon_vinted(
+                    s.root,
+                    article,
+                    photos=photos,
+                    ratio=data.get("ratio") or "4:5",
+                    badge=bool(data.get("badge")),
+                )
+                return self.reply(brouillon, 201)
+            return self.reply(studio_revente.generer_annonce_revente(article))
+        if chemin == "/api/revente/photo" and self.command == "POST":
+            brut = data.get("photo") or data.get("image") or data.get("data")
+            if not brut:
+                raise ValueError("Photo requise")
+            preparee = studio_revente.preparer_photo_studio(
+                brut if isinstance(brut, (bytes, bytearray)) else studio_revente.decoder_photo(brut),
+                ratio=data.get("ratio") or "4:5",
+                badge=bool(data.get("badge")),
+            )
+            octets = preparee.pop("octets", b"") or b""
+            preparee["apercu"] = "data:image/jpeg;base64," + base64.b64encode(octets).decode("ascii")
+            preparee["publication_auto"] = False
+            return self.reply(preparee)
+        if chemin.startswith("/api/revente/brouillons/") and self.command == "DELETE":
+            ident = chemin.rsplit("/", 1)[-1]
+            return self.reply(studio_revente.supprimer_brouillon(s.root, ident))
         return self.reply({}, 404)
 
     def do_GET(self):

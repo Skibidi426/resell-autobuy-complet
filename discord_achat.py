@@ -127,18 +127,23 @@ async def notify(channel, engine, x):
         extra.append("défauts " + ", ".join(x["defauts_detectes"]))
     if x.get("raison_downgrade"):
         extra.append(x["raison_downgrade"])
-    suffix = (" · " + " · ".join(extra)) if extra else ""
-    card = discord.Embed(
-        title=f"DDR5 · {x['go']} Go · {x['format'] or 'format non précisé'} · {x['prix'] / 100:.2f} € hors frais{suffix}",
-        description=f"**{title}**\n{desc}\n\n**{action}**",
-        color=0x197968,
-    )
-    if not cfg["dry_run"]:
-        card.url = x["url"]
     latence = ""
     if getattr(engine, "derniere_latence", None):
         latence = " · " + engine.texte_latence()
-    card.set_footer(text="Valable 90 secondes après import · Clic unique" + latence)
+    try:
+        from style_discord import embed_autobuy_alerte
+
+        card = embed_autobuy_alerte(x, cfg, action, extra=extra, latence=latence)
+    except Exception:
+        suffix = (" · " + " · ".join(extra)) if extra else ""
+        card = discord.Embed(
+            title=f"DDR5 · {x['go']} Go · {x['format'] or 'format non précisé'} · {x['prix'] / 100:.2f} € hors frais{suffix}",
+            description=f"**{title}**\n{desc}\n\n**{action}**",
+            color=0x197968,
+        )
+        if not cfg["dry_run"]:
+            card.url = x["url"]
+        card.set_footer(text="Valable 90 secondes après import · Clic unique" + latence)
     msg = await channel.send(
         content=f"<@{owner.id}>",
         embed=card,
@@ -434,11 +439,33 @@ async def main():
                         salon_prive,
                         guilds[0],
                         mp=channel,
+                        publier=False,
                     )
-                    # La synchro /autocop tourne en tâche de fond : ne pas la
-                    # surveiller comme une tâche vitale, sa fin n'arrête pas le bot.
             except Exception as exc:
                 logging.warning("Salon reglages-autocop indisponible (%s)", type(exc).__name__)
+            try:
+                from style_discord import enregistrer_commandes as enregistrer_serveur
+                from studio_revente import enregistrer_commandes as enregistrer_revente
+
+                guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
+                if len(guilds) == 1:
+                    enregistrer_serveur(client, channel.recipient.id, guilds[0])
+                    enregistrer_revente(
+                        client, channel.recipient.id, lambda: engine.root, guilds[0]
+                    )
+            except Exception as exc:
+                logging.warning("Commandes revente/serveur indisponibles (%s)", type(exc).__name__)
+            # Une seule synchro après /reglages /statut /autocop /revente /serveur.
+            # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
+            try:
+                from salon_autocop import planifier_sync_commandes
+
+                guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
+                tree = getattr(client, "tree", None)
+                if tree is not None and len(guilds) == 1:
+                    engine.tache_sync = planifier_sync_commandes(tree, guilds[0])
+            except Exception as exc:
+                logging.warning("Synchro des commandes slash indisponible (%s)", type(exc).__name__)
             salon = getattr(engine.panneaux, "reglages", None)
             if salon is not None:
                 salon.mp = channel
@@ -479,9 +506,13 @@ async def main():
         finally:
             if ready.is_set():
                 (root / "STOP").touch()
-            tache_sync = getattr(getattr(engine, "salon_autocop", None), "tache_sync", None)
-            if tache_sync is not None:
-                tache_sync.cancel()
+            for tache_sync in (
+                getattr(engine, "tache_sync", None),
+                getattr(getattr(engine, "salon_autocop", None), "tache_sync", None),
+                getattr(getattr(engine.panneaux, "reglages", None), "tache_sync", None),
+            ):
+                if tache_sync is not None:
+                    tache_sync.cancel()
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

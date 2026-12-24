@@ -26,6 +26,15 @@ DELAI_RETRY_SYNC_AUTOCOP = 5
 COULEUR_FORMULAIRE = 0x197968
 
 
+def _couleur_formulaire():
+    try:
+        from style_discord import couleur
+
+        return couleur("SYSTEME")
+    except Exception:
+        return COULEUR_FORMULAIRE
+
+
 def _prix(valeur):
     return f"{float(valeur):.2f} €"
 
@@ -522,7 +531,7 @@ class FormulaireAutocopView(discord.ui.View):
             4: "Formulaire Autocop · Étape 4/5 — Prix max",
             5: "Formulaire Autocop · Étape 5/5 — Mode & validation",
         }
-        emb = discord.Embed(title=titres.get(e.etape, "Formulaire Autocop"), color=COULEUR_FORMULAIRE)
+        emb = discord.Embed(title=titres.get(e.etape, "Formulaire Autocop"), color=_couleur_formulaire())
         if e.etape == 1:
             emb.description = (
                 "Choisis le produit à surveiller. Aucune commande à taper : "
@@ -1008,7 +1017,7 @@ class SalonAutocop:
                 "Configure tes règles avec le formulaire guidé, sans taper de commande.\n"
                 "Presets 1-clic, simulateur, liste des règles et pause d'urgence restent disponibles."
             ),
-            color=COULEUR_FORMULAIRE,
+            color=_couleur_formulaire(),
         )
         try:
             if self.msg is not None:
@@ -1173,26 +1182,31 @@ def simuler(root, prix, titre, description="", avis=None, note=None):
 
 
 def embed_decision(dec, titre="", prix=""):
-    e = discord.Embed(
-        title=f"Simulateur · {dec.decision.upper()}",
-        description=discord.utils.escape_markdown(str(titre or ""))[:500],
-        color=0xC0392B if dec.decision == "rejet" else (0xE0B15A if dec.decision == "autobuy" else 0x197968),
-    )
-    e.add_field(name="Règle", value=(dec.regle or {}).get("nom") or "aucune", inline=True)
-    e.add_field(name="Score anti-arnaque", value=f"{dec.score_confiance}/100", inline=True)
-    e.add_field(name="Modèle", value=dec.modele or "—", inline=True)
-    e.add_field(name="Défauts", value=", ".join(dec.defauts) or "aucun", inline=False)
-    e.add_field(name="Red flags", value=", ".join(dec.red_flags) or "aucun", inline=False)
-    e.add_field(name="Coût réparation", value=f"{dec.cout_reparation:.2f} €", inline=True)
-    e.add_field(name="Marge nette", value=f"{dec.marge_nette:.2f} €", inline=True)
-    e.add_field(name="ROI", value=f"{dec.roi_pct:.2f} %", inline=True)
-    if dec.raison_downgrade:
-        e.add_field(name="Garde-fou", value=dec.raison_downgrade, inline=False)
-    if dec.explications:
-        e.add_field(name="Détail", value="\n".join(dec.explications)[:1000], inline=False)
-    if prix != "":
-        e.set_footer(text=f"Prix testé : {prix}")
-    return e
+    try:
+        from style_discord import embed_decision_simu
+
+        return embed_decision_simu(dec, titre, prix)
+    except Exception:
+        e = discord.Embed(
+            title=f"Simulateur · {dec.decision.upper()}",
+            description=discord.utils.escape_markdown(str(titre or ""))[:500],
+            color=0xC0392B if dec.decision == "rejet" else (0xE0B15A if dec.decision == "autobuy" else 0x197968),
+        )
+        e.add_field(name="Règle", value=(dec.regle or {}).get("nom") or "aucune", inline=True)
+        e.add_field(name="Score anti-arnaque", value=f"{dec.score_confiance}/100", inline=True)
+        e.add_field(name="Modèle", value=dec.modele or "—", inline=True)
+        e.add_field(name="Défauts", value=", ".join(dec.defauts) or "aucun", inline=False)
+        e.add_field(name="Red flags", value=", ".join(dec.red_flags) or "aucun", inline=False)
+        e.add_field(name="Coût réparation", value=f"{dec.cout_reparation:.2f} €", inline=True)
+        e.add_field(name="Marge nette", value=f"{dec.marge_nette:.2f} €", inline=True)
+        e.add_field(name="ROI", value=f"{dec.roi_pct:.2f} %", inline=True)
+        if dec.raison_downgrade:
+            e.add_field(name="Garde-fou", value=dec.raison_downgrade, inline=False)
+        if dec.explications:
+            e.add_field(name="Détail", value="\n".join(dec.explications)[:1000], inline=False)
+        if prix != "":
+            e.set_footer(text=f"Prix testé : {prix}")
+        return e
 
 
 def enregistrer_commandes(client, salon_getter, guild=None):
@@ -1332,35 +1346,39 @@ def enregistrer_commandes(client, salon_getter, guild=None):
     return tree
 
 
-async def synchroniser_commandes_autocop(
+async def synchroniser_commandes_slash(
     tree, guild, delai=DELAI_SYNC_AUTOCOP, retry=DELAI_RETRY_SYNC_AUTOCOP
 ):
-    """Publie /autocop. 45 s, puis un retry léger après 5 s si timeout transitoire."""
+    """Publie les commandes slash du serveur. 45 s, puis un retry après 5 s."""
     try:
         await asyncio.wait_for(tree.sync(guild=guild), delai)
         return True
     except TimeoutError:
-        logging.warning("Commandes /autocop : timeout après %s s, nouvel essai.", delai)
+        logging.warning("Commandes slash : timeout après %s s, nouvel essai.", delai)
         await asyncio.sleep(retry)
         try:
             await asyncio.wait_for(tree.sync(guild=guild), delai)
             return True
         except (discord.HTTPException, TimeoutError) as exc:
-            logging.warning("Commandes /autocop non publiées (%s)", type(exc).__name__)
+            logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
             return False
     except discord.HTTPException as exc:
-        logging.warning("Commandes /autocop non publiées (%s)", type(exc).__name__)
+        logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
         return False
 
 
+# Alias historique des tests /autocop.
+synchroniser_commandes_autocop = synchroniser_commandes_slash
+
+
 def planifier_sync_commandes(tree, guild, salon=None):
-    """Lance la synchro /autocop en arrière-plan : le démarrage n'attend pas."""
+    """Lance la synchro slash en arrière-plan : le démarrage n'attend pas."""
 
     async def _tache():
         try:
-            await synchroniser_commandes_autocop(tree, guild)
+            await synchroniser_commandes_slash(tree, guild)
         except Exception as exc:
-            logging.warning("Commandes /autocop non publiées (%s)", type(exc).__name__)
+            logging.warning("Commandes slash non publiées (%s)", type(exc).__name__)
 
     tache = asyncio.create_task(_tache())
     if salon is not None:
@@ -1368,7 +1386,7 @@ def planifier_sync_commandes(tree, guild, salon=None):
     return tache
 
 
-async def installer(client, root, owner, cfg, prive, guild, mp=None):
+async def installer(client, root, owner, cfg, prive, guild, mp=None, publier=True):
     matches = [c for c in guild.text_channels if c.name == NOM_SALON]
     if (
         not matches
@@ -1391,7 +1409,8 @@ async def installer(client, root, owner, cfg, prive, guild, mp=None):
     R.charger(root)
     if isinstance(client, discord.Client):
         tree = enregistrer_commandes(client, lambda: salon, guild)
-        planifier_sync_commandes(tree, guild, salon)
+        if publier:
+            planifier_sync_commandes(tree, guild, salon)
     if ch is None:
         return salon
 

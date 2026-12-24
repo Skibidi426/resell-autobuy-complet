@@ -1123,6 +1123,38 @@ class SyncCommandesAutocop(unittest.IsolatedAsyncioTestCase):
         self.assertLess(elapsed, 0.5)
         self.assertIsNotNone(salon)
 
+    async def test_sync_unifiee_revente_serveur_sans_blocage(self):
+        from pathlib import Path as P
+
+        source = P(__file__).resolve().parents[0].joinpath("discord_achat.py").read_text(encoding="utf-8")
+        self.assertNotIn("wait_for(tree.sync", source)
+        self.assertIn("planifier_sync_commandes", source)
+        self.assertIn("enregistrer_revente", source)
+        self.assertIn("enregistrer_serveur", source)
+        commence = asyncio.Event()
+
+        async def sync(**_kw):
+            commence.set()
+            await asyncio.sleep(0.3)
+            return []
+
+        tree = NS(sync=sync)
+        t0 = time.perf_counter()
+        tache = planifier_sync_commandes(tree, NS(id=1))
+        self.assertLess(time.perf_counter() - t0, 0.2)
+        await asyncio.wait_for(commence.wait(), 1)
+        self.assertFalse(tache.done())
+        await asyncio.wait_for(tache, 2)
+
+    def test_salon_reglages_sync_arriere_plan(self):
+        from pathlib import Path as P
+
+        racine = P(__file__).resolve().parents[0]
+        reglages_src = racine.joinpath("salon_reglages.py").read_text(encoding="utf-8")
+        panneaux_src = racine.joinpath("service_panneaux.py").read_text(encoding="utf-8")
+        self.assertNotIn("wait_for(tree.sync", reglages_src)
+        self.assertIn("planifier_sync_commandes", panneaux_src)
+
 
 class ConfigDefaut(unittest.TestCase):
     def test_config_securisee(self):

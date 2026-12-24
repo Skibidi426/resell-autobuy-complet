@@ -79,6 +79,15 @@ async def main():
             panels = await installer(c, root, owner, cfg)
             if not panels or not panels.valide() or not panels.articles:
                 raise SystemExit("Salons manquants ou permissions insuffisantes.")
+            try:
+                from salon_autocop import planifier_sync_commandes
+
+                guilds = [g for g in c.guilds if g.owner_id == owner]
+                tree = getattr(c, "tree", None)
+                if tree is not None and len(guilds) == 1:
+                    panels.tache_sync = planifier_sync_commandes(tree, guilds[0])
+            except Exception:
+                logging.warning("Synchro des commandes slash indisponible.")
             for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),
                             (panels.articles.ch, panels.articles.msg)]:
                 saved = await ch.fetch_message(msg.id)
@@ -114,6 +123,9 @@ async def main():
                 await asyncio.sleep(1)
         finally:
             definir_alerte(None)
+            tache_sync = getattr(panels, "tache_sync", None) if "panels" in locals() else None
+            if tache_sync is not None:
+                tache_sync.cancel()
             await c.close()
             await asyncio.gather(task, return_exceptions=True)
             await asyncio.to_thread(arreter_producteur, root, cfg)
