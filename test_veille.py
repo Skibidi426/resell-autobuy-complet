@@ -192,22 +192,24 @@ class Tests(unittest.TestCase):
                     page.click("#demo")
                 else:
                     enqueue(self.root, ITEM)
-                page.wait_for_selector("article")
+                page.wait_for_selector("#list article")
                 print(
                     "Import → affichage Edge %.0f ms"
                     % ((time.perf_counter() - t) * 1000)
                 )
-                self.assertEqual(page.locator("a").count(), 0 if dry else 1)
+                # Liens qui sortent du tableau : aucun vers Vinted en simulation.
+                liens = page.locator('a[href^="http"]')
+                self.assertEqual(liens.count(), 0 if dry else 1)
                 if not dry:
                     self.assertEqual(
-                        page.locator("a").get_attribute("href"),
+                        liens.get_attribute("href"),
                         "https://www.vinted.fr/items/123456789",
                     )
                     self.assertEqual(
-                        page.locator("a").get_attribute("target"), "_blank"
+                        liens.get_attribute("target"), "_blank"
                     )
                 page.locator("#toast").get_by_text("nouvelle", exact=False).wait_for()
-                page.click("article button")
+                page.click("#list article button")
                 for k, v in dict(
                     titre=ITEM["titre"],
                     description=ITEM["description"],
@@ -226,9 +228,9 @@ class Tests(unittest.TestCase):
                 page.context.set_offline(True)
                 page.get_by_text("reconnexion automatique", exact=False).wait_for()
                 page.context.set_offline(False)
-                page.wait_for_selector("article")
+                page.wait_for_selector("#list article")
                 enqueue(self.root, dict(ITEM, disponible=False))
-                page.wait_for_selector("article", state="detached")
+                page.wait_for_selector("#list article", state="detached")
                 page.click("#hist")
                 page.get_by_text("Indisponible", exact=False).wait_for()
                 page.click("#stop")

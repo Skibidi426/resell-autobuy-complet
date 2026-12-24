@@ -6,6 +6,7 @@ réel, aucun accès à Vinted, aucun achat.
 import asyncio
 import json
 import logging
+import random
 import socket
 import tempfile
 import time
@@ -48,9 +49,17 @@ def tableau_sans_navigateur(root, cfg, ouvrir, pret):
 
 
 def port_libre():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Hors de la plage où le système pioche pour toute connexion (49152 et plus
+    sous Windows, 32768 et plus sous Linux) : un port libre rendu là peut être
+    repris par un autre programme avant le démarrage du tableau."""
+    for port in random.sample(range(20_000, 32_000), 50):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise AssertionError("Aucun port libre")
 
 
 async def attendre(condition, message, delai=20):
@@ -77,6 +86,8 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
             (session_discord, "ROOT", self.racine),
             (service_panneaux, "ROOT", self.racine),
             (discord_achat, "ROOT", self.racine),
+            # Sinon le moteur prend le vrai port, occupé si le bot tourne déjà.
+            (discord_achat, "config", lambda: dict(searcher.config(), port=self.cfg["port"])),
             (discord_achat, "serve", tableau_sans_navigateur),
             (discord_achat.private_channel, "__defaults__", (lambda *_: "proprio_test",)),
             (acces_discord, "WinVaultKeyring", lambda: coffre),
