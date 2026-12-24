@@ -55,6 +55,15 @@ regles_autocop.json.bak
 compteurs_regles.json
 compteurs_regles.json.tmp
 brouillons_vinted/
+comptes_vinted.json
+comptes_vinted.json.tmp
+file_publications.json
+file_publications.json.tmp
+journal_publications.jsonl
+journal_negociations.jsonl
+regles_negociation.json
+regles_negociation.json.tmp
+profils_edge/
 
 # OS / éditeur
 Thumbs.db
