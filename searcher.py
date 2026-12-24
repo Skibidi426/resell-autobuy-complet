@@ -456,12 +456,19 @@ def database(root):
         db.execute(
             "CREATE TABLE IF NOT EXISTS latences("
             "id INTEGER PRIMARY KEY, url TEXT, detection_ms REAL, "
-            "checkout_ms REAL, total_ms REAL, ts REAL)"
+            "checkout_ms REAL, total_ms REAL, ts REAL, "
+            "niche TEXT, statut TEXT, raison TEXT)"
         )
         cols = {r[1] for r in db.execute("PRAGMA table_info(latences)")}
         for col, typ in (("niche", "TEXT"), ("statut", "TEXT"), ("raison", "TEXT")):
             if col not in cols:
-                db.execute(f"ALTER TABLE latences ADD COLUMN {col} {typ}")
+                try:
+                    db.execute(f"ALTER TABLE latences ADD COLUMN {col} {typ}")
+                except sqlite3.OperationalError as exc:
+                    # Deux ouvertures concurrentes (Windows) peuvent migrer
+                    # la même colonne : la seconde voit déjà « duplicate column ».
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         yield db
 
 
