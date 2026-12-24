@@ -3,14 +3,12 @@ import asyncio
 import json
 import logging
 import sqlite3
-import threading
-import time
-from pathlib import Path
 import discord
 from discord import app_commands
 from acces_discord import connexion
 from searcher import (
     ROOT,
+    arreter_producteur,
     assurer_producteur,
     cfg_live,
     config,
@@ -22,7 +20,8 @@ from salon_reglages import enregistrer_commandes
 
 
 def nouveaux(root, cfg, curseur):
-    live = cfg_live(cfg)
+    cfg.update(cfg_live(cfg))  # garde les derniers réglages valides
+    live = cfg
     assurer_producteur(root, live)
     if (root / "PAUSE").exists():
         return []
@@ -64,6 +63,9 @@ async def main():
     from session_discord import reserver
     verrou = reserver(root)
     (root/"STOP_PANNEAUX").unlink(missing_ok=True)
+    # Laissé par chaque arrêt du moteur ou du tableau. Ce service ne paie rien :
+    # le relancer à la main vaut reprise, sinon il tournerait sans rien signaler.
+    (root/"STOP").unlink(missing_ok=True)
     curseur = dernier(root)
     class ClientPanneaux(discord.Client):
         def __init__(self):
@@ -89,10 +91,6 @@ async def main():
             await asyncio.wait_for(c.wait_until_ready(), 30)
             panels = await installer(c, root, owner, cfg)
             c.salon_reglages = getattr(panels, "reglages", None) if panels else None
-            if cfg_live(cfg).get("source_annonces") == "vinted":
-                threading.Thread(
-                    target=assurer_producteur, args=(root, cfg_live(cfg)), daemon=True
-                ).start()
             if not panels or not panels.valide() or not panels.articles:
                 raise SystemExit("Salons manquants ou permissions insuffisantes.")
             for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),
@@ -110,6 +108,7 @@ async def main():
         finally:
             await c.close()
             await asyncio.gather(task, return_exceptions=True)
+            await asyncio.to_thread(arreter_producteur, root, cfg)
             verrou.close()
 
 

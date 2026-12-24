@@ -59,7 +59,7 @@ class Limites(discord.ui.Modal, title="Plafond et budget Autocop"):
         super().__init__(timeout=180)
         self.panels=panels
         state=pilote.charger(panels.root)
-        self.unitaire.default=str(state.get("plafond_euros",panels.cfg.get("plafond_euros",50)))
+        self.unitaire.default=str(state.get("plafond_euros",panels.plafond_defaut()))
         self.jour.default=str(state["budget_euros"])
 
     async def on_submit(self, i):
@@ -142,6 +142,10 @@ class Panneaux:
     def permis(self, i, ch):
         return ch is not None and i.user.id == self.owner and i.channel_id == ch.id and self.valide()
 
+    def plafond_defaut(self):
+        """Plafond livré de la configuration, celui que le moteur applique sans réglage du pilote."""
+        return self.cfg.get("plafond_livre_euros") or self.cfg.get("plafond_euros", 50)
+
     async def limites(self,i):
         if not self.permis(i,self.cop):
             return await repondre(i,"Accès refusé.")
@@ -213,7 +217,7 @@ class Panneaux:
         mode = "Simulation" if self.cfg.get("dry_run", True) else "ACHATS RÉELS"
         active = self.cfg.get("autocop") and state.get("arme") and state.get("confirme")
         rows = [f"**{mode}** · {'Actif' if active else 'Arrêté'} · {pilote.budget_centimes(state)/100:g} €/jour",
-                f"Plafond par achat, frais compris · {state.get('plafond_euros',self.cfg.get('plafond_euros', 50))} €"]
+                f"Plafond par achat, frais compris · {state.get('plafond_euros',self.plafond_defaut())} €"]
         if not self.cfg.get("autocop"):
             rows.append("Autocop désactivé dans la configuration.")
         for n, rule in enumerate(state["regles"], 1):
@@ -221,8 +225,12 @@ class Panneaux:
         return "\n".join(rows)
 
     async def actualiser(self):
-        if not self.valide():
-            return
+        if self.valide():
+            await self._afficher()
+        if self.reglages is not None:
+            await self.reglages.afficher()
+
+    async def _afficher(self):
         state = pilote.charger(self.root)
         buy, cop = discord.ui.View(timeout=None), discord.ui.View(timeout=None)
         for euros in BUDGETS:
@@ -283,6 +291,7 @@ async def installer(client, root, owner, cfg):
             channels=[await guild.create_text_channel("autocop",overwrites=perms,reason="Réglages privés Autocop")]
         cop = channels[0] if len(channels)==1 and prive(channels[0],int(owner)) else None
         panels = Panneaux(root, owner, cfg, None, cop)
+    pilote.amorcer(root, cfg)
     for ch in (panels.buy, panels.cop):
         if ch is None:
             continue

@@ -3,10 +3,11 @@
 État persisté dans <racine>/autopilote.json. Aucune règle n'achète si le pilote
 n'est pas ARMÉ explicitement, et le plafond dur du moteur reste valable.
 """
-import json
 import re
 import unicodedata
 from pathlib import Path
+
+from fichiers import ecrire_json, lire_json
 
 FICHIER = "autopilote.json"
 BUDGET_MAX_GLOBAL = 500000  # 5 000,00 € — garde-fou anti-erreur de saisie
@@ -23,22 +24,26 @@ def normaliser(s):
 def charger(root):
     p = Path(root) / FICHIER
     try:
-        etat = json.loads(p.read_text(encoding="utf-8"))
+        etat = lire_json(p)
         if not isinstance(etat, dict):
             raise ValueError
         etat.setdefault("budget_euros", PAR_DEFAUT["budget_euros"])
         etat.setdefault("arme", False)
         etat.setdefault("regles", [])
         return etat
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return dict(PAR_DEFAUT, regles=[])
 
 
 def sauvegarder(root, etat):
-    p = Path(root) / FICHIER
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(etat, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    ecrire_json(Path(root) / FICHIER, etat, indent=1)
+
+
+def amorcer(root, cfg):
+    """Premier lancement : le budget de départ est `budget_jour`, pas 50 € d'office."""
+    if (Path(root) / FICHIER).exists() or "budget_jour" not in cfg:
+        return
+    sauvegarder(root, dict(charger(root), budget_euros=float(str(cfg["budget_jour"]).replace(",", "."))))
 
 
 def budget_centimes(etat):

@@ -108,5 +108,11 @@ async def verify(root):
     assert panel.lire()==rules[1:] and not state()["arme"]
     print("OK installation, permissions, budgets, MP, expiration, usage unique, ajout, retrait, arrêt, trace")
 
-with tempfile.TemporaryDirectory() as d:
-    asyncio.run(verify(Path(d)))
+
+def test_salons():
+    with tempfile.TemporaryDirectory() as d:
+        asyncio.run(verify(Path(d)))
+
+
+if __name__ == "__main__":
+    test_salons()

@@ -17,6 +17,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
+from fichiers import ecrire_json, lire_json
 from searcher import canonical, cents, plafond_article_centimes
 
 log = logging.getLogger("vinted_searcher")
@@ -107,19 +108,14 @@ class BlocageVinted(Exception):
 
 
 def profil_navigateur():
-    """Profil Edge/Chrome dédié du projet (session Vinted persistante)."""
-    try:
-        from edge_projet import PROFIL
+    """Profil réservé à la recherche.
 
-        brut = os.path.expandvars(PROFIL)
-        if brut and "%" not in brut:
-            return Path(brut)
-    except Exception:
-        pass
+    Edge refuse d'ouvrir deux fois le même profil : celui d'edge_projet est tenu
+    par le moteur d'achat pendant toute la session."""
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        return Path(local) / "Resell-Autobuy" / "Edge"
-    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge"
+        return Path(local) / "Resell-Autobuy" / "Edge-Recherche"
+    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge-Recherche"
 
 
 def canal_navigateur():
@@ -269,26 +265,30 @@ def ecrire_annonce(root, data):
 def _deja_vus(root):
     chemin = Path(root) / "vinted_vus.json"
     try:
-        data = json.loads(chemin.read_text(encoding="utf-8"))
+        data = lire_json(chemin)
         if isinstance(data, list):
             return set(str(x) for x in data[-4000:])
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):
         pass
     return set()
 
 
 def _sauver_vus(root, vus):
     chemin = Path(root) / "vinted_vus.json"
-    chemin.write_text(json.dumps(sorted(vus)[-4000:]), encoding="utf-8")
+    # Tri numérique : en tri de texte « 9… » passe après « 11… » et la coupe
+    # jetterait les annonces les plus récentes, relues ensuite sans fin.
+    recents = sorted((x for x in vus if str(x).isdigit()), key=int)[-4000:]
+    ecrire_json(chemin, recents)
 
 
-def _pause(root, secondes):
+def _pause(root, secondes, arret=None):
+    """Attend. Renvoie False dès que STOP, PAUSE ou un changement de source arrive."""
     fin = time.time() + max(0.0, float(secondes))
     while time.time() < fin:
-        if (Path(root) / "STOP").exists():
+        if _doit_arreter(root, arret):
             return False
-        time.sleep(min(0.5, fin - time.time()))
-    return not (Path(root) / "STOP").exists()
+        time.sleep(max(0.0, min(0.5, fin - time.time())))
+    return not _doit_arreter(root, arret)
 
 
 def _ouvrir_contexte():
@@ -366,14 +366,22 @@ def lire_fiche_page(page, url):
     return fiche
 
 
-def produire_une_fois(root, cfg, page, vus=None):
+def produire_une_fois(root, cfg, page, vus=None, arret=None):
     """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
     vus = _deja_vus(root) if vus is None else vus
+    try:
+        return _passe(root, cfg, page, vus, arret)
+    finally:
+        # Même après un blocage : ne pas rouvrir les fiches déjà lues.
+        _sauver_vus(root, vus)
+
+
+def _passe(root, cfg, page, vus, arret):
     depos = 0
     catalogue = lire_catalogue_page(page, cfg)
     pause = float(cfg.get("intervalle_recherche_s", 25))
     for item in catalogue:
-        if (Path(root) / "STOP").exists():
+        if _doit_arreter(root, arret):
             break
         ident = str(item["id"])
         if ident in vus:
@@ -382,7 +390,7 @@ def produire_une_fois(root, cfg, page, vus=None):
         if item.get("titre") and item.get("prix") and item.get("description"):
             fiche = item
         else:
-            if not _pause(root, min(pause, 8)):
+            if not _pause(root, min(pause, 8), arret):
                 break
             fiche = lire_fiche_page(page, item["url"])
         if not fiche:
@@ -396,7 +404,6 @@ def produire_une_fois(root, cfg, page, vus=None):
         ecrire_annonce(root, payload)
         vus.add(ident)
         depos += 1
-    _sauver_vus(root, vus)
     return depos
 
 
@@ -406,10 +413,16 @@ def _doit_arreter(root, arret=None):
     return bool(arret is not None and arret.is_set())
 
 
+_BLOCAGE = {"fin": 0.0}
+
+
 def boucle_sync(root, cfg, arret=None):
     """Boucle producteur. S'arrête sur STOP, PAUSE ou changement de source."""
     root = Path(root)
     pw = ctx = page = None
+    # Pause puis reprise n'abrège pas l'attente due après un refus de Vinted.
+    if not _pause(root, _BLOCAGE["fin"] - time.time(), arret):
+        return
     try:
         while not _doit_arreter(root, arret):
             try:
@@ -424,10 +437,11 @@ def boucle_sync(root, cfg, arret=None):
                 intervalle = float(cfg.get("intervalle_recherche_s", 25))
                 if page is None:
                     pw, ctx, page = _ouvrir_contexte()
-                produire_une_fois(root, cfg, page)
+                produire_une_fois(root, cfg, page, arret=arret)
             except BlocageVinted as exc:
                 log.warning("Vinted a demandé une pause (%s). Aucun contournement.", exc)
-                if not _pause(root, PAUSE_BLOCAGE_S):
+                _BLOCAGE["fin"] = time.time() + PAUSE_BLOCAGE_S
+                if not _pause(root, PAUSE_BLOCAGE_S, arret):
                     break
                 continue
             except Exception:
@@ -444,7 +458,7 @@ def boucle_sync(root, cfg, arret=None):
                         pass
                 pw = ctx = page = None
             intervalle = float(cfg.get("intervalle_recherche_s", 25))
-            if not _pause(root, intervalle) or _doit_arreter(root, arret):
+            if not _pause(root, intervalle, arret):
                 break
     finally:
         if ctx is not None:

@@ -1,10 +1,11 @@
 """Filtres privés pour les annonces importées. Aucun accès au moteur de commande."""
-import json
 import re
 import unicodedata
 from decimal import Decimal
 from pathlib import Path
 import discord
+
+from fichiers import ecrire_json, lire_json
 
 EXEMPLE = "iPhone 14 Pro parfait état sous 200 ou batterie à changer sous 180"
 PRIX = re.compile(r"(.+?)\s*(?:en dessous de|moins de|sous|inferieur a|<)\s*(\d{1,6}(?:[.,]\d{1,2})?)\s*(?:€|euros?)?$")
@@ -117,7 +118,7 @@ class Articles:
     def lire(self):
         if not self.path.exists():
             return []
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        return lire_json(self.path)
 
     async def change(self,i,ajouts=(),retrait=None):
         if not self.ok(i):
@@ -131,9 +132,7 @@ class Articles:
                     rules.append(r)
             if len(rules)>15 or len("\n".join(map(ligne,rules)))>1550:
                 return await i.response.send_message("Retire une ancienne alerte avant d’en ajouter.",ephemeral=True)
-            tmp=self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rules,ensure_ascii=False),encoding="utf-8")
-            tmp.replace(self.path)
+            ecrire_json(self.path,rules)
             if retrait is None:
                 await i.response.edit_message(content="Alertes enregistrées.",view=None)
             else:

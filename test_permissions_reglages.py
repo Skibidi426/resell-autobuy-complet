@@ -20,6 +20,7 @@ def interaction(uid=1, ch=21, guild=True):
         guild=NS(id=1) if guild else None,
         response=NS(
             is_done=lambda: False,
+            defer=AsyncMock(),
             send_message=AsyncMock(),
             send_modal=AsyncMock(),
             edit_message=AsyncMock(),

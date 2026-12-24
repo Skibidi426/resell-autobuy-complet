@@ -6,12 +6,16 @@ Aucun jeton, cookie ou mot de passe n'est lu ni écrit ici.
 """
 from __future__ import annotations
 
-import json
+import os
 import re
 from pathlib import Path
 
+from fichiers import ecrire_json, lire_json
+
 ROOT = Path(__file__).resolve().parent
-FICHIER = ROOT / "reglages.json"
+# AUTOBUY_REGLAGES : autre emplacement, utilisé par les tests pour ne jamais
+# lire ni modifier les vrais réglages (processus enfants compris).
+FICHIER = Path(os.environ.get("AUTOBUY_REGLAGES") or ROOT / "reglages.json")
 CLES = (
     "plafond_euros",
     "plafond_livre_euros",
@@ -35,13 +39,17 @@ def _chemin(fichier=None):
 
 
 def lire_overlay(fichier=None):
+    """Réglages enregistrés. Un fichier abîmé est refusé, jamais ignoré :
+    sinon le plafond ou le mode de config.toml reviendrait sans prévenir."""
     chemin = _chemin(fichier)
     try:
-        data = json.loads(chemin.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
+        data = lire_json(chemin)
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        data = None
     if not isinstance(data, dict):
-        return {}
+        raise ValueError(f"{chemin.name} illisible : corrige-le ou supprime-le.")
     return {k: data[k] for k in CLES if k in data}
 
 
@@ -160,10 +168,7 @@ def enregistrer(mises_a_jour, fichier=None, cfg=None):
         raise ValueError("Le plafond livré doit couvrir le prix article")
     overlay = lire_overlay(fichier)
     overlay.update(propres)
-    chemin = _chemin(fichier)
-    tmp = chemin.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(overlay, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(chemin)
+    ecrire_json(_chemin(fichier), overlay, indent=2)
     return overlay
 
 
@@ -195,37 +200,42 @@ def reprendre(root):
 def noter_alerte(root, texte):
     chemin = Path(root) / "alertes.json"
     try:
-        data = json.loads(chemin.read_text(encoding="utf-8"))
+        data = lire_json(chemin)
         if not isinstance(data, list):
             data = []
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):
         data = []
     ligne = " ".join(str(texte).split())[:240]
     data.append(ligne)
-    chemin.write_text(json.dumps(data[-20:], ensure_ascii=False), encoding="utf-8")
+    ecrire_json(chemin, data[-20:])
     return data[-20:]
 
 
 def dernieres_alertes(root, n=5):
     chemin = Path(root) / "alertes.json"
     try:
-        data = json.loads(chemin.read_text(encoding="utf-8"))
+        data = lire_json(chemin)
         if isinstance(data, list):
             return [str(x) for x in data[-n:]]
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):
         pass
     return []
 
 
-def budget_restant_centimes(root, cfg):
+def budget_jour_centimes(root, cfg):
+    """Budget que le moteur applique vraiment : celui du pilote, sinon budget_jour."""
     import pilote
 
-    etat = pilote.charger(root)
-    budget = cfg.get("budget_jour", etat.get("budget_euros", 50))
+    if (Path(root) / pilote.FICHIER).is_file():
+        return pilote.budget_centimes(pilote.charger(root))
     try:
-        total = _cents(budget)
-    except (ValueError, TypeError):
-        total = pilote.budget_centimes(etat)
+        return _cents(cfg.get("budget_jour", "50.00"))
+    except ValueError:
+        return 5000
+
+
+def budget_restant_centimes(root, cfg):
+    total = budget_jour_centimes(root, cfg)
     try:
         from achat import Achat
 
@@ -237,21 +247,29 @@ def budget_restant_centimes(root, cfg):
     return max(0, total - depense)
 
 
+def _abreger(texte, maximum):
+    return texte if len(texte) <= maximum else texte[: maximum - 1].rstrip(" ,") + "…"
+
+
 def resume(root, cfg):
-    etat_pause = pause_active(root) or (Path(root) / "STOP").exists()
+    """État affiché dans Discord, toujours sous la limite de 2000 caractères."""
+    if (Path(root) / "STOP").exists():
+        etat = "Arrêt demandé (STOP) · relance le bot pour reprendre"
+    else:
+        etat = "Pause" if pause_active(root) else "En cours"
     reste = budget_restant_centimes(root, cfg)
     reste_txt = "inconnu" if reste is None else f"{reste / 100:.2f} €"
     mots = cfg.get("mots_exclus") or []
-    alertes = dernieres_alertes(root)
+    alertes = [_abreger(a, 110) for a in dernieres_alertes(root)]
     lignes = [
-        f"**{'Pause' if etat_pause else 'En cours'}** · "
+        f"**{etat}** · "
         f"{'Simulation' if cfg.get('dry_run', True) else 'ACHATS RÉELS'}",
         f"Source · `{cfg.get('source_annonces', 'dossier')}`",
         f"Plafond article · {cfg.get('plafond_euros')} € · "
         f"Plafond livré · {cfg.get('plafond_livre_euros', cfg.get('plafond_euros'))} €",
-        f"Budget jour restant · {reste_txt} / {cfg.get('budget_jour', '50.00')} €",
+        f"Budget jour restant · {reste_txt} / {budget_jour_centimes(root, cfg) / 100:.2f} €",
         f"Format RAM · `{str(cfg.get('format_ram', 'any')).strip().lower()}`",
-        "Mots exclus · " + (", ".join(mots) if mots else "aucun"),
+        "Mots exclus · " + (_abreger(", ".join(mots), 500) if mots else "aucun"),
         "Dernières alertes · " + (" | ".join(alertes) if alertes else "aucune"),
     ]
     return "\n".join(lignes)

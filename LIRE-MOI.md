@@ -9,18 +9,19 @@ Bot local pour surveiller des barrettes DDR5, alerter le propriétaire et, seule
 
 ```bat
 python -m pip install -r requirements.txt
-python -m playwright install
 ```
 
-3. `Tester.bat` ou `python -m pytest -q -k "not edge"` lance les scénarios hors ligne. Aucune clé requise.
+Sous Windows, le bot pilote l’Edge déjà installé : `python -m playwright install` n’est utile que sur un autre système.
+
+3. `Tester.bat` ou `python -m pytest` lance tous les scénarios hors ligne (ajouter `-k "not edge"` sans Edge). Aucune clé requise, les réglages enregistrés ne sont ni lus ni modifiés. `test_demarrage_discord.py` démarre les deux bots sur un faux Discord local.
 
 ## Modes
 
 - `dry_run = true` (défaut) : simulation, aucun achat.
 - `source_annonces = "dossier"` : le Searcher lit les JSON déposés dans `simulation/entree` ou `local/entree`.
-- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. En cas de 403, 429 ou captcha, il pause. Aucun contournement.
+- `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Il utilise son propre profil Edge (`Edge-Recherche`), car celui du moteur d’achat reste occupé. En cas de 403, 429 ou captcha, il pause. Aucun contournement.
 
-Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` borne les achats automatiques de la journée.
+Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` fixe le budget de départ des achats automatiques ; ensuite, c’est la valeur choisie dans Discord qui s’applique, et `/statut` l’affiche.
 
 ## Discord
 
@@ -29,6 +30,7 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 - Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message.
 - Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots exclus, `dry_run`, source, pause / reprise.
 - Commandes slash réservées au propriétaire : `/reglage`, `/filtre`, `/statut`.
+- Changer le budget jour ou le plafond livré suspend le pilote automatique : le réactiver dans **#autocop**.
 - Les bascules sensibles (`dry_run = false`, source Vinted, reprise en mode réel) demandent une confirmation privée.
 - Un 3DS ou un captcha envoie tout de suite une alerte au propriétaire en MP et dans **#autocop**, avec titre, prix et lien. La validation reste manuelle.
 

@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 
 from achat import Achat, permitted
 from assistant_ram import serve
-from searcher import ROOT, cents, config, database
+from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
 from salon_reglages import brancher_alertes, enregistrer_commandes
 
 LOG = logging.getLogger("achat")
@@ -91,7 +91,7 @@ async def notify(channel, engine, x):
     cfg = engine.cfg
     owner = discord.Object(id=cfg["proprietaire_id"])
     view = Ping(engine, x)
-    cap = cents(cfg["plafond_euros"]) / 100
+    cap = plafond_livre_centimes(cfg) / 100
     title = discord.utils.escape_markdown(x["titre"])
     desc = discord.utils.escape_markdown(x["description"][:550])
     action = (
@@ -100,7 +100,7 @@ async def notify(channel, engine, x):
         else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
     )
     card = discord.Embed(
-        title=f"DDR5 · {x['go']} Go · {x['format']} · {x['prix'] / 100:.2f} € hors frais",
+        title=f"DDR5 · {x['go']} Go · {x['format'] or 'format non précisé'} · {x['prix'] / 100:.2f} € hors frais",
         description=f"**{title}**\n{desc}\n\n**{action}**",
         color=0x197968,
     )
@@ -130,9 +130,9 @@ async def private_channel(client, cfg, confirm=input):
     if user.bot or user.id != owner:
         raise SystemExit("Compte propriétaire invalide.")
     print(f"Bot Discord {client.user} · Destinataire unique @{user} ({owner})")
-    if await asyncio.to_thread(
+    if (await asyncio.to_thread(
         confirm, "Si c’est ton compte, recopie son nom Discord sans @ : "
-    ) != str(user):
+    ) or "").strip() != str(user):
         raise SystemExit("Compte non confirmé. Aucun MP envoyé.")
     channel = await user.create_dm()
     if (
@@ -156,7 +156,7 @@ async def watch(client, engine, start, channel):
     mode = (
         "Simulation, aucun achat."
         if engine.cfg["dry_run"]
-        else f"Un clic sur AUTOBUY autorise un paiement jusqu’à {cents(engine.cfg['plafond_euros']) / 100:.2f} € livré."
+        else f"Un clic sur AUTOBUY autorise un paiement jusqu’à {plafond_livre_centimes(engine.cfg) / 100:.2f} € livré."
     )
     await channel.send(
         "Veille DDR5 prête pour les nouvelles fiches importées. " + mode,
@@ -196,7 +196,12 @@ async def watch(client, engine, start, channel):
             if engine.panneaux is not None:
                 await engine.panneaux.signaler(x)
             if not engine.pending:
-                await notify(channel, engine, x)
+                try:
+                    await notify(channel, engine, x)
+                except discord.HTTPException as exc:
+                    # MP refusé ou Discord indisponible : l'alerte est perdue,
+                    # la surveillance continue.
+                    LOG.warning("Alerte %s non envoyée (%s)", x["id"], type(exc).__name__)
                 # AUTOCOP : achat 100 % automatique si une règle armée correspond.
                 if engine.autocop_actif():
                     if x.get("auto_eligible"):
@@ -221,7 +226,10 @@ async def watch(client, engine, start, channel):
                                 panneaux=engine.panneaux,
                             )
                             if resultat and engine.trace:
-                                await engine.trace(x["titre"], x["prix"], str(resultat))
+                                try:
+                                    await engine.trace(x["titre"], x["prix"], str(resultat))
+                                except discord.HTTPException as exc:
+                                    LOG.warning("Trace non envoyée (%s)", type(exc).__name__)
         # Boucle ~50 ms : réaction quasi instantanée à l'import.
         reste = 0.05 - (time.perf_counter() - t)
         if reste > 0:
@@ -237,9 +245,7 @@ async def main():
     from session_discord import reserver
     verrou = reserver(root)
     logging.basicConfig(
-        filename=root / "discord.log",
-        level=logging.INFO,
-        format="%(asctime)s %(message)s",
+        filename=root / "discord.log", **dict(JOURNAL, level=logging.INFO)
     )
     class ClientAchat(discord.Client):
         def __init__(self):

@@ -81,7 +81,12 @@ async def main():
         await nav.close()
     n = sum(rs)
     print(f"=== {n}/{len(rs)} OK ===")
-    sys.exit(0 if n == len(rs) else 1)
+    return n == len(rs)
+
+
+def test_lecture_edge():
+    assert asyncio.run(main())
+
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    sys.exit(0 if asyncio.run(main()) else 1)

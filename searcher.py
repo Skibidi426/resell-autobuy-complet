@@ -12,6 +12,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+JOURNAL = dict(
+    level=logging.WARNING, format="%(asctime)s %(message)s", encoding="utf-8"
+)
 FORMATS_RAM = {"any", "dimm", "sodimm"}
 SOURCES = {"dossier", "vinted"}
 
@@ -59,6 +62,15 @@ def format_accepte(fmt, cfg):
 
 
 def config():
+    try:
+        return _config()
+    except (KeyError, TypeError) as exc:
+        # Clé manquante ou mauvais type : même traitement qu'une valeur refusée,
+        # sinon une faute de frappe dans config.toml arrête la surveillance.
+        raise ValueError(f"Configuration invalide ({exc})") from exc
+
+
+def _config():
     c = tomllib.loads((ROOT / "config.toml").read_text("utf-8-sig"))
     from reglages import fusionner
 
@@ -141,12 +153,12 @@ BAD = re.compile(
     r"\b(?:hs\b|h\.s|casse|defect|abim|panne|incomplet|pour pieces|a reparer|instable|erreur|"
     r"ne (?:s['’])?(?:fonctionne|marche|demarre|reconn|allume)|(?:fonctionne|marche)\w* (?:pas|plus|mal)|"
     r"non test|pas test|jamais test|non fonction|non reconnu|non detect|grille|plie|probleme|"
-    r"untested|broken|faulty|not working|as is|en l.etat|vide|boite seule|emballage seul|sans ram|"
+    r"untested|broken|faulty|not working|as is|en l.etat|vides?\b|boite seule|emballage seul|sans ram|"
     r"(?:une?|1) (?:seule? |sur |/ ?)|pas de (?:barrette|ram|memoire)|(?:boite|emballage) uniquement|"
     r"uniquement (?:la boite|l.emballage)|dummy|factice|photo seule|adaptateur|dissipateur|"
     r"recherche|j.achete|reserve|vendu\b|a l.unite|par barrette|separement|prix unitaire|"
     r"carte (?:mere|graphique)|ssd\b|rtx|processeur|ordinateur complet|pc complet|pc gamer|"
-    r"(?:lp|g)ddr|ddr[ -]?[1-4]|pc[1-4]\b|rdimm|ecc\b)"
+    r"(?:lp|g)ddr|ddr[ -]?[1-4]|pc[1-4]\b|rdimm|(?<!non )(?<!non-)ecc\b)"
 )
 KIT = re.compile(
     r"(?<!\d)(\d{1,3})\s*(?:x|\*|barrettes? de|modules? de)\s*(\d{1,3})\s*g[ob]\b"
@@ -297,6 +309,9 @@ def ingest(root, d, cfg, start=None):
     return True
 
 
+_VERROUILLES = set()
+
+
 def scan(root, cfg):
     inbox = root / "entree"
     inbox.mkdir(exist_ok=True, parents=True)
@@ -304,14 +319,22 @@ def scan(root, cfg):
         if (root / "STOP").exists():
             break
         try:
-            start = time.perf_counter()
-            if f.stat().st_size > 65536:
-                raise ValueError("Fichier trop grand")
-            ingest(root, json.loads(f.read_text("utf-8-sig")), cfg, start)
-            f.replace(f.with_suffix(".traite"))
-        except (ValueError, RecursionError) as e:
-            logging.warning("Import rejeté (%s)", type(e).__name__)
-            f.replace(f.with_suffix(".erreur"))
+            try:
+                start = time.perf_counter()
+                if f.stat().st_size > 65536:
+                    raise ValueError("Fichier trop grand")
+                ingest(root, json.loads(f.read_text("utf-8-sig")), cfg, start)
+                f.replace(f.with_suffix(".traite"))
+            except (ValueError, RecursionError) as e:
+                logging.warning("Import rejeté (%s)", type(e).__name__)
+                f.replace(f.with_suffix(".erreur"))
+            _VERROUILLES.discard(f)
+        except OSError as e:
+            # Encore ouvert par un autre programme : il sera relu au prochain tour
+            # et ne bloque pas les annonces suivantes.
+            if f not in _VERROUILLES:
+                _VERROUILLES.add(f)
+                logging.warning("Fichier %s verrouillé (%s)", f.name, type(e).__name__)
 
 
 def source_vinted_active(cfg):
@@ -324,17 +347,29 @@ def surveillance_en_pause(root):
 
 
 _PRODUCTEUR = {"thread": None, "stop": None}
+_PRODUCTEUR_VERROU = threading.Lock()
 
 
 def assurer_producteur(root, cfg):
-    """Démarre ou arrête le producteur Vinted selon source_annonces, sans bloquer le scan."""
+    """Démarre ou arrête le producteur Vinted selon source_annonces, sans bloquer le scan.
+
+    Jamais deux producteurs à la fois : ils se disputeraient le même profil Edge
+    et doubleraient les lectures de Vinted."""
     root = Path(root)
     actif = source_vinted_active(cfg) and not surveillance_en_pause(root)
-    thread = _PRODUCTEUR["thread"]
-    stop = _PRODUCTEUR["stop"]
-    if actif:
-        if thread is not None and thread.is_alive():
-            return thread
+    with _PRODUCTEUR_VERROU:
+        thread = _PRODUCTEUR["thread"]
+        stop = _PRODUCTEUR["stop"]
+        if thread is not None and not thread.is_alive():
+            thread = stop = None
+            _PRODUCTEUR.update(thread=None, stop=None)
+        if not actif:
+            if stop is not None:
+                stop.set()
+            return None
+        if thread is not None:
+            # Arrêt déjà demandé : on attend qu'il ait fermé son navigateur.
+            return None if stop.is_set() else thread
         from vinted_searcher import boucle_sync
 
         stop = threading.Event()
@@ -347,10 +382,14 @@ def assurer_producteur(root, cfg):
         thread.start()
         _PRODUCTEUR.update(thread=thread, stop=stop)
         return thread
-    if stop is not None:
-        stop.set()
-    _PRODUCTEUR.update(thread=None, stop=None)
-    return None
+
+
+def arreter_producteur(root, cfg, delai=5):
+    """Demande l'arrêt et laisse au producteur le temps de fermer Edge."""
+    thread = _PRODUCTEUR["thread"]
+    assurer_producteur(root, dict(cfg, source_annonces="dossier"))
+    if thread is not None:
+        thread.join(delai)
 
 
 def cfg_live(cfg):
@@ -383,23 +422,19 @@ def cfg_live(cfg):
 
 
 def run(root, cfg):
-    logging.basicConfig(
-        filename=root / "erreurs.log",
-        level=logging.WARNING,
-        format="%(asctime)s %(message)s",
-    )
     root = Path(root)
+    logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     live = cfg
     while not (root / "STOP").exists():
         try:
-            live = cfg_live(cfg)
+            live = cfg_live(live)
             assurer_producteur(root, live)
             if not (root / "PAUSE").exists():
                 scan(root, live)
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
         time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)
-    assurer_producteur(root, dict(cfg, source_annonces="dossier"))
+    arreter_producteur(root, cfg)
 
 
 if __name__ == "__main__":
