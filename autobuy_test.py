@@ -5,8 +5,9 @@ et aux nouveaux onglets) -> total stable -> carte bancaire sélectionnée -> Pay
 Plafond dur 50 € livré. Aucune saisie de numéro de carte. 3DS = arrêt + alerte.
 """
 import asyncio, json, re, sys, time
+from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-sys.path.insert(0, r"C:\Users\rocke\Documents\Resell-Autobuy")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import edge_projet
 import searcher
@@ -15,7 +16,7 @@ from controles import FICHE
 
 URL_FICHE = "https://www.vinted.fr/items/11256135734-figura-de-goofy-boxeador"
 CHECKOUT = re.compile(r"^https://www\.vinted\.fr/checkout(?:[/?#]|$)")
-LOG = r"C:\Users\rocke\Documents\Resell-Autobuy\autobuy-test.log"
+LOG = str(Path(__file__).resolve().parent / "autobuy-test.log")
 
 def log(msg):
     ligne = time.strftime("%H:%M:%S ") + msg

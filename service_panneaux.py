@@ -3,17 +3,31 @@ import asyncio
 import json
 import logging
 import sqlite3
+import threading
 import time
 from pathlib import Path
 import discord
+from discord import app_commands
 from acces_discord import connexion
-from searcher import config, ROOT, database, scan
+from searcher import (
+    ROOT,
+    assurer_producteur,
+    cfg_live,
+    config,
+    database,
+    scan,
+)
 from salons_pilote import installer, prive
+from salon_reglages import enregistrer_commandes
 
 
 def nouveaux(root, cfg, curseur):
+    live = cfg_live(cfg)
+    assurer_producteur(root, live)
+    if (root / "PAUSE").exists():
+        return []
     if (root / "entree").is_dir():
-        scan(root, cfg)
+        scan(root, live)
     if not (root / "ram.sqlite").is_file():
         return []
     with database(root) as db:
@@ -51,7 +65,20 @@ async def main():
     verrou = reserver(root)
     (root/"STOP_PANNEAUX").unlink(missing_ok=True)
     curseur = dernier(root)
-    async with discord.Client(intents=discord.Intents(guilds=True)) as c:
+    class ClientPanneaux(discord.Client):
+        def __init__(self):
+            super().__init__(intents=discord.Intents(guilds=True))
+            self.tree = app_commands.CommandTree(self)
+            self.salon_reglages = None
+
+        async def setup_hook(self):
+            enregistrer_commandes(self, lambda: self.salon_reglages)
+            try:
+                await self.tree.sync()
+            except Exception:
+                logging.warning("Synchronisation des commandes slash impossible.")
+
+    async with ClientPanneaux() as c:
         await connexion(c)
         app = await c.application_info()
         owner = app.team.owner_id if app.team else app.owner.id
@@ -61,6 +88,11 @@ async def main():
         try:
             await asyncio.wait_for(c.wait_until_ready(), 30)
             panels = await installer(c, root, owner, cfg)
+            c.salon_reglages = getattr(panels, "reglages", None) if panels else None
+            if cfg_live(cfg).get("source_annonces") == "vinted":
+                threading.Thread(
+                    target=assurer_producteur, args=(root, cfg_live(cfg)), daemon=True
+                ).start()
             if not panels or not panels.valide() or not panels.articles:
                 raise SystemExit("Salons manquants ou permissions insuffisantes.")
             for ch, msg in [(panels.cop, panels.messages[panels.cop.id]),

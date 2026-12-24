@@ -60,16 +60,23 @@ def format_accepte(fmt, cfg):
 
 def config():
     c = tomllib.loads((ROOT / "config.toml").read_text("utf-8-sig"))
+    from reglages import fusionner
+
+    c = fusionner(c)
     c.setdefault("format_ram", "any")
     c.setdefault("plafond_livre_euros", c.get("plafond_euros"))
     c.setdefault("source_annonces", "dossier")
     c.setdefault("intervalle_recherche_s", 25)
     c.setdefault("recherche_vinted", "ddr5 ram")
+    c.setdefault("budget_jour", "50.00")
+    c.setdefault("mots_exclus", [])
+    mots = c.get("mots_exclus") or []
     if (
         type(c["dry_run"]) is not bool
         or type(c["notifications"]) is not bool
         or not 0 < cents(c["plafond_euros"]) <= 5000
         or not 0 < cents(c["plafond_livre_euros"]) <= 5000
+        or not 0 < cents(c["budget_jour"]) <= 500000
         or not 100 <= c["intervalle_ms"] <= 5000
         or not 1024 <= c["port"] <= 65535
         or not set(c["formats"]) <= {"DIMM", "SO-DIMM"}
@@ -80,6 +87,9 @@ def config():
         or not isinstance(c["recherche_vinted"], str)
         or not c["recherche_vinted"].strip()
         or len(c["recherche_vinted"]) > 80
+        or type(mots) is not list
+        or any(type(x) is not str or not x.strip() or len(x) > 40 for x in mots)
+        or len(mots) > 40
     ):
         raise ValueError("Configuration invalide")
     # Extensions facultatives : salon autocop, point relais, alerte bancaire.
@@ -202,10 +212,17 @@ def analyse(d, cfg):
         raise ValueError("Disponibilité requise")
     t = clean(item["titre"] + " " + item["description"])
     plafond_article = plafond_article_centimes(cfg)
+    exclus = [
+        clean(m)
+        for m in (cfg.get("mots_exclus") or [])
+        if isinstance(m, str) and clean(m)
+    ]
     if not item["disponible"]:
         item["motif"] = "Indisponible"
     elif not 0 < item["prix"] <= plafond_article:
         item["motif"] = "Prix hors budget"
+    elif any(mot in t for mot in exclus):
+        item["motif"] = "Mot exclu"
     elif not re.search(r"\bddr[ -]?5\b", t) or BAD.search(t):
         item["motif"] = "Type, état ou pertinence"
     else:
@@ -301,24 +318,88 @@ def source_vinted_active(cfg):
     return str(cfg.get("source_annonces", "dossier")).strip().lower() == "vinted"
 
 
+def surveillance_en_pause(root):
+    root = Path(root)
+    return (root / "STOP").exists() or (root / "PAUSE").exists()
+
+
+_PRODUCTEUR = {"thread": None, "stop": None}
+
+
+def assurer_producteur(root, cfg):
+    """Démarre ou arrête le producteur Vinted selon source_annonces, sans bloquer le scan."""
+    root = Path(root)
+    actif = source_vinted_active(cfg) and not surveillance_en_pause(root)
+    thread = _PRODUCTEUR["thread"]
+    stop = _PRODUCTEUR["stop"]
+    if actif:
+        if thread is not None and thread.is_alive():
+            return thread
+        from vinted_searcher import boucle_sync
+
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=boucle_sync,
+            args=(root, cfg, stop),
+            name="vinted-searcher",
+            daemon=True,
+        )
+        thread.start()
+        _PRODUCTEUR.update(thread=thread, stop=stop)
+        return thread
+    if stop is not None:
+        stop.set()
+    _PRODUCTEUR.update(thread=None, stop=None)
+    return None
+
+
+def cfg_live(cfg):
+    try:
+        live = config()
+    except (OSError, ValueError):
+        return cfg
+    fusion = dict(cfg)
+    for cle in (
+        "dry_run",
+        "plafond_euros",
+        "plafond_livre_euros",
+        "budget_jour",
+        "format_ram",
+        "mots_exclus",
+        "source_annonces",
+        "formats",
+        "capacites",
+        "intervalle_ms",
+        "intervalle_recherche_s",
+        "recherche_vinted",
+        "autocop",
+        "alerte_bancaire",
+        "point_relais",
+        "autorisation_plateforme",
+    ):
+        if cle in live:
+            fusion[cle] = live[cle]
+    return fusion
+
+
 def run(root, cfg):
     logging.basicConfig(
         filename=root / "erreurs.log",
         level=logging.WARNING,
         format="%(asctime)s %(message)s",
     )
-    if source_vinted_active(cfg):
-        from vinted_searcher import boucle_sync
-
-        threading.Thread(
-            target=boucle_sync, args=(root, cfg), name="vinted-searcher", daemon=True
-        ).start()
+    root = Path(root)
+    live = cfg
     while not (root / "STOP").exists():
         try:
-            scan(root, cfg)
+            live = cfg_live(cfg)
+            assurer_producteur(root, live)
+            if not (root / "PAUSE").exists():
+                scan(root, live)
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
-        time.sleep(cfg["intervalle_ms"] / 1000)
+        time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)
+    assurer_producteur(root, dict(cfg, source_annonces="dossier"))
 
 
 if __name__ == "__main__":

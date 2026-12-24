@@ -8,11 +8,13 @@ import multiprocessing as mp
 import time
 
 import discord
+from discord import app_commands
 from playwright.async_api import async_playwright
 
 from achat import Achat, permitted
 from assistant_ram import serve
 from searcher import ROOT, cents, config, database
+from salon_reglages import brancher_alertes, enregistrer_commandes
 
 LOG = logging.getLogger("achat")
 
@@ -165,6 +167,26 @@ async def watch(client, engine, start, channel):
     derniere_batterie = 0.0
     while not (engine.root / "STOP").exists():
         t = time.perf_counter()
+        try:
+            live = config()
+            for cle in (
+                "dry_run",
+                "plafond_euros",
+                "plafond_livre_euros",
+                "budget_jour",
+                "format_ram",
+                "mots_exclus",
+                "source_annonces",
+                "autocop",
+                "alerte_bancaire",
+            ):
+                if cle in live:
+                    engine.cfg[cle] = live[cle]
+        except (OSError, ValueError):
+            pass
+        if (engine.root / "PAUSE").exists():
+            await asyncio.sleep(0.2)
+            continue
         batch = await asyncio.to_thread(fresh, engine.root, start)
         seen.intersection_update(x["id"] for x in batch)
         for x in batch:
@@ -219,9 +241,22 @@ async def main():
         level=logging.INFO,
         format="%(asctime)s %(message)s",
     )
+    class ClientAchat(discord.Client):
+        def __init__(self):
+            super().__init__(intents=discord.Intents(guilds=True))
+            self.tree = app_commands.CommandTree(self)
+            self.salon_reglages = None
+
+        async def setup_hook(self):
+            enregistrer_commandes(self, lambda: self.salon_reglages)
+            try:
+                await self.tree.sync()
+            except Exception:
+                logging.warning("Synchronisation des commandes slash impossible.")
+
     async with (
         async_playwright() as pw,
-        discord.Client(intents=discord.Intents(guilds=True)) as client,
+        ClientAchat() as client,
     ):
         await connexion(client)
         channel = await private_channel(client, cfg)
@@ -274,6 +309,17 @@ async def main():
 
             debut_veille = time.time()
             engine.panneaux = await asyncio.wait_for(_installer_salons(), timeout=45)
+            if engine.panneaux is not None:
+                client.salon_reglages = getattr(engine.panneaux, "reglages", None)
+                if client.salon_reglages is not None:
+                    client.salon_reglages.mp = channel
+                    client.salon_reglages.panneaux = engine.panneaux
+            brancher_alertes(
+                engine,
+                channel.recipient.id,
+                mp=channel,
+                panneaux=engine.panneaux,
+            )
 
             async def trace(titre, prix, resultat):
                 if engine.panneaux is not None:
