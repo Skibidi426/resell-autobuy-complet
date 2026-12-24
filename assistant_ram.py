@@ -174,6 +174,14 @@ class Handler(BaseHTTPRequestHandler):
                     code,
                     content_type="application/manifest+json; charset=utf-8",
                 )
+            if chemin.startswith("/api/multicompte/") or chemin.startswith("/api/negociation/"):
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(chemin, s.root, s.cfg)
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin in ("/api/compta/export.csv", "/api/compta/export.html"):
                 import serveur_crm
                 return (
@@ -249,6 +257,14 @@ class Handler(BaseHTTPRequestHandler):
                 payload, code = traite
                 return self.reply(payload, code)
             return self._revente_write(chemin, d)
+        if chemin.startswith("/api/multicompte/") or chemin.startswith("/api/negociation/"):
+            from serveur_crm import traiter_post
+
+            traite = traiter_post(chemin, d, s.root, s.cfg)
+            if traite is None:
+                return self.reply({}, 404)
+            payload, code = traite
+            return self.reply(payload, code)
         from serveur_crm import routes_post
 
         if routes_post(self, chemin, d):

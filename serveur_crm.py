@@ -187,7 +187,35 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
         return {}, 404
     if chemin == "/manifest.json":
         return payload_manifeste(), 200
+    if chemin == "/api/multicompte/resume":
+        return payload_multicompte(root, cfg), 200
+    if chemin.startswith("/api/multicompte/"):
+        return {}, 404
+    if chemin == "/api/negociation/resume":
+        return payload_negociation(root, cfg), 200
+    if chemin.startswith("/api/negociation/"):
+        return {}, 404
     return None
+
+
+def payload_multicompte(root, cfg=None):
+    from publication_multicompte import resume_multicompte
+
+    cfg = cfg or {}
+    payload = resume_multicompte(root)
+    payload["dry_run"] = bool(cfg.get("dry_run", True))
+    payload["publication_auto"] = False
+    return payload
+
+
+def payload_negociation(root, cfg=None, limite=40):
+    from negociation_auto import resume_negociation
+
+    cfg = cfg or {}
+    payload = resume_negociation(root, limite=limite)
+    payload["dry_run"] = bool(cfg.get("dry_run", True))
+    payload["envoye"] = False
+    return payload
 
 
 _PHOTO_OK = {".jpg", ".jpeg", ".png", ".webp"}
@@ -276,11 +304,46 @@ def payload_optimiser_photo(root, data):
 
 def traiter_post(chemin, data, root, cfg=None):
     """Retourne (payload, code) pour les POST studio v2, sinon None."""
+    chemin = str(chemin or "").split("?", 1)[0]
     if chemin == "/api/revente/courbe-prix":
         return payload_courbe_prix(data), 200
     if chemin == "/api/revente/optimiser-photo":
         return payload_optimiser_photo(root, data), 200
+    if chemin == "/api/multicompte/planifier":
+        return payload_planifier(root, data), 201
+    if chemin.startswith("/api/multicompte/"):
+        return {}, 404
+    if chemin == "/api/negociation/simuler":
+        return payload_simuler_nego(root, data), 200
+    if chemin.startswith("/api/negociation/"):
+        return {}, 404
     return None
+
+
+def payload_planifier(root, data):
+    from publication_multicompte import planifier_publication, valider_planification
+
+    propre = valider_planification(data or {})
+    pub = planifier_publication(
+        root,
+        propre,
+        mode_assignation=propre.get("mode_assignation") or "round_robin",
+    )
+    pub["ok"] = True
+    pub["publication_auto"] = False
+    pub["poste"] = False
+    return pub
+
+
+def payload_simuler_nego(root, data):
+    from negociation_auto import simuler_negociation
+
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    resultat = simuler_negociation(root, data)
+    resultat["ok"] = True
+    resultat["envoye"] = False
+    return resultat
 
 
 def get_export_csv(handler):
