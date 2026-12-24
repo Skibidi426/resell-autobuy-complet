@@ -38,6 +38,8 @@ vendeurs_bloques = []
 backoff_base_s = 30
 # Cadence plus rapide aux heures de pointe, plus lente la nuit. Défaut : intervalle fixe.
 cadence_adaptative = false
+# Planning Europe/Paris : scans rapides aux heures chaudes, plus lents la nuit.
+scan_adaptatif = true
 # 0.00 = désactivé, Autocop utilise le plafond livré comme avant.
 seuil_autocop_euros = "0.00"
 # DDR5 seul par défaut. Ajouter "iphone" pour activer la niche iPhone 11–15.
