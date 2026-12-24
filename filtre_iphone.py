@@ -55,6 +55,54 @@ REVENTE = {
 
 BONUS_STOCKAGE = {128: 15.0, 256: 35.0, 512: 60.0, 1024: 90.0}
 
+# Grille de revente marché pour le prix max conseillé du formulaire guidé.
+# Distincte de REVENTE (analyse prudente des annonces). iPhone 13 propre ≈ 310 €.
+REVENTE_CONSEILLEE = {
+    "iPhone 11": 180.0,
+    "iPhone 11 Pro": 230.0,
+    "iPhone 11 Pro Max": 260.0,
+    "iPhone 12": 220.0,
+    "iPhone 12 mini": 190.0,
+    "iPhone 12 Pro": 270.0,
+    "iPhone 12 Pro Max": 300.0,
+    "iPhone 13": 310.0,
+    "iPhone 13 mini": 270.0,
+    "iPhone 13 Pro": 420.0,
+    "iPhone 13 Pro Max": 470.0,
+    "iPhone 14": 380.0,
+    "iPhone 14 Plus": 400.0,
+    "iPhone 14 Pro": 520.0,
+    "iPhone 14 Pro Max": 580.0,
+    "iPhone 15": 500.0,
+    "iPhone 15 Plus": 530.0,
+    "iPhone 15 Pro": 680.0,
+    "iPhone 15 Pro Max": 740.0,
+}
+
+# Groupes du sélecteur Discord « défauts autorisés ».
+GROUPES_DEFAUTS_FORMULAIRE = {
+    "zero": (),
+    "batterie_faible": ("batterie_faible",),
+    "ecran_casse": ("ecran_casse",),
+    "dos_casse": ("dos_casse",),
+    "camera_micro_connecteur": ("camera_hs", "micro_hp_hs", "connecteur_charge"),
+    "cosmetique": ("cosmetique",),
+}
+
+LIBELLES_DEFAUTS_FORMULAIRE = {
+    "zero": "0 défaut (Propre + garde-fou anti-vague)",
+    "batterie_faible": "Batterie à changer (< 80% / service)",
+    "ecran_casse": "Écran cassé / fissuré",
+    "dos_casse": "Vitre arrière cassée",
+    "camera_micro_connecteur": "Caméra / micro / connecteur",
+    "cosmetique": "Cosmétique / rayures",
+}
+
+RAPPEL_RED_FLAGS = (
+    "Les red flags durs (iCloud, simlock, blacklist, carte mère HS, oxydé, clone, coque) "
+    "restent TOUJOURS bloqués."
+)
+
 # Coûts de réparation (€) par famille de modèle. Valeurs prudentes.
 _ECRAN = {
     "11": 45.0,
@@ -423,6 +471,31 @@ def prix_revente(modele, stockage=0):
         if stockage == 128 and plancher == 64:
             bonus = 15.0
     return round(base + bonus, 2)
+
+
+def prix_revente_conseille(modele, stockage=0):
+    """Revente marché utilisée par le formulaire guidé (prix max conseillé)."""
+    base = float(REVENTE_CONSEILLEE.get(modele) or 0)
+    plancher = int((REVENTE.get(modele) or {}).get("stockage") or 64)
+    bonus = 0.0
+    if stockage and stockage > plancher:
+        bonus = BONUS_STOCKAGE.get(int(stockage), 0.0)
+        if stockage == 128 and plancher == 64:
+            bonus = 15.0
+    return round(base + bonus, 2)
+
+
+def etendre_defauts_formulaire(groupes):
+    """Transforme les groupes du sélecteur en clés de défauts du filtre."""
+    vus = []
+    for brut in groupes or []:
+        cle = str(brut or "").strip()
+        if cle in ("zero", "0", "propre"):
+            continue
+        for d in GROUPES_DEFAUTS_FORMULAIRE.get(cle, (cle,) if cle in DEFAUTS else ()):
+            if d not in vus:
+                vus.append(d)
+    return vus
 
 
 def score_confiance(analyse):

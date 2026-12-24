@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -16,10 +17,15 @@ from pathlib import Path
 from fichiers import ecrire_json, lire_json
 from filtre_iphone import (
     DEFAUTS,
+    LIBELLES_DEFAUTS_FORMULAIRE,
     analyser_iphone,
+    cout_reparation,
     description_vague,
     detecter_modele,
+    etendre_defauts_formulaire,
     normaliser,
+    prix_revente_conseille,
+    REVENTE_CONSEILLEE,
 )
 
 FICHIER = "regles_autocop.json"
@@ -35,6 +41,7 @@ CHAMPS = (
     "niche",
     "mode",
     "modeles",
+    "formats",
     "stockage_min_go",
     "prix_max_article",
     "prix_max_livre",
@@ -64,6 +71,7 @@ def _preset(ident, nom, **kw):
         niche="iphone",
         mode="autobuy",
         modeles=[],
+        formats=[],
         stockage_min_go=0,
         prix_max_article=0.0,
         prix_max_livre=0.0,
@@ -284,6 +292,7 @@ class RegleAutocop:
     niche: str = "custom"
     mode: str = "autobuy"
     modeles: list = field(default_factory=list)
+    formats: list = field(default_factory=list)
     stockage_min_go: int = 0
     prix_max_article: float = 0.0
     prix_max_livre: float = 0.0
@@ -371,7 +380,7 @@ def valider_regle(data, partiel=False):
         if mode not in MODES:
             raise ValueError("Mode inconnu")
         out["mode"] = mode
-    for cle in ("modeles", "defauts_autorises", "defauts_interdits", "mots_requis", "mots_exclus"):
+    for cle in ("modeles", "formats", "defauts_autorises", "defauts_interdits", "mots_requis", "mots_exclus"):
         if not partiel or cle in src:
             out[cle] = _liste(src.get(cle))
     for cle, cast, mini, maxi in (
@@ -596,6 +605,23 @@ def _avis_note(annonce):
     return avis_n, note_n
 
 
+def _format_ddr5(annonce, texte):
+    brut = str(annonce.get("format") or "").strip()
+    if brut:
+        n = normaliser(brut).replace("-", "").replace(" ", "")
+        if n in ("sodimm", "so"):
+            return "SO-DIMM"
+        if n == "dimm":
+            return "DIMM"
+        return brut
+    t = normaliser(texte)
+    if re.search(r"\bso[-\s]?dimm\b", t):
+        return "SO-DIMM"
+    if re.search(r"\bdimm\b", t):
+        return "DIMM"
+    return ""
+
+
 def _ddr5_go(annonce, texte):
     if annonce.get("go"):
         try:
@@ -605,8 +631,6 @@ def _ddr5_go(annonce, texte):
     t = normaliser(texte)
     if "ddr5" not in t and "ddr 5" not in t:
         return 0
-    import re
-
     kit = re.search(r"\b2\s*[x×]\s*8\s*(?:go|gb)\b", t)
     if kit:
         return 16
@@ -698,6 +722,11 @@ def _evaluer_une(annonce, regle, analyse, compteurs):
                 return None
         if regle.get("stockage_min_go") and go < int(regle["stockage_min_go"]):
             return None
+        formats = [str(x).strip() for x in (regle.get("formats") or []) if str(x).strip()]
+        if formats:
+            fmt = _format_ddr5(annonce, texte)
+            if fmt and fmt not in formats:
+                return None
         stockage = go
         modele = f"DDR5 {go} Go" if go else "DDR5"
         defauts = []
@@ -951,3 +980,333 @@ def enrichir_annonce(root, item):
     except Exception:
         pass
     return item
+
+
+MARGE_CIBLE_IPHONE = 95.0
+MARGE_CIBLE_DDR5 = {16: 17.0, 32: 25.0}
+REVENTE_CONSEILLEE_DDR5 = {16: 55.0, 32: 90.0}
+FRAIS_LIVRAISON_IPHONE = 15.0
+FRAIS_LIVRAISON_DDR5 = 7.0
+RATIO_AGRESSIF = 0.85
+
+GROUPES_MODELES_IPHONE = {
+    "iphone-11": ("iPhone 11",),
+    "iphone-11-pro-max": ("iPhone 11 Pro", "iPhone 11 Pro Max"),
+    "iphone-12": ("iPhone 12",),
+    "iphone-12-mini": ("iPhone 12 mini",),
+    "iphone-12-pro-max": ("iPhone 12 Pro", "iPhone 12 Pro Max"),
+    "iphone-13": ("iPhone 13",),
+    "iphone-13-mini": ("iPhone 13 mini",),
+    "iphone-13-pro-max": ("iPhone 13 Pro", "iPhone 13 Pro Max"),
+    "iphone-14": ("iPhone 14",),
+    "iphone-14-plus": ("iPhone 14 Plus",),
+    "iphone-14-pro-max": ("iPhone 14 Pro", "iPhone 14 Pro Max"),
+    "iphone-15": ("iPhone 15",),
+    "iphone-15-plus": ("iPhone 15 Plus",),
+    "iphone-15-pro-max": ("iPhone 15 Pro", "iPhone 15 Pro Max"),
+}
+
+OPTIONS_MODELES_IPHONE = (
+    ("iphone-11", "iPhone 11"),
+    ("iphone-11-pro-max", "iPhone 11 Pro/Max"),
+    ("iphone-12", "iPhone 12"),
+    ("iphone-12-mini", "iPhone 12 mini"),
+    ("iphone-12-pro-max", "iPhone 12 Pro/Max"),
+    ("iphone-13", "iPhone 13"),
+    ("iphone-13-mini", "iPhone 13 mini"),
+    ("iphone-13-pro-max", "iPhone 13 Pro/Max"),
+    ("iphone-14", "iPhone 14"),
+    ("iphone-14-plus", "iPhone 14 Plus"),
+    ("iphone-14-pro-max", "iPhone 14 Pro/Max"),
+    ("iphone-15", "iPhone 15"),
+    ("iphone-15-plus", "iPhone 15 Plus"),
+    ("iphone-15-pro-max", "iPhone 15 Pro/Max"),
+)
+
+OPTIONS_STOCKAGE = (("stock-64", "64 Go min", 64), ("stock-128", "128 Go min", 128), ("stock-256", "256 Go min", 256))
+OPTIONS_RAM = (
+    ("ddr5-16", "DDR5 16 Go"),
+    ("ddr5-32", "DDR5 32 Go"),
+    ("dimm", "DIMM"),
+    ("sodimm", "SO-DIMM"),
+)
+
+
+def _euro_conseil(valeur, approx=False):
+    v = float(valeur)
+    txt = f"{int(round(v))}" if abs(v - round(v)) < 1e-9 else f"{v:.2f}"
+    return f"~{txt} €" if approx else f"{txt} €"
+
+
+def _modeles_iphone_depuis(modeles):
+    noms = []
+    for brut in modeles or []:
+        cle = str(brut or "").strip()
+        if cle in GROUPES_MODELES_IPHONE:
+            for nom in GROUPES_MODELES_IPHONE[cle]:
+                if nom not in noms:
+                    noms.append(nom)
+        elif cle in REVENTE_CONSEILLEE or cle.startswith("iPhone"):
+            if cle not in noms:
+                noms.append(cle)
+        elif cle.lower().startswith("iphone"):
+            titre = cle.replace("-", " ")
+            # "iphone 13" → "iPhone 13"
+            parts = titre.split()
+            if parts:
+                nom = "iPhone " + " ".join(parts[1:])
+                nom = nom.replace(" pro max", " Pro Max").replace(" pro", " Pro")
+                nom = nom.replace(" plus", " Plus").replace(" mini", " mini")
+                if nom not in noms:
+                    noms.append(nom)
+    return noms
+
+
+def _capacites_ram(modeles):
+    caps = []
+    for brut in modeles or []:
+        t = normaliser(brut)
+        if t in ("16", "ddr5 16 go", "ddr5-16", "ddr5 16"):
+            if 16 not in caps:
+                caps.append(16)
+        elif t in ("32", "ddr5 32 go", "ddr5-32", "ddr5 32"):
+            if 32 not in caps:
+                caps.append(32)
+        elif "16" in t and "ddr" in t:
+            if 16 not in caps:
+                caps.append(16)
+        elif "32" in t and "ddr" in t:
+            if 32 not in caps:
+                caps.append(32)
+    return caps
+
+
+def _libelle_defauts(defauts_autorises):
+    groupes = [str(x) for x in (defauts_autorises or [])]
+    if not groupes or groupes == ["zero"] or "zero" in groupes:
+        etendus = etendre_defauts_formulaire(groupes)
+        if not etendus:
+            return "propre"
+    etendus = etendre_defauts_formulaire(groupes) or [
+        d for d in groupes if d in DEFAUTS
+    ]
+    if not etendus:
+        return "propre"
+    if etendus == ["batterie_faible"] or groupes == ["batterie_faible"]:
+        return "batterie à changer"
+    labels = []
+    for g in groupes:
+        if g in LIBELLES_DEFAUTS_FORMULAIRE and g != "zero":
+            labels.append(LIBELLES_DEFAUTS_FORMULAIRE[g].split("(")[0].strip().lower())
+    if labels:
+        return ", ".join(labels)
+    return ", ".join(etendus)
+
+
+def _ligne_iphone(modele, defauts, stockage=0):
+    revente = prix_revente_conseille(modele, stockage)
+    cout, _ = cout_reparation(modele, defauts)
+    marge = MARGE_CIBLE_IPHONE
+    prix = round(revente - cout - marge, 2)
+    if prix < 1:
+        prix = 1.0
+    libelle = _libelle_defauts(defauts if defauts else ["zero"])
+    ligne = (
+        f"{modele} ({libelle}) : revente {_euro_conseil(revente, True)} − "
+        f"pièce {_euro_conseil(cout, True)} − marge cible {_euro_conseil(marge)} → "
+        f"prix max conseillé : {_euro_conseil(prix)}"
+    )
+    return dict(
+        modele=modele,
+        revente=revente,
+        cout=cout,
+        marge=marge,
+        prix_max=prix,
+        ligne=ligne,
+        niche="iphone",
+    )
+
+
+def _ligne_ddr5(go):
+    revente = float(REVENTE_CONSEILLEE_DDR5.get(int(go)) or 0)
+    marge = float(MARGE_CIBLE_DDR5.get(int(go)) or 17.0)
+    prix = round(revente - marge, 2)
+    if prix < 1:
+        prix = 1.0
+    ligne = (
+        f"DDR5 {int(go)} Go : revente {_euro_conseil(revente, True)} − "
+        f"pièce {_euro_conseil(0, True)} − marge cible {_euro_conseil(marge)} → "
+        f"prix max conseillé : {_euro_conseil(prix)}"
+    )
+    return dict(
+        modele=f"DDR5 {int(go)} Go",
+        revente=revente,
+        cout=0.0,
+        marge=marge,
+        prix_max=prix,
+        ligne=ligne,
+        niche="ddr5",
+        go=int(go),
+    )
+
+
+def calculer_prix_max_conseille(niche, modeles, defauts_autorises):
+    """Prix max conseillé = revente estimée − coût de réparation − marge cible nette.
+
+    Pour plusieurs modèles, retient le plus prudent (minimum). ``niche`` vaut
+    ``iphone``, ``ddr5`` ou ``les-deux``.
+    """
+    niche = str(niche or "").strip().lower().replace("_", "-")
+    if niche in ("ram", "ram ddr5", "ddr"):
+        niche = "ddr5"
+    if niche in ("deux", "both", "iphone+ram", "iphone-ram"):
+        niche = "les-deux"
+    groupes = [str(x) for x in (defauts_autorises or [])]
+    zero = (not groupes) or ("zero" in groupes)
+    defauts = [] if zero else (etendre_defauts_formulaire(groupes) or [d for d in groupes if d in DEFAUTS])
+    details = []
+    if niche in ("iphone", "les-deux", "custom"):
+        noms = _modeles_iphone_depuis(modeles)
+        if not noms and niche == "iphone":
+            noms = ["iPhone 13"]
+        for nom in noms:
+            details.append(_ligne_iphone(nom, defauts))
+    if niche in ("ddr5", "les-deux"):
+        caps = _capacites_ram(modeles)
+        if not caps and niche == "ddr5":
+            caps = [16]
+        for go in caps:
+            details.append(_ligne_ddr5(go))
+    if not details:
+        details.append(_ligne_iphone("iPhone 13", defauts) if niche != "ddr5" else _ligne_ddr5(16))
+    choisi = min(details, key=lambda d: d["prix_max"])
+    prix = float(choisi["prix_max"])
+    agressif = round(prix * RATIO_AGRESSIF, 2)
+    lignes = [d["ligne"] for d in details]
+    par_niche = {}
+    for d in details:
+        slot = par_niche.setdefault(d["niche"], dict(d))
+        if d["prix_max"] < slot["prix_max"]:
+            par_niche[d["niche"]] = dict(d)
+    return dict(
+        prix_max=prix,
+        prix_max_agressif=agressif,
+        marge_cible=float(choisi["marge"]),
+        marge_nette_estimee=float(choisi["marge"]),
+        revente=float(choisi["revente"]),
+        cout_reparation=float(choisi["cout"]),
+        modele=choisi["modele"],
+        niche=choisi["niche"],
+        lignes=lignes,
+        details=details,
+        par_niche=par_niche,
+        explication="\n".join(lignes),
+        defauts=defauts,
+        zero_defaut=zero and niche != "ddr5",
+    )
+
+
+def enregistrer_regles_formulaire(root, etat):
+    """Crée ou met à jour les règles du formulaire guidé dans regles_autocop.json."""
+    produit = str((etat or {}).get("produit") or "").strip().lower()
+    if produit not in ("iphone", "ddr5", "les-deux"):
+        raise ValueError("Produit requis")
+    mode = str((etat or {}).get("mode") or "autobuy").strip().lower()
+    if mode not in MODES:
+        raise ValueError("Mode inconnu")
+    calc = calculer_prix_max_conseille(
+        produit,
+        list((etat or {}).get("modeles_iphone") or []) + list((etat or {}).get("modeles_ram") or []),
+        (etat or {}).get("defauts") or [],
+    )
+    prix_article = (etat or {}).get("prix_max_article")
+    prix_livre = (etat or {}).get("prix_max_livre")
+    marge = (etat or {}).get("marge_min_euros")
+    budget = (etat or {}).get("budget_jour")
+    source = str((etat or {}).get("source_prix") or "conseille")
+    libre = source == "libre"
+    crees = []
+    if produit in ("iphone", "les-deux"):
+        modeles = list((etat or {}).get("modeles_iphone") or [])
+        if not modeles:
+            raise ValueError("Choisis au moins un modèle iPhone")
+        slot = (calc.get("par_niche") or {}).get("iphone") or calc
+        if libre and prix_article not in (None, ""):
+            article = float(prix_article)
+        else:
+            article = float(slot["prix_max"])
+            if source == "agressif":
+                article = round(article * RATIO_AGRESSIF, 2)
+        if libre and prix_livre not in (None, ""):
+            livre = float(prix_livre)
+        else:
+            livre = article + FRAIS_LIVRAISON_IPHONE
+        marge_min = float(marge if marge not in (None, "") else slot["marge"])
+        defauts = [] if (etat or {}).get("zero_defaut") else list(calc.get("defauts") or [])
+        data = dict(
+            id="guide-iphone",
+            nom="Formulaire iPhone",
+            actif=True,
+            niche="iphone",
+            mode=mode,
+            modeles=modeles,
+            stockage_min_go=int((etat or {}).get("stockage_min_go") or 0),
+            prix_max_article=round(article, 2),
+            prix_max_livre=round(livre, 2),
+            prix_revente_estime=float(slot.get("revente") or 0),
+            cout_reparation_estime=float(slot.get("cout") or 0),
+            marge_min_euros=round(marge_min, 2),
+            defauts_autorises=defauts,
+            defauts_interdits=[d for d in DEFAUTS if d not in defauts],
+            exiger_zero_defaut=bool((etat or {}).get("zero_defaut")),
+            garde_fou_description_vague=True,
+            budget_jour_regle=float(budget if budget not in (None, "") else 200),
+            max_achats_jour=2,
+            priorite=75,
+        )
+        crees.append(upsert(root, data))
+    if produit in ("ddr5", "les-deux"):
+        caps = [str(x) for x in ((etat or {}).get("capacites_ram") or [])]
+        if not caps:
+            caps = [str(x) for x in _capacites_ram((etat or {}).get("modeles_ram") or [])]
+        if not caps:
+            raise ValueError("Choisis au moins une capacité DDR5")
+        slot = (calc.get("par_niche") or {}).get("ddr5") or calc
+        if libre and prix_article not in (None, ""):
+            article = float(prix_article)
+        else:
+            article = float(slot["prix_max"])
+            if source == "agressif":
+                article = round(article * RATIO_AGRESSIF, 2)
+        if libre and prix_livre not in (None, "") and produit == "ddr5":
+            livre = float(prix_livre)
+        else:
+            livre = article + FRAIS_LIVRAISON_DDR5
+        marge_defaut = float(slot["marge"])
+        if produit == "les-deux" and not libre:
+            marge_min = marge_defaut
+        else:
+            marge_min = float(marge if marge not in (None, "") else marge_defaut)
+        data = dict(
+            id="guide-ddr5",
+            nom="Formulaire DDR5",
+            actif=True,
+            niche="ddr5",
+            mode=mode,
+            modeles=caps,
+            formats=list((etat or {}).get("formats_ram") or []),
+            stockage_min_go=min(int(c) for c in caps),
+            prix_max_article=round(article, 2),
+            prix_max_livre=round(livre, 2),
+            prix_revente_estime=float(slot.get("revente") or 0),
+            cout_reparation_estime=0.0,
+            marge_min_euros=round(marge_min, 2),
+            defauts_autorises=[],
+            defauts_interdits=[],
+            mots_requis=["ddr5"],
+            budget_jour_regle=float(budget if budget not in (None, "") else 50),
+            max_achats_jour=2,
+            priorite=88,
+        )
+        crees.append(upsert(root, data))
+    return crees
