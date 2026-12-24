@@ -265,8 +265,18 @@ class Panneaux:
                 result = "arrêt du moteur"
             elif result not in {"ok","refusé","échec","simulation","annulé","confirmé","en attente","succès","inconnu"}:
                 result = "résultat à vérifier"
-            await self.cop.send(f"{propre(titre)} · {int(prix_centimes)/100:.2f} € · {result}",
-                                allowed_mentions=SILENCE)
+            texte = f"{propre(titre)} · {int(prix_centimes)/100:.2f} € · {result}"
+            embed = None
+            try:
+                from style_discord import embed_systeme
+
+                embed = embed_systeme("Trace Autocop", texte, niche="autocop")
+            except Exception:
+                embed = None
+            kwargs = dict(allowed_mentions=SILENCE)
+            if embed is not None:
+                kwargs["embed"] = embed
+            await self.cop.send(texte, **kwargs)
             reglages.noter_alerte(self.root, f"AUTOCOP · {titre} · {int(prix_centimes)/100:.2f} € · {result}")
 
 

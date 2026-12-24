@@ -620,16 +620,29 @@ async def alerter_discord(texte, owner_id, mp=None, cop=None, root=None):
     mentions = discord.AllowedMentions(
         users=[owner], roles=False, everyone=False, replied_user=False
     )
+    embed = None
+    try:
+        from style_discord import embed_urgent
+
+        embed = embed_urgent(discord.utils.escape_markdown(str(texte)))
+    except Exception:
+        embed = None
     envoyes = 0
     if mp is not None:
         try:
-            await mp.send(contenu, allowed_mentions=mentions)
+            kwargs = dict(allowed_mentions=mentions)
+            if embed is not None:
+                kwargs["embed"] = embed
+            await mp.send(contenu, **kwargs)
             envoyes += 1
         except Exception:
             logging.warning("Alerte MP impossible.")
     if cop is not None:
         try:
-            await cop.send(contenu, allowed_mentions=mentions)
+            kwargs = dict(allowed_mentions=mentions)
+            if embed is not None:
+                kwargs["embed"] = embed
+            await cop.send(contenu, **kwargs)
             envoyes += 1
         except Exception:
             logging.warning("Alerte autocop impossible.")
