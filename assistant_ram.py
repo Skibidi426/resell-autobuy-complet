@@ -60,7 +60,7 @@ def history(root, before=0, cfg=None):
           FROM events a WHERE id<? ORDER BY id DESC LIMIT 100""",
             (before or 2**63 - 1,),
         ).fetchall()
-    return [
+    out = [
         dict(
             reevaluate(data, cfg) if latest else json.loads(data),
             id=i,
@@ -70,6 +70,14 @@ def history(root, before=0, cfg=None):
         )
         for i, data, t, ms, latest in rows
     ]
+    try:
+        from regles_autocop import enrichir_annonce
+
+        for row in out:
+            enrichir_annonce(root, row)
+    except Exception:
+        pass
+    return out
 
 
 def enqueue(root, data):
@@ -116,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply((ROOT / "tableau.html").read_bytes())
             if chemin.startswith("/api/crm/"):
                 return self._crm_get(chemin)
+            if chemin.startswith("/api/autocop/"):
+                return self._autocop_get(chemin)
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:
@@ -162,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"stop": True})
         if chemin.startswith("/api/crm/"):
             return self._crm_write(chemin, d)
+        if chemin.startswith("/api/autocop/"):
+            return self._autocop_write(chemin, d)
         if (s.root / "STOP").exists() or not s.worker.is_alive():
             return self.reply({"error": "Searcher arrêté"}, 503)
         if chemin == "/ajout":
@@ -227,6 +239,57 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(crm.modifier_inventaire(s.root, ident, data))
             if self.command == "DELETE":
                 return self.reply(crm.supprimer_inventaire(s.root, ident))
+        return self.reply({}, 404)
+
+    def _autocop_get(self, chemin):
+        import regles_autocop as R
+
+        s = self.server
+        if chemin == "/api/autocop/regles":
+            return self.reply(R.snapshot(s.root))
+        return self.reply({}, 404)
+
+    def _autocop_write(self, chemin, data):
+        import regles_autocop as R
+        from salon_autocop import simuler
+
+        s = self.server
+        if chemin == "/api/autocop/regles" and self.command == "POST":
+            return self.reply(R.upsert(s.root, data), 201)
+        if chemin.startswith("/api/autocop/regles/") and self.command == "DELETE":
+            ident = chemin.rsplit("/", 1)[-1]
+            return self.reply(R.supprimer(s.root, ident))
+        if chemin.startswith("/api/autocop/presets/") and self.command == "POST":
+            ident = chemin.rsplit("/", 1)[-1]
+            actif = True if not data else bool(data.get("actif", True))
+            mode = (data or {}).get("mode")
+            return self.reply(R.activer_preset(s.root, ident, actif=actif, mode=mode))
+        if chemin == "/api/autocop/simuler" and self.command == "POST":
+            texte, _embed = simuler(
+                s.root,
+                data.get("prix"),
+                data.get("titre") or "",
+                data.get("description") or "",
+                avis=data.get("avis_vendeur", data.get("avis")),
+                note=data.get("note_vendeur", data.get("note")),
+            )
+            dec = R.evaluer_annonce_regles(
+                dict(
+                    titre=data.get("titre") or "",
+                    description=data.get("description") or "",
+                    prix=data.get("prix"),
+                    avis_vendeur=data.get("avis_vendeur", data.get("avis")),
+                    note_vendeur=data.get("note_vendeur", data.get("note")),
+                ),
+                R.lister_regles(s.root),
+                R.charger_compteurs(s.root),
+            )
+            payload = dec.to_dict()
+            payload["texte"] = texte
+            return self.reply(payload)
+        if chemin == "/api/autocop/pause" and self.command == "POST":
+            actif = bool(data.get("actif", True))
+            return self.reply(dict(pause_urgence=R.pause_urgence(s.root, actif)))
         return self.reply({}, 404)
 
     def do_GET(self):

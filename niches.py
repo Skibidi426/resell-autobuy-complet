@@ -235,6 +235,19 @@ def analyse_iphone(d, cfg):
             item["motif"] = "iPhone sans panne réparable ciblée"
         elif marge <= 0:
             item["motif"] = "Marge nette insuffisante"
+    try:
+        from filtre_iphone import analyser_iphone as _filtre
+
+        fiche = _filtre(item["titre"], item["description"], prix=item["prix"] / 100)
+        item["score_confiance"] = fiche.get("score_confiance")
+        item["red_flags"] = fiche.get("red_flags") or []
+        item["defauts_detectes"] = fiche.get("defauts") or []
+        item["batterie_pct"] = fiche.get("batterie_pct")
+        item["modele_filtre"] = fiche.get("modele") or item.get("modele")
+        if fiche.get("red_flags") and not item["motif"]:
+            item["motif"] = "Red flag iPhone : " + ", ".join(fiche["red_flags"])
+    except Exception:
+        pass
     vendeur, avis, note = _meta_vendeur(d)
     if vendeur:
         item["vendeur"] = vendeur
