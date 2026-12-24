@@ -100,7 +100,7 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
         async with faux_discord() as faux:
             tache = asyncio.create_task(module.main())
             try:
-                await attendre(lambda: tache.done() or pret(faux), "Le bot n'a pas démarré", 45)
+                await attendre(lambda: tache.done() or pret(faux), "Le bot n'a pas démarré", 90)
                 if tache.done():
                     tache.result()
                     self.fail("Le bot s'est arrêté au démarrage")

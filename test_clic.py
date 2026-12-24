@@ -201,8 +201,9 @@ class Clic(unittest.IsolatedAsyncioTestCase):
                 "Clic fictif → paiement simulé %.1f ms"
                 % ((time.perf_counter() - t) * 1000)
             )
-            self.assertEqual(await page.evaluate("sessionStorage.payer"), "oui")
+            # La réponse d'abord : elle dit pourquoi le bot a renoncé.
             self.assertIn("50.00", self.i.followup.send.call_args.args[0])
+            self.assertEqual(await page.evaluate("sessionStorage.payer"), "oui")
             self.assertFalse(latest(self.root, self.x))
             await browser.close()
 

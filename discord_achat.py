@@ -241,6 +241,32 @@ async def watch(client, engine, start, channel):
             await asyncio.sleep(reste)
 
 
+def attendre_tableau(dashboard, ready, delai=60):
+    """Attend le tableau. Un PC chargé peut mettre plus de 8 s à le lancer ;
+    un port occupé l'arrête aussitôt, inutile alors d'attendre."""
+    fin = time.monotonic() + delai
+    while time.monotonic() < fin:
+        if ready.wait(0.2):
+            return True
+        if not dashboard.is_alive():
+            return ready.is_set()
+    return False
+
+
+def fermer_tableau(dashboard, ready, stop, delai=16):
+    """Laisse le tableau arrêter lui-même son Searcher.
+
+    Tué trop tôt, il le laisserait orphelin, à importer sans fin. S'il devient
+    prêt pendant la fermeture, STOP doit encore lui parvenir."""
+    fin = time.monotonic() + delai
+    while dashboard.is_alive() and time.monotonic() < fin:
+        if ready.is_set():
+            stop.touch()
+        dashboard.join(0.2)
+    if dashboard.is_alive():
+        dashboard.terminate()
+
+
 async def main():
     cfg = config()
     if not cfg["dry_run"] and not permitted(cfg):
@@ -278,8 +304,12 @@ async def main():
         dashboard.start()
         tasks = []
         try:
-            if not await asyncio.to_thread(ready.wait, 8):
-                raise SystemExit("Tableau indisponible. Vérifie le port.")
+            if not await asyncio.to_thread(attendre_tableau, dashboard, ready):
+                raise SystemExit(
+                    "Le tableau met trop de temps à démarrer. Relance le bot."
+                    if dashboard.is_alive()
+                    else "Tableau indisponible. Vérifie le port."
+                )
             # Salons autobuy/autocop : connect() lancé UNE fois d'abord, l'attente
             # de la passerelle se fait via la tâche déjà créée (jamais avant connect).
             installer = None
@@ -350,9 +380,7 @@ async def main():
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await asyncio.to_thread(dashboard.join, 8)
-            if dashboard.is_alive():
-                dashboard.terminate()
+            await asyncio.to_thread(fermer_tableau, dashboard, ready, root / "STOP")
             if page and engine.pending and not page.is_closed():
                 await asyncio.to_thread(
                     input,

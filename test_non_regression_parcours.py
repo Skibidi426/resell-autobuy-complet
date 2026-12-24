@@ -85,6 +85,23 @@ class Parcours(unittest.TestCase):
         moteur, r = self.commander(PageLente(self.horloge, rendu=15))
         self.assertIn("Paiement demandé", r)
 
+    def test_attente_bornee_en_temps_reel(self):
+        """Limitée en nombre de lectures, elle durait 50 s au lieu de 20 sur un PC chargé."""
+        page = PageLente(self.horloge, rendu=10_000)
+        lectures = []
+
+        async def lente(script, arg=None, vrai=page.evaluate):
+            if isinstance(arg, dict) and "prix" in arg:
+                lectures.append(1)
+                self.horloge["t"] += 0.5
+            return await vrai(script, arg)
+
+        page.evaluate = lente
+        with patch("achat.time.monotonic", lambda: self.horloge["t"]):
+            _, r = self.commander(page)
+        self.assertIn("non vérifiable", r)
+        self.assertLess(self.horloge["t"], 22)
+
     def test_la_page_a_valider_reste_ouverte(self):
         """L'alerte demandait une validation manuelle, puis Edge quittait la page."""
         page = PageLente(self.horloge, captcha=True)
