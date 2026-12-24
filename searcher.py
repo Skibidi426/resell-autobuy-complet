@@ -89,6 +89,7 @@ def _config():
     c.setdefault("vendeurs_bloques", [])
     c.setdefault("backoff_base_s", 30)
     c.setdefault("cadence_adaptative", False)
+    c.setdefault("scan_adaptatif", True)
     c.setdefault("seuil_autocop_euros", "0.00")
     c.setdefault("niches_actives", ["ddr5"])
     c.setdefault("requetes_pepites", [])
@@ -133,6 +134,7 @@ def _config():
         or len(bloques) > 80
         or not 5 <= float(c.get("backoff_base_s", 30)) <= 900
         or type(c.get("cadence_adaptative", False)) is not bool
+        or type(c.get("scan_adaptatif", True)) is not bool
         or not 0 <= cents(c.get("seuil_autocop_euros", "0.00")) <= 5000
         or type(c.get("niches_actives", ["ddr5"])) is not list
         or not c.get("niches_actives")
@@ -418,6 +420,12 @@ def analyse_ddr5(d, cfg):
     if note is not None and note != "":
         item["note_vendeur"] = note
     item["niche"] = "ddr5"
+    try:
+        from score_vendeur import attacher_evaluation
+
+        attacher_evaluation(item, d)
+    except Exception:
+        pass
     return item
 
 
@@ -487,9 +495,10 @@ def ingest(root, d, cfg, start=None):
         ).fetchone()
         if old and old[0] == data:
             return False
+        detection_ms = (time.perf_counter() - start) * 1000
         db.execute(
             "INSERT INTO events(url,data,ts,ms) VALUES(?,?,?,?)",
-            (x["url"], data, time.time(), (time.perf_counter() - start) * 1000),
+            (x["url"], data, time.time(), detection_ms),
         )
     try:
         import crm
@@ -497,9 +506,15 @@ def ingest(root, d, cfg, start=None):
         crm.noter_flux(
             root,
             x,
-            detection_ms=(time.perf_counter() - start) * 1000,
+            detection_ms=detection_ms,
         )
         crm.noter_sante(root, "searcher", statut="ok", detail="ingest")
+    except Exception:
+        pass
+    try:
+        from watchdog_resell import noter_detection
+
+        noter_detection(root, cfg, latence_ms=detection_ms)
     except Exception:
         pass
     return True
@@ -617,6 +632,7 @@ def cfg_live(cfg):
         "autorisation_plateforme",
         "backoff_base_s",
         "cadence_adaptative",
+        "scan_adaptatif",
         "seuil_autocop_euros",
         "niches_actives",
         "requetes_pepites",
@@ -645,6 +661,12 @@ def run(root, cfg):
                     statut="pause" if (root / "PAUSE").exists() else "ok",
                     detail=str(live.get("source_annonces", "dossier")),
                 )
+            except Exception:
+                pass
+            try:
+                from watchdog_resell import demarrer
+
+                demarrer(root, live)
             except Exception:
                 pass
         except (sqlite3.Error, OSError):

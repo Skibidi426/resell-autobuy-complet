@@ -128,6 +128,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._autocop_get(chemin)
             if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
                 return self._revente_get(chemin)
+            if chemin.startswith("/api/systeme/"):
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(chemin, s.root, s.cfg)
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin.startswith("/api/checkouts/"):
                 from serveur_crm import traiter_get
 

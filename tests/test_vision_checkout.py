@@ -300,6 +300,12 @@ class ApiCheckouts(unittest.TestCase):
         self.assertEqual(code, 200)
         code, body, _ = self._req("GET", "/api/ia/statut")
         self.assertEqual(code, 200)
+        code, body, _ = self._req("GET", "/api/systeme/sante")
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        code, body, _ = self._req("GET", "/api/systeme/vendeurs")
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(body)["ok"])
         code, _, _ = self._req("GET", "/api/checkouts/inconnu")
         self.assertEqual(code, 404)
 

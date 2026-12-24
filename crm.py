@@ -255,6 +255,8 @@ def noter_flux(root, item, decision=None, raison=None, detection_ms=None, checko
             f"{item.get('regle_nom')} · score {item.get('score_confiance', '—')} · "
             f"marge {item.get('marge_nette', '—')}"
         )
+    if raison is None and item.get("blocage_autocop") and item.get("motif_vendeur"):
+        raison = item.get("motif_vendeur")
     raison = raison if raison is not None else motif
     with database(root) as db:
         db.execute(

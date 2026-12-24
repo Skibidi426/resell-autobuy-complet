@@ -230,7 +230,7 @@ async def watch(client, engine, start, channel):
                 if engine.autocop_actif():
                     if x.get("auto_eligible"):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
-                    if x.get("motif"):
+                    if x.get("motif") or x.get("blocage_autocop"):
                         continue
                     from achat import eligible_autocop_seuil
 
