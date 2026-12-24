@@ -37,6 +37,8 @@ dialog::backdrop{background:#0008}
 .hidden{display:none !important}#list article{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0}
 #list article div{flex:1;min-width:215px}.price{font-size:20px;color:var(--acc)}
 .legacy{margin-top:18px}
+#studio-apercu{max-width:280px;border-radius:12px;border:1px solid var(--line);display:block;margin-top:8px}
+#brouillons article{margin:10px 0}
 @media(max-width:860px){.app{grid-template-columns:1fr}aside{flex-direction:row;flex-wrap:wrap}}
 </style>
 <div class="app">
@@ -47,6 +49,7 @@ dialog::backdrop{background:#0008}
   <button class="nav" data-tab="stock">Inventaire & P&L</button>
   <button class="nav" data-tab="niches">Niches</button>
   <button class="nav" data-tab="regles">Règles Autocop & Presets</button>
+  <button class="nav" data-tab="revente">Studio Revente & Brouillons</button>
   <button class="nav" data-tab="alertes">Alertes & Sécurité</button>
   <button class="nav" data-tab="export">Export CSV</button>
   <div style="margin-top:auto" class="muted">Local · 127.0.0.1</div>
@@ -117,10 +120,38 @@ dialog::backdrop{background:#0008}
     <div id="sim-out" class="card" style="margin-top:10px"></div>
   </div>
 </section>
+<section id="tab-revente" class="hidden">
+  <p class="muted">Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</p>
+  <div class="row">
+    <label>Article CRM<select id="rv-deal"><option value="">Formulaire libre</option></select></label>
+    <label>Niche<select id="rv-niche"><option>ddr5</option><option>iphone</option></select></label>
+    <label>Ratio<select id="rv-ratio"><option value="4:5">4:5</option><option value="1:1">1:1</option></select></label>
+  </div>
+  <label>Titre / modèle<input id="rv-titre" maxlength="250" placeholder="DDR5 16 Go DIMM ou iPhone 13 128Go"></label>
+  <label>Notes / état<textarea id="rv-notes" maxlength="2000" placeholder="Testé, batterie neuve, envoi soigné"></textarea></label>
+  <div class="row">
+    <button id="rv-generer">Générer l'annonce</button>
+    <button class="alt" id="rv-sauver">Sauver le brouillon</button>
+    <button class="alt" id="rv-copy-titre">Copier le titre</button>
+    <button class="alt" id="rv-copy-desc">Copier la description</button>
+  </div>
+  <label>Titre Vinted<input id="rv-out-titre" maxlength="80" readonly></label>
+  <label>Description<textarea id="rv-out-desc" readonly></textarea></label>
+  <p id="rv-meta" class="muted"></p>
+  <div class="row">
+    <label>Photo réelle<input id="rv-photo" type="file" accept="image/*"></label>
+    <label><input id="rv-badge" type="checkbox"> Badge « Testé & vérifié »</label>
+    <button class="alt" id="rv-studio">Préparer la photo studio</button>
+  </div>
+  <img id="studio-apercu" alt="" hidden>
+  <h3>Brouillons enregistrés</h3>
+  <div id="brouillons"></div>
+  <p id="ia-statut" class="muted"></p>
+</section>
 <section id="tab-alertes" class="hidden"><div id="alertes"></div></section>
 <section id="tab-export" class="hidden">
   <p>Export comptable de l'inventaire P&L, sans secret.</p>
-  <a class="btn" id="csv" href="/api/crm/export.csv">Télécharger export.csv</a>
+  <button class="btn" id="csv">Télécharger export.csv</button>
 </section>
 </main>
 </div>
@@ -208,7 +239,7 @@ async function refresh(){
   last=head.rows[0]?.id||0;
   let key=[head.token,before,archive,head.dry].join('/');
   if(signature!==key){state=before?await api('etat/'+before):head;show();signature=key}
-  if(tab==='overview'||tab==='flux'||tab==='stock'||tab==='regles') chargerCrm();
+  if(tab==='overview'||tab==='flux'||tab==='stock'||tab==='regles'||tab==='revente') chargerCrm();
  }catch(e){$('status').textContent='Service indisponible · reconnexion automatique';$('list').replaceChildren();signature='';$('dialog').close()}
  finally{busy=false}
 }
@@ -273,6 +304,23 @@ async function chargerCrm(){
    if(!rows.length)$('alertes').append(el('p','Aucune alerte enregistrée.'));
    for(const a of rows){const c=el('article','');c.className='card';c.append(el('strong',(a.type||'')+' · '+(a.composant||'')),el('p',a.texte||''),el('small',new Date((a.ts||0)*1000).toLocaleString('fr-FR')));$('alertes').append(c)}
   }
+  if(tab==='revente'){
+   const deals=await api('api/crm/inventaire');
+   const sel=$('rv-deal'); const garde=sel.value;
+   sel.replaceChildren(); const vide=document.createElement('option'); vide.value=''; vide.textContent='Formulaire libre'; sel.append(vide);
+   for(const d of deals){const o=document.createElement('option'); o.value=d.id; o.textContent=(d.titre||'')+' · '+(d.statut||''); sel.append(o)}
+   if(garde) sel.value=garde;
+   const brouillons=await api('api/revente/brouillons');
+   $('brouillons').replaceChildren();
+   if(!brouillons.length)$('brouillons').append(el('p','Aucun brouillon pour l’instant.'));
+   for(const b of brouillons){
+    const c=el('article',''); c.className='card';
+    c.append(el('strong',b.titre||b.id), el('p',(b.prix_conseille||'')+' € · '+(b.categorie||'')+' · brouillon local'));
+    const del=el('button','Supprimer'); del.onclick=async()=>{await api('api/revente/brouillons/'+b.id,undefined,'DELETE'); chargerCrm()};
+    c.append(del); $('brouillons').append(c)
+   }
+   try{const ia=await api('api/ia/statut'); $('ia-statut').textContent='IA · '+(ia.mode||'deterministe')+(ia.fournisseur?' · '+ia.fournisseur:'')+(ia.ia_active?'':' · désactivée')}catch{}
+  }
  }catch(e){}
 }
 function ouvrirDeal(x){
@@ -303,6 +351,38 @@ $('sim-go').onclick=async()=>{
  }catch(err){$('sim-out').textContent=err.message}
 };
 $('s-statut').onchange=()=>chargerCrm();
+$('csv').onclick=async()=>{
+ try{
+  const r=await fetch('/api/crm/export.csv'); if(!r.ok) throw Error('Export indisponible');
+  const blob=await r.blob(); const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='export.csv'; a.click(); URL.revokeObjectURL(url);
+ }catch(err){$('toast').textContent=err.message}
+};
+$('rv-deal').onchange=async()=>{
+ const id=$('rv-deal').value; if(!id)return;
+ const deals=await api('api/crm/inventaire'); const d=deals.find(x=>String(x.id)===String(id));
+ if(!d)return; $('rv-titre').value=d.titre||''; $('rv-niche').value=d.niche||'ddr5'; $('rv-notes').value=d.notes||'';
+};
+async function genererRevente(sauver){
+ const payload={inventaire_id:$('rv-deal').value||undefined,titre:$('rv-titre').value,niche:$('rv-niche').value,notes:$('rv-notes').value,sauver:!!sauver,ratio:$('rv-ratio').value,badge:$('rv-badge').checked};
+ const x=await api('api/revente/generer',payload);
+ $('rv-out-titre').value=x.titre||''; $('rv-out-desc').value=x.description||'';
+ $('rv-meta').textContent=(x.categorie||'')+' · prix conseillé '+(x.prix_conseille||'')+' € · '+(sauver?'brouillon enregistré':'aperçu');
+ if(sauver) chargerCrm();
+}
+$('rv-generer').onclick=()=>genererRevente(false).catch(err=>{$('rv-meta').textContent=err.message});
+$('rv-sauver').onclick=()=>genererRevente(true).catch(err=>{$('rv-meta').textContent=err.message});
+$('rv-copy-titre').onclick=async()=>{try{await navigator.clipboard.writeText($('rv-out-titre').value);$('toast').textContent='Titre copié'}catch{$('rv-out-titre').select()}};
+$('rv-copy-desc').onclick=async()=>{try{await navigator.clipboard.writeText($('rv-out-desc').value);$('toast').textContent='Description copiée'}catch{$('rv-out-desc').select()}};
+$('rv-studio').onclick=async()=>{
+ const f=$('rv-photo').files&&$('rv-photo').files[0]; if(!f){$('rv-meta').textContent='Choisis une vraie photo.'; return}
+ const buf=await f.arrayBuffer(); const bytes=new Uint8Array(buf); let bin=''; for(const b of bytes) bin+=String.fromCharCode(b);
+ try{
+  const x=await api('api/revente/photo',{photo:btoa(bin),ratio:$('rv-ratio').value,badge:$('rv-badge').checked});
+  const img=$('studio-apercu'); img.src=x.apercu; img.hidden=false;
+  $('rv-meta').textContent=x.pillow?'Photo studio prête':'Photo recopiée (Pillow absent)';
+ }catch(err){$('rv-meta').textContent=err.message}
+};
 $('hist').onclick=()=>{archive=!archive;before=0;refresh()};
 $('next').onclick=()=>{before=state.rows.at(-1).id;refresh()};
 $('close').onclick=()=>$('dialog').close();

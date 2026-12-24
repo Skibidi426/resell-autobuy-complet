@@ -593,26 +593,31 @@ def simuler(root, prix, titre, description="", avis=None, note=None):
 
 
 def embed_decision(dec, titre="", prix=""):
-    e = discord.Embed(
-        title=f"Simulateur · {dec.decision.upper()}",
-        description=discord.utils.escape_markdown(str(titre or ""))[:500],
-        color=0xC0392B if dec.decision == "rejet" else (0xE0B15A if dec.decision == "autobuy" else 0x197968),
-    )
-    e.add_field(name="Règle", value=(dec.regle or {}).get("nom") or "aucune", inline=True)
-    e.add_field(name="Score anti-arnaque", value=f"{dec.score_confiance}/100", inline=True)
-    e.add_field(name="Modèle", value=dec.modele or "—", inline=True)
-    e.add_field(name="Défauts", value=", ".join(dec.defauts) or "aucun", inline=False)
-    e.add_field(name="Red flags", value=", ".join(dec.red_flags) or "aucun", inline=False)
-    e.add_field(name="Coût réparation", value=f"{dec.cout_reparation:.2f} €", inline=True)
-    e.add_field(name="Marge nette", value=f"{dec.marge_nette:.2f} €", inline=True)
-    e.add_field(name="ROI", value=f"{dec.roi_pct:.2f} %", inline=True)
-    if dec.raison_downgrade:
-        e.add_field(name="Garde-fou", value=dec.raison_downgrade, inline=False)
-    if dec.explications:
-        e.add_field(name="Détail", value="\n".join(dec.explications)[:1000], inline=False)
-    if prix != "":
-        e.set_footer(text=f"Prix testé : {prix}")
-    return e
+    try:
+        from style_discord import embed_decision_simu
+
+        return embed_decision_simu(dec, titre, prix)
+    except Exception:
+        e = discord.Embed(
+            title=f"Simulateur · {dec.decision.upper()}",
+            description=discord.utils.escape_markdown(str(titre or ""))[:500],
+            color=0xC0392B if dec.decision == "rejet" else (0xE0B15A if dec.decision == "autobuy" else 0x197968),
+        )
+        e.add_field(name="Règle", value=(dec.regle or {}).get("nom") or "aucune", inline=True)
+        e.add_field(name="Score anti-arnaque", value=f"{dec.score_confiance}/100", inline=True)
+        e.add_field(name="Modèle", value=dec.modele or "—", inline=True)
+        e.add_field(name="Défauts", value=", ".join(dec.defauts) or "aucun", inline=False)
+        e.add_field(name="Red flags", value=", ".join(dec.red_flags) or "aucun", inline=False)
+        e.add_field(name="Coût réparation", value=f"{dec.cout_reparation:.2f} €", inline=True)
+        e.add_field(name="Marge nette", value=f"{dec.marge_nette:.2f} €", inline=True)
+        e.add_field(name="ROI", value=f"{dec.roi_pct:.2f} %", inline=True)
+        if dec.raison_downgrade:
+            e.add_field(name="Garde-fou", value=dec.raison_downgrade, inline=False)
+        if dec.explications:
+            e.add_field(name="Détail", value="\n".join(dec.explications)[:1000], inline=False)
+        if prix != "":
+            e.set_footer(text=f"Prix testé : {prix}")
+        return e
 
 
 def enregistrer_commandes(client, salon_getter, guild=None):

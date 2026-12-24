@@ -92,6 +92,7 @@ def _config():
     c.setdefault("seuil_autocop_euros", "0.00")
     c.setdefault("niches_actives", ["ddr5"])
     c.setdefault("requetes_pepites", [])
+    c.setdefault("ia_active", False)
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -171,6 +172,8 @@ def _config():
         "so-dimm",
         "so_dimm",
     ):
+        raise ValueError("Configuration invalide")
+    if "ia_active" in c and type(c["ia_active"]) is not bool:
         raise ValueError("Configuration invalide")
     return c
 
