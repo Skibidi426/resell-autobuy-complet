@@ -39,6 +39,7 @@ simulation/
 reglages.json
 reglages.json.tmp
 alertes.json
+alertes_vinted.jsonl
 
 # Journaux et traces
 *.log

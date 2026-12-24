@@ -1,75 +1,263 @@
 <!doctype html>
-<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Veille DDR5</title>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resell CRM · Autobuy</title>
 <style>
-*{box-sizing:border-box}body{margin:auto;max-width:1120px;padding:24px;color:#192f37;background:#f2f6f6;font:15px/1.5 "Segoe UI",sans-serif}header,nav,article,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:26px;letter-spacing:-1px;margin:0 auto 0 0}h2{font-size:19px;margin:0 0 12px}small,p{color:#53646b}b{color:#006e63}button,a,summary{font:inherit;font-weight:600;cursor:pointer}button,a{background:#006c63;border:0;color:white;border-radius:8px;padding:9px 14px;text-decoration:none}button:disabled{opacity:.5;cursor:default}.alt{background:white;color:#185450;border:1px solid #c7d7d9}#stop{background:#a32b34}section,article,details,dialog{border:1px solid #d5e0df;background:white;border-radius:14px;padding:18px;margin:12px 0}dialog{margin:auto;width:min(560px,96%);color:inherit}dialog::backdrop{background:#10263099}article div{flex:1;min-width:215px;overflow-wrap:anywhere}input:not([type=checkbox]),textarea{width:100%;border:1px solid #afc5c6;padding:8px;border-radius:6px;font:inherit}label{display:block;flex:1;margin:7px 0}#mode,#toast{background:#dff3ea;color:#075147;border-radius:8px;padding:8px}#toast:empty{display:none}#toast{position:sticky;top:8px;z-index:1}output{display:block;font-weight:600;margin:10px 0;color:#9e3b16}nav{margin-top:22px}#stat{margin-right:auto}.price{font-size:21px}#list{margin-bottom:20px}
+:root{--bg:#0f1419;--panel:#171e27;--line:#2a3644;--txt:#e8eef4;--muted:#93a4b5;--acc:#3dd6c6;--acc2:#1f8f84;--bad:#e35d6a;--warn:#e0b15a;--ok:#6fd39a;--side:240px}
+html[data-theme=light]{--bg:#f3f6f8;--panel:#fff;--line:#d5e0df;--txt:#192f37;--muted:#53646b;--acc:#006e63;--acc2:#185450;--bad:#a32b34;--warn:#9e3b16;--ok:#075147}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",sans-serif;min-height:100vh}
+.app{display:grid;grid-template-columns:var(--side) 1fr;min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:8px}
+aside h1{font-size:18px;margin:0 0 8px;letter-spacing:-.4px}
+aside button.nav{background:transparent;color:var(--txt);border:0;text-align:left;padding:10px 12px;border-radius:10px;cursor:pointer;font:inherit}
+aside button.nav.actif,aside button.nav:hover{background:#243140}html[data-theme=light] aside button.nav.actif,html[data-theme=light] aside button.nav:hover{background:#e7f3f1}
+main{padding:20px 22px 40px}
+header.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+header.top h2{margin:0 auto 0 0;font-size:22px}
+button,a.btn{font:inherit;font-weight:650;cursor:pointer;background:var(--acc2);border:0;color:#fff;border-radius:9px;padding:8px 13px;text-decoration:none}
+button.alt,a.alt{background:transparent;color:var(--txt);border:1px solid var(--line)}
+#stop{background:var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi,section,article,.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.kpi b{display:block;font-size:22px;color:var(--acc);margin-top:4px}
+.muted,small,p{color:var(--muted)}
+.sante{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pill{border-radius:999px;padding:4px 10px;border:1px solid var(--line);font-size:13px}
+.pill.ok{color:var(--ok)}.pill.stale,.pill.pause{color:var(--warn)}.pill.bloque,.pill.ko{color:var(--bad)}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+input,select,textarea{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--txt);padding:8px;border-radius:8px;font:inherit}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row label{flex:1;min-width:140px}
+.kanban{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.kanban h3{margin:0 0 8px;font-size:14px}
+dialog{border:1px solid var(--line);background:var(--panel);color:var(--txt);border-radius:14px;padding:18px;width:min(560px,96%)}
+dialog::backdrop{background:#0008}
+#toast{background:#1d3b36;color:#baf3e6;border-radius:8px;padding:8px}html[data-theme=light] #toast{background:#dff3ea;color:#075147}
+#toast:empty{display:none}#mode{background:#1d3b36;color:#baf3e6;border-radius:8px;padding:6px 10px}
+.hidden{display:none !important}#list article{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#list article div{flex:1;min-width:215px}.price{font-size:20px;color:var(--acc)}
+.legacy{margin-top:18px}
+@media(max-width:860px){.app{grid-template-columns:1fr}aside{flex-direction:row;flex-wrap:wrap}}
 </style>
-<header><h1>Veille DDR5</h1><strong id="mode">Connexion…</strong><button class="alt" id="notify">Notifications Edge</button><button id="stop">Arrêt d’urgence</button></header>
-<p id="status">Recherche du service local…</p><div id="toast" role="status"></div>
-<details id="add"><summary>Importer une annonce</summary>
-<form id="in"><label>Adresse de la fiche Vinted France<input required name="url" type="url" placeholder="https://www.vinted.fr/items/…"></label><div id="fields"></div><button>Analyser</button><output></output></form></details>
-<nav><strong id="stat"></strong><button id="demo" hidden>Essai fictif</button><button class="alt" id="hist">Historique</button></nav>
-<div id="list"></div><button id="next" hidden>Plus anciennes</button>
-<dialog id="dialog"><div class="line"><h1>Contrôle avant achat</h1><button class="alt" id="close">Fermer</button></div>
+<div class="app">
+<aside>
+  <h1>Resell CRM</h1>
+  <button class="nav" data-tab="overview">Vue d'ensemble</button>
+  <button class="nav actif" data-tab="flux">Flux Live & Scores</button>
+  <button class="nav" data-tab="stock">Inventaire & P&L</button>
+  <button class="nav" data-tab="niches">Niches</button>
+  <button class="nav" data-tab="alertes">Alertes & Sécurité</button>
+  <button class="nav" data-tab="export">Export CSV</button>
+  <div style="margin-top:auto" class="muted">Local · 127.0.0.1</div>
+</aside>
+<main>
+<header class="top">
+  <h2 id="titre">Flux Live & Scores</h2>
+  <strong id="mode">Connexion…</strong>
+  <button class="alt" id="theme">Thème</button>
+  <button class="alt" id="notify">Notifications Edge</button>
+  <button id="stop">Arrêt d'urgence</button>
+</header>
+<p id="status">Recherche du service local…</p>
+<div id="toast" role="status"></div>
+
+<section id="tab-overview" class="hidden">
+  <div class="kpis" id="kpis"></div>
+  <div class="sante" id="sante"></div>
+</section>
+
+<section id="tab-flux">
+  <div class="row">
+    <label>Niche<select id="f-niche"><option value="">Toutes</option><option>ddr5</option><option>iphone</option></select></label>
+    <label>Décision<select id="f-decision"><option value="">Toutes</option><option>deal</option><option>rejete</option><option>alerte</option><option>achete</option></select></label>
+    <label>Recherche<input id="f-q" placeholder="titre, vendeur…"></label>
+    <button class="alt" id="f-go">Filtrer</button>
+  </div>
+  <div id="flux"></div>
+  <div class="legacy">
+    <details id="add"><summary>Importer une annonce</summary>
+    <form id="in"><label>Adresse de la fiche Vinted France<input required name="url" type="url" placeholder="https://www.vinted.fr/items/…"></label><div id="fields"></div><button>Analyser</button><output></output></form></details>
+    <nav class="row"><strong id="stat"></strong><button id="demo" hidden>Essai fictif</button><button class="alt" id="hist">Historique</button></nav>
+    <div id="list"></div><button id="next" hidden>Plus anciennes</button>
+  </div>
+</section>
+
+<section id="tab-stock" class="hidden">
+  <div class="row">
+    <button id="add-deal">Ajouter un deal</button>
+    <label>Statut<select id="s-statut"><option value="">Tous</option></select></label>
+  </div>
+  <div class="kpis" id="pnl"></div>
+  <div class="kanban" id="kanban"></div>
+  <div style="overflow:auto;margin-top:12px"><table id="stock"><thead><tr><th>Titre</th><th>Niche</th><th>Achat</th><th>Coût</th><th>Statut</th><th>Marge</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section id="tab-niches" class="hidden"><div id="niches"></div></section>
+<section id="tab-alertes" class="hidden"><div id="alertes"></div></section>
+<section id="tab-export" class="hidden">
+  <p>Export comptable de l'inventaire P&L, sans secret.</p>
+  <a class="btn" id="csv" href="/api/crm/export.csv">Télécharger export.csv</a>
+</section>
+</main>
+</div>
+<dialog id="dialog"><div class="row"><h1>Contrôle avant achat</h1><button class="alt" id="close">Fermer</button></div>
 <p>Recopie les données actuelles de la fiche et du récapitulatif. Aucune lecture automatique de Vinted.</p>
-<form id="verify"><div id="again"></div><div class="line"><label>Livraison (€)<input required name="port" inputmode="decimal"></label><label>Protection (€)<input required name="protection" inputmode="decimal"></label></div>
+<form id="verify"><div id="again"></div><div class="row"><label>Livraison (€)<input required name="port" inputmode="decimal"></label><label>Protection (€)<input required name="protection" inputmode="decimal"></label></div>
 <label>Total affiché par Vinted (€)<input required name="total" inputmode="decimal"></label>
 <button>Vérifier le total</button><output></output></form></dialog>
+<dialog id="deal-modal">
+  <form id="deal-form">
+    <h2 id="deal-title">Deal</h2>
+    <input type="hidden" name="id">
+    <label>Titre<input name="titre" required maxlength="250"></label>
+    <div class="row"><label>Niche<select name="niche"><option>ddr5</option><option>iphone</option></select></label>
+    <label>Statut<select name="statut"></select></label></div>
+    <label>URL<input name="url"></label>
+    <label>Vendeur<input name="vendeur"></label>
+    <div class="row">
+      <label>Achat (cts)<input name="prix_achat_cts" type="number" min="0" value="0"></label>
+      <label>Frais (cts)<input name="frais_vinted_cts" type="number" min="0" value="0"></label>
+      <label>Réparation (cts)<input name="cout_reparation_cts" type="number" min="0" value="0"></label>
+    </div>
+    <div class="row">
+      <label>Revente estimée (cts)<input name="prix_revente_estime_cts" type="number" min="0" value="0"></label>
+      <label>Revente réelle (cts)<input name="prix_revente_reel_cts" type="number" min="0"></label>
+    </div>
+    <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
+    <div class="row"><button>Enregistrer</button><button type="button" class="alt" id="deal-close">Fermer</button></div>
+    <output></output>
+  </form>
+</dialog>
 <script>
-const $=id=>document.getElementById(id), euro=n=>(n/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const $=id=>document.getElementById(id), euro=n=>((n||0)/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const STATUTS=['achete','en_transit','recu','en_reparation','en_vente','vendu','annule'];
 for(const id of ['fields','again']) $(id).innerHTML='<label>Titre<input name="titre" maxlength="250" required></label><label>Description et caractéristiques<textarea name="description" maxlength="5000" required></textarea></label><label>Prix de l’article (€)<input required name="prix" inputmode="decimal"></label><label><input type="checkbox" name="disponible"> Disponible à la vérification</label>';
-let last=null, archive=false, before=0, selected, stopped=false, busy=false, state, signature='';
-async function api(path,data){
- const r=await fetch('/'+path,{...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:path==='etat/0'&&signature&&!archive&&state?{headers:{'X-Version':state.token}}:{}),signal:AbortSignal.timeout(3500)});
- const x=await r.json();if(!r.ok)throw Error(x.error||'Service indisponible');return x
+for(const s of STATUTS){ $('s-statut').insertAdjacentHTML('beforeend',`<option>${s}</option>`); document.querySelector('#deal-form [name=statut]').insertAdjacentHTML('beforeend',`<option>${s}</option>`)}
+let last=null, archive=false, before=0, selected, stopped=false, busy=false, state, signature='', tab='flux';
+const themeSauve=localStorage.getItem('crm-theme')||'dark'; document.documentElement.dataset.theme=themeSauve;
+$('theme').onclick=()=>{const n=document.documentElement.dataset.theme==='light'?'dark':'light';document.documentElement.dataset.theme=n;localStorage.setItem('crm-theme',n)};
+document.querySelectorAll('aside button.nav').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('aside button.nav').forEach(x=>x.classList.toggle('actif',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));$('tab-'+tab).classList.remove('hidden');$('titre').textContent=b.textContent;chargerCrm()});
+async function api(path,data,method){
+ const opt={signal:AbortSignal.timeout(3500)};
+ if(data!==undefined){opt.method=method||'POST';opt.headers={'Content-Type':'application/json'};opt.body=JSON.stringify(data)}
+ else if(method){opt.method=method}
+ else if(path==='etat/0'&&signature&&!archive&&state){opt.headers={'X-Version':state.token}}
+ const r=await fetch('/'+path,opt);
+ const ct=r.headers.get('Content-Type')||'';
+ const x=ct.includes('json')?await r.json():await r.text();
+ if(!r.ok)throw Error((x&&x.error)||'Service indisponible');
+ return x
 }
 function values(f){return {...Object.fromEntries(new FormData(f)),disponible:f.elements.disponible.checked}}
 function el(tag,txt){let e=document.createElement(tag);e.textContent=txt;return e}
 function show(){
- const rows=state.rows.filter(x=>archive||x.latest&&!x.motif);
+ const rows=(state.rows||[]).filter(x=>archive||x.latest&&!x.motif);
  $('stat').textContent=archive?'Historique • '+rows.length+' versions':rows.length+' admissible(s) parmi les 100 derniers événements';
  $('hist').textContent=archive?'Retour à la veille':'Historique';
- $('next').hidden=!archive||state.rows.length<100;
+ $('next').hidden=!archive||!state.rows||state.rows.length<100;
  $('list').replaceChildren();
  if(!rows.length)$('list').append(el('section',archive?'Aucun événement.':'En attente de fiches locales. Les exclusions sont visibles dans l’historique.'));
  for(const x of rows){
- let row=el('article',''),info=el('div','');
- info.append(el('strong',x.titre),el('br',''),el('small',new Date(x.ts*1000).toLocaleString('fr-FR')+' · '+x.ms+' ms · '+(!x.latest?'Version précédente':x.motif||x.go+' Go / '+x.format)));
- let price=el('b',euro(x.prix));price.className='price';row.append(info,price);
- if(!x.motif&&x.latest){
- if(!state.dry){let a=el('a','Voir sur Vinted');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
- let b=el('button','Contrôler');b.onclick=()=>{selected=x.id;$('verify').reset();$('verify').querySelector('output').textContent='';$('dialog').showModal()};row.append(b)}
- $('list').append(row)
+  let row=el('article',''),info=el('div','');
+  info.append(el('strong',x.titre),el('br',''),el('small',new Date(x.ts*1000).toLocaleString('fr-FR')+' · '+x.ms+' ms · '+(!x.latest?'Version précédente':x.motif||((x.niche==='iphone'?x.modele:x.go+' Go / '+x.format)))));
+  let price=el('b',euro(x.prix));price.className='price';row.append(info,price);
+  if(!x.motif&&x.latest){
+   if(!state.dry){let a=el('a','Voir sur Vinted');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
+   let b=el('button','Contrôler');b.onclick=()=>{selected=x.id;$('verify').reset();$('verify').querySelector('output').textContent='';$('dialog').showModal()};row.append(b)}
+  $('list').append(row)
  }}
 async function refresh(){
  if(busy||stopped)return;busy=true;
  try{
- const head=await api('etat/0');if(stopped)return;
- if(!head.alive)throw Error('Searcher arrêté');
- $('mode').textContent=head.dry?'DRY_RUN · Simulation':'Assistance manuelle';
- $('demo').hidden=!head.dry;
- $('status').textContent='Searcher local actif · Plafond livré '+euro(head.budget)+' · '+head.errors+' fichier(s) en erreur';
- if(!head.rows)head.rows=state.rows;
- const fresh=head.rows.filter(x=>x.id>last&&x.latest&&!x.motif);
- if(last!==null&&fresh.length){
- let msg=fresh.length+' nouvelle(s) fiche(s) ou modification(s) · '+fresh[0].titre;
- $('toast').textContent=msg;
- if(head.notify&&window.Notification&&Notification.permission==='granted'){try{new Notification('Veille DDR5',{body:msg})}catch{}}
- }
- last=head.rows[0]?.id||0;
- let key=[head.token,before,archive,head.dry].join('/');
- if(signature!==key){state=before?await api('etat/'+before):head;show();signature=key}
+  const head=await api('etat/0');if(stopped)return;
+  if(!head.alive)throw Error('Searcher arrêté');
+  $('mode').textContent=head.dry?'DRY_RUN · Simulation':'Assistance manuelle';
+  $('demo').hidden=!head.dry;
+  $('status').textContent='Searcher local actif · Plafond livré '+euro(head.budget)+' · '+head.errors+' fichier(s) en erreur';
+  if(!head.rows)head.rows=state.rows;
+  const fresh=head.rows.filter(x=>x.id>last&&x.latest&&!x.motif);
+  if(last!==null&&fresh.length){
+   let msg=fresh.length+' nouvelle(s) fiche(s) ou modification(s) · '+fresh[0].titre;
+   $('toast').textContent=msg;
+   if(head.notify&&window.Notification&&Notification.permission==='granted'){try{new Notification('Veille DDR5',{body:msg})}catch{}}
+  }
+  last=head.rows[0]?.id||0;
+  let key=[head.token,before,archive,head.dry].join('/');
+  if(signature!==key){state=before?await api('etat/'+before):head;show();signature=key}
+  if(tab==='overview'||tab==='flux'||tab==='stock') chargerCrm();
  }catch(e){$('status').textContent='Service indisponible · reconnexion automatique';$('list').replaceChildren();signature='';$('dialog').close()}
  finally{busy=false}
 }
+async function chargerCrm(){
+ try{
+  if(tab==='overview'){
+   const o=await api('api/crm/overview');
+   const cells=[['Scannées',o.scanned],['Deals',o.deals],['Achetés',o.bought],['Budget restant',euro(o.budget_reste_cts)],['Latence moy.',(o.latence_moy_ms||0)+' ms'],['Investi',euro(o.investi_cts)],['P&L réalisé',euro(o.pnl_realise_cts)],['Pipeline',euro(o.pnl_latent_cts)],['ROI',(o.roi_pct||0)+' %']];
+   $('kpis').replaceChildren(...cells.map(([k,v])=>{const d=el('div','');d.className='kpi';d.append(el('span',k),el('b',String(v??'—')));return d}));
+   $('sante').replaceChildren();
+   const s=o.sante||{};
+   for(const nom of ['searcher','edge_recherche','edge_achat','discord']){
+    const it=s[nom]||{statut:'inconnu'};
+    const p=el('span',nom+' · '+(it.statut||'?'));p.className='pill '+(it.statut||'');$('sante').append(p)
+   }
+   const n=el('span','niches · '+((o.niches_actives||[]).join(', ')||'ddr5'));n.className='pill ok';$('sante').append(n)
+  }
+  if(tab==='flux'){
+   const q=new URLSearchParams(); if($('f-niche').value)q.set('niche',$('f-niche').value); if($('f-decision').value)q.set('decision',$('f-decision').value); if($('f-q').value)q.set('q',$('f-q').value);
+   const rows=await api('api/crm/flux'+(q.toString()?'?'+q:''));
+   $('flux').replaceChildren();
+   if(!rows.length)$('flux').append(el('p','Aucun événement de flux pour ces filtres.'));
+   for(const x of rows){const c=el('article','');c.className='card';c.append(el('strong',x.titre||''),el('div',(x.decision||'')+' · '+(x.raison||'')+' · '+euro(x.prix_cts)+' · '+(x.score||'')+' · '+(x.vendeur||'')));$('flux').append(c)}
+  }
+  if(tab==='stock'){
+   const rows=await api('api/crm/inventaire'+($('s-statut').value?'?statut='+$('s-statut').value:''));
+   const o=await api('api/crm/overview');
+   $('pnl').replaceChildren(...[['Investi',euro(o.investi_cts)],['Réalisé',euro(o.pnl_realise_cts)],['Latent',euro(o.pnl_latent_cts)],['ROI',(o.roi_pct||0)+' %']].map(([k,v])=>{const d=el('div','');d.className='kpi';d.append(el('span',k),el('b',v));return d}));
+   $('kanban').replaceChildren();
+   for(const st of STATUTS){const col=el('div','');col.className='card';col.append(el('h3',st));for(const x of rows.filter(r=>r.statut===st)){const b=el('button',x.titre);b.className='alt';b.onclick=()=>ouvrirDeal(x);col.append(b)} $('kanban').append(col)}
+   const tb=$('stock').querySelector('tbody');tb.replaceChildren();
+   for(const x of rows){const tr=document.createElement('tr');tr.innerHTML='';
+    for(const v of [x.titre,x.niche,euro(x.prix_achat_cts),euro(x.cout_total_cts),x.statut,euro(x.statut==='vendu'?x.marge_realisee_cts:x.marge_latente_cts)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}
+    const td=document.createElement('td');const e=el('button','Éditer');e.className='alt';e.onclick=()=>ouvrirDeal(x);const d=el('button','Suppr.');d.onclick=async()=>{await api('api/crm/inventaire/'+x.id,undefined,'DELETE');chargerCrm()};td.append(e,d);tr.append(td);tb.append(tr)}
+  }
+  if(tab==='niches'){
+   const rows=await api('api/crm/niches');$('niches').replaceChildren();
+   for(const n of rows){const c=el('article','');c.className='card';c.append(el('strong',n.nom+(n.actif?' · active':' · inactive')),el('p',n.description),el('small',(n.requetes||[]).join(' · ')));$('niches').append(c)}
+  }
+  if(tab==='alertes'){
+   const rows=await api('api/crm/alertes');$('alertes').replaceChildren();
+   if(!rows.length)$('alertes').append(el('p','Aucune alerte enregistrée.'));
+   for(const a of rows){const c=el('article','');c.className='card';c.append(el('strong',(a.type||'')+' · '+(a.composant||'')),el('p',a.texte||''),el('small',new Date((a.ts||0)*1000).toLocaleString('fr-FR')));$('alertes').append(c)}
+  }
+ }catch(e){}
+}
+function ouvrirDeal(x){
+ const f=$('deal-form');f.reset();$('deal-title').textContent=x?'Modifier le deal':'Nouveau deal';
+ if(x){for(const k of ['id','titre','niche','statut','url','vendeur','prix_achat_cts','frais_vinted_cts','cout_reparation_cts','prix_revente_estime_cts','prix_revente_reel_cts','notes']) if(f.elements[k]) f.elements[k].value=x[k]??''}
+ $('deal-modal').showModal()
+}
+$('add-deal').onclick=()=>ouvrirDeal(null);
+$('deal-close').onclick=()=>$('deal-modal').close();
+$('deal-form').onsubmit=async e=>{
+ e.preventDefault();const f=e.target, out=f.querySelector('output');
+ const d=Object.fromEntries(new FormData(f));
+ for(const k of ['prix_achat_cts','frais_vinted_cts','cout_reparation_cts','prix_revente_estime_cts','prix_revente_reel_cts']) if(d[k]==='') d[k]=null; else d[k]=Number(d[k]);
+ try{
+  if(d.id) await api('api/crm/inventaire/'+d.id,d,'PATCH'); else await api('api/crm/inventaire',d);
+  $('deal-modal').close();chargerCrm()
+ }catch(err){out.textContent=err.message}
+};
+$('f-go').onclick=()=>chargerCrm();
+$('s-statut').onchange=()=>chargerCrm();
 $('hist').onclick=()=>{archive=!archive;before=0;refresh()};
 $('next').onclick=()=>{before=state.rows.at(-1).id;refresh()};
 $('close').onclick=()=>$('dialog').close();
 $('notify').onclick=async()=>{$('toast').textContent=window.Notification?'Permission Edge · '+await Notification.requestPermission():'Notifications indisponibles'};
 $('stop').onclick=async()=>{try{await api('stop',{});stopped=true;document.body.replaceChildren(el('h1','Arrêt demandé · Ferme les onglets Vinted ouverts.'))}catch{$('toast').textContent='Lance Urgence.bat pour arrêter les modules.'}};
-$('demo').onclick=()=>{let f=$('in');$('add').open=true;Object.assign(f.elements.url,{value:'https://www.vinted.fr/items/123456789'});f.elements.titre.value='DDR5 2x8 Go DIMM';f.elements.description.value='Kit testé et fonctionnel';f.elements.prix.value='44';f.elements.disponible.checked=true;f.requestSubmit()};
+$('demo').onclick=()=>{tab='flux';document.querySelector('[data-tab=flux]').click();let f=$('in');$('add').open=true;Object.assign(f.elements.url,{value:'https://www.vinted.fr/items/123456789'});f.elements.titre.value='DDR5 2x8 Go DIMM';f.elements.description.value='Kit testé et fonctionnel';f.elements.prix.value='44';f.elements.disponible.checked=true;f.requestSubmit()};
 $('in').onsubmit=async e=>{e.preventDefault();let out=e.target.querySelector('output');try{let x=await api('ajout',values(e.target));out.textContent=x.motif||'Transmis au Searcher. Les doublons sont ignorés.'}catch(err){out.textContent=err.message}};
 $('verify').oninput=()=>$('verify').querySelector('output').textContent='';
 $('verify').onsubmit=async e=>{e.preventDefault();let out=e.target.querySelector('output'),id=selected,d=values(e.target);try{const x=await api('controle',{...d,id});if(id!==selected||JSON.stringify(d)!==JSON.stringify(values(e.target)))return;out.textContent=euro(x.total)+' livré · '+(!x.ok?'Budget dépassé.':state.dry?'Simulation validée. Aucun achat.':'Dans le budget. Vérifie et confirme toi-même sur Vinted.')}catch(err){out.textContent=err.message}};
 refresh();setInterval(refresh,600);
-</script></html>
+</script>
+</html>

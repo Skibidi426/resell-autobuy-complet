@@ -15,6 +15,25 @@ from searcher import (
     plafond_livre_centimes,
 )
 
+
+def seuil_autocop_centimes(cfg):
+    """0 = désactivé, repli sur le plafond livré (comportement historique)."""
+    try:
+        return cents((cfg or {}).get("seuil_autocop_euros", "0.00"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def eligible_autocop_seuil(x, cfg):
+    """True si l'annonce peut partir en autocop autonome selon le double seuil."""
+    seuil = seuil_autocop_centimes(cfg)
+    if seuil <= 0:
+        return True
+    prix = x.get("prix")
+    if not isinstance(prix, int):
+        return False
+    return prix <= seuil
+
 CHECKOUT = re.compile(r"^https://www\.vinted\.fr/checkout(?:[/?#]|$)")
 VERIFY = (
     r"""arg => {
@@ -318,6 +337,33 @@ class Achat:
                             url,
                         ),
                     )
+                lat_cols = {r[1] for r in db.execute("PRAGMA table_info(latences)")}
+                if {"niche", "statut", "raison"} <= lat_cols:
+                    db.execute(
+                        "UPDATE latences SET niche=?, statut=?, raison=? WHERE id=("
+                        "SELECT id FROM latences WHERE url=? ORDER BY id DESC LIMIT 1)",
+                        (
+                            (self.annonce_en_cours or {}).get("niche") or "ddr5",
+                            "ok",
+                            "",
+                            url,
+                        ),
+                    )
+        except Exception:
+            pass
+        try:
+            import crm
+
+            crm.noter_telemetrie(
+                self.root,
+                url,
+                metrics["detection_ms"],
+                metrics["checkout_ms"],
+                metrics["total_ms"],
+                niche=(self.annonce_en_cours or {}).get("niche") or "ddr5",
+                statut="ok",
+            )
+            crm.noter_sante(self.root, "edge_achat", statut="ok", detail="checkout")
         except Exception:
             pass
         return metrics
@@ -469,6 +515,8 @@ class Achat:
         # revalidé dans checkout() contre le budget restant.
         if x["prix"] > dispo:
             return None
+        if not eligible_autocop_seuil(x, self.cfg):
+            return None
         self.regle_auto = regle
         self.mode_auto = True
         try:
@@ -497,20 +545,27 @@ class Achat:
             if not (state.get("arme") and state.get("confirme")):
                 return 0
             brut = state.get("plafond_euros", self.cfg.get("plafond_livre_euros", self.cfg["plafond_euros"]))
-            return cents(brut)
+            cap = cents(brut)
+            seuil = seuil_autocop_centimes(self.cfg)
+            if seuil > 0:
+                return min(cap, seuil)
+            return cap
         return plafond_livre_centimes(self.cfg)
 
     def valid(self, x):
-        return (
+        base = (
             not (self.root / "STOP").exists()
             and not (self.root / "PAUSE").exists()
             and 0 <= time.time() - x["ts"] <= 90
             and not x["motif"]
             and x["disponible"] is True
-            and format_accepte(x.get("format") or "", self.cfg)
-            and x["go"] in self.cfg["capacites"]
             and 0 < x["prix"] <= self.plafond_article_actuel()
         )
+        if not base:
+            return False
+        if (x.get("niche") or "ddr5") == "iphone":
+            return True
+        return format_accepte(x.get("format") or "", self.cfg) and x["go"] in self.cfg["capacites"]
 
     async def execute(self, x):
         if self.lock.locked() or self.pending:
@@ -721,6 +776,13 @@ class Achat:
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x):
             return "Ordre bloqué ou déjà enregistré."
+        try:
+            import crm
+
+            crm.enregistrer_achat(self.root, x, total)
+            crm.noter_flux(self.root, x, decision="achete", raison="ordre réservé")
+        except Exception:
+            pass
         # Engagé AVANT le clic : si la page navigue aussitôt, la réponse se perd
         # alors que le paiement est parti. Seul un refus explicite libère le moteur.
         self._paiement_engage = True

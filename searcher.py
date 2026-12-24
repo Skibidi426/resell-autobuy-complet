@@ -87,6 +87,11 @@ def _config():
     c.setdefault("avis_vendeur_min", 0)
     c.setdefault("note_vendeur_min", 0.0)
     c.setdefault("vendeurs_bloques", [])
+    c.setdefault("backoff_base_s", 30)
+    c.setdefault("cadence_adaptative", False)
+    c.setdefault("seuil_autocop_euros", "0.00")
+    c.setdefault("niches_actives", ["ddr5"])
+    c.setdefault("requetes_pepites", [])
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -125,10 +130,28 @@ def _config():
         or type(bloques) is not list
         or any(type(x) is not str or not str(x).strip() or len(str(x)) > 80 for x in bloques)
         or len(bloques) > 80
+        or not 5 <= float(c.get("backoff_base_s", 30)) <= 900
+        or type(c.get("cadence_adaptative", False)) is not bool
+        or not 0 <= cents(c.get("seuil_autocop_euros", "0.00")) <= 5000
+        or type(c.get("niches_actives", ["ddr5"])) is not list
+        or not c.get("niches_actives")
+        or any(str(x).strip().lower() not in ("ddr5", "iphone") for x in c.get("niches_actives"))
+        or type(c.get("requetes_pepites", [])) is not list
+        or any(
+            type(x) is not str or not x.strip() or len(x) > 80
+            for x in (c.get("requetes_pepites") or [])
+        )
+        or len(c.get("requetes_pepites") or []) > 12
     ):
         raise ValueError("Configuration invalide")
     c["avis_vendeur_min"] = avis_min
     c["note_vendeur_min"] = note_min
+    c["backoff_base_s"] = float(c.get("backoff_base_s", 30))
+    c["seuil_autocop_euros"] = (
+        f"{cents(c.get('seuil_autocop_euros', '0.00')) // 100}."
+        f"{cents(c.get('seuil_autocop_euros', '0.00')) % 100:02d}"
+    )
+    c["niches_actives"] = [str(x).strip().lower() for x in c["niches_actives"]]
     # Extensions facultatives : salon autocop, point relais, alerte bancaire.
     if "autocop" in c and type(c["autocop"]) is not bool:
         raise ValueError("Configuration invalide")
@@ -322,7 +345,19 @@ def inferer_format(t):
     return ""
 
 
-def analyse(d, cfg):
+def mot_exclu_present(mot, texte):
+    """True si `mot` apparaît comme mot / phrase, pas comme sous-chaîne.
+
+    « port » ne rejette pas « portable ». Les locutions « pour pieces » restent prises.
+    """
+    mot = clean(mot) if mot else ""
+    texte = texte or ""
+    if not mot:
+        return False
+    return bool(re.search(r"(?<!\w)" + re.escape(mot) + r"(?!\w)", texte))
+
+
+def analyse_ddr5(d, cfg):
     if not isinstance(d, dict) or any(
         not isinstance(d.get(k), str) or not d[k].strip() or len(d[k]) > n
         for k, n in (("titre", 250), ("description", 5000))
@@ -357,7 +392,7 @@ def analyse(d, cfg):
         item["motif"] = "Prix hors budget"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
-    elif any(mot in t for mot in exclus):
+    elif any(mot_exclu_present(mot, t) for mot in exclus):
         item["motif"] = "Mot exclu"
     elif not re.search(r"\bddr[ -]?5\b", t) or BAD.search(t):
         item["motif"] = "Type, état ou pertinence"
@@ -379,7 +414,19 @@ def analyse(d, cfg):
         item["avis_vendeur"] = avis
     if note is not None and note != "":
         item["note_vendeur"] = note
+    item["niche"] = "ddr5"
     return item
+
+
+def analyse(d, cfg):
+    """Analyse historique DDR5, ou dispatch multi-niches si iPhone est activé."""
+    item = analyse_ddr5(d, cfg)
+    actives = [str(x).strip().lower() for x in (cfg.get("niches_actives") or ["ddr5"])]
+    if actives == ["ddr5"]:
+        return item
+    from niches import analyser
+
+    return analyser(d, cfg, ddr5=item)
 
 
 @contextmanager
@@ -400,6 +447,10 @@ def database(root):
             "id INTEGER PRIMARY KEY, url TEXT, detection_ms REAL, "
             "checkout_ms REAL, total_ms REAL, ts REAL)"
         )
+        cols = {r[1] for r in db.execute("PRAGMA table_info(latences)")}
+        for col, typ in (("niche", "TEXT"), ("statut", "TEXT"), ("raison", "TEXT")):
+            if col not in cols:
+                db.execute(f"ALTER TABLE latences ADD COLUMN {col} {typ}")
         yield db
 
 
@@ -431,6 +482,17 @@ def ingest(root, d, cfg, start=None):
             "INSERT INTO events(url,data,ts,ms) VALUES(?,?,?,?)",
             (x["url"], data, time.time(), (time.perf_counter() - start) * 1000),
         )
+    try:
+        import crm
+
+        crm.noter_flux(
+            root,
+            x,
+            detection_ms=(time.perf_counter() - start) * 1000,
+        )
+        crm.noter_sante(root, "searcher", statut="ok", detail="ingest")
+    except Exception:
+        pass
     return True
 
 
@@ -544,6 +606,11 @@ def cfg_live(cfg):
         "alerte_bancaire",
         "point_relais",
         "autorisation_plateforme",
+        "backoff_base_s",
+        "cadence_adaptative",
+        "seuil_autocop_euros",
+        "niches_actives",
+        "requetes_pepites",
     ):
         if cle in live:
             fusion[cle] = live[cle]
@@ -560,6 +627,17 @@ def run(root, cfg):
             assurer_producteur(root, live)
             if not (root / "PAUSE").exists():
                 scan(root, live)
+            try:
+                import crm
+
+                crm.noter_sante(
+                    root,
+                    "searcher",
+                    statut="pause" if (root / "PAUSE").exists() else "ok",
+                    detail=str(live.get("source_annonces", "dossier")),
+                )
+            except Exception:
+                pass
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
         time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)

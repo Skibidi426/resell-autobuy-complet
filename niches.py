@@ -1,0 +1,282 @@
+"""Registre de niches Resell. DDR5 reste le défaut ; iPhone s'active à la demande.
+
+Aucune lecture Vinted ici : uniquement l'analyse texte déjà utilisée par le Searcher.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+NICHES_DEFAUT = ["ddr5"]
+
+# Coûts pièces de départ (€), prudents, pour marge nette iPhone cassé / réparable.
+COUTS_IPHONE = {
+    "iPhone 11": dict(revente=105.0, ecran=20.0, dos=25.0, batterie=20.0, stockage_base=64),
+    "iPhone 12": dict(revente=135.0, ecran=50.0, dos=40.0, batterie=20.0, stockage_base=64),
+    "iPhone 12 mini": dict(revente=110.0, ecran=45.0, dos=40.0, batterie=20.0, stockage_base=64),
+    "iPhone 13": dict(revente=190.0, ecran=60.0, dos=40.0, batterie=20.0, stockage_base=128),
+    "iPhone 13 mini": dict(revente=180.0, ecran=55.0, dos=40.0, batterie=20.0, stockage_base=128),
+    "iPhone 14": dict(revente=235.0, ecran=60.0, dos=20.0, batterie=20.0, stockage_base=128),
+    "iPhone 15": dict(revente=320.0, ecran=60.0, dos=55.0, batterie=20.0, stockage_base=128),
+}
+
+MODELES_IPHONE = tuple(COUTS_IPHONE)
+
+REQUETES = {
+    "ddr5": [
+        "ddr5 16go",
+        "ram ddr5",
+        "ddr5 2x8",
+        "ddr 5 16go",
+        "barrette ddr5",
+        "memoire ddr5",
+    ],
+    "iphone": [
+        "iphone 11",
+        "iphone 12",
+        "iphone 12 mini",
+        "iphone 13",
+        "iphone 13 mini",
+        "iphone 14",
+        "iphone 15",
+        "iphone ecran casse",
+        "iphone hs",
+    ],
+}
+
+RE_MODELE = re.compile(
+    r"\bi\s*phone\s*(11|12|13|14|15)\s*(mini)?\b(?!\s*(?:pro|plus|max))",
+    re.I,
+)
+RE_PRO_PLUS = re.compile(
+    r"\bi\s*phone\s*(?:11|12|13|14|15)\s*(?:pro(?:\s*max)?|plus|max)\b",
+    re.I,
+)
+RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)
+
+HARD_IPHONE = re.compile(
+    r"\b(?:"
+    r"icloud|compte apple bloque|apple id bloque|bloque icloud|"
+    r"mdm|imei(?:\s+)?(?:blackliste|bloque)|liste noire|"
+    r"carte mere(?:\s+)?(?:hs|morte|hs\b)|motherboard|"
+    r"oxyde|oxidation|tombe dans l.?eau|tombee dans l.?eau|"
+    r"degat des eaux|water damage|no power|ne s.?allume plus"
+    r")\b",
+    re.I,
+)
+ACCESSOIRE = re.compile(
+    r"\b(?:coque|etui|verre trempe|protection ecran|film protection|"
+    r"chargeur seul|cable seul|boite seule)\b",
+    re.I,
+)
+PANNES = (
+    ("ecran", re.compile(r"\b(?:ecran(?:\s+)?(?:casse|hs|fissure)|vitre avant cassee|screen cracked)\b", re.I)),
+    ("dos", re.compile(r"\b(?:vitre arriere|dos(?:\s+)?(?:casse|hs|fissure)|back glass)\b", re.I)),
+    ("batterie", re.compile(r"\b(?:batterie(?:\s+)?(?:hs|a changer|faible|a remplacer)?|battery)\b", re.I)),
+)
+
+
+def niches_actives(cfg=None):
+    brut = (cfg or {}).get("niches_actives", NICHES_DEFAUT)
+    if isinstance(brut, str):
+        brut = [brut]
+    propres = []
+    for nom in brut or NICHES_DEFAUT:
+        cle = str(nom).strip().lower()
+        if cle in REGISTRE and cle not in propres:
+            propres.append(cle)
+    return propres or list(NICHES_DEFAUT)
+
+
+def definition(nom):
+    return REGISTRE[str(nom).strip().lower()]
+
+
+def lister(cfg=None):
+    actives = set(niches_actives(cfg))
+    out = []
+    for nom, spec in REGISTRE.items():
+        out.append(
+            dict(
+                id=nom,
+                nom=spec["nom"],
+                actif=nom in actives,
+                description=spec["description"],
+                requetes=list(spec["requetes"]),
+                modeles=list(spec.get("modeles") or []),
+            )
+        )
+    return out
+
+
+def requetes_niche(nom):
+    spec = REGISTRE.get(str(nom).strip().lower())
+    return list(spec["requetes"]) if spec else []
+
+
+def modele_iphone(texte):
+    t = texte or ""
+    if RE_PRO_PLUS.search(t):
+        return None
+    m = RE_MODELE.search(t)
+    if not m:
+        return None
+    base = f"iPhone {m.group(1)}"
+    if m.group(2):
+        if m.group(1) in ("12", "13"):
+            return f"{base} mini"
+        return None
+    return base
+
+
+def pannes_reparables(texte):
+    t = texte or ""
+    trouvees = []
+    for cle, motif in PANNES:
+        if motif.search(t) and cle not in trouvees:
+            trouvees.append(cle)
+    return trouvees
+
+
+def cout_pieces(modele, pannes):
+    table = COUTS_IPHONE.get(modele) or {}
+    total = 0.0
+    detail = []
+    for panne in pannes or []:
+        prix = float(table.get(panne) or 0)
+        if prix:
+            total += prix
+            detail.append((panne, prix))
+    return round(total, 2), detail
+
+
+def marge_nette(revente, prix_livre, cout_piece):
+    return round(float(revente) - (float(prix_livre) + float(cout_piece)), 2)
+
+
+def analyse_ddr5(d, cfg):
+    from searcher import analyse as analyse_ram
+
+    item = analyse_ram(d, cfg)
+    item["niche"] = "ddr5"
+    return item
+
+
+def analyse_iphone(d, cfg):
+    from searcher import canonical, cents, clean, filtre_vendeur, _meta_vendeur
+
+    if not isinstance(d, dict) or any(
+        not isinstance(d.get(k), str) or not d[k].strip() or len(d[k]) > n
+        for k, n in (("titre", 250), ("description", 5000))
+    ):
+        raise ValueError("Titre et description requis")
+    item = dict(
+        url=canonical(d.get("url")),
+        titre=d["titre"].strip(),
+        description=d["description"].strip(),
+        prix=cents(d.get("prix")),
+        disponible=d.get("disponible"),
+        format="",
+        go=0,
+        motif="",
+        kit="",
+        prix_par_go=None,
+        score_affaire="",
+        niche="iphone",
+        modele="",
+        pannes=[],
+        cout_piece_cts=0,
+        revente_estimee_cts=0,
+        marge_cts=0,
+    )
+    if type(item["disponible"]) is not bool:
+        raise ValueError("Disponibilité requise")
+    brut = item["titre"] + " " + item["description"]
+    t = clean(brut)
+    vendeur_motif = filtre_vendeur(d, cfg)
+    plafond = cents(cfg.get("plafond_euros", "50.00"))
+    modele = modele_iphone(brut) or modele_iphone(t)
+    if not item["disponible"]:
+        item["motif"] = "Indisponible"
+    elif vendeur_motif:
+        item["motif"] = vendeur_motif
+    elif ACCESSOIRE.search(t):
+        item["motif"] = "Accessoire hors cible"
+    elif HARD_IPHONE.search(t):
+        item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
+    elif not modele:
+        item["motif"] = "Modèle iPhone hors liste 11–15"
+    else:
+        pannes = pannes_reparables(t)
+        cout, _detail = cout_pieces(modele, pannes)
+        table = COUTS_IPHONE[modele]
+        stockage = None
+        m_stock = RE_STOCKAGE.search(t)
+        if m_stock:
+            stockage = int(m_stock.group(1))
+        bonus = 0.0
+        if stockage and stockage > table["stockage_base"]:
+            bonus = {128: 15, 256: 35, 512: 60}.get(stockage, 0)
+        revente = table["revente"] + bonus
+        prix_livre = item["prix"] / 100
+        marge = marge_nette(revente, prix_livre, cout)
+        item.update(
+            modele=modele,
+            pannes=pannes,
+            go=stockage or 0,
+            cout_piece_cts=int(round(cout * 100)),
+            revente_estimee_cts=int(round(revente * 100)),
+            marge_cts=int(round(marge * 100)),
+            score_affaire="EXCELLENTE" if marge >= 70 else ("BONNE" if marge >= 40 else "CORRECTE"),
+        )
+        if item["prix"] > plafond:
+            item["motif"] = "Prix hors budget"
+        elif not pannes:
+            item["motif"] = "iPhone sans panne réparable ciblée"
+        elif marge <= 0:
+            item["motif"] = "Marge nette insuffisante"
+    vendeur, avis, note = _meta_vendeur(d)
+    if vendeur:
+        item["vendeur"] = vendeur
+    if avis is not None and avis != "":
+        item["avis_vendeur"] = avis
+    if note is not None and note != "":
+        item["note_vendeur"] = note
+    return item
+
+
+def analyser(d, cfg, ddr5=None):
+    """Essaie les niches actives. DDR5 seul : résultat historique inchangé."""
+    actives = niches_actives(cfg)
+    if actives == ["ddr5"]:
+        item = ddr5 if ddr5 is not None else analyse_ddr5(d, cfg)
+        item.setdefault("niche", "ddr5")
+        return item
+    candidats = []
+    if "ddr5" in actives:
+        candidats.append(ddr5 if ddr5 is not None else analyse_ddr5(d, cfg))
+    if "iphone" in actives:
+        candidats.append(analyse_iphone(d, cfg))
+    for item in candidats:
+        if not item.get("motif"):
+            return item
+    return candidats[0] if candidats else analyse_ddr5(d, cfg)
+
+
+REGISTRE: dict[str, dict[str, Any]] = {
+    "ddr5": dict(
+        nom="DDR5",
+        description="Barrettes DDR5 16/32 Go, logique historique inchangée.",
+        requetes=REQUETES["ddr5"],
+        analyser=analyse_ddr5,
+        modeles=[],
+    ),
+    "iphone": dict(
+        nom="iPhone 11–15",
+        description="iPhone 11, 12, 12 mini, 13, 13 mini, 14, 15 cassés / réparables.",
+        requetes=REQUETES["iphone"],
+        analyser=analyse_iphone,
+        modeles=list(MODELES_IPHONE),
+        couts=COUTS_IPHONE,
+    ),
+}

@@ -85,7 +85,7 @@ async def main():
                 print(ch.name, prive(ch, owner), saved.jump_url, len(saved.components), flush=True)
             boucle = asyncio.get_running_loop()
             definir_alerte(lambda texte: asyncio.run_coroutine_threadsafe(
-                alerter_discord(texte, owner, cop=panels.cop, root=root), boucle))
+                alerter_discord(texte, owner, cop=panels.cop, root=root), boucle), root=root)
             print("Panneaux actifs", flush=True)
             while not task.done() and not (root/"STOP_PANNEAUX").exists():
                 if c.is_ready() and not (root/"STOP").exists():
@@ -93,6 +93,24 @@ async def main():
                         curseur = await diffuser(root, cfg, panels, curseur)
                     except (OSError, sqlite3.Error) as exc:
                         logging.warning("Import suspendu (%s)", type(exc).__name__)
+                    try:
+                        from vinted_searcher import lire_alertes_ipc
+
+                        for alerte in lire_alertes_ipc(root):
+                            await alerter_discord(
+                                alerte.get("texte") or "URGENT · Vinted",
+                                owner,
+                                cop=panels.cop,
+                                root=root,
+                            )
+                    except Exception:
+                        logging.warning("File d'alertes Vinted illisible")
+                    try:
+                        import crm
+
+                        crm.noter_sante(root, "discord", statut="ok", detail="panneaux")
+                    except Exception:
+                        pass
                 await asyncio.sleep(1)
         finally:
             definir_alerte(None)
