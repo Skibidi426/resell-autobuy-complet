@@ -84,14 +84,19 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, obj, code=200):
+    def reply(self, obj, code=200, content_type=None):
         html = isinstance(obj, bytes)
         body = obj if html else json.dumps(obj).encode()
         self.send_response(code)
-        self.send_header(
-            "Content-Type",
-            ("text/html" if html else "application/json") + "; charset=utf-8",
-        )
+        if content_type:
+            mime = content_type
+        elif html and body[:15].lstrip().lower().startswith(b"<!doctype"):
+            mime = "text/html; charset=utf-8"
+        elif html:
+            mime = "text/html; charset=utf-8"
+        else:
+            mime = "application/json; charset=utf-8"
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header(
@@ -105,11 +110,14 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         if self.headers.get("Host") != s.origin[7:]:
             return self.reply({}, 403)
+        chemin = self.path.split("?", 1)[0]
         if self.command == "GET":
-            if self.path == "/":
+            if chemin == "/":
                 return self.reply((ROOT / "tableau.html").read_bytes())
-            if self.path.startswith("/etat/"):
-                before = int(self.path[6:])
+            if chemin.startswith("/api/crm/"):
+                return self._crm_get(chemin)
+            if chemin.startswith("/etat/"):
+                before = int(chemin[6:])
                 with database(s.root) as db:
                     version = (
                         db.execute("SELECT max(id) FROM events").fetchone()[0] or 0
@@ -135,21 +143,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, 404)
         if (
             self.headers.get("Origin") != s.origin
-            or self.headers.get("Content-Type") != "application/json"
+            or (
+                self.command != "DELETE"
+                and self.headers.get("Content-Type") != "application/json"
+            )
         ):
             return self.reply({}, 403)
-        size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size <= 65536:
-            return self.reply({}, 413)
-        d = json.loads(self.rfile.read(size))
-        if not isinstance(d, dict):
-            raise ValueError()
-        if self.path == "/stop":
+        d = {}
+        if self.command != "DELETE":
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 65536:
+                return self.reply({}, 413)
+            d = json.loads(self.rfile.read(size))
+            if not isinstance(d, dict):
+                raise ValueError()
+        if chemin == "/stop":
             (s.root / "STOP").touch()
             return self.reply({"stop": True})
+        if chemin.startswith("/api/crm/"):
+            return self._crm_write(chemin, d)
         if (s.root / "STOP").exists() or not s.worker.is_alive():
             return self.reply({"error": "Searcher arrêté"}, 503)
-        if self.path == "/ajout":
+        if chemin == "/ajout":
             x = analyse(d, s.cfg)
             enqueue(
                 s.root,
@@ -162,9 +177,57 @@ class Handler(BaseHTTPRequestHandler):
                 ),
             )
             return self.reply({"motif": x["motif"]})
-        if self.path == "/controle":
+        if chemin == "/controle":
             return self.reply(check(s.root, s.cfg, d))
         self.reply({}, 404)
+
+    def _qs(self):
+        from urllib.parse import parse_qs, urlparse
+
+        return {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items() if v}
+
+    def _crm_get(self, chemin):
+        import crm
+        from niches import lister
+
+        s = self.server
+        q = self._qs()
+        if chemin == "/api/crm/overview":
+            return self.reply(crm.overview(s.root, s.cfg))
+        if chemin == "/api/crm/flux":
+            return self.reply(
+                crm.lister_flux(
+                    s.root, niche=q.get("niche"), decision=q.get("decision"), q=q.get("q")
+                )
+            )
+        if chemin == "/api/crm/inventaire":
+            return self.reply(
+                crm.lister_inventaire(
+                    s.root, niche=q.get("niche"), statut=q.get("statut"), q=q.get("q")
+                )
+            )
+        if chemin == "/api/crm/niches":
+            return self.reply(lister(s.cfg))
+        if chemin == "/api/crm/alertes":
+            return self.reply(crm.lister_alertes(s.root))
+        if chemin == "/api/crm/export.csv":
+            body = crm.export_csv(s.root).encode("utf-8")
+            return self.reply(body, content_type="text/csv; charset=utf-8")
+        return self.reply({}, 404)
+
+    def _crm_write(self, chemin, data):
+        import crm
+
+        s = self.server
+        if chemin == "/api/crm/inventaire" and self.command == "POST":
+            return self.reply(crm.ajouter_inventaire(s.root, data), 201)
+        if chemin.startswith("/api/crm/inventaire/"):
+            ident = chemin.rsplit("/", 1)[-1]
+            if self.command == "PATCH":
+                return self.reply(crm.modifier_inventaire(s.root, ident, data))
+            if self.command == "DELETE":
+                return self.reply(crm.supprimer_inventaire(s.root, ident))
+        return self.reply({}, 404)
 
     def do_GET(self):
         try:
@@ -178,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "Erreur interne, voir le journal"}, 500)
 
     do_POST = do_GET
+    do_PATCH = do_GET
+    do_DELETE = do_GET
 
 
 class Serveur(ThreadingHTTPServer):

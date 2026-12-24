@@ -34,3 +34,13 @@ requetes_vinted = ["ddr5 16go", "ram ddr5", "ddr5 2x8"]
 avis_vendeur_min = 0
 note_vendeur_min = 0.0
 vendeurs_bloques = []
+# Backoff de base après un refus Vinted (secondes). Surchargeable, ex. 300.
+backoff_base_s = 30
+# Cadence plus rapide aux heures de pointe, plus lente la nuit. Défaut : intervalle fixe.
+cadence_adaptative = false
+# 0.00 = désactivé, Autocop utilise le plafond livré comme avant.
+seuil_autocop_euros = "0.00"
+# DDR5 seul par défaut. Ajouter "iphone" pour activer la niche iPhone 11–15.
+niches_actives = ["ddr5"]
+# Requêtes pépites / fautes de frappe, ajoutées à requetes_vinted.
+requetes_pepites = []

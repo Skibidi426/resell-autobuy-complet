@@ -107,6 +107,10 @@ async def notify(channel, engine, x):
         else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
     )
     extra = []
+    from achat import eligible_autocop_seuil, seuil_autocop_centimes
+
+    if seuil_autocop_centimes(cfg) > 0 and not eligible_autocop_seuil(x, cfg):
+        extra.append("PRIORITÉ 1-clic")
     if x.get("prix_par_go") is not None:
         extra.append(f"{x['prix_par_go']:.2f} €/Go")
     if x.get("score_affaire"):
@@ -213,6 +217,11 @@ async def watch(client, engine, start, channel):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
                     if x.get("motif"):
                         continue
+                    from achat import eligible_autocop_seuil
+
+                    if not eligible_autocop_seuil(x, engine.cfg):
+                        # Au-dessus du seuil autocop : l'alerte 1-clic AUTOBUY suffit.
+                        continue
                     import pilote as P
 
                     etat = P.charger(engine.root)
@@ -235,6 +244,19 @@ async def watch(client, engine, start, channel):
                                     await engine.trace(x["titre"], x["prix"], str(resultat))
                                 except discord.HTTPException as exc:
                                     LOG.warning("Trace non envoyée (%s)", type(exc).__name__)
+        try:
+            from vinted_searcher import lire_alertes_ipc
+
+            for alerte in lire_alertes_ipc(engine.root):
+                await engine.alerter_urgence(alerte.get("texte") or "URGENT · Vinted")
+        except Exception:
+            LOG.warning("File d'alertes Vinted illisible")
+        try:
+            import crm
+
+            crm.noter_sante(engine.root, "discord", statut="ok", detail="watch")
+        except Exception:
+            pass
         # Boucle ~50 ms : réaction quasi instantanée à l'import.
         reste = 0.05 - (time.perf_counter() - t)
         if reste > 0:
@@ -358,7 +380,7 @@ async def main():
                         engine.alerter_urgence(message), loop
                     )
 
-                vinted_searcher.definir_alerte(_alerte_vinted)
+                vinted_searcher.definir_alerte(_alerte_vinted, root=root)
             except Exception:
                 logging.warning("Alerte Vinted non branchée.")
 

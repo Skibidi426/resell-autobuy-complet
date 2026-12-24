@@ -19,16 +19,18 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fichiers import lire_json
-from searcher import canonical, cents, database, plafond_article_centimes
+from searcher import canonical, cents, clean, database, plafond_article_centimes
 
 log = logging.getLogger("vinted_searcher")
 
 VINTED = "https://www.vinted.fr"
 BACKOFF_BASE_S = 30
 BACKOFF_MAX_S = 900
-_ALERTE = {"cb": None}
+FICHIER_ALERTES = "alertes_vinted.jsonl"
+_ALERTE = {"cb": None, "root": None}
 _ROTATION = {"i": 0}
 _ECHECS = {"n": 0}
+_ALERTES_VUES = set()
 RE_ID_LIEN = re.compile(r"/items/([1-9][0-9]{0,17})")
 RE_PRIX = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€")
 RE_IMG = re.compile(
@@ -44,38 +46,160 @@ RE_ALT = re.compile(
 RE_LDJSON = re.compile(
     r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.S | re.I
 )
+# Scripts Cloudflare bénins (`/cdn-cgi/challenge-platform/scripts/...`) ne sont
+# PAS un refus. Seuls l'interstitiel `/h/`, un vrai challenge, 403/429 le sont.
 RE_REFUS = re.compile(
-    r"captcha-delivery\.com|cf-chl-|/cdn-cgi/challenge-platform|"
-    r"Ta session a été bloquée|id=\"challenge-",
+    r"captcha-delivery\.com|cf-chl-|/cdn-cgi/challenge-platform/h/|"
+    r"Ta session a été bloquée|id=\"challenge-|"
+    r"<title>\s*(?:Just a moment|Access denied|Attention Required)",
+    re.I,
+)
+RE_JUNK_CATALOGUE = re.compile(
+    r"(?<!\w)(?:ddr[ -]?[34]|ecc|hs|pour pieces|boite vide|radiateur seul|"
+    r"waterblock|coque|verre trempe)(?!\w)",
+    re.I,
+)
+Q_JSON = r'\\?"'
+RE_AVIS = re.compile(Q_JSON + r"feedback_count" + Q_JSON + r":(\d+)")
+RE_NOTE = re.compile(Q_JSON + r"feedback_reputation" + Q_JSON + r":([\d.]+)")
+RE_NOM = re.compile(Q_JSON + r"login" + Q_JSON + r":" + Q_JSON + r"([^\"\\]{1,60})" + Q_JSON)
+RE_LOGIN_HTML = re.compile(
+    r'data-testid="[^"]*(?:username|login|profile)[^"]*"[^>]*>([^<]{1,60})',
     re.I,
 )
 
 EXTRAIRE_CATALOGUE = r"""() => {
   const vus = new Set();
   const out = [];
-  for (const a of document.querySelectorAll('a[href*="/items/"]')) {
-    let id = null;
+  const splitTitre = (s) => {
+    s = String(s || '').replace(/^[\s,]+/, '').replace(/\s+/g, ' ').trim();
+    const m = s.match(/,\s*(?:marque|brand|état|etat|condition|modèle|modele|model|taille|size|prix|price)\s*:/i);
+    if (m) s = s.slice(0, m.index).trim();
+    s = s.replace(/,?\s*(?:€\s*)?\d+(?:[.,]\d{1,2})?\s*€.*$/i, '').trim();
+    return s;
+  };
+  const montants = (s) => {
+    const t = String(s || '').replace(/[\u00a0\u202f]/g, ' ');
+    const found = [];
+    const re = /(?:€\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*€)/g;
+    let m;
+    while ((m = re.exec(t))) found.push((m[1] || m[2] || '').replace(',', '.'));
+    return found;
+  };
+  const slugTitre = (href) => {
+    try {
+      const p = new URL(href, location.origin).pathname;
+      const m = p.match(/\/items\/\d+-([^/?#]+)/);
+      return m ? decodeURIComponent(m[1]).replace(/-/g, ' ').trim() : '';
+    } catch { return ''; }
+  };
+  const carteDe = (el) => {
+    if (!el) return null;
+    return el.closest('[data-testid="grid-item"], [class*="feed-grid__item"], [class*="new-item-box"], article, [data-testid^="product-item-id-"]')
+      || el.parentElement;
+  };
+  const texteDe = (el) => (el && (el.innerText || el.textContent) || '').trim();
+  const attr = (el, nom) => (el && el.getAttribute && el.getAttribute(nom)) || '';
+
+  const liens = [...document.querySelectorAll('a[href*="/items/"]')];
+  for (const a of liens) {
+    let id = null, href = '';
     try {
       const u = new URL(a.href, location.origin);
       if (u.origin !== location.origin) continue;
       const m = u.pathname.match(/^\/items\/([1-9][0-9]{0,17})/);
       if (!m) continue;
       id = m[1];
+      href = u.pathname;
     } catch { continue; }
     if (vus.has(id)) continue;
     vus.add(id);
-    const img = a.querySelector('img');
-    const alt = (img && (img.getAttribute('alt') || img.getAttribute('title'))) || '';
-    const texte = (a.innerText || alt || '').trim();
-    const titre = (alt.split(',')[0] || texte.split('\n')[0] || '').trim();
-    const prixMatch = (alt + ' ' + texte).match(/(\d+(?:[.,]\d{1,2})?)\s*€/);
+    const carte = carteDe(a) || a;
+    const img = (carte && carte.querySelector('img')) || a.querySelector('img');
+    const labels = [
+      attr(a, 'title'), attr(a, 'aria-label'),
+      attr(carte, 'title'), attr(carte, 'aria-label'),
+      attr(img, 'alt'), attr(img, 'title'),
+    ];
+    const titled = carte ? carte.querySelector('[title*="€"], [title*="marque:"], [title*="brand:"], [aria-label*="€"]') : null;
+    if (titled) labels.push(attr(titled, 'title'), attr(titled, 'aria-label'));
+    const hidden = a.querySelector('[id][hidden], span[hidden]');
+    if (hidden) labels.push(texteDe(hidden));
+    const desc = carte && carte.querySelector('[data-testid*="description-title"], [data-testid*="--title"], h2, h3');
+    const descTxt = texteDe(desc);
+    let titre = '';
+    for (const lab of labels) {
+      const t = splitTitre(lab);
+      if (t && t.length > titre.length) titre = t;
+    }
+    if (!titre && descTxt && descTxt.length > 12) titre = splitTitre(descTxt);
+    if (!titre) {
+      const p = carte && carte.querySelector('p');
+      const pt = splitTitre(texteDe(p));
+      if (pt && pt.length > 12) titre = pt;
+    }
+    if (!titre) titre = slugTitre(a.href || href);
+
+    const priceNode = carte && (
+      carte.querySelector('[data-testid*="price-text"]')
+      || carte.querySelector('[data-testid*="--price"]')
+      || carte.querySelector('[data-testid*="price"]')
+    );
+    let prix = '';
+    const prixSources = [texteDe(priceNode), ...labels, texteDe(carte), texteDe(a)];
+    for (const src of prixSources) {
+      const ms = montants(src);
+      if (ms.length) { prix = ms[0]; break; }
+    }
+    const texte = (labels.filter(Boolean).join(' ') || texteDe(carte) || titre).slice(0, 500);
     out.push({
       id,
       url: 'https://www.vinted.fr/items/' + id,
       titre: titre.slice(0, 250),
-      prix: prixMatch ? prixMatch[1].replace(',', '.') : '',
-      texte: texte.slice(0, 500),
+      prix,
+      texte,
     });
+  }
+
+  if (!out.length || out.every(x => !x.titre || !x.prix)) {
+    const hydrate = [];
+    const pushItem = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      const prod = obj.productItem || obj.item || obj;
+      const id = String(prod.id || obj.id || '');
+      if (!/^[1-9][0-9]{0,17}$/.test(id) || vus.has('j'+id)) return;
+      const titre = splitTitre(prod.title || prod.name || '');
+      const price = prod.price || obj.price || {};
+      const prix = String(price.amount || price.numeric || prod.price_numeric || '').replace(',', '.');
+      if (!titre && !prix) return;
+      vus.add('j'+id);
+      hydrate.push({
+        id, url: 'https://www.vinted.fr/items/' + id,
+        titre: titre.slice(0, 250), prix, texte: titre,
+      });
+    };
+    const walk = (n, depth) => {
+      if (!n || depth > 8) return;
+      if (Array.isArray(n)) { n.forEach(x => walk(x, depth+1)); return; }
+      if (typeof n !== 'object') return;
+      if (n.productItem || (n.id && (n.title || n.price))) pushItem(n);
+      for (const v of Object.values(n)) walk(v, depth+1);
+    };
+    try {
+      const nd = document.getElementById('__NEXT_DATA__');
+      if (nd && nd.textContent) walk(JSON.parse(nd.textContent), 0);
+    } catch {}
+    if (hydrate.length) {
+      const byId = Object.fromEntries(out.map(x => [String(x.id), x]));
+      for (const h of hydrate) {
+        const cur = byId[String(h.id)];
+        if (!cur) out.push(h);
+        else {
+          if (!cur.titre) cur.titre = h.titre;
+          if (!cur.prix) cur.prix = h.prix;
+        }
+      }
+    }
   }
   return out;
 }"""
@@ -99,11 +223,29 @@ LIRE_FICHE = r"""() => {
   const offre = Array.isArray(produit.offers) ? produit.offers[0] : produit.offers;
   const prix = offre && offre.price != null ? String(offre.price) : '';
   const dispo = !!(offre && /InStock$/.test(String(offre.availability || '')));
+  const html = document.documentElement ? document.documentElement.innerHTML : '';
+  const avisM = html.match(/feedback_count\\?":(\d+)/) || html.match(/"feedback_count"\s*:\s*(\d+)/);
+  const noteM = html.match(/feedback_reputation\\?":([\d.]+)/) || html.match(/"feedback_reputation"\s*:\s*([\d.]+)/);
+  let vendeur = '';
+  const nomM = html.match(/"(?:login|username)"\s*:\s*"([^"]{1,60})"/);
+  if (nomM) vendeur = nomM[1];
+  if (!vendeur) {
+    const el = document.querySelector('[data-testid*="username"], [data-testid*="owner"] a, a[href*="/member/"]');
+    vendeur = (el && (el.innerText || el.getAttribute('href') || '')).trim().split('/').pop() || '';
+  }
+  let note = null;
+  if (noteM) {
+    const brut = parseFloat(noteM[1]);
+    note = brut <= 1 ? Math.round(brut * 50) / 10 : brut;
+  }
   return {
     titre: String(produit.name || titre).trim(),
     description: String(produit.description || titre).trim(),
     prix,
     disponible: dispo,
+    vendeur,
+    avis_vendeur: avisM ? parseInt(avisM[1], 10) : null,
+    note_vendeur: note,
   };
 }"""
 
@@ -123,6 +265,49 @@ def profil_navigateur():
     return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge-Recherche"
 
 
+def _resoudre(chemin):
+    try:
+        return Path(os.path.expandvars(str(chemin))).expanduser().resolve()
+    except OSError:
+        return Path(os.path.expandvars(str(chemin)))
+
+
+def verifier_isolation_profils():
+    """Refuse de chercher si le profil catalogue n'est pas distinct du profil d'achat."""
+    import edge_projet
+
+    recherche = _resoudre(profil_navigateur())
+    achat = _resoudre(edge_projet.PROFIL)
+    if recherche == achat:
+        raise RuntimeError(
+            "Isolation Edge rompue : Edge-Recherche et le profil d'achat sont identiques."
+        )
+    if recherche.name.lower() == "edge" and "recherche" not in str(recherche).lower():
+        raise RuntimeError("Le profil de recherche ne doit pas être le profil Edge personnel.")
+    return True
+
+
+SESSION_CONNECTEE = r"""() => {
+ const visible=e=>e.getClientRects().length>0&&e.checkVisibility({visibilityProperty:true,opacityProperty:true});
+ if([...document.querySelectorAll('input[type="password"]')].some(visible))return false;
+ const deconnexion=[...document.querySelectorAll('header a,header button')]
+   .some(e=>visible(e)&&/^(s\.?inscrire|se connecter|connexion|log ?in|sign ?up)$/i.test((e.innerText||'').trim()));
+ if(deconnexion)return false;
+ return [...document.querySelectorAll('header a[href],header [data-testid]')]
+   .some(e=>visible(e)&&(
+     /^\/(inbox|member\/\d+|settings|wallet|notifications|items\/new)/.test(e.getAttribute('href')||'')||
+     /user-menu|profile|avatar|inbox|notifications/i.test(e.dataset.testid||'')));
+}"""
+
+
+def session_recherche_connectee(page):
+    """True si le profil de recherche porte une session Vinted (interdit)."""
+    try:
+        return bool(page.evaluate(SESSION_CONNECTEE))
+    except Exception:
+        return False
+
+
 def canal_navigateur():
     if os.name == "nt":
         return "msedge"
@@ -140,7 +325,11 @@ def canal_navigateur():
 
 
 def requetes_catalogue(cfg):
-    """Liste de requêtes. `requetes_vinted` prime ; sinon `recherche_vinted`."""
+    """Liste de requêtes. `requetes_vinted` prime ; sinon `recherche_vinted`.
+
+    Les pépites / fautes (`requetes_pepites`) et les jeux par niche s'ajoutent
+    sans retirer les requêtes historiques.
+    """
     brutes = cfg.get("requetes_vinted") if isinstance(cfg, dict) else None
     propres = []
     if isinstance(brutes, (list, tuple)):
@@ -148,10 +337,27 @@ def requetes_catalogue(cfg):
             texte = str(q).strip()
             if texte and texte not in propres:
                 propres.append(texte)
-    if propres:
-        return propres
-    unique = str((cfg or {}).get("recherche_vinted") or "ddr5 ram").strip()
-    return [unique or "ddr5 ram"]
+    if not propres:
+        unique = str((cfg or {}).get("recherche_vinted") or "ddr5 ram").strip()
+        propres = [unique or "ddr5 ram"]
+    extras = []
+    pepites = (cfg or {}).get("requetes_pepites") or []
+    if isinstance(pepites, (list, tuple)):
+        extras.extend(pepites)
+    try:
+        from niches import niches_actives, requetes_niche
+
+        actives = niches_actives(cfg)
+        if actives != ["ddr5"]:
+            for nom in actives:
+                extras.extend(requetes_niche(nom))
+    except Exception:
+        pass
+    for q in extras:
+        texte = str(q).strip()
+        if texte and texte not in propres:
+            propres.append(texte)
+    return propres[:12]
 
 
 def prochaine_requete(cfg):
@@ -172,12 +378,66 @@ def url_recherche(cfg, query=None):
     return f"{VINTED}/catalog?" + urlencode(params)
 
 
-def definir_alerte(callback):
+def definir_alerte(callback, root=None):
     """Branche le callback d'alerte urgente (DM + #autocop côté Discord)."""
     _ALERTE["cb"] = callback
+    if root is not None:
+        _ALERTE["root"] = Path(root)
 
 
-def alerter_blocage(message):
+def _racine_alerte(root=None):
+    if root is not None:
+        return Path(root)
+    if _ALERTE.get("root"):
+        return Path(_ALERTE["root"])
+    return None
+
+
+def deposer_alerte_ipc(root, message):
+    """File JSONL lue par Discord quand le Searcher tourne dans un autre processus."""
+    root = Path(root)
+    root.mkdir(exist_ok=True, parents=True)
+    ligne = {
+        "id": uuid.uuid4().hex,
+        "ts": time.time(),
+        "texte": str(message)[:500],
+    }
+    with (root / FICHIER_ALERTES).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+    try:
+        import crm
+
+        crm.noter_alerte(root, message, type_="vinted", composant="searcher")
+    except Exception:
+        pass
+    return ligne["id"]
+
+
+def lire_alertes_ipc(root, vus=None):
+    """Lit les alertes non encore transmises. Déduplique par id."""
+    chemin = Path(root) / FICHIER_ALERTES
+    vus = _ALERTES_VUES if vus is None else vus
+    if not chemin.is_file():
+        return []
+    out = []
+    try:
+        lignes = chemin.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for brut in lignes:
+        try:
+            item = json.loads(brut)
+        except json.JSONDecodeError:
+            continue
+        ident = str(item.get("id") or "")
+        if not ident or ident in vus:
+            continue
+        vus.add(ident)
+        out.append(item)
+    return out
+
+
+def alerter_blocage(message, root=None):
     texte = str(message)
     cb = _ALERTE.get("cb")
     if callable(cb):
@@ -186,7 +446,21 @@ def alerter_blocage(message):
         except Exception:
             log.exception("Alerte Vinted impossible")
         return True
+    dest = _racine_alerte(root)
+    if dest is not None:
+        try:
+            deposer_alerte_ipc(dest, texte)
+            return True
+        except OSError:
+            log.exception("File d'alertes Vinted inaccessible")
     return False
+
+
+def backoff_base(cfg=None):
+    try:
+        return float((cfg or {}).get("backoff_base_s", BACKOFF_BASE_S))
+    except (TypeError, ValueError):
+        return float(BACKOFF_BASE_S)
 
 
 def delai_backoff(echecs, base=BACKOFF_BASE_S, plafond=BACKOFF_MAX_S, jitter=True):
@@ -207,56 +481,206 @@ def page_bloquee(contenu, statut=None):
 def _prix_texte(valeur):
     if valeur is None:
         return ""
-    s = str(valeur).strip().replace(",", ".").replace("€", "").strip()
+    s = str(valeur).strip().replace("\xa0", " ").replace("\u202f", " ")
+    s = s.replace(",", ".").replace("€", "").strip()
     m = re.search(r"(\d+(?:\.\d{1,2})?)", s)
     return m.group(1) if m else ""
 
 
-def extraire_catalogue(page_html):
-    """Lit une page catalogue HTML (fixture ou contenu Playwright)."""
-    if page_bloquee(page_html):
-        raise BlocageVinted("page de vérification anti-bot")
-    liens = {int(i): chemin for chemin, i in RE_LIEN.findall(page_html or "")}
+RE_SPLIT_TITRE = re.compile(
+    r",\s*(?:marque|brand|état|etat|condition|modèle|modele|model|taille|size|prix|price)\s*:",
+    re.I,
+)
+RE_MONTANT = re.compile(
+    r"(?:€\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*€)"
+)
+RE_PRIX_TEXT = re.compile(
+    r'data-testid="[^"]*price-text[^"]*"[^>]*>([^<]+)',
+    re.I,
+)
+RE_ATTR_TITLE = re.compile(
+    r"""(?:title|aria-label|alt)=["']([^"']+)["']""",
+    re.I,
+)
+RE_JSON_ITEM = re.compile(
+    r'\\?"id\\?":\s*(\d+)\s*,\s*\\?"productItem\\?":\s*\{.*?\\?"title\\?":\s*\\?"(.*?)\\?".*?'
+    r'\\?"price\\?":\s*\{\s*\\?"amount\\?":\s*\\?"([\d.]+)',
+    re.S,
+)
+RE_NEXT_DATA = re.compile(
+    r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+    re.S | re.I,
+)
+
+
+def titre_catalogue(texte):
+    """Titre propre : coupe avant marque/brand/état/condition et avant le prix."""
+    t = html.unescape(str(texte or "")).replace("\xa0", " ")
+    t = re.sub(r"^[\s,]+", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    m = RE_SPLIT_TITRE.search(t)
+    if m:
+        t = t[: m.start()].strip()
+    t = re.sub(r",?\s*(?:€\s*)?\d+(?:[.,]\d{1,2})?\s*€.*$", "", t).strip(" ,")
+    return t[:250]
+
+
+def montants_catalogue(texte):
+    brut = html.unescape(str(texte or "")).replace("\xa0", " ").replace("\u202f", " ")
+    out = []
+    for m in RE_MONTANT.finditer(brut):
+        val = (m.group(1) or m.group(2) or "").replace(",", ".")
+        if val:
+            out.append(val)
+    return out
+
+
+def prix_catalogue(texte):
+    """Premier montant € = prix article ; le second est souvent la protection."""
+    ms = montants_catalogue(texte)
+    return ms[0] if ms else _prix_texte(texte)
+
+
+def titre_depuis_slug(url_ou_chemin):
+    m = re.search(r"/items/\d+-([^/?#]+)", str(url_ou_chemin or ""))
+    if not m:
+        return ""
+    from urllib.parse import unquote
+
+    return unquote(m.group(1)).replace("-", " ").strip()[:250]
+
+
+def _fenetre_carte(page, pos, rayon=3500):
+    debut = max(0, pos - 400)
+    # Remonte au grid-item / new-item-box s'il est proche.
+    avant = page[debut:pos]
+    for marque in (
+        'data-testid="grid-item"',
+        "feed-grid__item",
+        "new-item-box",
+        "<article",
+    ):
+        i = avant.rfind(marque)
+        if i >= 0:
+            debut = debut + i
+            break
+    return page[debut : pos + rayon]
+
+
+def extraire_catalogue_json(page_html):
+    """Fallback JSON hydraté (__NEXT_DATA__ ou flux Next.js)."""
+    page = page_html or ""
     annonces = []
     vus = set()
-    for m in RE_IMG.finditer(page_html or ""):
+
+    def ajouter(ident, titre, prix, chemin=""):
+        try:
+            ident = int(ident)
+        except (TypeError, ValueError):
+            return
+        if ident in vus:
+            return
+        titre = titre_catalogue(titre)
+        prix = _prix_texte(prix)
+        if not titre and not prix:
+            return
+        vus.add(ident)
+        url = canonical(VINTED + (chemin.split("?")[0] if chemin else f"/items/{ident}"))
+        annonces.append(
+            dict(id=ident, url=url, titre=titre, prix=prix, description="")
+        )
+
+    bloc = RE_NEXT_DATA.search(page)
+    if bloc:
+        try:
+            data = json.loads(bloc.group(1))
+        except json.JSONDecodeError:
+            data = None
+        pile = [data]
+        while pile:
+            n = pile.pop()
+            if isinstance(n, dict):
+                prod = n.get("productItem") if isinstance(n.get("productItem"), dict) else n
+                if isinstance(prod, dict) and prod.get("id") and (
+                    prod.get("title") or prod.get("price")
+                ):
+                    prix = prod.get("price")
+                    if isinstance(prix, dict):
+                        prix = prix.get("amount") or prix.get("numeric")
+                    ajouter(prod.get("id"), prod.get("title") or prod.get("name"), prix, str(prod.get("url") or ""))
+                pile.extend(n.values())
+            elif isinstance(n, list):
+                pile.extend(n)
+    for m in RE_JSON_ITEM.finditer(page):
+        ajouter(m.group(1), html.unescape(m.group(2).encode("utf-8").decode("unicode_escape", "ignore")), m.group(3))
+    return annonces
+
+
+def extraire_catalogue(page_html):
+    """Lit une page catalogue HTML (fixture, Playwright, DOM Vinted actuel)."""
+    if page_bloquee(page_html):
+        raise BlocageVinted("page de vérification anti-bot")
+    page = page_html or ""
+    liens = {int(i): chemin for chemin, i in RE_LIEN.findall(page)}
+    par_id = {}
+
+    def poser(ident, titre="", prix="", chemin=""):
+        ident = int(ident)
+        actuel = par_id.get(ident) or dict(
+            id=ident,
+            url=canonical(VINTED + (chemin or liens.get(ident) or f"/items/{ident}").split("?")[0]),
+            titre="",
+            prix="",
+            description="",
+        )
+        if titre and not actuel["titre"]:
+            actuel["titre"] = titre_catalogue(titre)[:250]
+        if prix and not actuel["prix"]:
+            actuel["prix"] = prix_catalogue(prix) or _prix_texte(prix)
+        if chemin and actuel["url"].endswith(str(ident)):
+            try:
+                actuel["url"] = canonical(VINTED + chemin.split("?")[0])
+            except ValueError:
+                pass
+        par_id[ident] = actuel
+
+    # 1) Images catalogue historiques et actuelles (alt encore présent en 2026).
+    for m in RE_IMG.finditer(page):
         attrs = dict(RE_ATTR.findall(m.group(0)))
-        alt = html.unescape(attrs.get("alt", ""))
+        alt = html.unescape(attrs.get("alt", "") or attrs.get("title", ""))
         parsed = RE_ALT.match(alt)
         id_ = int(m.group(1))
-        if id_ in vus:
-            continue
-        vus.add(id_)
-        titre = (parsed["titre"] if parsed else alt.split(",")[0]).strip()
-        prix = _prix_texte(parsed["prix"] if parsed else "")
-        if not titre or not prix:
-            continue
-        chemin = liens.get(id_, f"/items/{id_}")
-        annonces.append(
-            dict(
-                id=id_,
-                url=canonical(VINTED + chemin.split("?")[0]),
-                titre=titre[:250],
-                prix=prix,
-                description="",
-            )
-        )
-    if not annonces:
-        for chemin, id_s in RE_LIEN.findall(page_html or ""):
-            id_ = int(id_s)
-            if id_ in vus:
-                continue
-            vus.add(id_)
-            annonces.append(
-                dict(
-                    id=id_,
-                    url=canonical(VINTED + chemin.split("?")[0]),
-                    titre="",
-                    prix="",
-                    description="",
-                )
-            )
-    return annonces
+        titre = parsed["titre"] if parsed else titre_catalogue(alt)
+        prix = _prix_texte(parsed["prix"]) if parsed else prix_catalogue(alt)
+        poser(id_, titre, prix)
+
+    # 2) Cartes modernes : overlay hors image, title/aria-label, price-text.
+    for m in re.finditer(r'href="(/items/([1-9][0-9]{0,17})[^"]*)"', page):
+        chemin, id_s = m.group(1), m.group(2)
+        fenetre = _fenetre_carte(page, m.start())
+        titre = ""
+        prix = ""
+        for lab in RE_ATTR_TITLE.findall(fenetre):
+            if not titre:
+                titre = titre_catalogue(lab)
+            if not prix:
+                prix = prix_catalogue(lab)
+        pm = RE_PRIX_TEXT.search(fenetre)
+        if pm:
+            prix = prix_catalogue(pm.group(1)) or prix
+        if not titre:
+            titre = titre_depuis_slug(chemin)
+        poser(int(id_s), titre, prix, chemin)
+
+    # 3) JSON hydraté si le DOM n'a toujours pas de titres / prix.
+    if not par_id or any(not x["titre"] or not x["prix"] for x in par_id.values()):
+        for item in extraire_catalogue_json(page):
+            poser(item["id"], item.get("titre"), item.get("prix"))
+
+    if not par_id:
+        for chemin, id_s in RE_LIEN.findall(page):
+            poser(int(id_s), titre_depuis_slug(chemin), "", chemin)
+    return list(par_id.values())
 
 
 def lire_fiche_html(page_html):
@@ -284,7 +708,36 @@ def lire_fiche_html(page_html):
     dispo = "InStock" in str(offre.get("availability") or "")
     if not titre or not description or not prix:
         return None
-    return dict(titre=titre, description=description, prix=prix, disponible=dispo)
+    fiche = dict(titre=titre, description=description, prix=prix, disponible=dispo)
+    fiche.update(extraire_vendeur_html(page_html))
+    return fiche
+
+
+def extraire_vendeur_html(page_html):
+    """Lit login, avis et note vendeur dans le HTML / JSON embarqué Vinted."""
+    page = page_html or ""
+    out = {}
+    m = RE_AVIS.search(page)
+    bloc = page
+    if m:
+        out["avis_vendeur"] = int(m.group(1))
+        bloc = page[max(0, m.start() - 300) : m.end() + 600]
+        n = RE_NOTE.search(bloc)
+        if n:
+            brut = float(n.group(1))
+            out["note_vendeur"] = round(brut * 5, 1) if brut <= 1 else brut
+        nom = RE_NOM.search(page, max(0, m.start() - 400), m.end() + 600) or RE_NOM.search(bloc)
+        if nom:
+            out["vendeur"] = html.unescape(nom.group(1)).strip()
+    if not out.get("vendeur"):
+        login = RE_LOGIN_HTML.search(page)
+        if login:
+            out["vendeur"] = html.unescape(login.group(1)).strip()
+    if not out.get("vendeur"):
+        membre = re.search(r'href="/member/\d+-([^"?#]+)"', page)
+        if membre:
+            out["vendeur"] = html.unescape(membre.group(1)).replace("-", " ").strip()
+    return out
 
 
 def fiche_vers_json(url, fiche):
@@ -372,6 +825,17 @@ def marquer_vu(root, ident, prix_centimes=None):
         )
 
 
+def baisse_pct(ancien_cts, actuel_cts):
+    try:
+        ancien = int(ancien_cts)
+        actuel = int(actuel_cts)
+    except (TypeError, ValueError):
+        return 0.0
+    if ancien <= 0 or actuel >= ancien:
+        return 0.0
+    return round((ancien - actuel) * 100.0 / ancien, 2)
+
+
 def doit_revoir(root, ident, prix_catalogue=None):
     """True si l'annonce est nouvelle, ou si le prix catalogue a baissé."""
     vu, ancien = prix_vu(root, ident)
@@ -386,6 +850,35 @@ def doit_revoir(root, ident, prix_catalogue=None):
     if ancien is None:
         return False
     return actuel < int(ancien)
+
+
+def catalogue_junk(titre, texte=""):
+    """Préfiltre catalogue : junk évident, sans ouvrir la fiche."""
+    blob = clean(f"{titre or ''} {texte or ''}")
+    return bool(blob and RE_JUNK_CATALOGUE.search(blob))
+
+
+def intervalle_effectif(cfg, maintenant=None, jitter=True):
+    """Cadence polie. Adaptative : plus rapide en heures de pointe, plus lente la nuit."""
+    base = float((cfg or {}).get("intervalle_recherche_s", 25))
+    if not (cfg or {}).get("cadence_adaptative"):
+        return base
+    maintenant = maintenant or time.localtime()
+    if hasattr(maintenant, "tm_hour"):
+        heure = maintenant.tm_hour + maintenant.tm_min / 60
+    else:
+        heure = float(maintenant)
+    if 12 <= heure < 14 or 18 <= heure < 22.5:
+        cible = max(5.0, min(base, max(8.0, base * 0.55)))
+    elif 1 <= heure < 7:
+        cible = min(600.0, max(base * 1.8, base + 15))
+        if jitter:
+            cible += random.uniform(0, max(1.0, cible * 0.15))
+    else:
+        cible = base
+        if jitter:
+            cible += random.uniform(0, max(0.4, base * 0.08))
+    return max(5.0, min(600.0, cible))
 
 
 def _deja_vus(root):
@@ -408,6 +901,7 @@ def _pause(root, secondes, arret=None):
 def _ouvrir_contexte():
     from playwright.sync_api import sync_playwright
 
+    verifier_isolation_profils()
     profil = profil_navigateur()
     profil.mkdir(parents=True, exist_ok=True)
     pw = sync_playwright().start()
@@ -450,7 +944,28 @@ def lire_catalogue_page(page, cfg, query=None):
     try:
         bruts = page.evaluate(EXTRAIRE_CATALOGUE)
     except Exception:
-        bruts = extraire_catalogue(page.content())
+        bruts = []
+    html_items = []
+    try:
+        html_items = extraire_catalogue(page.content())
+    except BlocageVinted:
+        raise
+    except Exception:
+        html_items = []
+    par_id = {}
+    for item in list(bruts or []) + list(html_items or []):
+        ident = str(item.get("id") or "")
+        if not ident:
+            continue
+        actuel = par_id.get(ident) or dict(item)
+        if not (actuel.get("titre") or "").strip() and item.get("titre"):
+            actuel["titre"] = item.get("titre")
+        if not (actuel.get("prix") or "").strip() and item.get("prix"):
+            actuel["prix"] = item.get("prix")
+        if not actuel.get("url") and item.get("url"):
+            actuel["url"] = item.get("url")
+        par_id[ident] = actuel
+    bruts = list(par_id.values())
     propres = []
     for item in bruts or []:
         try:
@@ -499,6 +1014,14 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
             # SQLite a déjà l'ID (redémarrage) sans baisse de prix.
             vus.add(ident)
             continue
+        if catalogue_junk(item.get("titre"), item.get("texte") or item.get("description")):
+            vus.add(ident)
+            try:
+                marquer_vu(root, ident, cents(prix_cat) if prix_cat else None)
+            except (TypeError, ValueError):
+                marquer_vu(root, ident, None)
+            continue
+        vu_avant, ancien_prix = prix_vu(root, ident)
         fiche = None
         if item.get("titre") and item.get("prix") and item.get("description"):
             fiche = item
@@ -525,10 +1048,26 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
             vus.add(ident)
             marquer_vu(root, ident, prix_connu)
             continue
+        if vu_avant and ancien_prix and prix_connu and prix_connu < int(ancien_prix):
+            pct = baisse_pct(ancien_prix, prix_connu)
+            payload["baisse_pct"] = pct
+            log.info(
+                "Baisse de prix %s : %s → %s (−%.2f%%)",
+                ident,
+                ancien_prix,
+                prix_connu,
+                pct,
+            )
         ecrire_annonce(root, payload)
         vus.add(ident)
         marquer_vu(root, ident, prix_connu)
         depos += 1
+    try:
+        import crm
+
+        crm.noter_sante(root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)")
+    except Exception:
+        pass
     return depos
 
 
@@ -544,6 +1083,8 @@ _BLOCAGE = {"fin": 0.0}
 def boucle_sync(root, cfg, arret=None):
     """Boucle producteur. S'arrête sur STOP, PAUSE ou changement de source."""
     root = Path(root)
+    _ALERTE["root"] = root
+    verifier_isolation_profils()
     pw = ctx = page = None
     # Pause puis reprise n'abrège pas l'attente due après un refus de Vinted.
     if not _pause(root, _BLOCAGE["fin"] - time.time(), arret):
@@ -559,14 +1100,35 @@ def boucle_sync(root, cfg, arret=None):
                     pass
                 if not source_vinted_active(cfg):
                     break
-                intervalle = float(cfg.get("intervalle_recherche_s", 25))
+                intervalle = intervalle_effectif(cfg)
                 if page is None:
                     pw, ctx, page = _ouvrir_contexte()
+                    try:
+                        if session_recherche_connectee(page):
+                            raise RuntimeError(
+                                "Session Vinted détectée sur Edge-Recherche. "
+                                "Ce profil doit rester anonyme."
+                            )
+                    except RuntimeError:
+                        raise
+                    except Exception:
+                        pass
                 produire_une_fois(root, cfg, page, arret=arret)
                 _ECHECS["n"] = 0
+                try:
+                    import crm
+
+                    crm.noter_sante(
+                        root,
+                        "edge_recherche",
+                        statut="ok",
+                        detail=str(profil_navigateur()),
+                    )
+                except Exception:
+                    pass
             except BlocageVinted as exc:
                 _ECHECS["n"] += 1
-                delai = delai_backoff(_ECHECS["n"])
+                delai = delai_backoff(_ECHECS["n"], base=backoff_base(cfg))
                 _BLOCAGE["fin"] = time.time() + delai
                 log.warning(
                     "Vinted a demandé une pause (%s). Backoff %.1fs. Aucun contournement.",
@@ -575,8 +1137,21 @@ def boucle_sync(root, cfg, arret=None):
                 )
                 alerter_blocage(
                     f"URGENT · Vinted bloqué ({exc}). Pause recherche {delai:.0f}s. "
-                    "Aucun contournement de captcha ni de challenge."
+                    "Aucun contournement de captcha ni de challenge.",
+                    root=root,
                 )
+                try:
+                    import crm
+
+                    crm.noter_sante(
+                        root,
+                        "searcher",
+                        statut="bloque",
+                        detail=str(exc),
+                        erreurs=_ECHECS["n"],
+                    )
+                except Exception:
+                    pass
                 if not _pause(root, delai, arret):
                     break
                 continue
@@ -593,7 +1168,7 @@ def boucle_sync(root, cfg, arret=None):
                     except Exception:
                         pass
                 pw = ctx = page = None
-            intervalle = float(cfg.get("intervalle_recherche_s", 25))
+            intervalle = intervalle_effectif(cfg)
             if not _pause(root, intervalle, arret):
                 break
     finally:

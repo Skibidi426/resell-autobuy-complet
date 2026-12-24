@@ -365,11 +365,32 @@ def resume(root, cfg, moteur=None):
         f"Plafond article · {cfg.get('plafond_euros')} € · "
         f"Plafond livré · {livre} €",
         f"Autocop · {autocop}",
+        f"Seuil autocop · {cfg.get('seuil_autocop_euros', '0.00')} €"
+        + (" (désactivé, plafond livré)" if str(cfg.get("seuil_autocop_euros", "0.00")) in ("0", "0.00", "0.0") else ""),
+        f"Niches · {', '.join(cfg.get('niches_actives') or ['ddr5'])}",
         f"Budget jour restant · {reste_txt} / {budget_jour_centimes(root, cfg) / 100:.2f} €",
         f"Format RAM · `{str(cfg.get('format_ram', 'any')).strip().lower()}`",
         "Mots obligatoires · " + (abreger(", ".join(cfg.get("mots_inclus") or []), 300) or "aucun"),
         "Mots exclus · " + (abreger(", ".join(cfg.get("mots_exclus") or []), 300) or "aucun"),
         "Dernière latence · " + latence_txt,
+        "Santé · " + _texte_sante(root),
         "Dernières alertes · " + ("\n".join(["", *alertes]) if alertes else "aucune"),
     ]
     return "\n".join(lignes)
+
+
+def _texte_sante(root):
+    try:
+        import crm
+
+        sante = crm.lire_sante(root)
+        if not sante:
+            return "en attente"
+        bits = []
+        for nom in ("searcher", "edge_recherche", "edge_achat", "discord"):
+            item = sante.get(nom)
+            if item:
+                bits.append(f"{nom} {item.get('statut', '?')}")
+        return " · ".join(bits) or "en attente"
+    except Exception:
+        return "indisponible"

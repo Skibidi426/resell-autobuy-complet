@@ -1,0 +1,504 @@
+"""CRM local Resell : inventaire, flux d'annonces, alertes et santé.
+
+SQLite à côté de ram.sqlite. Aucun secret, aucun appel réseau.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+STATUTS = (
+    "achete",
+    "en_transit",
+    "recu",
+    "en_reparation",
+    "en_vente",
+    "vendu",
+    "annule",
+)
+NICHES_OK = {"ddr5", "iphone"}
+
+
+def _maintenant():
+    return time.time()
+
+
+@contextmanager
+def database(root):
+    root = Path(root)
+    root.mkdir(exist_ok=True, parents=True)
+    with closing(sqlite3.connect(root / "crm.sqlite", timeout=5)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS inventaire(
+                id INTEGER PRIMARY KEY,
+                niche TEXT, titre TEXT, url TEXT, vendeur TEXT,
+                prix_achat_cts INTEGER, frais_vinted_cts INTEGER,
+                cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
+                prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
+                created_at REAL, updated_at REAL)"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS flux_annonces(
+                id INTEGER PRIMARY KEY,
+                niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
+                euro_par_go REAL, score TEXT, vendeur TEXT, decision TEXT,
+                raison TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
+                url TEXT, ts REAL)"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS alertes_crm(
+                id INTEGER PRIMARY KEY,
+                type TEXT, texte TEXT, composant TEXT, ts REAL)"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS sante(
+                composant TEXT PRIMARY KEY,
+                statut TEXT, detail TEXT, heartbeat REAL,
+                erreurs INTEGER, extra TEXT)"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS telemetrie(
+                id INTEGER PRIMARY KEY,
+                url TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
+                niche TEXT, statut TEXT, raison TEXT, ts REAL)"""
+        )
+        yield db
+
+
+def _row(r):
+    return dict(r) if r is not None else None
+
+
+def cout_total_cts(item):
+    return (
+        int(item.get("prix_achat_cts") or 0)
+        + int(item.get("frais_vinted_cts") or 0)
+        + int(item.get("cout_reparation_cts") or 0)
+    )
+
+
+def marge_realisee_cts(item):
+    if item.get("statut") != "vendu" or item.get("prix_revente_reel_cts") in (None, ""):
+        return 0
+    return int(item["prix_revente_reel_cts"]) - cout_total_cts(item)
+
+
+def marge_latente_cts(item):
+    if item.get("statut") in ("vendu", "annule"):
+        return 0
+    estime = item.get("prix_revente_estime_cts")
+    if estime in (None, ""):
+        return 0
+    return int(estime) - cout_total_cts(item)
+
+
+def _entier(valeur, defaut=0):
+    if valeur in (None, ""):
+        return defaut
+    return int(valeur)
+
+
+def _texte(valeur, maxi=250):
+    return str(valeur or "").strip()[:maxi]
+
+
+def valider_deal(data, partiel=False):
+    if not isinstance(data, dict):
+        raise ValueError("Deal invalide")
+    out = {}
+    if not partiel or "niche" in data:
+        niche = str(data.get("niche") or "ddr5").strip().lower()
+        if niche not in NICHES_OK:
+            raise ValueError("Niche inconnue")
+        out["niche"] = niche
+    if not partiel or "titre" in data:
+        titre = _texte(data.get("titre"), 250)
+        if not titre:
+            raise ValueError("Titre requis")
+        out["titre"] = titre
+    if "url" in data or not partiel:
+        out["url"] = _texte(data.get("url"), 200)
+    if "vendeur" in data or not partiel:
+        out["vendeur"] = _texte(data.get("vendeur"), 80)
+    for cle in (
+        "prix_achat_cts",
+        "frais_vinted_cts",
+        "cout_reparation_cts",
+        "prix_revente_estime_cts",
+        "prix_revente_reel_cts",
+    ):
+        if cle in data or not partiel:
+            n = _entier(data.get(cle), 0 if cle != "prix_revente_reel_cts" else None)
+            if n is not None and n < 0:
+                raise ValueError("Montant négatif")
+            out[cle] = n
+    if not partiel or "statut" in data:
+        statut = str(data.get("statut") or "achete").strip()
+        if statut not in STATUTS:
+            raise ValueError("Statut inconnu")
+        out["statut"] = statut
+    if "notes" in data or not partiel:
+        out["notes"] = _texte(data.get("notes"), 2000)
+    return out
+
+
+def ajouter_inventaire(root, data):
+    propre = valider_deal(data)
+    maintenant = _maintenant()
+    with database(root) as db:
+        cur = db.execute(
+            """INSERT INTO inventaire(
+                niche,titre,url,vendeur,prix_achat_cts,frais_vinted_cts,
+                cout_reparation_cts,prix_revente_estime_cts,prix_revente_reel_cts,
+                statut,notes,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                propre["niche"],
+                propre["titre"],
+                propre.get("url") or "",
+                propre.get("vendeur") or "",
+                propre.get("prix_achat_cts") or 0,
+                propre.get("frais_vinted_cts") or 0,
+                propre.get("cout_reparation_cts") or 0,
+                propre.get("prix_revente_estime_cts") or 0,
+                propre.get("prix_revente_reel_cts"),
+                propre.get("statut") or "achete",
+                propre.get("notes") or "",
+                maintenant,
+                maintenant,
+            ),
+        )
+        ident = cur.lastrowid
+        row = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
+    return enrichir_deal(_row(row))
+
+
+def modifier_inventaire(root, ident, data):
+    propre = valider_deal(data, partiel=True)
+    if not propre:
+        raise ValueError("Aucun champ")
+    with database(root) as db:
+        actuel = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
+        if not actuel:
+            raise ValueError("Deal introuvable")
+        champs = []
+        valeurs = []
+        for cle, valeur in propre.items():
+            champs.append(f"{cle}=?")
+            valeurs.append(valeur)
+        champs.append("updated_at=?")
+        valeurs.append(_maintenant())
+        valeurs.append(int(ident))
+        db.execute(f"UPDATE inventaire SET {', '.join(champs)} WHERE id=?", valeurs)
+        row = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
+    return enrichir_deal(_row(row))
+
+
+def supprimer_inventaire(root, ident):
+    with database(root) as db:
+        cur = db.execute("DELETE FROM inventaire WHERE id=?", (int(ident),))
+        if cur.rowcount != 1:
+            raise ValueError("Deal introuvable")
+    return {"deleted": True, "id": int(ident)}
+
+
+def enrichir_deal(item):
+    if not item:
+        return item
+    item = dict(item)
+    item["cout_total_cts"] = cout_total_cts(item)
+    item["marge_realisee_cts"] = marge_realisee_cts(item)
+    item["marge_latente_cts"] = marge_latente_cts(item)
+    return item
+
+
+def lister_inventaire(root, niche=None, statut=None, q=None):
+    sql = "SELECT * FROM inventaire WHERE 1=1"
+    args = []
+    if niche:
+        sql += " AND niche=?"
+        args.append(str(niche))
+    if statut:
+        sql += " AND statut=?"
+        args.append(str(statut))
+    if q:
+        sql += " AND (titre LIKE ? OR vendeur LIKE ? OR notes LIKE ?)"
+        like = f"%{q}%"
+        args.extend([like, like, like])
+    sql += " ORDER BY id DESC"
+    with database(root) as db:
+        rows = db.execute(sql, args).fetchall()
+    return [enrichir_deal(_row(r)) for r in rows]
+
+
+def noter_flux(root, item, decision=None, raison=None, detection_ms=None, checkout_ms=None, total_ms=None):
+    if not isinstance(item, dict):
+        return None
+    motif = item.get("motif") or ""
+    if decision is None:
+        if motif:
+            decision = "rejete"
+        elif item.get("auto_eligible"):
+            decision = "alerte"
+        else:
+            decision = "deal"
+    raison = raison if raison is not None else motif
+    with database(root) as db:
+        db.execute(
+            """INSERT INTO flux_annonces(
+                niche,titre,prix_cts,go,euro_par_go,score,vendeur,decision,raison,
+                detection_ms,checkout_ms,total_ms,url,ts)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                item.get("niche") or "ddr5",
+                item.get("titre") or "",
+                item.get("prix") if isinstance(item.get("prix"), int) else 0,
+                item.get("go") or 0,
+                item.get("prix_par_go"),
+                item.get("score_affaire") or "",
+                item.get("vendeur") or "",
+                decision,
+                raison or "",
+                detection_ms,
+                checkout_ms,
+                total_ms,
+                item.get("url") or "",
+                _maintenant(),
+            ),
+        )
+    return True
+
+
+def lister_flux(root, niche=None, decision=None, q=None, limite=200):
+    sql = "SELECT * FROM flux_annonces WHERE 1=1"
+    args = []
+    if niche:
+        sql += " AND niche=?"
+        args.append(str(niche))
+    if decision:
+        sql += " AND decision=?"
+        args.append(str(decision))
+    if q:
+        sql += " AND (titre LIKE ? OR vendeur LIKE ? OR raison LIKE ?)"
+        like = f"%{q}%"
+        args.extend([like, like, like])
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(int(limite))
+    with database(root) as db:
+        rows = db.execute(sql, args).fetchall()
+    return [_row(r) for r in rows]
+
+
+def noter_alerte(root, texte, type_="info", composant="systeme"):
+    with database(root) as db:
+        db.execute(
+            "INSERT INTO alertes_crm(type,texte,composant,ts) VALUES(?,?,?,?)",
+            (str(type_), str(texte)[:500], str(composant), _maintenant()),
+        )
+    return True
+
+
+def lister_alertes(root, limite=100):
+    with database(root) as db:
+        rows = db.execute(
+            "SELECT * FROM alertes_crm ORDER BY id DESC LIMIT ?", (int(limite),)
+        ).fetchall()
+    return [_row(r) for r in rows]
+
+
+def noter_sante(root, composant, statut="ok", detail="", erreurs=0, extra=None):
+    with database(root) as db:
+        db.execute(
+            """INSERT INTO sante(composant,statut,detail,heartbeat,erreurs,extra)
+               VALUES(?,?,?,?,?,?)
+               ON CONFLICT(composant) DO UPDATE SET
+                 statut=excluded.statut, detail=excluded.detail,
+                 heartbeat=excluded.heartbeat, erreurs=excluded.erreurs,
+                 extra=excluded.extra""",
+            (
+                str(composant),
+                str(statut),
+                str(detail)[:240],
+                _maintenant(),
+                int(erreurs or 0),
+                json.dumps(extra or {}, ensure_ascii=False),
+            ),
+        )
+    return True
+
+
+def lire_sante(root):
+    with database(root) as db:
+        rows = db.execute("SELECT * FROM sante").fetchall()
+    out = {}
+    maintenant = _maintenant()
+    for r in rows:
+        item = _row(r)
+        age = maintenant - float(item.get("heartbeat") or 0)
+        item["age_s"] = round(age, 1)
+        if item["statut"] == "ok" and age > 180:
+            item["statut"] = "stale"
+        try:
+            item["extra"] = json.loads(item.get("extra") or "{}")
+        except (TypeError, ValueError):
+            item["extra"] = {}
+        out[item["composant"]] = item
+    return out
+
+
+def noter_telemetrie(root, url, detection_ms, checkout_ms, total_ms, niche="ddr5", statut="", raison=""):
+    with database(root) as db:
+        db.execute(
+            """INSERT INTO telemetrie(
+                url,detection_ms,checkout_ms,total_ms,niche,statut,raison,ts)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (
+                url or "",
+                float(detection_ms or 0),
+                float(checkout_ms or 0),
+                float(total_ms or 0),
+                niche or "ddr5",
+                statut or "",
+                raison or "",
+                _maintenant(),
+            ),
+        )
+    return True
+
+
+def pnl(inventaire):
+    investi = 0
+    realise = 0
+    latent = 0
+    vendus = 0
+    for item in inventaire:
+        if item.get("statut") == "annule":
+            continue
+        investi += cout_total_cts(item)
+        realise += marge_realisee_cts(item)
+        latent += marge_latente_cts(item)
+        if item.get("statut") == "vendu":
+            vendus += 1
+    roi = round((realise / investi) * 100, 2) if investi else 0.0
+    return dict(
+        investi_cts=investi,
+        pnl_realise_cts=realise,
+        pnl_latent_cts=latent,
+        roi_pct=roi,
+        vendus=vendus,
+        deals=len([x for x in inventaire if x.get("statut") != "annule"]),
+    )
+
+
+def overview(root, cfg=None):
+    cfg = cfg or {}
+    inventaire = lister_inventaire(root)
+    flux = lister_flux(root, limite=5000)
+    comptes = pnl(inventaire)
+    deals = [x for x in flux if x.get("decision") in ("deal", "go", "alerte", "achete")]
+    latences = [x.get("total_ms") for x in flux if x.get("total_ms")]
+    try:
+        from searcher import database as ram_db
+
+        with ram_db(root) as db:
+            row = db.execute("SELECT avg(total_ms) FROM latences").fetchone()
+            if row and row[0] is not None:
+                latences.append(row[0])
+            scans = db.execute("SELECT count(*) FROM events").fetchone()[0]
+    except Exception:
+        scans = len(flux)
+    avg = round(sum(latences) / len(latences), 1) if latences else 0.0
+    budget_total = 0
+    budget_reste = None
+    try:
+        import reglages
+
+        budget_total = reglages.budget_jour_centimes(root, cfg)
+        budget_reste = reglages.budget_restant_centimes(root, cfg)
+    except Exception:
+        pass
+    utilise = None if budget_reste is None else max(0, budget_total - budget_reste)
+    from niches import lister, niches_actives
+
+    sante = lire_sante(root)
+    return dict(
+        scanned=scans or len(flux),
+        deals=len(deals),
+        bought=len([x for x in inventaire if x.get("statut") != "annule"]),
+        budget_jour_cts=budget_total,
+        budget_utilise_cts=utilise,
+        budget_reste_cts=budget_reste,
+        latence_moy_ms=avg,
+        investi_cts=comptes["investi_cts"],
+        pnl_realise_cts=comptes["pnl_realise_cts"],
+        pnl_latent_cts=comptes["pnl_latent_cts"],
+        roi_pct=comptes["roi_pct"],
+        sante=sante,
+        niches=lister(cfg),
+        niches_actives=niches_actives(cfg),
+        dry_run=bool(cfg.get("dry_run", True)),
+        source=cfg.get("source_annonces", "dossier"),
+    )
+
+
+def export_csv(root):
+    rows = lister_inventaire(root)
+    buf = io.StringIO()
+    champs = [
+        "id",
+        "niche",
+        "titre",
+        "url",
+        "vendeur",
+        "prix_achat_cts",
+        "frais_vinted_cts",
+        "cout_reparation_cts",
+        "cout_total_cts",
+        "prix_revente_estime_cts",
+        "prix_revente_reel_cts",
+        "marge_realisee_cts",
+        "marge_latente_cts",
+        "statut",
+        "notes",
+        "created_at",
+        "updated_at",
+    ]
+    writer = csv.DictWriter(buf, fieldnames=champs, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buf.getvalue()
+
+
+def enregistrer_achat(root, item, total_cts=None):
+    """Ajoute un achat moteur dans l'inventaire, sans doublon d'URL."""
+    url = (item or {}).get("url") or ""
+    if url:
+        for existant in lister_inventaire(root):
+            if existant.get("url") == url and existant.get("statut") != "annule":
+                return existant
+    prix = item.get("prix") if isinstance(item.get("prix"), int) else 0
+    frais = 0
+    if isinstance(total_cts, int) and total_cts >= prix:
+        frais = total_cts - prix
+    return ajouter_inventaire(
+        root,
+        dict(
+            niche=item.get("niche") or "ddr5",
+            titre=item.get("titre") or "Achat",
+            url=url,
+            vendeur=item.get("vendeur") or "",
+            prix_achat_cts=prix,
+            frais_vinted_cts=frais,
+            cout_reparation_cts=item.get("cout_piece_cts") or 0,
+            prix_revente_estime_cts=item.get("revente_estimee_cts") or 0,
+            statut="achete",
+            notes="Ajout automatique après réservation d'ordre",
+        ),
+    )
