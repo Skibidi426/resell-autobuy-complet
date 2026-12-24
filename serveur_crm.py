@@ -1,7 +1,9 @@
-"""Routes JSON du CRM local : santé système, scoring vendeurs, historique checkout.
+"""Routes JSON du CRM local : santé, vendeurs, checkouts, compta, argus et réparation.
 
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
-uniquement les payloads, sans secret et sans modifier le tableau HTML.
+les payloads et traite les routes Argus / coûts de réparation, sans secret
+et sans modifier le tableau HTML. Contrôles Host/Origin et réponses restent
+gérés par le Handler existant.
 
 Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`)
 et la synthèse kanban (`/api/stock/kanban`) sont aussi exposés ici pour
@@ -239,4 +241,60 @@ def get_stock_kanban(handler):
     import compta_export
 
     handler.reply(compta_export.synthese_kanban(handler.server.root))
+
+
+def _limite(brut, defaut=500):
+    if brut in (None, ""):
+        return defaut
+    try:
+        return max(0, min(int(brut), 5000))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Limite invalide") from exc
+
+
+def routes_get(handler, chemin):
+    """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
+    racine = handler.server.root
+    q = handler._qs()
+    if chemin == "/api/argus/resume":
+        import argus_vinted
+
+        regles = q.get("regles")
+        if regles in (None, ""):
+            regles = None
+        elif str(regles).lower() in ("1", "true", "oui"):
+            import regles_autocop
+
+            regles = regles_autocop.lister_regles(racine)
+        else:
+            regles = []
+        handler.reply(argus_vinted.resume(racine, regles=regles, limite=_limite(q.get("limite"), 200)))
+        return True
+    if chemin == "/api/reparation/couts":
+        import couts_reparation
+
+        handler.reply(couts_reparation.couts_publics())
+        return True
+    return False
+
+
+def routes_post(handler, chemin, data):
+    """Traite un POST Argus ; renvoie True si la route est prise en charge."""
+    if chemin != "/api/argus/backtest":
+        return False
+    import argus_vinted
+
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    regles = data.get("regles")
+    if regles is None:
+        regles = []
+    if not isinstance(regles, list):
+        raise ValueError("regles doit être une liste")
+    handler.reply(
+        argus_vinted.simuler_backtest(
+            handler.server.root, regles, limite=_limite(data.get("limite"))
+        )
+    )
+    return True
 
