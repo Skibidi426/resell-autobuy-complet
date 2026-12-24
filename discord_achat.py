@@ -99,14 +99,25 @@ async def notify(channel, engine, x):
         if cfg["dry_run"]
         else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
     )
+    extra = []
+    if x.get("prix_par_go") is not None:
+        extra.append(f"{x['prix_par_go']:.2f} €/Go")
+    if x.get("score_affaire"):
+        extra.append(str(x["score_affaire"]))
+    if x.get("kit"):
+        extra.append(f"kit {x['kit']}")
+    suffix = (" · " + " · ".join(extra)) if extra else ""
     card = discord.Embed(
-        title=f"DDR5 · {x['go']} Go · {x['format']} · {x['prix'] / 100:.2f} € hors frais",
+        title=f"DDR5 · {x['go']} Go · {x['format']} · {x['prix'] / 100:.2f} € hors frais{suffix}",
         description=f"**{title}**\n{desc}\n\n**{action}**",
         color=0x197968,
     )
     if not cfg["dry_run"]:
         card.url = x["url"]
-    card.set_footer(text="Valable 90 secondes après import · Clic unique")
+    latence = ""
+    if getattr(engine, "derniere_latence", None):
+        latence = " · " + engine.texte_latence()
+    card.set_footer(text="Valable 90 secondes après import · Clic unique" + latence)
     msg = await channel.send(
         content=f"<@{owner.id}>",
         embed=card,
@@ -320,6 +331,19 @@ async def main():
                 mp=channel,
                 panneaux=engine.panneaux,
             )
+            try:
+                import vinted_searcher
+
+                loop = asyncio.get_running_loop()
+
+                def _alerte_vinted(message):
+                    asyncio.run_coroutine_threadsafe(
+                        engine.alerter_urgence(message), loop
+                    )
+
+                vinted_searcher.definir_alerte(_alerte_vinted)
+            except Exception:
+                logging.warning("Alerte Vinted non branchée.")
 
             async def trace(titre, prix, resultat):
                 if engine.panneaux is not None:
