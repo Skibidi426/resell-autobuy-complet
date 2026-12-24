@@ -49,6 +49,11 @@ autobuy-test.log
 # États du pilote
 autopilote.json
 autopilote.json.tmp
+regles_autocop.json
+regles_autocop.json.tmp
+regles_autocop.json.bak
+compteurs_regles.json
+compteurs_regles.json.tmp
 
 # OS / éditeur
 Thumbs.db

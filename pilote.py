@@ -130,3 +130,34 @@ def correspond(x, regle, budget_c):
     if prix_article > budget_c:
         return False
     return True
+
+
+def evaluer_programmable(root, annonce, compteurs_jour=None):
+    """Évalue les règles programmables (`regles_autocop.json`) si elles existent."""
+    from regles_autocop import charger, charger_compteurs, evaluer_annonce_regles
+
+    etat = charger(root)
+    if etat.get("pause_urgence"):
+        return None
+    compteurs = compteurs_jour if compteurs_jour is not None else charger_compteurs(root)
+    return evaluer_annonce_regles(annonce, etat.get("regles") or [], compteurs)
+
+
+def regle_programmable_ok(x, regle, budget_c):
+    """Contrôle de dernière minute pour une règle programmable."""
+    if not isinstance(regle, dict) or not regle.get("id"):
+        return False
+    prix = x.get("prix", 10**9)
+    if isinstance(prix, int) and prix > 200:
+        prix_e = prix / 100.0
+    else:
+        try:
+            prix_e = float(prix)
+        except (TypeError, ValueError):
+            return False
+    plafond = float(regle.get("prix_max_article") or 0)
+    if plafond and prix_e > plafond + 1e-9:
+        return False
+    if isinstance(prix, int) and prix > budget_c:
+        return False
+    return bool(regle.get("actif", True))

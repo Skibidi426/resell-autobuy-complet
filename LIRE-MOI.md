@@ -22,7 +22,7 @@ Sous Windows, le bot pilote l’Edge déjà installé : `python -m playwright in
 - `source_annonces = "vinted"` : le producteur `vinted_searcher.py` tourne à côté du Searcher et dépose les fiches dans le même dossier d’entrée. Il utilise son propre profil Edge (`Edge-Recherche`), car celui du moteur d’achat reste occupé. Les requêtes `requetes_vinted` tournent avec `order=newest_first`. Les IDs déjà vus restent en SQLite après redémarrage ; une baisse de prix peut relancer l’annonce. En cas de 403, 429 ou captcha, alerte urgente puis pause avec backoff. Aucun contournement.
 - Les alertes indiquent `prix_par_go` et `score_affaire` (`EXCELLENTE` / `BONNE` / `CORRECTE`). Les filtres vendeur (`avis_vendeur_min`, `note_vendeur_min`, `vendeurs_bloques`) restent permissifs à 0.
 - Le moteur conserve la page Edge ouverte entre deux annonces et journalise `detection_ms`, `checkout_ms` et `total_ms`.
-- Le tableau local (`port 47832`) est un CRM : vue d'ensemble, flux, inventaire P&L, niches DDR5 / iPhone, alertes, export CSV. Les routes historiques `/`, `/etat`, `/stop`, `/ajout`, `/controle` restent en place.
+- Le tableau local (`port 47832`) est un CRM : vue d'ensemble, flux, inventaire P&L, niches DDR5 / iPhone, règles Autocop & simulateur, alertes, export CSV. Les routes historiques `/`, `/etat`, `/stop`, `/ajout`, `/controle` restent en place. Les règles vivent dans `regles_autocop.json` (API `/api/autocop/*`).
 - `niches_actives = ["ddr5"]` par défaut. `seuil_autocop_euros = "0.00"` conserve l'Autocop historique. `backoff_base_s` règle la pause après un refus Vinted.
 
 Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = false`. Les plafonds `plafond_euros` (article) et `plafond_livre_euros` (total livré) s’appliquent ensemble. `budget_jour` fixe le budget de départ des achats automatiques ; ensuite, c’est la valeur choisie dans Discord qui s’applique, et `/statut` l’affiche.
@@ -33,6 +33,7 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 - `Lancer-Autobuy.bat` démarre le moteur, le Searcher et les salons.
 - Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message.
 - Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots-clés, `dry_run`, source, pause / reprise.
+- Salon **#reglages-autocop** : menu multi-presets, formulaires Discord (créer/éditer une règle, simulateur), sélecteur de mode, pause d'urgence, commandes `/autocop` (`lister`, `preset`, `prix`, `mode`, `activer`, `desactiver`, `supprimer`, `ajouter`, `simuler`). Activer une règle en autocop live demande une confirmation en MP.
 - Commandes slash réservées au propriétaire, à taper sur le serveur : `/statut` et `/reglages` (`voir`, `plafond`, `livre`, `budget`, `format`, `filtre`, `dry_run`, `source`, `pause`, `reprendre`).
 - **Mots exclus** : une annonce qui en contient un est rejetée. **Mots obligatoires** : l’annonce doit en contenir au moins un pour déclencher une alerte RAM ou un achat automatique. Le tableau local, lui, continue de l’afficher. Liste vide : aucun filtre.
 - Montants, mode réel, source Vinted et reprise en mode réel demandent une confirmation privée : « avant → après », 60 secondes, un seul usage. Le reste s’applique tout de suite.

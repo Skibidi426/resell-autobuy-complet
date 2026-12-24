@@ -117,6 +117,16 @@ async def notify(channel, engine, x):
         extra.append(str(x["score_affaire"]))
     if x.get("kit"):
         extra.append(f"kit {x['kit']}")
+    if x.get("regle_nom"):
+        extra.append(f"règle {x['regle_nom']}")
+    if x.get("score_confiance") is not None:
+        extra.append(f"confiance {x['score_confiance']}/100")
+    if x.get("marge_nette") is not None:
+        extra.append(f"marge {x['marge_nette']:.2f} €")
+    if x.get("defauts_detectes"):
+        extra.append("défauts " + ", ".join(x["defauts_detectes"]))
+    if x.get("raison_downgrade"):
+        extra.append(x["raison_downgrade"])
     suffix = (" · " + " · ".join(extra)) if extra else ""
     card = discord.Embed(
         title=f"DDR5 · {x['go']} Go · {x['format'] or 'format non précisé'} · {x['prix'] / 100:.2f} € hors frais{suffix}",
@@ -244,6 +254,55 @@ async def watch(client, engine, start, channel):
                                     await engine.trace(x["titre"], x["prix"], str(resultat))
                                 except discord.HTTPException as exc:
                                     LOG.warning("Trace non envoyée (%s)", type(exc).__name__)
+                    try:
+                        from regles_autocop import (
+                            charger as charger_regles,
+                            charger_compteurs,
+                            evaluer_annonce_regles,
+                            noter_achat_regle,
+                        )
+
+                        etat_regles = charger_regles(engine.root)
+                        if not etat_regles.get("pause_urgence"):
+                            dec = evaluer_annonce_regles(
+                                x, etat_regles.get("regles") or [], charger_compteurs(engine.root)
+                            )
+                            if dec.raison_downgrade and engine.panneaux is not None:
+                                cop = getattr(engine.panneaux, "cop", None)
+                                if cop is not None:
+                                    try:
+                                        await cop.send(
+                                            f"{dec.raison_downgrade} · {x.get('titre')}",
+                                            allowed_mentions=discord.AllowedMentions.none(),
+                                        )
+                                    except discord.HTTPException:
+                                        LOG.warning("Alerte description vague non envoyée")
+                            if (
+                                dec.decision == "autocop"
+                                and dec.regle
+                                and engine.panneaux is not None
+                            ):
+                                programmable = dict(dec.regle, programmable=True)
+                                resultat = await engine.executer_autocop(
+                                    x, regle=programmable, etat=etat,
+                                    panneaux=engine.panneaux,
+                                )
+                                if resultat:
+                                    try:
+                                        noter_achat_regle(
+                                            engine.root,
+                                            dec.regle.get("id"),
+                                            (x.get("prix") or 0) / 100,
+                                        )
+                                    except Exception:
+                                        pass
+                                    if engine.trace:
+                                        try:
+                                            await engine.trace(x["titre"], x["prix"], str(resultat))
+                                        except discord.HTTPException as exc:
+                                            LOG.warning("Trace non envoyée (%s)", type(exc).__name__)
+                    except Exception:
+                        LOG.warning("Évaluation des règles programmables impossible")
         try:
             from vinted_searcher import lire_alertes_ipc
 
@@ -302,7 +361,9 @@ async def main():
     )
     async with (
         async_playwright() as pw,
-        discord.Client(intents=discord.Intents(guilds=True)) as client,
+        discord.Client(
+            intents=discord.Intents(guilds=True, messages=True, message_content=True)
+        ) as client,
     ):
         await connexion(client)
         channel = await private_channel(client, cfg)
@@ -359,6 +420,23 @@ async def main():
 
             debut_veille = time.time()
             engine.panneaux = await asyncio.wait_for(_installer_salons(), timeout=45)
+            try:
+                from salon_autocop import installer as installer_autocop
+                from salons_pilote import prive as salon_prive
+
+                guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
+                if len(guilds) == 1:
+                    engine.salon_autocop = await installer_autocop(
+                        client,
+                        engine.root,
+                        channel.recipient.id,
+                        cfg,
+                        salon_prive,
+                        guilds[0],
+                        mp=channel,
+                    )
+            except Exception as exc:
+                logging.warning("Salon reglages-autocop indisponible (%s)", type(exc).__name__)
             salon = getattr(engine.panneaux, "reglages", None)
             if salon is not None:
                 salon.mp = channel

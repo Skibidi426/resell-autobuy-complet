@@ -46,6 +46,7 @@ dialog::backdrop{background:#0008}
   <button class="nav actif" data-tab="flux">Flux Live & Scores</button>
   <button class="nav" data-tab="stock">Inventaire & P&L</button>
   <button class="nav" data-tab="niches">Niches</button>
+  <button class="nav" data-tab="regles">Règles Autocop & Presets</button>
   <button class="nav" data-tab="alertes">Alertes & Sécurité</button>
   <button class="nav" data-tab="export">Export CSV</button>
   <div style="margin-top:auto" class="muted">Local · 127.0.0.1</div>
@@ -93,6 +94,29 @@ dialog::backdrop{background:#0008}
 </section>
 
 <section id="tab-niches" class="hidden"><div id="niches"></div></section>
+<section id="tab-regles" class="hidden">
+  <div class="row">
+    <button id="pause-autocop">Pause d'urgence Autocop</button>
+    <button class="alt" id="reprendre-autocop">Reprendre les règles</button>
+  </div>
+  <p class="muted">Les presets iPhone restent inactifs tant que tu ne les actives pas. DDR5 est en autobuy par défaut. Synchronisé avec <code>regles_autocop.json</code> et Discord.</p>
+  <h3>Presets 1-clic</h3>
+  <div class="row" id="presets"></div>
+  <h3>Règles actives</h3>
+  <div id="regles-liste"></div>
+  <h3>Simulateur Anti-Pièges</h3>
+  <div class="card">
+    <div class="row">
+      <label>Prix (€)<input id="sim-prix" inputmode="decimal" placeholder="90"></label>
+      <label>Avis vendeur<input id="sim-avis" inputmode="numeric" placeholder="12"></label>
+      <label>Note vendeur<input id="sim-note" inputmode="decimal" placeholder="4.8"></label>
+    </div>
+    <label>Titre<input id="sim-titre" maxlength="250" placeholder="iPhone 13 128Go"></label>
+    <label>Description<textarea id="sim-desc" maxlength="5000" placeholder="Batterie 91%, Face ID OK, aucun défaut, écran intact"></textarea></label>
+    <button id="sim-go">Simuler</button>
+    <div id="sim-out" class="card" style="margin-top:10px"></div>
+  </div>
+</section>
 <section id="tab-alertes" class="hidden"><div id="alertes"></div></section>
 <section id="tab-export" class="hidden">
   <p>Export comptable de l'inventaire P&L, sans secret.</p>
@@ -184,7 +208,7 @@ async function refresh(){
   last=head.rows[0]?.id||0;
   let key=[head.token,before,archive,head.dry].join('/');
   if(signature!==key){state=before?await api('etat/'+before):head;show();signature=key}
-  if(tab==='overview'||tab==='flux'||tab==='stock') chargerCrm();
+  if(tab==='overview'||tab==='flux'||tab==='stock'||tab==='regles') chargerCrm();
  }catch(e){$('status').textContent='Service indisponible · reconnexion automatique';$('list').replaceChildren();signature='';$('dialog').close()}
  finally{busy=false}
 }
@@ -208,6 +232,26 @@ async function chargerCrm(){
    $('flux').replaceChildren();
    if(!rows.length)$('flux').append(el('p','Aucun événement de flux pour ces filtres.'));
    for(const x of rows){const c=el('article','');c.className='card';c.append(el('strong',x.titre||''),el('div',(x.decision||'')+' · '+(x.raison||'')+' · '+euro(x.prix_cts)+' · '+(x.score||'')+' · '+(x.vendeur||'')));$('flux').append(c)}
+  }
+  if(tab==='regles'){
+   const snap=await api('api/autocop/regles');
+   $('presets').replaceChildren();
+   for(const p of snap.presets||[]){
+    const b=el('button',p.nom);b.className='alt';
+    b.onclick=async()=>{await api('api/autocop/presets/'+p.id,{actif:true});chargerCrm()};
+    $('presets').append(b)
+   }
+   $('regles-liste').replaceChildren();
+   if(snap.pause_urgence)$('regles-liste').append(el('p','Pause d’urgence active.'));
+   for(const r of snap.regles||[]){
+    const c=el('article','');c.className='card';
+    c.append(el('strong',r.nom+' · '+r.id),el('div',(r.actif?'active':'inactive')+' · '+r.mode+' · '+r.niche+' · max '+(r.prix_max_article||0)+' € · marge min '+(r.marge_min_euros||0)+' €'));
+    const off=el('button',r.actif?'Désactiver':'Activer');off.className='alt';
+    off.onclick=async()=>{await api('api/autocop/regles',Object.assign({},r,{actif:!r.actif}));chargerCrm()};
+    const del=el('button','Supprimer');
+    del.onclick=async()=>{await api('api/autocop/regles/'+r.id,undefined,'DELETE');chargerCrm()};
+    c.append(off,del);$('regles-liste').append(c)
+   }
   }
   if(tab==='stock'){
    const rows=await api('api/crm/inventaire'+($('s-statut').value?'?statut='+$('s-statut').value:''));
@@ -248,6 +292,16 @@ $('deal-form').onsubmit=async e=>{
  }catch(err){out.textContent=err.message}
 };
 $('f-go').onclick=()=>chargerCrm();
+$('pause-autocop').onclick=async()=>{await api('api/autocop/pause',{actif:true});chargerCrm()};
+$('reprendre-autocop').onclick=async()=>{await api('api/autocop/pause',{actif:false});chargerCrm()};
+$('sim-go').onclick=async()=>{
+ try{
+  const x=await api('api/autocop/simuler',{prix:$('sim-prix').value,titre:$('sim-titre').value,description:$('sim-desc').value,avis_vendeur:$('sim-avis').value,note_vendeur:$('sim-note').value});
+  const box=$('sim-out');box.replaceChildren();
+  box.append(el('strong','Verdict · '+(x.decision||'')),el('p',(x.texte||'')+' · règle '+(((x.regle||{}).nom)||'aucune')),el('p','Défauts : '+((x.defauts||[]).join(', ')||'aucun')+' · Red flags : '+((x.red_flags||[]).join(', ')||'aucun')),el('p','Score '+x.score_confiance+'/100 · réparation '+(x.cout_reparation||0)+' € · marge '+(x.marge_nette||0)+' € · ROI '+(x.roi_pct||0)+' %'));
+  if(x.raison_downgrade)box.append(el('p',x.raison_downgrade));
+ }catch(err){$('sim-out').textContent=err.message}
+};
 $('s-statut').onchange=()=>chargerCrm();
 $('hist').onclick=()=>{archive=!archive;before=0;refresh()};
 $('next').onclick=()=>{before=state.rows.at(-1).id;refresh()};

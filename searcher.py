@@ -470,6 +470,12 @@ def ingest(root, d, cfg, start=None):
             )
             if not candidate["motif"]:
                 x["auto_eligible"] = candidate
+    try:
+        from regles_autocop import enrichir_annonce
+
+        enrichir_annonce(root, x)
+    except Exception:
+        pass
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")

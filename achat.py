@@ -506,7 +506,18 @@ class Achat:
                 (r for r in etat.get("regles", []) if P.correspond(x, r, P.budget_centimes(etat))),
                 None,
             )
-        if not regle or not P.correspond(x, regle, P.budget_centimes(etat)):
+        programmable = bool(isinstance(regle, dict) and regle.get("programmable"))
+        if programmable:
+            try:
+                from regles_autocop import charger as charger_regles
+
+                if charger_regles(self.root).get("pause_urgence"):
+                    return None
+            except Exception:
+                return None
+            if not P.regle_programmable_ok(x, regle, P.budget_centimes(etat)):
+                return None
+        elif not regle or not P.correspond(x, regle, P.budget_centimes(etat)):
             return None
         dispo = self.budget_autocop_disponible()
         if dispo is None or dispo <= 0:
@@ -747,7 +758,16 @@ class Achat:
             etat = P.charger(self.root)
             if not (etat.get("arme") and etat.get("confirme")):
                 return "Pilote désarmé en cours de parcours. Aucun paiement."
-            if self.regle_auto not in etat.get("regles", []) or not P.correspond(x, self.regle_auto, P.budget_centimes(etat)):
+            programmable = bool(isinstance(self.regle_auto, dict) and self.regle_auto.get("programmable"))
+            if programmable:
+                from regles_autocop import trouver as trouver_regle
+
+                actuelle = trouver_regle(self.root, self.regle_auto.get("id"))
+                if not actuelle or not actuelle.get("actif") or actuelle.get("mode") != "autocop":
+                    return "Règle modifiée. Aucun paiement."
+                if not P.regle_programmable_ok(x, actuelle, P.budget_centimes(etat)):
+                    return "Règle modifiée. Aucun paiement."
+            elif self.regle_auto not in etat.get("regles", []) or not P.correspond(x, self.regle_auto, P.budget_centimes(etat)):
                 return "Règle modifiée. Aucun paiement."
             depense = self.depense_journaliere()
             if depense is None:
