@@ -167,24 +167,33 @@ def generer_annonce_revente(article=None, **kwargs):
         modele = data.get("modele") or modele or "iPhone"
         stockage = data.get("stockage") or stockage
         cap = f" {stockage} Go" if stockage else ""
-        titre = f"{modele}{cap} · {etat} · envoi rapide"
-        hashtags = "#iphone #apple #reconditionne #vinted"
+        titre = f"{modele}{cap} · état vérifié · envoi rapide"
+        hashtags = "#iphone #apple #vinted"
         details = [
             f"Modèle : {modele}",
+            f"Capacité : {stockage} Go" if stockage else "Capacité : voir photos",
             f"Stockage : {stockage} Go" if stockage else "Stockage : voir photos",
-            f"État : {etat}",
+            f"État : {etat} — état vérifié",
         ]
+        mots_cles = [modele, "iPhone"]
+        if stockage:
+            mots_cles.append(f"{stockage} Go")
+        mots_cles.append("état vérifié")
     else:
         go, fmt = _detecter_ddr5(titre_src + " " + notes)
         go = data.get("go") or go or 16
         fmt = data.get("format") or fmt or "DIMM"
-        titre = f"DDR5 {go} Go {fmt} · testée · envoi rapide"
-        hashtags = "#ddr5 #ram #pc #vinted"
+        titre = f"RAM DDR5 {go} Go {fmt} · état vérifié"
+        hashtags = "#ddr5 #ram #vinted"
+        if str(fmt).upper().replace("-", "") == "SODIMM":
+            hashtags += " #sodimm"
         details = [
             f"Capacité : {go} Go DDR5",
             f"Format : {fmt}",
-            f"État : {etat}",
+            f"Type : mémoire DDR5 {fmt}",
+            f"État : {etat} — état vérifié",
         ]
+        mots_cles = ["DDR5", f"{go} Go", str(fmt), "RAM", "état vérifié"]
     if pieces:
         details.append("Pièce changée : " + ", ".join(pieces))
     details.extend(
@@ -192,6 +201,7 @@ def generer_annonce_revente(article=None, **kwargs):
             "Article testé avant l'envoi.",
             "Envoi rapide et soigné, emballage protégé.",
             "Photos réelles de l'article.",
+            "Mots-clés : " + ", ".join(mots_cles) + ".",
         ]
     )
     if notes:
@@ -366,6 +376,216 @@ def preparer_photo_studio(source, ratio="4:5", badge=False, destination=None):
         dest.write_bytes(octets)
         out["chemin"] = str(dest)
     return out
+
+
+def _ratio_vinted_naturel(largeur, hauteur):
+    """Choisit 4:5 ou 1:1 selon le ratio d'origine, pour limiter le recadrage."""
+    actuel = (largeur / hauteur) if hauteur else 1.0
+    if abs(actuel - 1.0) <= abs(actuel - 0.8):
+        return 1, 1
+    return 4, 5
+
+
+def _boite_sujet(im):
+    """Boîte approximative du sujet : pixels distincts de la couleur de bord."""
+    gris = im.convert("L")
+    w, h = gris.size
+    if w < 8 or h < 8:
+        return None
+    pix = gris.load()
+    bords = []
+    for x in range(w):
+        bords.append(pix[x, 0])
+        bords.append(pix[x, h - 1])
+    for y in range(h):
+        bords.append(pix[0, y])
+        bords.append(pix[w - 1, y])
+    fond = sorted(bords)[len(bords) // 2]
+    seuil = 28
+    xs, ys = [], []
+    pas = max(1, min(w, h) // 180)
+    for y in range(0, h, pas):
+        for x in range(0, w, pas):
+            if abs(pix[x, y] - fond) >= seuil:
+                xs.append(x)
+                ys.append(y)
+    if len(xs) < 12:
+        return None
+    marge = max(4, int(min(w, h) * 0.03))
+    return (
+        max(0, min(xs) - marge),
+        max(0, min(ys) - marge),
+        min(w, max(xs) + marge),
+        min(h, max(ys) + marge),
+    )
+
+
+def _fenetre_recadre(w, h, rw, rh, sujet=None):
+    """Fenêtre au ratio demandé, centrée, décalée si besoin pour garder le sujet."""
+    cible = rw / rh if rh else 1.0
+    actuel = w / h if h else 1.0
+    if actuel > cible:
+        nw, nh = max(1, int(round(h * cible))), h
+    else:
+        nw, nh = w, max(1, int(round(w / cible)) if cible else h)
+    nw, nh = min(nw, w), min(nh, h)
+    left = max(0, (w - nw) // 2)
+    top = max(0, (h - nh) // 2)
+    if sujet:
+        sx0, sy0, sx1, sy1 = sujet
+        cx = (sx0 + sx1) / 2
+        cy = (sy0 + sy1) / 2
+        left = int(round(cx - nw / 2))
+        top = int(round(cy - nh / 2))
+        if sx1 - sx0 <= nw:
+            if sx0 < left:
+                left = sx0
+            if sx1 > left + nw:
+                left = sx1 - nw
+        if sy1 - sy0 <= nh:
+            if sy0 < top:
+                top = sy0
+            if sy1 > top + nh:
+                top = sy1 - nh
+        left = max(0, min(left, w - nw))
+        top = max(0, min(top, h - nh))
+    return left, top, left + nw, top + nh
+
+
+def _plafond_taille(im, maxi=1600):
+    w, h = im.size
+    cote = max(w, h)
+    if cote <= maxi:
+        return im
+    facteur = maxi / cote
+    mods = _pillow()
+    Image = mods[0]
+    return im.resize((max(1, int(w * facteur)), max(1, int(h * facteur))), Image.Resampling.LANCZOS)
+
+
+def optimiser_photo_naturelle(chemin_entree, chemin_sortie):
+    """Photo Vinted naturelle : recadrage propre, contraste léger, EXIF retiré.
+
+    Pillow uniquement. Aucun fond studio, aucun badge, aucun rendu « retouché ».
+    """
+    mods = _pillow()
+    if not mods:
+        raise ValueError("Pillow est requis pour optimiser une photo.")
+    Image, _Draw, _Enhance, ImageFilter, _Font = mods
+    from PIL import ImageOps
+
+    source = Path(chemin_entree)
+    if not source.is_file():
+        raise ValueError("Photo d'entrée introuvable")
+    with Image.open(source) as brut:
+        im = ImageOps.exif_transpose(brut)
+        im = im.convert("RGB")
+        im.load()
+    rw, rh = _ratio_vinted_naturel(*im.size)
+    sujet = _boite_sujet(im)
+    im = im.crop(_fenetre_recadre(im.size[0], im.size[1], rw, rh, sujet))
+    im = ImageOps.autocontrast(im, cutoff=1)
+    im = im.filter(ImageFilter.UnsharpMask(radius=0.7, percent=32, threshold=3))
+    im = _plafond_taille(im)
+    dest = Path(chemin_sortie)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    im.save(dest, format="JPEG", quality=90, optimize=True)
+    return dict(
+        ok=True,
+        pillow=True,
+        chemin=str(dest),
+        largeur=im.size[0],
+        hauteur=im.size[1],
+        ratio="1:1" if rw == 1 else "4:5",
+        exif_nettoye=True,
+        naturelle=True,
+        publication_auto=False,
+    )
+
+
+def _normaliser_etat(etat):
+    texte = _texte(etat, 80).lower()
+    texte = (
+        texte.replace("é", "e")
+        .replace("è", "e")
+        .replace("ê", "e")
+        .replace("à", "a")
+    )
+    if any(m in texte for m in ("pour piece", "hs", "casse", "hors service")):
+        return "pour_pieces", 0.48
+    if "comme neuf" in texte or "parfait" in texte:
+        return "comme_neuf", 1.04
+    if any(m in texte for m in ("neuf", "jamais servi")):
+        return "neuf", 1.08
+    if any(m in texte for m in ("correct", "satisfaisant", "usage", "use ")):
+        return "correct", 0.84
+    if "bon etat" in texte and "tres bon" not in texte:
+        return "bon", 0.93
+    return "tres_bon", 1.0
+
+
+def _prix_marche_base(categorie, modele):
+    niche = str(categorie or "").strip().lower()
+    texte = f"{categorie or ''} {modele or ''}"
+    if "iphone" in niche or "iphone" in texte.lower():
+        nom, stockage = _detecter_iphone(texte)
+        nom = nom or _texte(modele, 80) or "iPhone 13"
+        try:
+            from filtre_iphone import prix_revente_conseille
+
+            prix = float(prix_revente_conseille(nom, stockage or 0))
+            if prix > 0:
+                return "iphone", nom, prix
+        except Exception:
+            pass
+        try:
+            from niches import COUTS_IPHONE
+
+            table = COUTS_IPHONE.get(nom)
+            if table:
+                return "iphone", nom, float(table["revente"])
+        except Exception:
+            pass
+        return "iphone", nom, 150.0
+    go, fmt = _detecter_ddr5(texte)
+    go = go or 16
+    fmt = fmt or "DIMM"
+    return "ddr5", f"DDR5 {go} Go {fmt}", float(PRIX_DDR5.get(go, 55.0))
+
+
+def estimer_courbe_prix_revente(categorie, modele, etat, prix_achat, cout_pieces=0.0):
+    """Courbe vente rapide / marché / marge max pour le curseur du Dashboard."""
+    niche, modele_ok, base = _prix_marche_base(categorie, modele)
+    etat_cle, facteur = _normaliser_etat(etat)
+    prix_marche = round(max(1.0, base * facteur), 2)
+    prix_vente_rapide = round(max(1.0, prix_marche * 0.88), 2)
+    prix_marge_max = round(prix_marche * 1.12, 2)
+    achat = round(_euros(prix_achat), 2)
+    pieces = round(_euros(cout_pieces), 2)
+    cout = round(achat + pieces, 2)
+
+    def _marge(prix):
+        return round(prix - cout, 2)
+
+    marge_marche = _marge(prix_marche)
+    roi = round((marge_marche / cout) * 100, 1) if cout > 0 else 0.0
+    return dict(
+        categorie=niche,
+        modele=modele_ok,
+        etat=etat_cle,
+        prix_achat=achat,
+        cout_pieces=pieces,
+        cout_total=cout,
+        prix_vente_rapide=prix_vente_rapide,
+        prix_marche=prix_marche,
+        prix_marge_max=prix_marge_max,
+        marge_nette_rapide=_marge(prix_vente_rapide),
+        marge_nette_marche=marge_marche,
+        marge_nette_max=_marge(prix_marge_max),
+        roi_pct_marche=roi,
+        delai_vente_rapide="24-48h",
+        publication_auto=False,
+    )
 
 
 def _racine(root):

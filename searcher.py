@@ -615,6 +615,7 @@ def cfg_live(cfg):
         "plafond_livre_euros",
         "budget_jour",
         "format_ram",
+        "mots_inclus",
         "mots_exclus",
         "source_annonces",
         "formats",
