@@ -157,6 +157,9 @@ class Handler(BaseHTTPRequestHandler):
             if chemin == "/api/stock/kanban":
                 import serveur_crm
                 return serveur_crm.get_stock_kanban(self)
+            if chemin == "/api/stock/repricing":
+                import serveur_crm
+                return serveur_crm.get_stock_repricing(self)
             if chemin.startswith("/etat/"):
                 before = int(chemin[6:])
                 with database(s.root) as db:

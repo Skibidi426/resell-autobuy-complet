@@ -3,8 +3,9 @@
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
 uniquement les payloads, sans secret et sans modifier le tableau HTML.
 
-Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`)
-et la synthèse kanban (`/api/stock/kanban`) sont aussi exposés ici pour
+Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`),
+la synthèse kanban (`/api/stock/kanban`) et le repricing stock
+(`/api/stock/repricing`) sont aussi exposés ici pour
 ``Handler.dispatch`` ; ils réutilisent ``self.reply`` et respectent donc
 les en-têtes (CSP, cache…) déjà posés par ce dernier.
 """
@@ -105,8 +106,42 @@ def payload_historique(root, cfg=None, limite=50):
     )
 
 
+def _query_params(chemin):
+    from urllib.parse import parse_qs, urlparse
+
+    brut = str(chemin or "")
+    if "?" not in brut:
+        return {}
+    return {k: v[0] for k, v in parse_qs(urlparse(brut).query).items() if v}
+
+
+def payload_repricing(root, cfg=None, jours_stagnation=5, jours_retard_colis=7, marge_min_eur=10.0):
+    from repricing_stock import analyser_stock
+
+    cfg = cfg or {}
+    relais = None
+    points = cfg.get("point_relais") or []
+    if isinstance(points, (list, tuple)) and points:
+        relais = str(points[0])
+    elif isinstance(points, str) and points.strip():
+        relais = points.strip()
+    resultat = analyser_stock(
+        root,
+        jours_stagnation=jours_stagnation,
+        jours_retard_colis=jours_retard_colis,
+        marge_min_eur=marge_min_eur,
+        point_relais=relais,
+    )
+    resultat["ok"] = True
+    resultat["dry_run"] = bool(cfg.get("dry_run", True))
+    resultat["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
+    resultat["autocop"] = bool(cfg.get("autocop", False))
+    return resultat
+
+
 def traiter_get(chemin, root, cfg=None, limite=50):
-    """Retourne (payload, code) pour /api/systeme/* et /api/checkouts/*, sinon None."""
+    """Retourne (payload, code) pour /api/systeme/*, /api/checkouts/* et /api/stock/repricing, sinon None."""
+    params = _query_params(chemin)
     chemin = str(chemin or "").split("?", 1)[0]
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
@@ -118,6 +153,17 @@ def traiter_get(chemin, root, cfg=None, limite=50):
         return payload_historique(root, cfg, limite=limite), 200
     if chemin.startswith("/api/checkouts/"):
         return {}, 404
+    if chemin == "/api/stock/repricing":
+        return (
+            payload_repricing(
+                root,
+                cfg,
+                jours_stagnation=params.get("jours_stagnation", 5),
+                jours_retard_colis=params.get("jours_retard_colis", 7),
+                marge_min_eur=params.get("marge_min_eur", 10.0),
+            ),
+            200,
+        )
     return None
 
 
@@ -239,4 +285,18 @@ def get_stock_kanban(handler):
     import compta_export
 
     handler.reply(compta_export.synthese_kanban(handler.server.root))
+
+
+def get_stock_repricing(handler):
+    """GET /api/stock/repricing — propositions de baisse et alertes colis (JSON)."""
+    q = handler._qs()
+    handler.reply(
+        payload_repricing(
+            handler.server.root,
+            handler.server.cfg,
+            jours_stagnation=q.get("jours_stagnation", 5),
+            jours_retard_colis=q.get("jours_retard_colis", 7),
+            marge_min_eur=q.get("marge_min_eur", 10.0),
+        )
+    )
 
