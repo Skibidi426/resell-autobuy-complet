@@ -2,6 +2,11 @@
 
 Le serveur HTTP historique reste `assistant_ram.py`. Ce module construit
 uniquement les payloads, sans secret et sans modifier le tableau HTML.
+
+Les exports comptables (`/api/compta/export.csv`, `/api/compta/export.html`)
+et la synthèse kanban (`/api/stock/kanban`) sont aussi exposés ici pour
+``Handler.dispatch`` ; ils réutilisent ``self.reply`` et respectent donc
+les en-têtes (CSP, cache…) déjà posés par ce dernier.
 """
 from __future__ import annotations
 
@@ -114,3 +119,30 @@ def traiter_get(chemin, root, cfg=None, limite=50):
     if chemin.startswith("/api/checkouts/"):
         return {}, 404
     return None
+
+
+def get_export_csv(handler):
+    """GET /api/compta/export.csv — CSV UTF-8 (BOM) séparateur « ; »."""
+    import compta_export
+
+    mois = handler._qs().get("mois")
+    body = compta_export.export_csv(handler.server.root, mois)
+    handler.reply(body, content_type="text/csv; charset=utf-8")
+
+
+def get_export_html(handler):
+    """GET /api/compta/export.html — synthèse imprimable style Stripe."""
+    import compta_export
+
+    mois = handler._qs().get("mois")
+    handler.reply(
+        compta_export.export_html(handler.server.root, mois).encode("utf-8"),
+        content_type="text/html; charset=utf-8",
+    )
+
+
+def get_stock_kanban(handler):
+    """GET /api/stock/kanban — stock par étape (JSON)."""
+    import compta_export
+
+    handler.reply(compta_export.synthese_kanban(handler.server.root))
