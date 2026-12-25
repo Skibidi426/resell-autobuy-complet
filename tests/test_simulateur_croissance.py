@@ -259,6 +259,20 @@ class SimulationCroissance(unittest.TestCase):
 
 
 class ClassementOpportunites(unittest.TestCase):
+    def test_grosse_marge_ronde_reste_en_euros(self):
+        base = dict(niche="iphone", prix="300", vendeur="paul")
+        res = classer_opportunites([dict(base, titre="a", marge_nette=60.0), dict(base, titre="b", marge_nette=250.0)])
+        self.assertEqual([(x["titre"], x["marge_estimee_eur"]) for x in res["opportunites"]], [("b", 250.0), ("a", 60.0)])
+
+    def test_annonces_a_perte_en_dernier_et_a_eviter(self):
+        def annonce(titre, prix):
+            return dict(titre=titre, niche="iphone", prix=prix, prix_revente="200", vendeur="paul")
+
+        res = classer_opportunites([annonce("a -150", "350"), annonce("b -100", "300"), annonce("c +60", "140")])
+        self.assertEqual([x["titre"] for x in res["opportunites"]], ["c +60", "b -100", "a -150"])
+        self.assertEqual([x["verdict"] for x in res["opportunites"][1:]], ["eviter", "eviter"])
+        self.assertNotEqual(res["opportunites"][0]["verdict"], "eviter")
+
     def test_pepite_ddr5_devant_piege_iphone(self):
         res = classer_opportunites(
             [piege_iphone(), pepite_ddr5(), pepite_iphone()],

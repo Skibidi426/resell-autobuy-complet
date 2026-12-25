@@ -779,10 +779,7 @@ def _marge_annonce(annonce):
         if annonce.get(cle) not in (None, ""):
             n = _nombre(annonce.get(cle), None)
             if n is not None:
-                # Une marge en centimes plausible (> 200) sans suffixe euro.
-                if cle in ("marge_estimee", "marge_nette") and abs(n) >= 200 and n == int(n):
-                    return _arrondi(n / 100.0)
-                return _arrondi(n)
+                return _arrondi(n)  # toujours en euros : 250 reste 250 €, pas 2,50 €
     prix = None
     if annonce.get("prix_cts") not in (None, ""):
         prix = _euros_cts(annonce.get("prix_cts"))
@@ -973,7 +970,7 @@ def _evaluer_opportunite(annonce):
     )
     if risque >= 75:
         score = min(score, 32.0)
-    if confiance < 30:
+    if confiance < 30 or (marge is not None and marge < 0):
         score = min(score, 35.0)
     score_i = int(max(0, min(100, round(score))))
     verdict = _verdict_depuis_score(score_i, risque, confiance)
@@ -1043,6 +1040,7 @@ def classer_opportunites(annonces: list[dict], *, limite: int = 25) -> dict:
     evaluees.sort(
         key=lambda x: (
             -int(x.get("score_opportunite") or 0),
+            -float(x.get("marge_estimee_eur") or 0),
             str(x.get("titre") or ""),
         )
     )

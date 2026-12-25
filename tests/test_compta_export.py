@@ -65,6 +65,16 @@ class ComptaFonctions(unittest.TestCase):
         self.assertEqual(tout[:3], b"\xef\xbb\xbf")
         self.assertNotIn(b",", tout.split(b"\r\n")[0])
 
+    def test_profit_des_ventes_sans_le_stock(self):
+        # 140 € gagnés, 420 € encore en stock : la synthèse annonçait une perte.
+        for deal in (dict(DEAL, statut="vendu", prix_achat_cts=16000, frais_vinted_cts=500, cout_reparation_cts=4000,
+                          prix_revente_reel_cts=34500), dict(DEAL, prix_achat_cts=42000)):
+            crm.ajouter_inventaire(self.root, deal)
+        t = compta_export._totaux(crm.lister_inventaire(self.root))
+        self.assertEqual((t["profit"], t["roi_pct"]), (14000, 68.29))
+        self.assertGreater(t["achats"], 42000)  # les achats du stock restent affichés
+        self.assertIn("140,00 €", compta_export.export_html(self.root))
+
     def test_html_chiffres_totaux_et_echappement(self):
         crm.ajouter_inventaire(self.root, dict(DEAL))
         html = compta_export.export_html(self.root)

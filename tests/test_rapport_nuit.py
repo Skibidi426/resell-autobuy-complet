@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import discord
 
+import rapport_nuit
+
 from assistant_ram import Handler, Serveur
 from journal_checkout import enregistrer_checkout
 from rapport_nuit import (
@@ -115,6 +117,15 @@ class BilanGeneration(unittest.TestCase):
         self.assertEqual(bilan["source_annonces"], "dossier")
         self.assertFalse(bilan["autocop"])
         json.dumps(bilan)
+
+    def test_pas_de_meilleure_affaire_sans_cote_ni_a_perte(self):
+        base = dict(vendeur="paul", niche="iphone", avis_vendeur=50, note_vendeur=4.9)
+        top = rapport_nuit._top_affaires([
+            dict(base, titre="cote inconnue", prix="300"),
+            dict(base, titre="à perte", prix="300", prix_revente="250"),
+            dict(base, titre="bonne", prix="150", prix_revente="250"),
+        ])
+        self.assertEqual([x["titre"] for x in top], ["bonne"])
 
     def test_scans_ddr5_iphone_vitesse_et_top(self):
         ingest(self.root, DDR5, self.cfg)
