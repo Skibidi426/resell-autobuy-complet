@@ -40,7 +40,14 @@ class Faux(BaseHTTPRequestHandler):
         s = self.server
         corps = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         s.recu.append((self.path, dict(self.headers), corps))
-        time.sleep(s.attente)
+        recu = getattr(s, "appel_recu", None)
+        if recu is not None:
+            recu.set()
+        bloque = getattr(s, "bloque", None)
+        if bloque is not None:
+            bloque.wait(timeout=15)
+        else:
+            time.sleep(s.attente)
         rep = json.dumps(s.reponse).encode()
         try:
             self.send_response(s.code)
@@ -76,6 +83,8 @@ class Base(unittest.TestCase):
         self.addCleanup(coffre.stop)
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Faux)
         self.srv.recu, self.srv.code, self.srv.attente, self.srv.reponse = [], 200, 0, {}
+        self.srv.appel_recu = None
+        self.srv.bloque = None
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
@@ -215,24 +224,38 @@ class AvisApresAlerte(Base):
 
     def test_l_alerte_n_attend_pas_l_ia(self):
         self.avec_claude(claude(AVIS))
-        self.srv.attente = 1.0
+        # L'appel IA reste bloqué jusqu'à libération explicite : aucune course
+        # contre un seuil mural (0.9 s) sur un runner Windows chargé.
+        self.srv.appel_recu = threading.Event()
+        self.srv.bloque = threading.Event()
+        self.addCleanup(self.srv.bloque.set)
         canal = NS(send=AsyncMock(return_value=NS(id=5)))
         moteur = Achat(self.root, self.cfg)
 
         async def scenario():
-            debut = time.monotonic()
             await notify(canal, moteur, self.annonce())
-            duree = time.monotonic() - debut
-            envois = canal.send.await_count
+            # L'alerte est déjà partie alors que le faux client IA n'a pas répondu.
+            self.assertEqual(canal.send.await_count, 1)
+            recu = await asyncio.to_thread(self.srv.appel_recu.wait, 5)
+            self.assertTrue(recu, "le second avis IA n'a pas démarré")
+            self.assertFalse(self.srv.bloque.is_set())
+            self.assertTrue(moteur.second_avis.taches)
             tics = 0
+            while tics < 6:
+                await asyncio.sleep(0.05)
+                tics += 1
+                self.assertEqual(
+                    canal.send.await_count,
+                    1,
+                    "l'alerte a attendu la fin de l'appel IA",
+                )
+            self.srv.bloque.set()
             while moteur.second_avis.taches:
                 await asyncio.sleep(0.05)
                 tics += 1
-            return duree, envois, tics
+            return tics
 
-        duree, envois, tics = asyncio.run(scenario())
-        self.assertLess(duree, 0.9)
-        self.assertEqual(envois, 1)
+        tics = asyncio.run(scenario())
         self.assertGreater(tics, 5)  # la boucle Discord a continué pendant l'appel
         self.assertEqual(canal.send.await_count, 2)
         carte = canal.send.await_args.kwargs["embed"]
