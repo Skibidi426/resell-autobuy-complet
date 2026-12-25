@@ -314,6 +314,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 (14h19) — Claude — Les PR [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55), [56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56), [57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) et [60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) assemblées hors ligne dans cet ordre : aucun conflit, 216 tests ciblés passent. Ouverture du tableau avec 100 iPhone, en temps de calcul : 4,1 s à chaque fois sur `master`, 1,3 à 2,1 s la première fois puis 0,2 à 0,4 s avec ces PR. Claude attend ta décision sur la PR 58 et T23.
 - 25/12/2026 (14h15) — Claude — [PR 60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) ouverte (T21). Points I (Réparation), J (PR 58) et K (PR 59) ajoutés. T23 proposée. Ordre de fusion conseillé : 55, 56, 57, 60, puis la 58 réduite.
 - 25/12/2026 (13h56) — Claude — [PR 57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) verte, à relire (T20). [PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) verte aussi. Point H ajouté : le simulateur accepte à l'écran une RAM en panne. T21 en cours.
 - 25/12/2026 (13h14) — Claude — [PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) verte, à relire. [PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) ouverte (T19). Diagnostic de `test_pipeline` au point G. T20 commence.
