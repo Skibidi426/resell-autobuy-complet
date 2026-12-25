@@ -65,8 +65,12 @@ class Niches(unittest.TestCase):
         ):
             with self.subTest(titre=titre):
                 self.assertEqual(modele_iphone(titre), modele)
-        self.assertIsNone(modele_iphone("iPhone 14 Pro écran cassé"))
-        self.assertIsNone(modele_iphone("iPhone 15 Plus"))
+        # R3 : les modèles Pro, Pro Max et Plus sont désormais reconnus.
+        self.assertEqual(modele_iphone("iPhone 14 Pro écran cassé"), "iPhone 14 Pro")
+        self.assertEqual(modele_iphone("iPhone 15 Plus"), "iPhone 15 Plus")
+        self.assertEqual(modele_iphone("iPhone 14 Pro Max"), "iPhone 14 Pro Max")
+        # Hors liste 11–15 : toujours refusé.
+        self.assertIsNone(modele_iphone("iPhone 16 Pro"))
 
     def test_rejets_durs_icloud_imei_carte_mere(self):
         live = cfg(niches_actives=["iphone"])

@@ -348,6 +348,10 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         from reparation_crm import payload_opportunites as payload_reparations
 
         return payload_reparations(root, cfg=cfg, query=query), 200
+    if chemin == "/api/reparations/pieces-a-commander":
+        from reparation_crm import payload_pieces_a_commander
+
+        return payload_pieces_a_commander(root, cfg=cfg, query=query), 200
     if chemin.startswith("/api/reparations/"):
         return {}, 404
     return None
@@ -853,6 +857,11 @@ def _routes_get(handler, chemin):
         from reparation_crm import payload_opportunites as payload_reparations
 
         handler.reply(payload_reparations(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin == "/api/reparations/pieces-a-commander":
+        from reparation_crm import payload_pieces_a_commander
+
+        handler.reply(payload_pieces_a_commander(racine, cfg=handler.server.cfg, query=q))
         return True
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)

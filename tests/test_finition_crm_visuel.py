@@ -473,5 +473,27 @@ class VuesEdge(unittest.TestCase):
         self.sans_defaut(faibles)
 
 
+
+class ReparationEtFiscaliteAffichage(unittest.TestCase):
+    def test_onglet_reparation_prix_max_donneurs_et_commandes(self):
+        html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Prix max à payer", html)
+        self.assertIn('id="rp-donneurs"', html)
+        self.assertIn('id="rp-commandes"', html)
+        self.assertIn("Jamais un téléphone bloqué iCloud, volé", html)
+        self.assertIn("prix_max_a_payer_eur", js)
+        self.assertIn("pieces_a_commander", js)
+        self.assertIn("Donneur de pièces", js)
+        self.assertNotIn("innerHTML", js.split("function renderCommandes")[1].split("function preparerSimulateur")[0])
+
+    def test_fiscalite_erreur_visible_sans_zero_silencieux(self):
+        html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="fisc-erreur"', html)
+        self.assertIn("Déclaration URSSAF impossible à lire", js)
+        self.assertIn("Aucun montant à 0 €", js)
+
+
 if __name__ == "__main__":
     unittest.main()

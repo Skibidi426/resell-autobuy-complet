@@ -344,12 +344,12 @@ def test_pieces_filtre(racine_pleine, modele, references):
 
 @pytest.mark.parametrize("prix", ["inf", "nan"])
 def test_pieces_prix_infini(tmp_path, prix):
-    """Le formulaire du stock accepte « inf » : la carte ne doit pas l'afficher comme un montant."""
-    stock_pieces.enregistrer_mouvement(
-        dict(type="entree", modele="iPhone 13", piece="batterie", quantite=1, prix_unitaire=prix), root=tmp_path
-    )
+    """« inf » et « nan » sont refusés à l'enregistrement : ils ne peuvent plus s'afficher comme un montant."""
+    with pytest.raises(ValueError, match="Prix unitaire invalide"):
+        stock_pieces.enregistrer_mouvement(
+            dict(type="entree", modele="iPhone 13", piece="batterie", quantite=1, prix_unitaire=prix), root=tmp_path
+        )
     texte = en_texte(lancer(tmp_path, "pieces").reponse().embed)
-    assert "1 référence(s)" in texte
     assert "inf €" not in texte and "nan €" not in texte
 
 
