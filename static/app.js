@@ -1278,11 +1278,14 @@ async function loadCroissance() {
 function renderCroissance(sim) {
   const sc = sim.scenarios || {}, re = sim.courbe || [], pr = (sc.prudent || {}).courbe || [], ag = (sc.agressif || {}).courbe || [];
   $('cr-capital').placeholder = nf.format(sim.capital_depart_eur);
-  $('cr-marge').placeholder = nf.format(sim.marge_nette_moyenne_eur);
-  $('cr-rotation').placeholder = nf.format(sim.rotation_jours);
-  $('cr-flips').placeholder = String(sim.flips_simultanes_max);
   const cal = sim.calibration_reelle;
-  $('cr-calib').textContent = cal ? 'calibré sur ' + cal.nb_ventes + ' vente(s) réelle(s)' : 'paramètres par défaut · aucune vente terminée au stock';
+  $('cr-marge').placeholder = cal ? nf.format(sim.marge_nette_moyenne_eur) : '';
+  $('cr-rotation').placeholder = cal ? nf.format(sim.rotation_jours) : '';
+  $('cr-flips').placeholder = String(sim.flips_simultanes_max);
+  const manque = sim.ventes_min_projection - sim.nb_ventes_reelles, dispo = sim.projection_disponible;
+  $('cr-calib').textContent = sim.hypothese ? 'hypothèse saisie, pas une prévision' : cal ? 'au rythme de tes ' + cal.nb_ventes + ' ventes réelles' : '';
+  for (const id of ['cr-kpis', 'cr-legend']) $(id).hidden = !dispo;
+  $('cr-jalons').parentElement.hidden = !dispo;
   const j2 = sim.jours_pour_doubler;
   $('cr-kpis').replaceChildren(
     tile('Capital final', eurE(sim.capital_final_eur), 'départ ' + eurE(sim.capital_depart_eur) + ' · J' + sim.horizon_jours),
@@ -1308,7 +1311,7 @@ function renderCroissance(sim) {
       { label: 'Profit cumulé', value: signeE(re[i].profit_cumule_eur) },
       { label: 'Flips', value: num(re[i].flips_cumules) }
     ],
-    empty: 'Projection indisponible.'
+    empty: dispo ? 'Projection indisponible.' : sim.nb_ventes_reelles + ' vente(s) réelle(s) sur ' + sim.ventes_min_projection + '. Encore ' + manque + ' pour une projection fiable. Pour tester une idée, remplis Marge et Rotation.'
   });
   if (S.view === 'croissance') S.redraw.croissance();
   const hz = sim.horizon_jours;

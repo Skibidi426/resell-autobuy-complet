@@ -56,6 +56,22 @@ VENTES_REELLES = [
 ]
 
 
+def ventes(n=10, tous_les_jours=6):
+    """``n`` ventes à 30 € de marge, gardées 5 jours, une tous les ``tous_les_jours`` jours."""
+    t0, jour = 1_700_000_000, 86400
+    return [
+        dict(
+            statut="vendu",
+            niche="ddr5",
+            prix_achat_cts=4000,
+            prix_revente_reel_cts=7000,
+            created_at=t0 + i * tous_les_jours * jour,
+            vendu_at=t0 + (i * tous_les_jours + 5) * jour,
+        )
+        for i in range(n)
+    ]
+
+
 def pepite_ddr5(**kw):
     base = dict(
         titre="Barrette RAM DDR5 16 Go DIMM",
@@ -169,11 +185,12 @@ class SimulationCroissance(unittest.TestCase):
             self.assertEqual(len(sim["scenarios"][nom]["courbe"]), 46)
 
     def test_calibration_depuis_historique_reel(self):
-        sim = simuler_croissance_capital(historique_stock=VENTES_REELLES)
+        historique = VENTES_REELLES * 5
+        sim = simuler_croissance_capital(historique_stock=historique)
         cal = sim["calibration_reelle"]
         self.assertIsNotNone(cal)
         self.assertTrue(cal["active"])
-        self.assertEqual(cal["nb_ventes"], 2)
+        self.assertEqual(cal["nb_ventes"], 10)
         self.assertAlmostEqual(cal["marge_nette_moyenne_eur"], 34.0, places=2)
         self.assertAlmostEqual(cal["rotation_jours"], 5.0, places=2)
         self.assertAlmostEqual(sim["marge_nette_moyenne_eur"], 34.0, places=2)
@@ -181,16 +198,31 @@ class SimulationCroissance(unittest.TestCase):
         force = simuler_croissance_capital(
             marge_nette_moyenne_eur=20.0,
             rotation_jours=8.0,
-            historique_stock=VENTES_REELLES,
+            historique_stock=historique,
         )
         self.assertAlmostEqual(force["marge_nette_moyenne_eur"], 20.0, places=2)
         self.assertAlmostEqual(force["rotation_jours"], 8.0, places=2)
         self.assertIsNotNone(force["calibration_reelle"])
 
-    def test_calibration_ignoree_si_moins_de_deux_ventes(self):
-        sim = simuler_croissance_capital(historique_stock=VENTES_REELLES[:1])
-        self.assertIsNone(sim["calibration_reelle"])
-        self.assertAlmostEqual(sim["marge_nette_moyenne_eur"], 28.0, places=2)
+    def test_calibration_ignoree_sous_dix_ventes(self):
+        self.assertIsNone(simuler_croissance_capital(historique_stock=ventes(9))["calibration_reelle"])
+        self.assertIsNotNone(simuler_croissance_capital(historique_stock=ventes(10))["calibration_reelle"])
+        # Un prix de revente saisi d'avance sur un article en vente n'est pas une vente.
+        en_vente = dict(ventes(1)[0], statut="en_vente")
+        self.assertIsNone(simuler_croissance_capital(historique_stock=ventes(9) + [en_vente])["calibration_reelle"])
+
+    def test_projection_suit_le_rythme_reel(self):
+        # Dix ventes en 59 jours, soit 15 en 90 jours : l'outil en annonçait 143.
+        sim = simuler_croissance_capital(historique_stock=ventes(10))
+        self.assertEqual(sim["flips_simultanes_max"], 1)
+        self.assertLessEqual(sim["flips_cumules"], 18)
+        self.assertLess(sim["multiplicateur"], 3)
+        # Trois ventes par jour gardées cinq jours : quinze achats en cours.
+        rapide = simuler_croissance_capital(historique_stock=ventes(90, 1 / 3))
+        self.assertTrue(12 <= rapide["flips_simultanes_max"] <= 15, rapide["flips_simultanes_max"])
+        # Dix ventes le même jour ne font pas dix ventes par jour.
+        self.assertLessEqual(simuler_croissance_capital(historique_stock=ventes(10, 0))["flips_simultanes_max"], 2)
+        self.assertEqual(simuler_croissance_capital(historique_stock=ventes(10), flips_simultanes_max=8)["flips_simultanes_max"], 8)
 
     def test_capital_nul_ou_negatif_borne(self):
         zero = simuler_croissance_capital(capital_depart=0.0, horizon_jours=10)
@@ -358,8 +390,9 @@ class RoutesHttpCroissance(unittest.TestCase):
         self.assertIn("application/json", ctype)
         data = json.loads(body)
         self.assertTrue(data["ok"])
-        self.assertIn("courbe", data)
-        self.assertIn("scenarios", data)
+        self.assertFalse(data["projection_disponible"])
+        self.assertEqual((data["courbe"], data["scenarios"]), ([], {}))
+        self.assertIsNone(data["capital_final_eur"])
         self.assertIn("profit_mensuel_estime_eur", data)
         self.assertIn("multiplicateur", data)
         self.assertIn("jours_pour_doubler", data)
@@ -441,16 +474,26 @@ class RoutesHttpCroissance(unittest.TestCase):
         self.assertIn(b"Resell CRM", body)
 
     def test_simulation_lit_stock_json(self):
-        (self.root / "stock.json").write_text(
-            json.dumps({"articles": VENTES_REELLES}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        code, body, _ = self._get("/api/croissance/simulation")
-        self.assertEqual(code, 200)
-        data = json.loads(body)
+        def simulation(articles, params=""):
+            (self.root / "stock.json").write_text(json.dumps({"articles": articles}), encoding="utf-8")
+            code, body, _ = self._get("/api/croissance/simulation" + params)
+            self.assertEqual(code, 200)
+            return json.loads(body)
+
+        data = simulation(ventes(10))
         self.assertEqual(data["source_stock"], "stock.json")
-        self.assertIsNotNone(data["calibration_reelle"])
-        self.assertEqual(data["calibration_reelle"]["nb_ventes"], 2)
+        self.assertTrue(data["projection_disponible"])
+        self.assertEqual(data["calibration_reelle"]["nb_ventes"], 10)
+        data = simulation(VENTES_REELLES)
+        self.assertFalse(data["projection_disponible"])
+        self.assertEqual((data["nb_ventes_reelles"], data["ventes_min_projection"]), (2, 10))
+        self.assertEqual(data["courbe"], [])
+        # Une hypothèse complète reste calculable, et elle est signalée comme telle.
+        self.assertFalse(simulation(VENTES_REELLES, "?marge=20")["projection_disponible"])
+        self.assertFalse(simulation(VENTES_REELLES, "?marge=x&rotation=y")["projection_disponible"])
+        data = simulation(VENTES_REELLES, "?marge=20&rotation=6")
+        self.assertTrue(data["projection_disponible"] and data["hypothese"])
+        self.assertEqual(len(data["courbe"]), 91)
 
 
 if __name__ == "__main__":

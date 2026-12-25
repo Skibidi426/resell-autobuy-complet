@@ -366,25 +366,6 @@ def charger_annonces(root, depuis_ts):
     return _dedupliquer(rows), sources
 
 
-def _lire_jsonl(chemin):
-    chemin = Path(chemin)
-    if not chemin.is_file():
-        return []
-    rows = []
-    try:
-        brut = chemin.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    for ligne in brut.splitlines():
-        ligne = ligne.strip()
-        if not ligne:
-            continue
-        item = _charger_json_ligne(ligne)
-        if item is not None:
-            rows.append(item)
-    return rows
-
-
 def _lire_json(chemin):
     chemin = Path(chemin)
     if not chemin.is_file():
@@ -568,7 +549,10 @@ def _est_reel(statut):
 
 
 def _achats_fenetre(root, depuis_ts, jusqua_ts, dry_run=True):
-    lignes = _lire_jsonl(Path(root) / "journal_checkouts.jsonl")
+    import lecture_checkouts
+
+    # Lecture seule via lecture_checkouts : rien n'est créé sous la racine.
+    lignes = lecture_checkouts.lire_checkouts(root)
     simules = 0
     reels = 0
     autres = 0
@@ -585,12 +569,18 @@ def _achats_fenetre(root, depuis_ts, jusqua_ts, dry_run=True):
             reels += 1
         else:
             autres += 1
+    latence = lecture_checkouts.stats(rows=retenues)
     return dict(
         reels=reels,
         simules=simules,
         autres=autres,
         total=len(retenues),
-        journal_present=(Path(root) / "journal_checkouts.jsonl").is_file(),
+        journal_present=lecture_checkouts.chemin_journal(root).is_file(),
+        checkout_ms_p50=latence["checkout_ms"]["p50"],
+        checkout_ms_p95=latence["checkout_ms"]["p95"],
+        sous_seconde=latence["sous_seconde"],
+        taux_sous_seconde=latence["taux_sous_seconde"],
+        dernier_statut=latence["dernier_statut"],
     )
 
 
@@ -783,6 +773,11 @@ def formater_bilan_discord(bilan):
         value=(
             f"Réels · **{int(achats.get('reels') or 0)}**\n"
             f"Simulés · **{int(achats.get('simules') or 0)}**"
+            + (
+                f"\nCheckout p50 · {float(achats.get('checkout_ms_p50') or 0):.0f} ms"
+                if achats.get("total")
+                else ""
+            )
         ),
         inline=True,
     )
