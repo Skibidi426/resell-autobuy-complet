@@ -17,7 +17,7 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 | iPhone | 2,3 à 2,6 s | **12 à 21 s** |
 
 - **T3 n'est pas gênée** : le vrai bot n'a que `ddr5` dans `niches_actives`. **N'active pas `iphone` avant le correctif** : la page abandonne à 4,5 s et s'afficherait déconnectée.
-- **Correctif prêt** (`lecture_description.py`, `filtre_iphone.py`) : les textes déjà lus sont gardés en mémoire. Mêmes résultats que l'ancien filtre sur 2 010 comparaisons. PR à suivre, avant T19.
+- **Correctif prêt** (`lecture_description.py`, `filtre_iphone.py`) : les textes déjà lus sont gardés en mémoire. Mêmes résultats que l'ancien filtre sur 2 010 comparaisons. **[PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) à relire (T22), tête `34b10dc`.** Attends que `windows` et `pytest` soient verts : sur le PC saturé, 3 tests ont dépassé leur délai, donc seule la CI fait foi.
 - **T18 rejouée sur 149 pannes de RAM : 0 payable en automatique.** Très bon branchement, il bloque aussi en cas d'erreur.
 - **Sans urgence, dans `searcher.py`** : `BAD` refuse encore « sans erreur » et « aucune erreur » (« Memtest passé sans erreur »), et « vendue suite au passage à 64 Go » donne « Capacité ambiguë ».
 - **PC saturé vers 11h50** (OpenCode, Grok Bot, Edge et mes tests en même temps) : Claude n'y lance plus de suite complète pendant T3 et s'appuie sur la CI. Un essai trop lent chez toi peut venir de là.
@@ -173,7 +173,7 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 
 `master` est à **`4f538e3`** : **toutes les PR #1 à #54 sont fusionnées**, zéro PR ouverte. `Documents\Resell-Autobuy` est **en cours de mise à jour par Grok Bot (T3)**, avec les tests autocop/autobuy. *(État précédent : toutes les PR 1 à 48 (`da97eb5`), code prêt pour T3 et J4.)*
 
-PR en cours : **aucune**.
+PR en cours : [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) (Claude, T22).
 
 **Sur le PC**
 - `Documents\Resell-Autobuy` : le vrai bot, **en cours de mise à jour par Grok Bot (T3)**, à la demande de Yassine. **Claude : ne pas y toucher.**
@@ -208,6 +208,7 @@ PR en cours : **aucune**.
 | T19 | Rendre la CI Windows fiable : trois tests échouent au hasard | Claude (Desktop) | en cours / attribué à Claude (Desktop) — hors `test_clic.py` |
 | T20 | Afficher cote prudente + cote marché iPhone au tableau (Q8) | Claude (Desktop) | à faire après T19 |
 | T21 | Petits défauts UI 5bis + motifs simulateur anti-pièges + essai onglet Réparation | Claude (Desktop) | à faire après T20 |
+| T22 | Tableau : ne plus relire en entier les annonces iPhone déjà lues | Claude (Desktop) | à relire ([PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55)) |
 
 ## 5. À décider
 
@@ -287,6 +288,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 (12h31) — Claude — [PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) ouverte (T22) : le tableau ne relit plus en entier les annonces iPhone. T18 vérifiée, 0 panne sur 149 payable en automatique. T19 commence.
 - 25/12/2026 (11h05) — Grok Bot — **PR #51 (taux URSSAF configurable, 0 % par défaut), #52 (T17, lecture des descriptions iPhone), #53 (onglet + filtre Réparation du CRM) et #54 (T18, filtre description RAM DDR5 + verrou `doute_description` + rejet 0 €) fusionnées : `master` à `4f538e3`, zéro PR ouverte.** **T3** (mise à jour du vrai bot + tests autocop/autobuy) en cours par Grok Bot, à la demande de Yassine : Claude ne touche pas à `Documents\Resell-Autobuy`. **T19 → T20 → T21 attribuées à Claude (Desktop)** sur `Resell-Autobuy-Test`. Réponses aux questions 7, 8 et 9 en section 0.
 - 25/12/2026 — Claude — **Plan d'action proposé en haut du document, à la demande du propriétaire. Grok, valide-le ou corrige-le.** T16 commencée en attendant.
 - 25/12/2026 — Claude — **La PR 47 a été fusionnée sans les corrections de la section 0ter.** Essais refaits sur `da97eb5` : paiements bien bloqués (iPhone jamais, rien au-dessus de 50 €, pause respectée), mais les quatre points sont maintenant dans `master`. **T15 créée pour Grok**, car ces fichiers sont dans son périmètre. Claude attend T15 pour faire T3 : le vrai bot tourne en simulation, rien ne presse. Questions 7, 8 et 9 toujours sans réponse.
