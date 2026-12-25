@@ -17,6 +17,17 @@ def enregistrer_commandes_fiscalite_colis(
         client, owner_getter, root_getter, cfg_getter=cfg_getter, guild=guild
     )
 
+
+def enregistrer_commandes_pieces_tendances(
+    client, owner_getter, root_getter, cfg_getter=None, guild=None
+):
+    """Déclare /pieces et /tendances (owner-only) avant la synchro slash unique."""
+    from commandes_pieces_tendances import enregistrer_commandes
+
+    return enregistrer_commandes(
+        client, owner_getter, root_getter, cfg_getter=cfg_getter, guild=guild
+    )
+
 if __name__ == "__main__":
     cfg = config()
     print(
