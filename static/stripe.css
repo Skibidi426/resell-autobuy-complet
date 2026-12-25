@@ -546,6 +546,33 @@ svg .crosshair { stroke: var(--border-strong); stroke-width: 1; }
 .score-bar.ok .track i { background: var(--ok); }
 .score-bar.warn .track i { background: var(--warn); }
 .score-bar.bad .track i { background: var(--bad); }
+/* ---------- Fiscalité URSSAF & suivi colis ---------- */
+.toolbar .push { margin-left: auto; }
+.toolbar .check { align-self: center; }
+.grid-fisc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; align-items: start; }
+.gauges { display: flex; flex-direction: column; gap: 20px; padding-top: 2px; }
+.gauge { display: flex; flex-direction: column; gap: 7px; }
+.gauge-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.gauge-label { color: var(--text-2); font-weight: 550; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gauge-head b { font-size: 15px; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; min-width: 62px; text-align: right; }
+.gauge-track { position: relative; height: 10px; border-radius: 999px; background: var(--surface-3); }
+.gauge-track > i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); min-width: 2px; transition: width .4s var(--ease); }
+.gauge.warn .gauge-track > i { background: var(--warn); }
+.gauge.bad .gauge-track > i { background: var(--bad); }
+.gauge-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--border-strong); box-shadow: 0 0 0 1.5px var(--surface); }
+.gauge-note { font-size: 11.5px; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 10px; }
+.gauge-foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sc-chips { padding: 0 16px 12px; }
+.sc-chips:empty { display: none; }
+#sc-table { border-top: 1px solid var(--border); }
+.mono, td.mono { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.carrier { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-weight: 550; }
+.carrier-mark { display: inline-grid; place-items: center; width: 24px; height: 20px; border-radius: 5px; font: 700 10px var(--font); font-style: normal; letter-spacing: -.01em; background: var(--surface-3); color: var(--text-2); border: 1px solid var(--border); }
+.table tbody tr.has-alert td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
+td.late-tx { color: var(--warn-tx); font-weight: 600; }
+.chips.tight { gap: 4px; flex-wrap: nowrap; }
+.table td > .chips.tight { margin-left: 0; }
+select.sel-sm { width: 124px; font-size: 12px; padding: 2px 24px 2px 7px; box-shadow: none; vertical-align: middle; background-position: calc(100% - 12px) 52%, calc(100% - 8px) 52%; }
 /* ---------- Dialogues ---------- */
 dialog { color: var(--text); }
 .modal { border: 1px solid var(--border); background: var(--surface); border-radius: 14px; padding: 0; width: min(620px, calc(100vw - 32px)); box-shadow: var(--shadow-lg); }
@@ -598,7 +625,7 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 @container (max-width: 560px) { #list article { grid-template-columns: 32px minmax(0, 1fr) auto; } .feed-metrics { display: none; } .feed-actions { grid-column: 2 / -1; } }
 @media (max-width: 1280px) { .grid-cockpit { grid-template-columns: minmax(0, 1fr) 300px; } }
 @media (max-width: 1100px) {
-  .grid-cockpit, .grid-studio, .grid-2, .grid-bilan { grid-template-columns: minmax(0, 1fr); }
+  .grid-cockpit, .grid-studio, .grid-2, .grid-bilan, .grid-fisc { grid-template-columns: minmax(0, 1fr); }
   .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .col.side { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 }
@@ -620,7 +647,8 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
   .listing-body { grid-template-columns: minmax(0, 1fr); }
   .sig-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .veille-stock { grid-template-columns: minmax(0, 1fr); }
+  .toolbar .push { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-@media (forced-colors: active) { .meter > i, .hbar .track i, .stack i, .quota i.on, .score-bar .track i { forced-color-adjust: none; background: CanvasText; } }
+@media (forced-colors: active) { .meter > i, .hbar .track i, .stack i, .quota i.on, .score-bar .track i, .gauge-track > i { forced-color-adjust: none; background: CanvasText; } }
 @media print { .sidebar, .topbar, .statusbar, #toast { display: none; } .app { display: block; } }

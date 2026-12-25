@@ -486,5 +486,273 @@ class ContratWidgetsVague2(unittest.TestCase):
         self.assertEqual(re.findall(r"#[0-9A-Fa-f]{3,8}\b", bloc), [])
 
 
+
+# ---------------------------------------------------------------------------
+# Vague 3 : fiscalité URSSAF net-net et suivi colis multi-transporteurs.
+# ---------------------------------------------------------------------------
+def _semer_ventes(root):
+    """Deux ventes encaissées ce mois-ci (DDR5 + iPhone réparé) et un deal en cours."""
+    import crm
+
+    for d in [
+        dict(titre="DDR5 2x16 Go", niche="ddr5", statut="vendu", prix_achat_cts=7000,
+             frais_vinted_cts=500, prix_revente_reel_cts=12000),
+        dict(titre="iPhone 13 écran remplacé", niche="iphone", statut="vendu", prix_achat_cts=20000,
+             cout_reparation_cts=4000, frais_vinted_cts=800, prix_revente_reel_cts=36000),
+        dict(titre="DDR5 en vente", niche="ddr5", statut="en_vente", prix_achat_cts=6000,
+             prix_revente_estime_cts=9500),
+    ]:
+        crm.ajouter_inventaire(root, d)
+
+
+class RoutesVague3(Routes):
+    """Routes fiscalité / colis consommées par le tableau, via le vrai Handler."""
+
+    def _json(self, chemin, attendu=200):
+        code, body, h = self._req("GET", chemin)
+        self.assertEqual(code, attendu, chemin)
+        self.assertIn("application/json", h["Content-Type"])
+        return json.loads(body)
+
+    def _post(self, corps):
+        code, body, _ = self._req("POST", "/api/colis/enregistrer", corps)
+        return code, json.loads(body)
+
+    def test_resume_fiscal_schema_utilise_par_le_tableau(self):
+        _semer_ventes(self.httpd.root)
+        r = self._json("/api/fiscalite/resume?periode=annee&acre=0&vl=0")
+        for cle in ("regime", "periode", "periode_demandee", "annee_plafonds", "nb_ventes", "ca_encaisse_eur",
+                    "taux_cotisations", "acre", "versement_liberatoire", "total_urssaf_eur", "cout_achat_eur",
+                    "cout_pieces_eur", "frais_port_emballage_eur", "benefice_net_net_eur", "marge_nette_pct",
+                    "plafond_micro_bic", "seuil_franchise_tva", "par_niche"):
+            with self.subTest(cle=cle):
+                self.assertIn(cle, r)
+        self.assertEqual((r["periode_demandee"], r["nb_ventes"]), ("annee", 2))
+        self.assertEqual(r["ca_encaisse_eur"], 480.0)
+        self.assertAlmostEqual(r["total_urssaf_eur"], 59.04, places=2)
+        net = r["ca_encaisse_eur"] - r["cout_achat_eur"] - r["cout_pieces_eur"] - r["frais_port_emballage_eur"] - r["total_urssaf_eur"]
+        self.assertAlmostEqual(r["benefice_net_net_eur"], net, places=2)
+        for cle in ("plafond_micro_bic", "seuil_franchise_tva"):
+            p = r[cle]
+            self.assertEqual(set(p), {"plafond_eur", "ca_eur", "reste_eur", "progression_pct", "depasse"})
+            self.assertFalse(p["depasse"])
+            self.assertAlmostEqual(p["reste_eur"], p["plafond_eur"] - p["ca_eur"], places=2)
+        self.assertEqual(r["plafond_micro_bic"]["plafond_eur"], 188700.0)
+        niches = {n["niche"]: n for n in r["par_niche"]}
+        self.assertEqual(set(niches), {"ram_ddr5", "iphone_repare", "autre"})
+        self.assertEqual((niches["ram_ddr5"]["nb_ventes"], niches["iphone_repare"]["nb_ventes"]), (1, 1))
+
+    def test_bascules_acre_et_versement_liberatoire(self):
+        _semer_ventes(self.httpd.root)
+        std = self._json("/api/fiscalite/resume?periode=mois&acre=0&vl=0")
+        acre = self._json("/api/fiscalite/resume?periode=mois&acre=1&vl=1")
+        self.assertTrue(acre["acre"] and acre["versement_liberatoire"])
+        self.assertLess(acre["taux_cotisations"], std["taux_cotisations"])
+        self.assertAlmostEqual(acre["versement_liberatoire_eur"], 4.80, places=2)
+        self.assertGreater(acre["benefice_net_net_eur"], std["benefice_net_net_eur"])
+        code, body, _ = self._req("GET", "/api/fiscalite/resume?periode=%3D1%2B1")
+        self.assertEqual(code, 400)
+        self.assertIn("error", json.loads(body))
+
+    def test_csv_urssaf_telechargeable(self):
+        _semer_ventes(self.httpd.root)
+        code, body, h = self._req("GET", "/api/fiscalite/declaration.csv?periode=annee&acre=0&vl=0")
+        self.assertEqual(code, 200)
+        self.assertIn("text/csv", h["Content-Type"])
+        self.assertTrue(body.startswith(b"\xef\xbb\xbf"))
+        lignes = body[3:].decode("utf-8").split("\r\n")
+        entete = lignes[0].split(";")
+        self.assertEqual(entete[:3], ["periode", "ventilation", "cle"])
+        self.assertIn("benefice_net_net_eur", entete)
+        total = dict(zip(entete, lignes[1].split(";")))
+        self.assertEqual((total["ventilation"], total["ca_encaisse_eur"]), ("total", "480.00"))
+        self.assertTrue(any(";plafond;micro_bic_marchandises;" in l for l in lignes))
+
+    def test_enregistrer_puis_suivre_un_colis(self):
+        import crm
+
+        deal = crm.ajouter_inventaire(self.httpd.root, dict(titre="DDR5 en route", niche="ddr5", statut="en_transit", prix_achat_cts=7000))
+        code, fiche = self._post(dict(transporteur="Mondial Relay", numero="1234 5678", sens="entrant",
+                                      statut="en_transit", deal_id=deal["id"], titre="DDR5 en route", point_relais="Tabac"))
+        self.assertEqual(code, 200)
+        self.assertTrue(fiche["ok"])
+        self.assertEqual((fiche["transporteur"], fiche["numero"], fiche["deal_id"]), ("mondial_relay", "12345678", deal["id"]))
+        self.assertTrue(fiche["url_suivi"].startswith("https://www.mondialrelay.fr/"))
+        self.assertEqual(fiche["alertes"], [])
+        code, _ = self._post(dict(transporteur="vinted_go", numero="VG12345678AB", sens="sortant", statut="disponible_relais"))
+        self.assertEqual(code, 200)
+        actifs = self._json("/api/colis/suivi?actifs=1")
+        self.assertEqual((actifs["nb"], actifs["nb_actifs"]), (2, 2))
+        self.assertEqual(actifs["par_transporteur"]["mondial_relay"], 1)
+        self.assertEqual(actifs["par_transporteur"]["vinted_go"], 1)
+        for c in actifs["colis"]:
+            for cle in ("id", "transporteur", "numero", "sens", "statut", "heures_statut", "alertes", "actif", "url_suivi"):
+                self.assertIn(cle, c)
+        # Mise à jour partielle depuis le sélecteur de statut du tableau.
+        code, maj = self._post(dict(id=fiche["id"], statut="livre"))
+        self.assertEqual((code, maj["statut"], maj["actif"]), (200, "livre", False))
+        self.assertEqual(self._json("/api/colis/suivi?actifs=1")["nb"], 1)
+        tous = self._json("/api/colis/suivi")
+        self.assertEqual((tous["nb"], tous["compteurs"]["livre"]), (2, 1))
+
+    def test_colis_refuse_les_entrees_douteuses(self):
+        for corps in [
+            dict(transporteur="chronopost", numero="12345678"),
+            dict(transporteur="autre", numero="ABC123/../x"),
+            dict(transporteur="colissimo", numero=""),
+            dict(transporteur="colissimo", numero="=HYPERLINK(1)"),
+            dict(transporteur="mondial_relay", numero="12345678", deal_id="abc"),
+            dict(id="inconnu", statut="livre"),
+        ]:
+            with self.subTest(corps=corps):
+                code, r = self._post(corps)
+                self.assertEqual(code, 400)
+                self.assertIn("error", r)
+        self.assertEqual(self._json("/api/colis/suivi")["nb"], 0)
+        # Écriture sans Origin locale : refusée (même garde que les autres POST).
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        conn.request("POST", "/api/colis/enregistrer", body=b'{"transporteur":"autre","numero":"ABCDEF12"}',
+                     headers={"Host": f"127.0.0.1:{self.httpd.server_port}", "Content-Type": "application/json"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+
+    def test_alerte_retard_remontee_pour_les_badges(self):
+        from datetime import datetime, timedelta
+
+        from suivi_colis import FICHIER_DEFAUT, FUSEAU
+
+        vieux = (datetime.now(FUSEAU) - timedelta(days=9)).isoformat()
+        cible = Path(self.httpd.root) / FICHIER_DEFAUT
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        cible.write_text(json.dumps(dict(version=1, colis=[
+            dict(id="a1", transporteur="colissimo", numero="6A12345678901", sens="entrant", statut="en_transit",
+                 titre="iPhone 12", cree_at=vieux, maj_at=vieux, statut_depuis=vieux),
+            dict(id="a2", transporteur="relais_colis", numero="RC12345678", sens="sortant", statut="disponible_relais",
+                 titre="DDR5", cree_at=vieux, maj_at=vieux, statut_depuis=vieux),
+        ])), encoding="utf-8")
+        p = self._json("/api/colis/suivi?actifs=1")
+        self.assertEqual(p["nb_alertes"], 2)
+        types = {a["type"]: a["gravite"] for a in p["alertes"]}
+        self.assertEqual(types, {"transit_long": "haute", "relais_trop_long": "critique"})
+        self.assertTrue(all(c["heures_statut"] > 24 * 8 for c in p["colis"]))
+
+
+class ContratVague3(unittest.TestCase):
+    """Contrat DOM / JS / CSS de l'intégration fiscalité URSSAF + suivi colis."""
+
+    def setUp(self):
+        self.html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        self.js = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.charts = (STATIC / "charts.js").read_text(encoding="utf-8")
+        self.css = (STATIC / "stripe.css").read_text(encoding="utf-8")
+
+    def _objet_js(self, nom):
+        corps = self.js.split("const " + nom + " = {", 1)[1].split("};", 1)[0]
+        return re.findall(r"^\s*([a-z0-9_]+):", corps, flags=re.M)
+
+    def test_ids_presents_et_remplis(self):
+        ids = _tableau().ids
+        for i in [
+            "fisc-periode", "fisc-acre", "fisc-vl", "fisc-csv", "fisc-regime", "fisc-kpis", "fisc-plafonds",
+            "fisc-etat", "fisc-annee", "fisc-taux", "fisc-niches",
+            "sc-sub", "sc-filtre", "sc-add", "sc-transporteurs", "sc-table",
+            "colis-modal", "colis-form", "colis-transporteur", "colis-numero", "colis-statut", "colis-deal",
+            "colis-x", "colis-close",
+        ]:
+            with self.subTest(id=i):
+                self.assertIn(i, ids)
+                self.assertRegex(self.js, r"['#]" + re.escape(i) + r"\b", "élément jamais branché par app.js")
+
+    def test_sections_dans_les_bonnes_vues(self):
+        export = self.html.split('id="view-export"', 1)[1].split("</section>", 1)[0]
+        stock = self.html.split('id="view-stock"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('id="fisc-kpis"', export)
+        self.assertIn('id="csv"', export)  # export historique conservé
+        self.assertIn('id="sc-table"', stock)
+        self.assertIn('id="kanban"', stock)
+
+    def test_export_csv_urssaf_par_bouton_sans_lien_http(self):
+        self.assertRegex(self.html, r'<button type="button" class="btn primary push" id="fisc-csv">')
+        self.assertNotIn("<a ", self.html)
+        self.assertEqual(_tableau().liens_http, [])
+        handler = self.js.split("$('fisc-csv').onclick", 1)[1].split("};", 1)[0]
+        self.assertIn("telecharger('/api/fiscalite/declaration.csv?' + fiscQ()", handler)
+        # Téléchargement local via blob:, jamais d'URL absolue.
+        corps = self.js.split("async function telecharger", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("URL.createObjectURL(blob)", corps)
+
+    def test_routes_branchees(self):
+        for appel in ["api('api/fiscalite/resume?", "api('api/colis/suivi", "api('api/colis/enregistrer', corps)",
+                      "api('api/colis/enregistrer', { id: c.id, statut: sel.value })"]:
+            with self.subTest(appel=appel):
+                self.assertIn(appel, self.js)
+        self.assertIn("periode: FISC.periode", self.js)
+        self.assertIn("vl: $('fisc-vl').checked", self.js)
+        self.assertIn("'?actifs=1'", self.js)
+
+    def test_kpis_fiscaux_attendus(self):
+        for label in ["'CA encaissé'", "'Cotisations URSSAF'", "'Coûts & frais'", "'Bénéfice net-net'"]:
+            with self.subTest(label=label):
+                self.assertIn("tile(" + label, self.js)
+        periodes = re.findall(r'data-p="([a-z]+)"', self.html)
+        from fiscalite_resell import resoudre_periode
+
+        self.assertEqual(periodes, ["mois", "trimestre", "annee", "tout"])
+        for p in periodes:
+            resoudre_periode(p)  # chaque bouton correspond à une période acceptée par le serveur
+
+    def test_transporteurs_statuts_et_alertes_alignes_sur_le_backend(self):
+        import suivi_colis
+
+        self.assertEqual(self._objet_js("COLIS_TRANSPORTEURS"), list(suivi_colis.TRANSPORTEURS))
+        self.assertEqual(self._objet_js("COLIS_STATUTS"), list(suivi_colis.STATUTS))
+        alertes = re.search(r"const COLIS_ALERTES = \{([^}]*)\}", self.js).group(1)
+        self.assertEqual(set(re.findall(r"([a-z_]+):", alertes)), {"non_depose", "transit_long", "relais_trop_long"})
+        for nom in ["Mondial Relay", "Colissimo", "Chronopost", "Vinted Go", "Relais Colis"]:
+            self.assertIn(nom, self.js)
+
+    def test_ouverture_suivi_limitee_aux_pages_officielles(self):
+        import suivi_colis
+
+        brut = re.search(r"const COLIS_SUIVI_OK = /(.+)/;", self.js).group(1)
+        motif = re.compile(brut.replace("\\/", "/"))
+        exemples = dict(mondial_relay="12345678", vinted_go="VG12345678", chronopost_shop2shop="XY123456789FR",
+                        colissimo="6A123456789", relais_colis="RC12345678")
+        for transp, numero in exemples.items():
+            with self.subTest(transp=transp):
+                self.assertRegex(suivi_colis.url_suivi(transp, numero), motif)
+        for douteux in ["http://www.laposte.fr/x", "https://laposte.fr.evil.example/", "javascript:alert(1)", "https://evil.example/www.laposte.fr/"]:
+            self.assertIsNone(motif.search(douteux), douteux)
+        self.assertIn("window.open(url, '_blank', 'noopener,noreferrer')", self.js)
+
+    def test_jauge_exportee_accessible(self):
+        self.assertIn("gauge: gauge", self.charts)
+        corps = self.charts.split("function gauge", 1)[1].split("\n  }\n", 1)[0]
+        for attendu in ("'role', 'meter'", "aria-valuenow", "aria-valuetext", "gauge-mark", "Math.min(100, v)", "showTip"):
+            with self.subTest(attendu=attendu):
+                self.assertIn(attendu, corps)
+        self.assertIn("C.gauge({", self.js)
+        self.assertIn("marks: [70, 90]", self.js)
+
+    def test_styles_fiscalite_colis_par_jetons(self):
+        bloc = self.css.split("/* ---------- Fiscalité URSSAF & suivi colis ---------- */", 1)[1].split("/* ---------- Dialogues", 1)[0]
+        for sel in (".grid-fisc", ".gauge-track", ".gauge.warn", ".gauge.bad", ".gauge-mark", ".carrier-mark", "td.mono", "select.sel-sm", "tr.has-alert"):
+            with self.subTest(sel=sel):
+                self.assertIn(sel, bloc)
+        self.assertEqual(re.findall(r"#[0-9A-Fa-f]{3,8}\b", bloc), [])
+        self.assertIn("tabular-nums", bloc)
+        self.assertRegex(self.css, r"\.grid-bilan, \.grid-fisc \{ grid-template-columns: minmax\(0, 1fr\); \}")
+        self.assertIn(".gauge-track > i { forced-color-adjust: none", self.css)
+
+    def test_aucun_texte_reserve_aux_parcours_playwright(self):
+        # test_veille.py utilise get_by_text (strict) : la vague 3 ne doit pas dupliquer ces textes.
+        nouveau = self.js.split("/* Suivi colis multi-transporteurs", 1)[1].split("const CTS_FIELDS", 1)[0]
+        nouveau += self.js.split("/* Fiscalité URSSAF", 1)[1].split("async function telecharger", 1)[0]
+        for texte in ["ndisponible", "nouvelle", "Searcher local actif", "reconnexion automatique", "Simulation validée", "Dans le budget", "Remplir dans Edge"]:
+            with self.subTest(texte=texte):
+                self.assertNotIn(texte, nouveau)
+                self.assertNotIn(texte, self.html)
+
+
 if __name__ == "__main__":
     unittest.main()

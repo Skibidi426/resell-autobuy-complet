@@ -628,11 +628,13 @@ for (const s of STATUTS) {
 $('s-statut').onchange = () => loadView(true);
 let dragId = null;
 async function loadStock() {
-  const [rows, o, kan, rp] = await settle([
+  const [rows, o, kan, rp, sc] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
-    api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing')
+    api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
+    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : ''))
   ]);
   const veille = renderVeilleStock(rp);
+  renderSuiviColis(sc, rows || S.inventaire);
   if (!rows) throw Error('Inventaire indisponible');
   S.inventaire = rows;
   if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
@@ -744,6 +746,124 @@ function renderVeilleStock(rp) {
   }
   return { props, colis, badges };
 }
+
+/* Suivi colis multi-transporteurs (/api/colis/suivi, POST /api/colis/enregistrer).
+   Clés alignées sur suivi_colis.TRANSPORTEURS / STATUTS ; le serveur revalide tout. */
+const COLIS_TRANSPORTEURS = {
+  mondial_relay: ['Mondial Relay', 'MR', '8 à 12 chiffres'],
+  vinted_go: ['Vinted Go', 'VG', '8 à 32 lettres ou chiffres'],
+  chronopost_shop2shop: ['Chronopost Shop2Shop', 'CP', 'ex. XY123456789FR'],
+  colissimo: ['Colissimo', 'CO', '11 à 15 lettres ou chiffres'],
+  relais_colis: ['Relais Colis', 'RC', '10 à 16 lettres ou chiffres'],
+  autre: ['Autre', '··', '6 à 32 lettres ou chiffres']
+};
+const COLIS_STATUTS = {
+  etiquette_creee: ['Étiquette créée', 'neutral'],
+  depose: ['Déposé', 'info'],
+  en_transit: ['En transit', 'info'],
+  disponible_relais: ['En point relais', 'accent'],
+  livre: ['Livré', 'ok'],
+  litige: ['Litige', 'bad'],
+  retour: ['Retour', 'warn']
+};
+const COLIS_ALERTES = { non_depose: 'Non déposé > 48 h', transit_long: 'Transit > 7 j', relais_trop_long: 'Relais > 5 j' };
+// Pages de suivi officielles uniquement (ouvertes sur clic, jamais chargées par le tableau).
+const COLIS_SUIVI_OK = /^https:\/\/(www\.)?(mondialrelay\.fr|vintedgo\.com|chronoshop2shop\.fr|laposte\.fr|relaiscolis\.com)\//;
+const SC = { filtre: 'actifs' };
+function dureeStatut(heures) {
+  const hh = Number(heures) || 0;
+  if (hh < 1) return '< 1 h';
+  if (hh < 24) return Math.round(hh) + ' h';
+  return nf.format(hh / 24) + ' j';
+}
+function renderSuiviColis(sc, deals) {
+  const tb = $('sc-table').querySelector('tbody');
+  if (!sc) {
+    $('sc-sub').textContent = 'service de suivi hors ligne';
+    $('sc-transporteurs').replaceChildren();
+    return emptyRow(tb, 8, 'Lecture du suivi impossible pour le moment, nouvel essai au prochain rafraîchissement.');
+  }
+  const colis = sc.colis || [], parId = new Map((deals || []).map(d => [String(d.id), d]));
+  $('sc-sub').textContent = SC.filtre === 'actifs' ? num(sc.nb) + ' en cours' : num(sc.nb) + ' colis · ' + num(sc.nb_actifs) + ' en cours';
+  const critiques = (sc.alertes || []).filter(a => a.gravite === 'critique').length;
+  const chips = [];
+  if (sc.nb_alertes) chips.push(badge(num(sc.nb_alertes) + ' alerte(s) de délai', critiques ? 'bad' : 'warn'));
+  for (const [k, n] of Object.entries(sc.par_transporteur || {})) {
+    if (n) chips.push(h('span', { class: 'chip' }, (COLIS_TRANSPORTEURS[k] || [k])[0], h('b', { text: num(n) })));
+  }
+  $('sc-transporteurs').replaceChildren(...chips);
+  if (!colis.length) return emptyRow(tb, 8, SC.filtre === 'actifs' ? 'Aucun colis en cours. Enregistre un numéro de suivi pour surveiller les délais.' : 'Aucun colis enregistré.');
+  tb.replaceChildren(...colis.map(c => {
+    const [tl, abbr] = COLIS_TRANSPORTEURS[c.transporteur] || [c.transporteur || '—', '··'];
+    const [sl, st] = COLIS_STATUTS[c.statut] || [c.statut || '—', 'neutral'];
+    const deal = c.deal_id !== undefined && c.deal_id !== null ? parId.get(String(c.deal_id)) : null;
+    const titre = c.titre || (deal && deal.titre) || '';
+    const alertes = c.alertes || [];
+    const url = COLIS_SUIVI_OK.test(c.url_suivi || '') ? c.url_suivi : '';
+    const sel = h('select', { class: 'sel-sm', 'aria-label': 'Mettre à jour le statut du colis ' + (c.numero || '') },
+      h('option', { value: '', text: 'Statut…' }),
+      Object.entries(COLIS_STATUTS).filter(([k]) => k !== c.statut).map(([k, [lab]]) => h('option', { value: k, text: lab })));
+    sel.onchange = async () => {
+      if (!sel.value) return;
+      sel.disabled = true;
+      try { await api('api/colis/enregistrer', { id: c.id, statut: sel.value }); toast('Colis ' + c.numero + ' → ' + COLIS_STATUTS[sel.value][0]); }
+      catch (err) { toast(err.message); sel.disabled = false; sel.value = ''; return; }
+      loadView(true);
+    };
+    return h('tr', { class: alertes.length ? 'has-alert' : null },
+      h('td', {}, h('span', { class: 'carrier' }, h('i', { class: 'carrier-mark', 'aria-hidden': 'true', text: abbr }), h('span', { text: tl }))),
+      h('td', { class: 'mono', text: c.numero || '—' }),
+      h('td', { class: 'title', title: titre + (c.point_relais ? ' · ' + c.point_relais : '') }, titre || '—', deal ? h('small', { class: 'muted', text: ' #' + deal.id }) : null),
+      h('td', { class: 'dim', title: c.sens === 'sortant' ? 'Vente expédiée à un acheteur' : 'Achat en route vers toi', text: c.sens === 'sortant' ? 'Sortant' : 'Entrant' }),
+      h('td', {}, badge(sl, st)),
+      h('td', { class: 'num' + (alertes.length ? ' late-tx' : ''), title: 'Depuis le dernier changement de statut', text: dureeStatut(c.heures_statut) }),
+      h('td', {}, alertes.length
+        ? h('span', { class: 'chips tight' }, alertes.map(a => h('span', { class: 'badge ' + (a.gravite === 'critique' ? 'bad' : 'warn'), title: a.message || '', text: COLIS_ALERTES[a.type] || a.type })))
+        : h('span', { class: 'dim', text: '—' })),
+      h('td', { class: 'row-actions' }, sel,
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Copier le numéro', 'aria-label': 'Copier le numéro ' + (c.numero || ''), on: { click: () => copier(c.numero || '', 'Numéro de suivi copié') } }, icon('copy')),
+        url ? h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Suivi ' + tl, 'aria-label': 'Ouvrir le suivi ' + tl, on: { click: () => window.open(url, '_blank', 'noopener,noreferrer') } }, icon('external')) : null));
+  }));
+}
+document.querySelectorAll('#sc-filtre button').forEach(b => b.onclick = () => {
+  SC.filtre = b.dataset.f;
+  document.querySelectorAll('#sc-filtre button').forEach(x => x.classList.toggle('on', x === b));
+  loadView(true);
+});
+$('colis-transporteur').replaceChildren(...Object.entries(COLIS_TRANSPORTEURS).map(([k, [lab]]) => h('option', { value: k, text: lab })));
+$('colis-statut').replaceChildren(...Object.entries(COLIS_STATUTS).map(([k, [lab]]) => h('option', { value: k, text: lab })));
+const majHintColis = () => { $('colis-numero').placeholder = (COLIS_TRANSPORTEURS[$('colis-transporteur').value] || ['', '', ''])[2]; };
+$('colis-transporteur').onchange = majHintColis;
+$('colis-deal').onchange = () => {
+  const d = (S.inventaire || []).find(x => String(x.id) === $('colis-deal').value);
+  if (d) $('colis-form').elements.sens.value = d.statut === 'vendu' || d.statut === 'en_vente' ? 'sortant' : 'entrant';
+};
+function ouvrirColis() {
+  const f = $('colis-form'); f.reset();
+  const out = f.querySelector('output'); out.textContent = ''; out.className = '';
+  $('colis-deal').replaceChildren(h('option', { value: '', text: 'Aucun' }),
+    ...(S.inventaire || []).filter(d => d.statut !== 'annule').map(d => h('option', { value: String(d.id), text: '#' + d.id + ' · ' + (d.titre || '') + ' · ' + (STATUT_LABEL[d.statut] || d.statut || '') })));
+  majHintColis();
+  $('colis-modal').showModal();
+  f.elements.numero.focus();
+}
+$('sc-add').onclick = ouvrirColis;
+$('colis-close').onclick = $('colis-x').onclick = () => $('colis-modal').close();
+$('colis-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output');
+  const d = Object.fromEntries(new FormData(f));
+  const deal = d.deal_id ? (S.inventaire || []).find(x => String(x.id) === d.deal_id) : null;
+  const corps = { transporteur: d.transporteur, numero: d.numero, sens: d.sens, statut: d.statut, titre: String(d.titre || '').trim() || (deal ? deal.titre || '' : ''), point_relais: d.point_relais || '' };
+  if (deal) { corps.deal_id = deal.id; if (deal.niche) corps.niche = deal.niche; }
+  out.textContent = ''; out.className = '';
+  try {
+    const r = await api('api/colis/enregistrer', corps);
+    $('colis-modal').close();
+    toast('Colis ' + r.numero + ' enregistré · ' + (COLIS_TRANSPORTEURS[r.transporteur] || [r.transporteur])[0]);
+    if (S.view === 'stock') loadView(true);
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
 
 const CTS_FIELDS = ['prix_achat_cts', 'frais_vinted_cts', 'cout_reparation_cts', 'prix_revente_estime_cts', 'prix_revente_reel_cts'];
 function ouvrirDeal(x) {
@@ -1088,7 +1208,80 @@ function renderOpportunites(op) {
 /* =====================================================================
    Compta & export
    ===================================================================== */
-async function loadExport() { /* vue statique, téléchargements à la demande */ }
+/* Fiscalité URSSAF (/api/fiscalite/resume) : CA encaissé, cotisations, net-net et plafonds annuels. */
+const FISC = { periode: 'mois', label: '' };
+const NICHE_FISC = { ram_ddr5: ['RAM DDR5', 'accent'], iphone_repare: ['iPhone réparé', 'info'], autre: ['Autre', 'neutral'] };
+const fiscQ = () => new URLSearchParams({ periode: FISC.periode, acre: $('fisc-acre').checked ? '1' : '0', vl: $('fisc-vl').checked ? '1' : '0' }).toString();
+function etatPlafond(p) {
+  const v = Number(p && p.progression_pct) || 0;
+  if (p && p.depasse) return ['Dépassé', 'bad', 3];
+  if (v >= 90) return ['Seuil proche', 'bad', 2];
+  if (v >= 70) return ['Vigilance', 'warn', 1];
+  return ['Sous le seuil', 'ok', 0];
+}
+async function loadExport() {
+  // Un clic pendant le chargement est ignoré par loadView : on relit tant que les filtres ont bougé.
+  for (let essai = 0; essai < 3; essai++) {
+    const q = fiscQ(), r = await api('api/fiscalite/resume?' + q);
+    if (q === fiscQ()) return renderFiscalite(r);
+  }
+}
+function renderFiscalite(r) {
+  FISC.label = r.periode_demandee === FISC.periode ? String(r.periode || '') : '';
+  const couts = (Number(r.cout_achat_eur) || 0) + (Number(r.cout_pieces_eur) || 0) + (Number(r.frais_port_emballage_eur) || 0);
+  const tauxTxt = pct((Number(r.taux_cotisations) || 0) * 100) + (r.acre ? ' ACRE' : '') + (r.versement_liberatoire ? ' + VL 1 %' : '');
+  $('fisc-regime').textContent = (r.regime || 'micro-BIC') + ' · période ' + (r.periode === 'tout' ? 'complète' : r.periode);
+  $('fisc-kpis').replaceChildren(
+    tile('CA encaissé', eur(r.ca_encaisse_eur), num(r.nb_ventes) + ' vente(s) · montant encaissé, pas la marge'),
+    tile('Cotisations URSSAF', eur(r.total_urssaf_eur), 'taux ' + tauxTxt),
+    tile('Coûts & frais', eur(couts), 'achat ' + eurE(r.cout_achat_eur) + ' · pièces ' + eurE(r.cout_pieces_eur) + ' · port ' + eurE(r.frais_port_emballage_eur)),
+    tile('Bénéfice net-net', signeE(r.benefice_net_net_eur), 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
+  );
+  const plafonds = [['Micro-BIC marchandises', r.plafond_micro_bic], ['Franchise en base de TVA', r.seuil_franchise_tva]].filter(x => x[1]);
+  let pire = ['Sous le seuil', 'ok', 0];
+  $('fisc-plafonds').replaceChildren(...plafonds.map(([label, p]) => {
+    const etat = etatPlafond(p);
+    if (etat[2] > pire[2]) pire = etat;
+    return C.gauge({
+      label, value: p.progression_pct, display: pct(p.progression_pct), marks: [70, 90],
+      tone: etat[1] === 'ok' ? '' : etat[1], badge: badge(etat[0], etat[1]),
+      foot: [eurE(p.ca_eur) + ' encaissés', 'reste ' + eurE(p.reste_eur) + ' · plafond ' + eurE(p.plafond_eur)],
+      tip: [{ label: 'CA annuel', value: eur(p.ca_eur) }, { label: 'Plafond', value: eur(p.plafond_eur) }, { label: 'Reste', value: eur(p.reste_eur) }, { label: 'Utilisé', value: pct(p.progression_pct) }]
+    });
+  }));
+  if (plafonds.length) $('fisc-plafonds').append(h('p', { class: 'gauge-note', text: 'Repères à 70 % et 90 % du plafond, calculés sur le CA encaissé de l’année civile.' }));
+  else $('fisc-plafonds').replaceChildren(empty('Plafonds non calculés.'));
+  $('fisc-annee').textContent = 'CA civil ' + (r.annee_plafonds || '');
+  const etat = $('fisc-etat');
+  etat.className = 'badge ' + pire[1];
+  etat.textContent = pire[0];
+  $('fisc-taux').textContent = 'taux ' + tauxTxt;
+  const tb = $('fisc-niches').querySelector('tbody');
+  const niches = (r.par_niche || []).filter(n => n.nb_ventes);
+  if (!niches.length) return emptyRow(tb, 7, 'Aucune vente encaissée sur la période. Passe un deal en « Vendu » avec sa revente réelle.');
+  tb.replaceChildren(...niches.map(n => {
+    const [lab, ton] = NICHE_FISC[n.niche] || [n.niche, 'neutral'];
+    const c = (Number(n.cout_achat_eur) || 0) + (Number(n.cout_pieces_eur) || 0) + (Number(n.frais_port_emballage_eur) || 0);
+    return h('tr', {},
+      h('td', {}, badge(lab, ton)),
+      h('td', { class: 'num', text: num(n.nb_ventes) }),
+      h('td', { class: 'num', text: eur(n.ca_encaisse_eur) }),
+      h('td', { class: 'num', text: eur(n.total_urssaf_eur) }),
+      h('td', { class: 'num', text: eur(c) }),
+      h('td', { class: 'num' }, h('b', { class: tone(n.benefice_net_net_eur), text: signeE(n.benefice_net_net_eur) })),
+      h('td', { class: 'num dim', text: pct(n.marge_nette_pct) }));
+  }));
+}
+document.querySelectorAll('#fisc-periode button').forEach(b => b.onclick = () => {
+  FISC.periode = b.dataset.p; FISC.label = '';
+  document.querySelectorAll('#fisc-periode button').forEach(x => x.classList.toggle('on', x === b));
+  loadView(true);
+});
+$('fisc-acre').onchange = $('fisc-vl').onchange = () => loadView(true);
+$('fisc-csv').onclick = () => {
+  const nom = 'urssaf-' + String(FISC.label || FISC.periode).replace(/[^\w-]/g, '') + '.csv';
+  telecharger('/api/fiscalite/declaration.csv?' + fiscQ(), nom);
+};
 async function telecharger(path, nom) {
   try {
     const r = await fetch(path); if (!r.ok) throw Error('Export indisponible');
@@ -1400,6 +1593,8 @@ function commandes() {
     { groupe: 'Actions', label: 'Ajouter un deal', icone: 'box', run: () => { go('stock'); ouvrirDeal(null); } },
     { groupe: 'Actions', label: S.archive ? 'Retour à la veille' : 'Historique de la veille', icone: 'history', run: () => { go('cockpit'); $('hist').click(); } },
     { groupe: 'Actions', label: 'Télécharger export.csv', icone: 'download', run: () => $('csv').click() },
+    { groupe: 'Actions', label: 'Télécharger la déclaration CSV URSSAF', icone: 'receipt', run: () => $('fisc-csv').click() },
+    { groupe: 'Actions', label: 'Enregistrer un colis', icone: 'box', run: () => { go('stock'); ouvrirColis(); } },
     { groupe: 'Actions', label: 'Pause d’urgence Autocop', icone: 'pause', run: () => $('pause-autocop').click() },
     { groupe: 'Actions', label: 'Reprendre les règles Autocop', icone: 'play', run: () => $('reprendre-autocop').click() },
     { groupe: 'Actions', label: 'Basculer le thème clair / sombre', icone: 'moon', run: basculerTheme },
