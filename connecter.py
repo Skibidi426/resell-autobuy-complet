@@ -6,6 +6,17 @@ import asyncio
 from searcher import config, plafond_livre_centimes
 from discord_achat import main
 
+
+def enregistrer_commandes_fiscalite_colis(
+    client, owner_getter, root_getter, cfg_getter=None, guild=None
+):
+    """Déclare /urssaf et /colis (owner-only) avant la synchro slash unique."""
+    from commandes_fiscalite_colis import enregistrer_commandes
+
+    return enregistrer_commandes(
+        client, owner_getter, root_getter, cfg_getter=cfg_getter, guild=guild
+    )
+
 if __name__ == "__main__":
     cfg = config()
     print(
