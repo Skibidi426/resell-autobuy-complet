@@ -20,6 +20,9 @@ marché (`/api/marche/tendances`) suivent le même schéma.
 Dossiers litige Vinted (`/api/litiges/dossiers`, `/api/litiges/enregistrer`,
 `/api/litiges/export`) et sauvegardes CRM (`/api/systeme/backups`,
 `/api/systeme/backups/creer`) suivent le même schéma.
+Objectifs mensuels (`/api/objectifs/progression`, `/api/objectifs/definir`)
+et étiquettes atelier (`/api/stock/etiquette.svg`, `/api/stock/etiquette.html`)
+suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -283,6 +286,15 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return None
     if chemin.startswith("/api/litiges/"):
         return {}, 404
+    if chemin == "/api/objectifs/progression":
+        from objectifs_resell import payload_progression
+
+        return payload_progression(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/objectifs/"):
+        return {}, 404
+    if chemin in ("/api/stock/etiquette.svg", "/api/stock/etiquette.html"):
+        # SVG / HTML servis par routes_get (Content-Type dédié), pas en JSON.
+        return None
     return None
 
 
@@ -495,6 +507,14 @@ def traiter_post(chemin, data, root, cfg=None):
         if not isinstance(data, dict):
             raise ValueError("Corps JSON attendu")
         return payload_creer_backup(root, cfg=cfg, data=data), 201
+    if chemin == "/api/objectifs/definir":
+        from objectifs_resell import payload_definir
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        return payload_definir(data, root=root, cfg=cfg), 200
+    if chemin.startswith("/api/objectifs/"):
+        return {}, 404
     return None
 
 
@@ -643,6 +663,32 @@ def routes_get(handler, chemin):
 
         handler.reply(payload_backups(racine, cfg=handler.server.cfg))
         return True
+    if chemin == "/api/objectifs/progression":
+        from objectifs_resell import payload_progression
+
+        handler.reply(payload_progression(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin.startswith("/api/objectifs/"):
+        handler.reply({}, 404)
+        return True
+    if chemin == "/api/stock/etiquette.svg":
+        from etiquettes_stock import payload_svg
+
+        code = q.get("code") or q.get("code_lot") or ""
+        svg = payload_svg(code)
+        handler.reply(svg.encode("utf-8"), content_type="image/svg+xml")
+        return True
+    if chemin == "/api/stock/etiquette.html":
+        from etiquettes_stock import LotIntrouvable, payload_html_lot
+
+        ident = q.get("id") or q.get("lot_id") or ""
+        try:
+            html, _fiche = payload_html_lot(racine, ident)
+        except LotIntrouvable:
+            handler.reply({"error": "Lot introuvable"}, 404)
+            return True
+        handler.reply(html.encode("utf-8"), content_type="text/html; charset=utf-8")
+        return True
     return False
 
 
@@ -708,6 +754,16 @@ def routes_post(handler, chemin, data):
         if not isinstance(data, dict):
             raise ValueError("Corps JSON attendu")
         handler.reply(payload_creer_backup(handler.server.root, cfg=handler.server.cfg, data=data), 201)
+        return True
+    if chemin == "/api/objectifs/definir":
+        from objectifs_resell import payload_definir
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(payload_definir(data, root=handler.server.root, cfg=handler.server.cfg))
+        return True
+    if chemin.startswith("/api/objectifs/"):
+        handler.reply({}, 404)
         return True
     if chemin != "/api/argus/backtest":
         return False
