@@ -94,6 +94,11 @@ def _config():
     c.setdefault("niches_actives", ["ddr5"])
     c.setdefault("requetes_pepites", [])
     c.setdefault("ia_active", False)
+    c.setdefault("proprietaire_discord_id", 0)
+    c.setdefault("max_autocops_par_jour", 2)
+    c.setdefault("cooldown_checkout_s", 180)
+    c.setdefault("max_checkouts_par_heure", 2)
+    c.setdefault("max_checkouts_par_jour", 2)
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -145,6 +150,10 @@ def _config():
             for x in (c.get("requetes_pepites") or [])
         )
         or len(c.get("requetes_pepites") or []) > 12
+        or not 0 <= int(c.get("max_autocops_par_jour", 2)) <= 10
+        or not 0 <= float(c.get("cooldown_checkout_s", 180)) <= 3600
+        or not 0 <= int(c.get("max_checkouts_par_heure", 2)) <= 10
+        or not 0 <= int(c.get("max_checkouts_par_jour", 2)) <= 10
     ):
         raise ValueError("Configuration invalide")
     c["avis_vendeur_min"] = avis_min
@@ -176,6 +185,14 @@ def _config():
     ):
         raise ValueError("Configuration invalide")
     if "ia_active" in c and type(c["ia_active"]) is not bool:
+        raise ValueError("Configuration invalide")
+    try:
+        c["proprietaire_discord_id"] = int(c.get("proprietaire_discord_id") or 0)
+        c["max_autocops_par_jour"] = int(c.get("max_autocops_par_jour", 2))
+        c["cooldown_checkout_s"] = float(c.get("cooldown_checkout_s", 180))
+        c["max_checkouts_par_heure"] = int(c.get("max_checkouts_par_heure", 2))
+        c["max_checkouts_par_jour"] = int(c.get("max_checkouts_par_jour", 2))
+    except (TypeError, ValueError):
         raise ValueError("Configuration invalide")
     return c
 

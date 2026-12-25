@@ -824,9 +824,28 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     if tree.get_command("bilan", guild=guild) is not None:
         return tree
 
+    from securite_discord import (
+        REFUS_PROPRIETAIRE,
+        brancher_arbre,
+        est_proprietaire_discord,
+        journal_refus_securite,
+    )
+
     async def _owner():
         o = owner_getter() if callable(owner_getter) else owner_getter
         return int(o) if o is not None else None
+
+    def _cfg_garde():
+        owner = owner_getter() if callable(owner_getter) else owner_getter
+        cfg = {}
+        if cfg_getter is not None:
+            cfg = cfg_getter() if callable(cfg_getter) else cfg_getter
+            cfg = dict(cfg or {})
+        if owner:
+            cfg.setdefault("proprietaire_id", int(owner))
+        return cfg
+
+    brancher_arbre(tree, _cfg_garde)
 
     @tree.command(
         name="bilan",
@@ -837,14 +856,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     @app_commands.default_permissions(administrator=True)
     async def bilan(interaction: discord.Interaction, heures: int = HEURES_DEFAUT):
         owner = await _owner()
-        if owner is None or interaction.user.id != owner:
-            await interaction.response.send_message("Accès refusé.", ephemeral=True)
+        cfg = _cfg_garde()
+        if not est_proprietaire_discord(interaction.user.id, cfg):
+            journal_refus_securite(interaction.user.id, "commande_bilan")
+            await interaction.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
             return
         root = root_getter() if callable(root_getter) else root_getter
-        cfg = {}
-        if cfg_getter is not None:
-            cfg = cfg_getter() if callable(cfg_getter) else cfg_getter
-            cfg = dict(cfg or {})
         try:
             payload = generer_bilan(heures=heures, root=root, cfg=cfg)
             carte = formater_bilan_discord(payload)

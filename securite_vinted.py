@@ -1,0 +1,499 @@
+"""Sécurité anti-ban Vinted : quota quotidien, cadence humaine, pauses.
+
+Aucun contournement de captcha, 3D Secure, Cloudflare ou DataDome.
+Les délais sont désactivés sous pytest pour garder la suite rapide.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import random
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fichiers import ecrire_json, lire_json
+
+LOG = logging.getLogger("securite_vinted")
+
+FUSEAU = ZoneInfo("Europe/Paris")
+FICHIER_QUOTA = "quota_autocop_jour.json"
+MAX_AUTOCOPS_DEFAUT = 2
+MAX_AUTOCOPS_MIN = 0
+MAX_AUTOCOPS_MAX = 10
+COOLDOWN_CHECKOUT_S = 180
+MAX_CHECKOUTS_HEURE = 2
+MAX_CHECKOUTS_JOUR = 2
+JITTER_UI_MS = (180, 480)
+JITTER_PAYER_MS = (350, 850)
+PAUSE_CAPTCHA_S = 900
+CONFIRMATION_LIMITE_S = 600
+
+PROFIL_HUMAIN_ANTI_BAN = dict(
+    nom="profil_humain_anti_ban",
+    jitter_ui_ms=JITTER_UI_MS,
+    jitter_payer_ms=JITTER_PAYER_MS,
+    cooldown_checkout_s=COOLDOWN_CHECKOUT_S,
+    max_checkouts_par_heure=MAX_CHECKOUTS_HEURE,
+    max_checkouts_par_jour=MAX_CHECKOUTS_JOUR,
+    max_autocops_par_jour=MAX_AUTOCOPS_DEFAUT,
+)
+
+# Forçage tests : None = auto (pytest → jitter off).
+_JITTER_FORCE: bool | None = None
+_RNG = random.Random()
+
+
+def definir_jitter(actif: bool | None) -> None:
+    """Active, coupe ou remet en auto les micro-délais (tests)."""
+    global _JITTER_FORCE
+    _JITTER_FORCE = actif
+
+
+def jitter_actif() -> bool:
+    if _JITTER_FORCE is not None:
+        return bool(_JITTER_FORCE)
+    if os.environ.get("AUTOBUY_JITTER") == "0":
+        return False
+    if os.environ.get("AUTOBUY_JITTER") == "1":
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return True
+
+
+def borner_limite_autocop(valeur, defaut=MAX_AUTOCOPS_DEFAUT) -> int:
+    try:
+        n = int(str(valeur).strip())
+    except (TypeError, ValueError):
+        n = int(defaut)
+    return max(MAX_AUTOCOPS_MIN, min(MAX_AUTOCOPS_MAX, n))
+
+
+def _maintenant(maintenant=None) -> datetime:
+    if maintenant is None:
+        return datetime.now(FUSEAU)
+    if isinstance(maintenant, datetime):
+        if maintenant.tzinfo is None:
+            return maintenant.replace(tzinfo=FUSEAU)
+        return maintenant.astimezone(FUSEAU)
+    return datetime.fromtimestamp(float(maintenant), FUSEAU)
+
+
+def jour_local(maintenant=None) -> str:
+    return _maintenant(maintenant).date().isoformat()
+
+
+def _ts(maintenant=None) -> float:
+    return _maintenant(maintenant).timestamp()
+
+
+def chemin_quota(root) -> Path:
+    return Path(root) / FICHIER_QUOTA
+
+
+def _etat_vide(jour, cfg=None) -> dict:
+    cfg = cfg or {}
+    return dict(
+        jour=jour,
+        fuseau="Europe/Paris",
+        max_autocops_par_jour=borner_limite_autocop(
+            cfg.get("max_autocops_par_jour", MAX_AUTOCOPS_DEFAUT)
+        ),
+        autocops=[],
+        checkouts=[],
+        pause_jusqu=0.0,
+        pause_motif="",
+        dernier_checkout_ts=0.0,
+    )
+
+
+def charger_quota(root, cfg=None, maintenant=None) -> dict:
+    """Lit le compteur du jour. Fichier absent ou autre jour → état vide."""
+    jour = jour_local(maintenant)
+    cfg = cfg or {}
+    chemin = chemin_quota(root)
+    etat = _etat_vide(jour, cfg)
+    try:
+        brut = lire_json(chemin)
+    except FileNotFoundError:
+        return etat
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        LOG.warning("Quota autocop illisible, reprise à zéro prudente")
+        return etat
+    if not isinstance(brut, dict):
+        return etat
+    if str(brut.get("jour") or "") != jour:
+        # Nouveau jour local : on conserve seulement la limite confirmée.
+        limite = brut.get("max_autocops_par_jour", etat["max_autocops_par_jour"])
+        etat["max_autocops_par_jour"] = borner_limite_autocop(limite)
+        return etat
+    etat["max_autocops_par_jour"] = borner_limite_autocop(
+        brut.get("max_autocops_par_jour", etat["max_autocops_par_jour"])
+    )
+    etat["autocops"] = [x for x in (brut.get("autocops") or []) if isinstance(x, dict)]
+    etat["checkouts"] = [x for x in (brut.get("checkouts") or []) if isinstance(x, dict)]
+    try:
+        etat["pause_jusqu"] = float(brut.get("pause_jusqu") or 0)
+    except (TypeError, ValueError):
+        etat["pause_jusqu"] = 0.0
+    etat["pause_motif"] = str(brut.get("pause_motif") or "")
+    try:
+        etat["dernier_checkout_ts"] = float(brut.get("dernier_checkout_ts") or 0)
+    except (TypeError, ValueError):
+        etat["dernier_checkout_ts"] = 0.0
+    return etat
+
+
+def sauver_quota(root, etat) -> None:
+    chemin = chemin_quota(root)
+    Path(root).mkdir(parents=True, exist_ok=True)
+    ecrire_json(chemin, etat, indent=2)
+
+
+def limite_autocop_jour(root, cfg=None, maintenant=None) -> int:
+    etat = charger_quota(root, cfg, maintenant)
+    if cfg and cfg.get("max_autocops_par_jour") is not None and not chemin_quota(root).exists():
+        return borner_limite_autocop(cfg.get("max_autocops_par_jour"))
+    return borner_limite_autocop(etat.get("max_autocops_par_jour"))
+
+
+def definir_limite_autocop(root, valeur, cfg=None, maintenant=None) -> int:
+    """Applique une limite déjà confirmée. Bornée 0..10."""
+    limite = borner_limite_autocop(valeur)
+    etat = charger_quota(root, cfg, maintenant)
+    etat["max_autocops_par_jour"] = limite
+    sauver_quota(root, etat)
+    return limite
+
+
+def _annonce_id(annonce) -> str:
+    if isinstance(annonce, dict):
+        if annonce.get("id") not in (None, ""):
+            return str(annonce.get("id"))
+        url = str(annonce.get("url") or "")
+        if "/items/" in url:
+            return url.rsplit("/items/", 1)[-1].split("-", 1)[0].split("?", 1)[0]
+        return url
+    return str(annonce or "")
+
+
+def _vendeur(annonce) -> str:
+    if not isinstance(annonce, dict):
+        return ""
+    return str(annonce.get("vendeur") or annonce.get("seller") or "").strip().lower()
+
+
+def autoriser_autocop_journalier(root, cfg=None, annonce=None, maintenant=None) -> dict:
+    """Blocage dur dès que le quota du jour est atteint."""
+    etat = charger_quota(root, cfg, maintenant)
+    limite = borner_limite_autocop(etat.get("max_autocops_par_jour"))
+    utilises = len(etat.get("autocops") or [])
+    pause = etat_pause(root, cfg, maintenant)
+    if pause.get("active"):
+        return dict(
+            ok=False,
+            autorise=False,
+            utilises=utilises,
+            limite=limite,
+            motif=pause.get("motif") or "Pause anti-ban active.",
+            alerte=pause.get("motif") or "Pause anti-ban active.",
+        )
+    if utilises >= limite:
+        alerte = (
+            f"Quota quotidien atteint ({utilises}/{limite}) — protection anti-ban active"
+        )
+        return dict(
+            ok=False,
+            autorise=False,
+            utilises=utilises,
+            limite=limite,
+            motif=alerte,
+            alerte=alerte,
+        )
+    return dict(
+        ok=True,
+        autorise=True,
+        utilises=utilises,
+        limite=limite,
+        motif="",
+        alerte="",
+        annonce_id=_annonce_id(annonce),
+    )
+
+
+def noter_autocop(root, annonce=None, statut="tente", cfg=None, maintenant=None) -> dict:
+    etat = charger_quota(root, cfg, maintenant)
+    etat.setdefault("autocops", []).append(
+        dict(
+            ts=_ts(maintenant),
+            iso=_maintenant(maintenant).isoformat(),
+            annonce_id=_annonce_id(annonce),
+            statut=str(statut or "tente"),
+        )
+    )
+    sauver_quota(root, etat)
+    return etat
+
+
+def etat_pause(root, cfg=None, maintenant=None) -> dict:
+    etat = charger_quota(root, cfg, maintenant)
+    maintenant_ts = _ts(maintenant)
+    jusqu = float(etat.get("pause_jusqu") or 0)
+    active = jusqu > maintenant_ts
+    return dict(
+        active=active,
+        jusqu=jusqu,
+        motif=etat.get("pause_motif") or "",
+        reste_s=max(0.0, jusqu - maintenant_ts) if active else 0.0,
+    )
+
+
+def signaler_pause_antibot(root, motif, cfg=None, maintenant=None, duree_s=PAUSE_CAPTCHA_S) -> dict:
+    """Pause immédiate. Ne jamais contourner captcha / 3DS / 429 / Cloudflare."""
+    etat = charger_quota(root, cfg, maintenant)
+    etat["pause_jusqu"] = _ts(maintenant) + max(30.0, float(duree_s))
+    etat["pause_motif"] = str(motif or "Pause anti-ban")
+    sauver_quota(root, etat)
+    LOG.warning("Pause anti-ban : %s", etat["pause_motif"])
+    return etat_pause(root, cfg, maintenant)
+
+
+def detecter_signal_antibot(texte="", statut=None) -> str | None:
+    """Nom du signal, sans aucune tentative de le résoudre."""
+    if statut in (429, "429"):
+        return "http_429"
+    if statut in (403, "403"):
+        return "http_403"
+    bas = str(texte or "").lower()
+    if not bas:
+        return None
+    if "captcha" in bas or "datadome" in bas or "captcha-delivery" in bas:
+        return "captcha"
+    if "3ds" in bas or "3d secure" in bas or "authentification bancaire" in bas:
+        return "3ds"
+    if "cloudflare" in bas or "cf-chl-" in bas or "just a moment" in bas:
+        return "cloudflare"
+    if "too many requests" in bas or "http 429" in bas:
+        return "http_429"
+    return None
+
+
+def cooldown_checkout_s(cfg=None) -> float:
+    cfg = cfg or {}
+    try:
+        return max(0.0, float(cfg.get("cooldown_checkout_s", COOLDOWN_CHECKOUT_S)))
+    except (TypeError, ValueError):
+        return float(COOLDOWN_CHECKOUT_S)
+
+
+def max_checkouts_heure(cfg=None) -> int:
+    cfg = cfg or {}
+    try:
+        return max(0, int(cfg.get("max_checkouts_par_heure", MAX_CHECKOUTS_HEURE)))
+    except (TypeError, ValueError):
+        return MAX_CHECKOUTS_HEURE
+
+
+def max_checkouts_jour(cfg=None) -> int:
+    cfg = cfg or {}
+    try:
+        return max(0, int(cfg.get("max_checkouts_par_jour", MAX_CHECKOUTS_JOUR)))
+    except (TypeError, ValueError):
+        return MAX_CHECKOUTS_JOUR
+
+
+def autoriser_checkout_reel(root, annonce=None, cfg=None, maintenant=None) -> dict:
+    """Cooldown, plafonds horaires/journaliers, pause, anti-doublon."""
+    cfg = cfg or {}
+    etat = charger_quota(root, cfg, maintenant)
+    maintenant_ts = _ts(maintenant)
+    pause = etat_pause(root, cfg, maintenant)
+    if pause.get("active"):
+        return dict(ok=False, motif=pause.get("motif") or "Pause anti-ban active.")
+    checkouts = list(etat.get("checkouts") or [])
+    dernier = float(etat.get("dernier_checkout_ts") or 0)
+    cooldown = cooldown_checkout_s(cfg)
+    if dernier and cooldown and (maintenant_ts - dernier) < cooldown:
+        reste = int(cooldown - (maintenant_ts - dernier))
+        return dict(
+            ok=False,
+            motif=f"Cooldown anti-ban : encore {reste} s avant un nouvel achat réel.",
+        )
+    recents_heure = [
+        c for c in checkouts if maintenant_ts - float(c.get("ts") or 0) < 3600
+    ]
+    if len(recents_heure) >= max_checkouts_heure(cfg):
+        return dict(
+            ok=False,
+            motif=(
+                f"Plafond horaire atteint ({len(recents_heure)}/"
+                f"{max_checkouts_heure(cfg)}) — protection anti-ban active"
+            ),
+        )
+    if len(checkouts) >= max_checkouts_jour(cfg):
+        return dict(
+            ok=False,
+            motif=(
+                f"Plafond quotidien checkout atteint ({len(checkouts)}/"
+                f"{max_checkouts_jour(cfg)}) — protection anti-ban active"
+            ),
+        )
+    aid = _annonce_id(annonce)
+    vendeur = _vendeur(annonce)
+    fenetre = cooldown or COOLDOWN_CHECKOUT_S
+    for ancien in checkouts:
+        age = maintenant_ts - float(ancien.get("ts") or 0)
+        if age > fenetre:
+            continue
+        if aid and str(ancien.get("annonce_id") or "") == aid:
+            return dict(ok=False, motif="Doublon d'annonce dans la fenêtre de cooldown.")
+        if vendeur and str(ancien.get("vendeur") or "") == vendeur:
+            return dict(ok=False, motif="Doublon de vendeur dans la fenêtre de cooldown.")
+    return dict(ok=True, motif="", annonce_id=aid, vendeur=vendeur)
+
+
+def noter_checkout(root, annonce=None, cfg=None, maintenant=None, statut="tente") -> dict:
+    etat = charger_quota(root, cfg, maintenant)
+    maintenant_ts = _ts(maintenant)
+    etat.setdefault("checkouts", []).append(
+        dict(
+            ts=maintenant_ts,
+            iso=_maintenant(maintenant).isoformat(),
+            annonce_id=_annonce_id(annonce),
+            vendeur=_vendeur(annonce),
+            statut=str(statut or "tente"),
+        )
+    )
+    etat["dernier_checkout_ts"] = maintenant_ts
+    sauver_quota(root, etat)
+    return etat
+
+
+def jitter_ms(minimum, maximum, rng=None) -> int:
+    """Délai borné, gaussien centré, jamais constant."""
+    lo, hi = int(minimum), int(maximum)
+    if hi < lo:
+        lo, hi = hi, lo
+    if not jitter_actif():
+        return 0
+    generateur = rng or _RNG
+    centre = (lo + hi) / 2
+    sigma = max(1.0, (hi - lo) / 6)
+    brut = int(round(generateur.gauss(centre, sigma)))
+    # Évite un tirage collé aux bornes trop souvent : léger mélange uniforme.
+    if generateur.random() < 0.25:
+        brut = generateur.randint(lo, hi)
+    return max(lo, min(hi, brut))
+
+
+def delai_ui_ms(rng=None) -> int:
+    return jitter_ms(*JITTER_UI_MS, rng=rng)
+
+
+def delai_payer_ms(rng=None) -> int:
+    return jitter_ms(*JITTER_PAYER_MS, rng=rng)
+
+
+async def pause_humaine(genre="ui", rng=None) -> int:
+    """Attend un micro-délai humain. No-op si le jitter est coupé."""
+    delai = delai_payer_ms(rng) if genre == "payer" else delai_ui_ms(rng)
+    if delai > 0:
+        await asyncio.sleep(delai / 1000)
+    return delai
+
+
+def _resoudre(chemin) -> Path:
+    try:
+        return Path(os.path.expandvars(str(chemin))).expanduser().resolve()
+    except OSError:
+        return Path(os.path.expandvars(str(chemin)))
+
+
+def profil_recherche_defaut() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "Resell-Autobuy" / "Edge-Recherche"
+    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge-Recherche"
+
+
+def profil_personnel_defaut() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "Resell-Autobuy" / "Edge"
+    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge"
+
+
+def verifier_profil_recherche_anonyme(profil_recherche=None, profil_personnel=None) -> bool:
+    """Refuse si le chercheur pointe vers le profil Edge personnel."""
+    recherche = _resoudre(profil_recherche or profil_recherche_defaut())
+    personnel = _resoudre(profil_personnel or profil_personnel_defaut())
+    if recherche == personnel:
+        raise RuntimeError(
+            "Isolation Edge rompue : le chercheur ne doit jamais utiliser "
+            "le profil Edge personnel."
+        )
+    nom = recherche.name.lower()
+    texte = str(recherche).lower()
+    if nom == "edge" and "recherche" not in texte:
+        raise RuntimeError(
+            "Le profil de recherche ne doit pas être le profil Edge personnel."
+        )
+    if "edge-recherche" not in texte and "recherche" not in texte:
+        raise RuntimeError(
+            "Le chercheur doit utiliser uniquement le profil Edge-Recherche anonyme."
+        )
+    return True
+
+
+def payload_securite(root, cfg=None, maintenant=None) -> dict:
+    """État lecture seule du quota et de la protection anti-ban."""
+    cfg = cfg or {}
+    root = Path(root) if root is not None else Path(".")
+    etat = charger_quota(root, cfg, maintenant)
+    limite = borner_limite_autocop(etat.get("max_autocops_par_jour"))
+    utilises = len(etat.get("autocops") or [])
+    pause = etat_pause(root, cfg, maintenant)
+    autorise = autoriser_autocop_journalier(root, cfg, maintenant=maintenant)
+    return dict(
+        ok=True,
+        lecture_seule=True,
+        dry_run=bool(cfg.get("dry_run", True)),
+        source_annonces=str(cfg.get("source_annonces", "dossier")),
+        autocop=bool(cfg.get("autocop", False)),
+        jour=etat.get("jour"),
+        fuseau="Europe/Paris",
+        max_autocops_par_jour=limite,
+        autocops_jour=utilises,
+        quota_restant=max(0, limite - utilises),
+        quota_atteint=utilises >= limite,
+        autoriser_autocop=bool(autorise.get("ok")),
+        alerte_quota=autorise.get("alerte") or "",
+        cooldown_checkout_s=cooldown_checkout_s(cfg),
+        max_checkouts_par_heure=max_checkouts_heure(cfg),
+        max_checkouts_par_jour=max_checkouts_jour(cfg),
+        checkouts_jour=len(etat.get("checkouts") or []),
+        pause_antiban=pause,
+        profil_humain_anti_ban=dict(PROFIL_HUMAIN_ANTI_BAN),
+        jitter_actif=jitter_actif(),
+        fichier=str(chemin_quota(root)),
+        fichier_present=chemin_quota(root).is_file(),
+        historique_autocops=list(etat.get("autocops") or [])[-20:],
+    )
+
+
+def racine_securite(root) -> Path:
+    """Accepte la racine moteur (simulation/local) ou la racine projet."""
+    root = Path(root)
+    if (root / FICHIER_QUOTA).is_file():
+        return root
+    for nom in ("simulation", "local"):
+        candidat = root / nom
+        if (candidat / FICHIER_QUOTA).is_file():
+            return candidat
+    if (root / "simulation").is_dir():
+        return root / "simulation"
+    return root

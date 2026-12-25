@@ -145,7 +145,7 @@ async def test_boutons_reserves_au_proprietaire(tmp_path, cas):
     for bouton in s.vue().children:
         i = interaction(uid=INTRUS if cas == "intrus" else PROPRIO, ch=AILLEURS if cas == "autre salon" else REGLAGES)
         await bouton.callback(i)
-        assert reponse(i) == "Accès refusé.", bouton.label
+        assert reponse(i) == "Accès refusé : seul le propriétaire du bot peut interagir.", bouton.label
         i.user.send.assert_not_called()
         i.response.send_modal.assert_not_called()
     assert intact(s)
@@ -167,7 +167,7 @@ async def test_commandes_reservees_au_proprietaire(tmp_path):
         parametres = inspect.signature(commande.callback).parameters
         i = interaction(uid=INTRUS)
         await commande.callback(i, **{p: valeurs[p] for p in parametres if p in valeurs})
-        assert reponse(i) == "Accès refusé.", nom
+        assert reponse(i) == "Accès refusé : seul le propriétaire du bot peut interagir.", nom
         i.user.send.assert_not_called()
     assert intact(s)
 
@@ -184,7 +184,7 @@ async def test_modales_reverifiees_a_l_envoi(tmp_path, cas):
     for modale in modales:
         i = interaction(uid=INTRUS if cas == "intrus" else PROPRIO)
         await modale.on_submit(i)
-        assert reponse(i) == "Accès refusé."
+        assert reponse(i) == "Accès refusé : seul le propriétaire du bot peut interagir."
     assert intact(s)
 
 

@@ -11,6 +11,14 @@ from discord import app_commands
 
 import pilote
 import reglages
+from securite_discord import (
+    REFUS_PROPRIETAIRE,
+    brancher_arbre,
+    cfg_pour_garde,
+    est_proprietaire_discord,
+    garde_interaction,
+    journal_refus_securite,
+)
 
 SILENCE = discord.AllowedMentions.none()
 DEJA_REPONDU = 40060  # code Discord : interaction déjà accusée
@@ -76,10 +84,12 @@ class Confirmation(discord.ui.View):
         self.limit = time.monotonic() + 60
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await repondre(i, "Accès refusé.")
-            return False
-        return True
+        return await garde_interaction(
+            i,
+            getattr(self.salon, "cfg", None),
+            action="confirmation_reglages",
+            owner_repli=self.salon.owner,
+        )
 
     @discord.ui.button(label="Confirmer", style=discord.ButtonStyle.danger)
     async def oui(self, i, button):
@@ -92,7 +102,9 @@ class Confirmation(discord.ui.View):
     async def _decider(self, i, accept):
         salon = self.salon
         if i.guild is not None or not salon.proprietaire(i, salon_ok=False):
-            return await repondre(i, "Accès refusé.")
+            if not salon.proprietaire(i, salon_ok=False):
+                journal_refus_securite(getattr(i.user, "id", None), "confirmation_reglages_decider")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await accuser(i)
         async with salon.lock:
             if salon.pending is not self or time.monotonic() >= self.limit:
@@ -119,7 +131,8 @@ class SaisieMontant(discord.ui.Modal):
 
     async def on_submit(self, i):
         if not self.salon.proprietaire(i):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "modal_montant")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await self.salon.proposer(i, {self.cle: self.valeur.value})
 
 
@@ -149,7 +162,8 @@ class SaisieFiltre(discord.ui.Modal, title="Mots-clés (RAM)"):
 
     async def on_submit(self, i):
         if not self.salon.proprietaire(i):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "modal_filtre")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await self.salon.proposer(
             i, {"mots_inclus": self.inclus.value, "mots_exclus": self.exclus.value}
         )
@@ -184,7 +198,8 @@ class SalonReglages:
         return "**Salon de réglages**\n" + self.avertissement + etat
 
     def proprietaire(self, i, salon_ok=True):
-        if i.user.id != self.owner:
+        cfg = cfg_pour_garde(self.cfg, self.owner)
+        if not est_proprietaire_discord(getattr(getattr(i, "user", None), "id", None), cfg):
             return False
         if salon_ok and self.ch is not None and i.channel_id not in (
             self.ch.id,
@@ -255,7 +270,8 @@ class SalonReglages:
     async def proposer(self, i, proposition, pause=None):
         """Passage unique des boutons, modales et commandes."""
         if not self.proprietaire(i, salon_ok=False):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "proposer_reglage")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         if pause is not None:
             proposition = dict(proposition, pause=pause)
         await accuser(i, ephemeral=True, thinking=True)
@@ -316,17 +332,20 @@ class SalonReglages:
 
     async def ouvrir_montant(self, i, cle, titre):
         if not self.proprietaire(i):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "ouvrir_montant")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await i.response.send_modal(SaisieMontant(self, cle, titre))
 
     async def ouvrir_filtre(self, i):
         if not self.proprietaire(i):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "ouvrir_filtre")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await i.response.send_modal(SaisieFiltre(self))
 
     async def bouton(self, i, action, valeur=None):
         if not self.proprietaire(i):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), f"bouton_reglage:{action}")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         if action == "plafond":
             return await self.ouvrir_montant(i, "plafond_euros", "Plafond article")
         if action == "livre":
@@ -374,6 +393,13 @@ class SalonReglages:
 
             b.callback = callback
             view.add_item(b)
+
+        async def _garde_vue(i, salon=self):
+            return await garde_interaction(
+                i, salon.cfg, action="vue_reglages", owner_repli=salon.owner
+            )
+
+        view.interaction_check = _garde_vue
         return view
 
     async def actualiser(self):
@@ -454,6 +480,11 @@ def enregistrer_commandes(client, salon_getter, guild=None):
     if tree is None:
         tree = app_commands.CommandTree(client)
         client.tree = tree
+    brancher_arbre(
+        tree,
+        lambda: (salon_getter().cfg if salon_getter() is not None else {}),
+        lambda: (salon_getter().owner if salon_getter() is not None else None),
+    )
 
     @tree.error
     async def erreur(interaction: discord.Interaction, error: app_commands.AppCommandError):
@@ -468,8 +499,12 @@ def enregistrer_commandes(client, salon_getter, guild=None):
 
     async def garde(i):
         s = salon_getter()
-        if s is None or i.user.id != s.owner:
-            await repondre(i, "Accès refusé.")
+        if s is None or not est_proprietaire_discord(
+            getattr(getattr(i, "user", None), "id", None),
+            cfg_pour_garde(getattr(s, "cfg", None), getattr(s, "owner", None)),
+        ):
+            journal_refus_securite(getattr(getattr(i, "user", None), "id", None), "commande_reglages")
+            await repondre(i, REFUS_PROPRIETAIRE)
             return None
         return s
 

@@ -224,7 +224,24 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return payload_opportunites(root, cfg, query), 200
     if chemin.startswith("/api/opportunites/"):
         return {}, 404
+    if chemin == "/api/securite/vinted":
+        return payload_securite_vinted(root, cfg), 200
+    if chemin.startswith("/api/securite/"):
+        return {}, 404
     return None
+
+
+def payload_securite_vinted(root, cfg=None):
+    from securite_vinted import payload_securite, racine_securite
+
+    cfg = cfg or {}
+    try:
+        payload = payload_securite(racine_securite(root), cfg)
+    except Exception:
+        payload = payload_securite(root, cfg)
+    payload["ok"] = True
+    payload["lecture_seule"] = True
+    return payload
 
 
 def payload_multicompte(root, cfg=None):

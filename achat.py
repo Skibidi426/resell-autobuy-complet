@@ -547,6 +547,17 @@ class Achat:
             pass
         if not eligible_autocop_seuil(x, self.cfg):
             return None
+        if not self.cfg.get("dry_run", True):
+            from securite_vinted import autoriser_autocop_journalier, noter_autocop
+
+            garde = autoriser_autocop_journalier(self.root, self.cfg, x)
+            if not garde.get("ok"):
+                await self.alerter_urgence(
+                    garde.get("alerte")
+                    or "Quota quotidien atteint — protection anti-ban active"
+                )
+                return garde.get("motif")
+            noter_autocop(self.root, x, statut="tente", cfg=self.cfg)
         self.regle_auto = regle
         self.mode_auto = True
         try:
@@ -605,6 +616,14 @@ class Achat:
                 return "Annonce expirée, modifiée ou déjà traitée."
             if self.cfg["dry_run"]:
                 return "Simulation uniquement. Aucun accès à Vinted ni achat."
+            from securite_vinted import autoriser_checkout_reel, noter_checkout, pause_humaine
+
+            garde = autoriser_checkout_reel(self.root, x, self.cfg)
+            if not garde.get("ok"):
+                await self.alerter_urgence(garde.get("motif") or "Checkout bloqué (anti-ban).")
+                return garde.get("motif") or "Checkout bloqué (anti-ban)."
+            noter_checkout(self.root, x, cfg=self.cfg, statut="tente")
+            await pause_humaine("ui")
             page = await self.assurer_page()
             if not permitted(self.cfg) or page is None:
                 return "Achat désactivé."
@@ -652,11 +671,23 @@ class Achat:
         ident = x["url"].rsplit("/", 1)[1]
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
+        from securite_vinted import detecter_signal_antibot, pause_humaine, signaler_pause_antibot
+
+        await pause_humaine("ui")
         response = await p.goto(x["url"], wait_until="domcontentloaded", timeout=7000)
+        statut = getattr(response, "status", None) if response else None
+        signal = detecter_signal_antibot(statut=statut)
+        if signal:
+            signaler_pause_antibot(self.root, f"Pause anti-ban : {signal}", self.cfg)
+            await self.alerter_urgence(
+                f"URGENT · {signal} détecté. Pause immédiate. Aucun contournement."
+            )
+            return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         if not response or response.status != 200:
             return "Annonce inaccessible. Aucun nouvel essai."
         defi = await self.defi_visible(p)
         if defi:
+            signaler_pause_antibot(self.root, f"Pause anti-ban : {defi}", self.cfg)
             await self.alerter_urgence(
                 f"URGENT · {defi.upper()} détecté avant achat. Validation manuelle requise. Aucun contournement."
             )
@@ -726,6 +757,9 @@ class Achat:
         p = checkout_page
         defi = await self.defi_visible(p)
         if defi:
+            from securite_vinted import signaler_pause_antibot
+
+            signaler_pause_antibot(self.root, f"Pause anti-ban : {defi}", self.cfg)
             await self.alerter_urgence(
                 f"URGENT · {defi.upper()} détecté au récapitulatif. Validation manuelle requise. Aucun contournement."
             )
@@ -814,10 +848,16 @@ class Achat:
                 return "Aucun canal de traçabilité. Aucun paiement automatique."
         defi = await self.defi_visible(p)
         if defi:
+            from securite_vinted import signaler_pause_antibot
+
+            signaler_pause_antibot(self.root, f"Pause anti-ban : {defi}", self.cfg)
             await self.alerter_urgence(
                 f"URGENT · {defi.upper()} détecté avant paiement. Validation manuelle requise. Aucun contournement."
             )
             return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
+        from securite_vinted import pause_humaine
+
+        await pause_humaine("payer")
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x):
