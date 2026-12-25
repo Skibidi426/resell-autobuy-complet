@@ -1434,6 +1434,31 @@ def _kpis(fiches):
     )
 
 
+
+def pieces_a_commander_depuis_fiches(fiches, root=None):
+    """R5 : pièces manquantes des téléphones achetés encore à l'atelier, groupées.
+
+    Seules les fiches du stock atelier (téléphones achetés) comptent, pas les
+    annonces pas encore achetées. Un donneur de pièces n'est pas réparé : il
+    n'ajoute aucun besoin.
+    """
+    from stock_pieces import liste_pieces_a_commander
+
+    besoins = []
+    for fiche in fiches or []:
+        if fiche.get("source") != "stock" or fiche.get("historique"):
+            continue
+        donneur = fiche.get("donneur") or {}
+        if donneur.get("classe") in ("donneur", "a_verifier"):
+            continue
+        for detail in fiche.get("pieces") or []:
+            piece = detail.get("piece")
+            if not piece:
+                continue
+            besoins.append((fiche.get("modele"), piece))
+    return liste_pieces_a_commander(besoins, root=root)
+
+
 def collecter_opportunites(root, cfg=None, query=None):
     """Liste filtrée des téléphones à réparer (annonces + stock atelier)."""
     filtres = _valider_query(query)
@@ -1567,6 +1592,7 @@ def collecter_opportunites(root, cfg=None, query=None):
         kpis=kpis,
         nb=len(fiches),
         opportunites=fiches,
+        pieces_a_commander=pieces_a_commander_depuis_fiches(fiches, root),
         modeles=list(couts_reparation.COUTS_PIECES),
         pannes=[
             dict(cle=cle, libelle=LIBELLES_PANNES[cle], minutes=MINUTES_PANNE[cle])
@@ -1578,6 +1604,13 @@ def collecter_opportunites(root, cfg=None, query=None):
 
 def payload_opportunites(root, cfg=None, query=None):
     return collecter_opportunites(root, cfg=cfg, query=query)
+
+
+def payload_pieces_a_commander(root, cfg=None, query=None):
+    """GET /api/reparations/pieces-a-commander : liste groupée R5."""
+    payload = collecter_opportunites(root, cfg=cfg, query=query)
+    liste = payload.get("pieces_a_commander") or {}
+    return dict(ok=True, pieces_a_commander=liste)
 
 
 def payload_simuler(data, root=None, cfg=None):

@@ -1220,12 +1220,15 @@ function renderReparation(p) {
   }
   const tb = $('rp-table').querySelector('tbody');
   const rows = p.opportunites || [];
-  if (!rows.length) return emptyRow(tb, 8, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.');
+  renderDonneurs(rows);
+  renderCommandes(p.pieces_a_commander || {});
+  if (!rows.length) { emptyRow(tb, 9, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.'); return; }
   tb.replaceChildren(...rows.map(x => h('tr', {},
-    h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null),
+    h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null, badgeDonneur(x)),
     h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
     h('td', {}, h('div', { class: 'rp-pannes' }, (x.pannes_libelles || []).map(l => badge(l, 'neutral')))),
     h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
+    h('td', { class: 'num', title: 'Prix d’achat maximum pour garder ' + eur(x.benefice_net_cible_eur == null ? 40 : x.benefice_net_cible_eur) + ' de bénéfice net' }, x.prix_max_a_payer_eur == null ? '—' : eur(x.prix_max_a_payer_eur)),
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
     h('td', { class: 'num ' + tone(x.benefice_net_eur), title: coteReparation(x) }, x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur), h('div', {}, h('small', { class: 'muted', text: coteReparation(x) }))),
@@ -1239,6 +1242,53 @@ function renderReparation(p) {
       h('li', { text: 'Élevé : iCloud bloqué, oxydation / carte mère, cumul lourd ou bénéfice net négatif.' })
     )
   );
+}
+
+function badgeDonneur(x) {
+  const d = (x && x.donneur) || {};
+  const signaux = d.signaux || [];
+  if (d.classe === 'donneur') return h('div', {}, badge('Donneur de pièces', 'info'));
+  if (d.classe === 'a_verifier') return h('div', {}, badge('Donneur à vérifier', 'warn'));
+  if (d.classe === 'exclu' && signaux.length) return h('div', {}, badge('Jamais donneur · iCloud, vol ou IMEI', 'bad'));
+  return null;
+}
+function renderDonneurs(rows) {
+  const tb = $('rp-donneurs') && $('rp-donneurs').querySelector('tbody');
+  if (!tb) return;
+  const liste = (rows || []).filter(x => {
+    const d = x.donneur || {};
+    return d.classe === 'donneur' || d.classe === 'a_verifier' || (d.classe === 'exclu' && (d.signaux || []).length);
+  });
+  if (!liste.length) { emptyRow(tb, 5, 'Aucun téléphone donneur dans cette liste.'); return; }
+  const lib = { donneur: ['Donneur de pièces', 'info'], a_verifier: ['À vérifier (iCloud non précisé)', 'warn'], exclu: ['Exclu · jamais iCloud bloqué, volé ou blacklisté', 'bad'] };
+  tb.replaceChildren(...liste.map(x => {
+    const d = x.donneur || {};
+    const [txt, toneB] = lib[d.classe] || [d.classe || '—', 'neutral'];
+    return h('tr', {},
+      h('td', { class: 'title', text: x.titre || x.modele || '—' }),
+      h('td', {}, badge(txt, toneB)),
+      h('td', { class: 'dim', text: d.motif || '—' }),
+      h('td', { class: 'num', text: d.classe === 'exclu' ? '—' : eur(d.valeur_pieces_eur) }),
+      h('td', { class: 'num', text: d.classe === 'exclu' ? '—' : eur(d.prix_max_donneur_eur) })
+    );
+  }));
+}
+function renderCommandes(liste) {
+  const tb = $('rp-commandes') && $('rp-commandes').querySelector('tbody');
+  if (!tb) return;
+  const lignes = liste.lignes || [];
+  const sub = $('rp-commandes-sub');
+  if (sub) sub.textContent = (liste.nb_a_commander || 0) + ' pièce(s) à commander · total ' + eur(liste.cout_total_eur || 0);
+  if (!lignes.length) { emptyRow(tb, 7, 'Aucune pièce à commander pour les téléphones achetés.'); return; }
+  tb.replaceChildren(...lignes.map(l => h('tr', {},
+    h('td', { class: 'title', text: l.modele || '—' }),
+    h('td', { text: l.libelle || l.piece || '—' }),
+    h('td', { class: 'num', text: num(l.besoin) }),
+    h('td', { class: 'num', text: num(l.en_stock) }),
+    h('td', { class: 'num' }, h('b', { class: l.a_commander ? 'neg' : 'pos', text: num(l.a_commander) })),
+    h('td', { class: 'num', text: l.prix_unitaire_eur == null ? '—' : eur(l.prix_unitaire_eur) }),
+    h('td', { class: 'num', text: l.cout_total_eur == null ? '—' : eur(l.cout_total_eur) })
+  )));
 }
 function preparerSimulateur(p) {
   const sel = $('rp-sim-modele');
@@ -1934,11 +1984,30 @@ function etatPlafond(p) {
   if (v >= 70) return ['Vigilance', 'warn', 1];
   return ['Sous le seuil', 'ok', 0];
 }
+function afficherErreurFiscalite(e) {
+  const box = $('fisc-erreur');
+  if (!box) return;
+  const msg = (e && e.message) || 'le serveur ne répond pas';
+  box.hidden = false;
+  box.textContent = 'Déclaration URSSAF impossible à lire : ' + msg + '. Aucun montant à 0 € n’est affiché tant que la base CRM est illisible ou occupée.';
+  if ($('fisc-kpis')) $('fisc-kpis').replaceChildren();
+}
+function masquerErreurFiscalite() {
+  const box = $('fisc-erreur');
+  if (!box) return;
+  box.hidden = true;
+  box.textContent = '';
+}
 async function loadExport() {
   // Un clic pendant le chargement est ignoré par loadView : on relit tant que les filtres ont bougé.
-  for (let essai = 0; essai < 3; essai++) {
-    const q = fiscQ(), r = await api('api/fiscalite/resume?' + q);
-    if (q === fiscQ()) return renderFiscalite(r);
+  try {
+    for (let essai = 0; essai < 3; essai++) {
+      const q = fiscQ(), r = await api('api/fiscalite/resume?' + q);
+      if (q === fiscQ()) { masquerErreurFiscalite(); return renderFiscalite(r); }
+    }
+  } catch (e) {
+    afficherErreurFiscalite(e);
+    throw e;
   }
 }
 function renderFiscalite(r) {

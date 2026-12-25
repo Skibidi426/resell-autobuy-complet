@@ -293,7 +293,15 @@
   </div>
   <div class="card flush">
     <div class="card-head pad"><div class="card-title"><h2>Téléphones à réparer</h2><span class="muted" id="rp-sub">uniquement les téléphones avec une panne à traiter</span></div></div>
-    <div class="table-wrap"><table class="table" id="rp-table"><thead><tr><th>Téléphone</th><th>Source</th><th>Pannes</th><th class="num">Coût total</th><th class="num">Temps</th><th>Risque</th><th class="num">Bénéfice net</th><th class="num">€/h</th></tr></thead><tbody></tbody></table></div>
+    <div class="table-wrap"><table class="table" id="rp-table"><thead><tr><th>Téléphone</th><th>Source</th><th>Pannes</th><th class="num">Coût total</th><th class="num">Prix max à payer</th><th class="num">Temps</th><th>Risque</th><th class="num">Bénéfice net</th><th class="num">€/h</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card flush" id="rp-donneurs-card">
+    <div class="card-head pad"><div class="card-title"><h2>Téléphones donneurs de pièces</h2><span class="muted">Un iPhone à carte mère morte vaut ses pièces. Jamais un téléphone bloqué iCloud, volé ou dont l’IMEI est blacklisté.</span></div></div>
+    <div class="table-wrap"><table class="table" id="rp-donneurs"><thead><tr><th>Téléphone</th><th>Statut</th><th>Motif</th><th class="num">Valeur des pièces</th><th class="num">Prix max donneur</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card flush" id="rp-commandes-card">
+    <div class="card-head pad"><div class="card-title"><h2>Pièces à commander</h2><span class="muted" id="rp-commandes-sub">téléphones achetés encore à l’atelier, groupés par modèle et pièce</span></div></div>
+    <div class="table-wrap"><table class="table" id="rp-commandes"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Besoin</th><th class="num">En stock</th><th class="num">À commander</th><th class="num">Prix unitaire</th><th class="num">Total</th></tr></thead><tbody></tbody></table></div>
   </div>
   <div class="grid-2 grid-calc">
     <div class="card">
@@ -432,6 +440,7 @@
     <button type="button" class="btn primary push" id="fisc-csv"><svg class="ico"><use href="#i-download"/></svg>CSV URSSAF</button>
     <span class="muted hint" id="fisc-regime"></span>
   </div>
+  <div class="banner" id="fisc-erreur" role="alert" hidden></div>
   <div class="kpis" id="fisc-kpis"></div>
   <div class="grid-fisc">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Plafonds micro-BIC &amp; TVA</h2><span class="muted" id="fisc-annee"></span></div><span class="badge" id="fisc-etat"></span></div><div id="fisc-plafonds" class="gauges"></div></div>

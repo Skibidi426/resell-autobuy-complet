@@ -543,3 +543,102 @@ def payload_stock(root=None, chemin=None, cfg=None, query=None):
         modeles=list(MODELES),
         types_pieces=list(TYPES_PIECES),
     )
+
+
+# Pièce du stock -> défaut dont le prix est dans la grille unique couts_reparation.
+_PIECE_VERS_DEFAUT = {
+    "ecran_oled": "ecran_casse",
+    "ecran_lcd": "ecran_casse",
+    "batterie": "batterie_faible",
+    "vitre_arriere": "dos_casse",
+    "connecteur_charge": "connecteur_charge",
+    "camera": "camera_hs",
+}
+
+LIBELLES_PIECES = {
+    "ecran_oled": "Écran OLED",
+    "ecran_lcd": "Écran LCD",
+    "batterie": "Batterie",
+    "vitre_arriere": "Vitre arrière",
+    "connecteur_charge": "Connecteur de charge",
+    "camera": "Caméra",
+    "kit_joints": "Kit joints",
+}
+
+
+def _prix_unitaire_cts(modele, piece):
+    """Prix unitaire de la grille unique, en centimes entiers ; None si inconnu."""
+    defaut = _PIECE_VERS_DEFAUT.get(piece)
+    if not defaut:
+        return None
+    try:
+        import couts_reparation
+
+        prix = couts_reparation.prix_piece(modele, defaut)
+    except Exception:
+        return None
+    return int(round(float(prix) * 100))
+
+
+def liste_pieces_a_commander(besoins, root=None, chemin=None):
+    """Liste groupée des pièces à commander (R5).
+
+    besoins : itérable de couples (modele, piece) ou de dicts
+    {"modele", "piece", "quantite"}. Regroupe par (modèle, pièce),
+    compare au stock actuel et calcule la quantité nette à commander.
+    """
+    groupes = {}
+    for brut in besoins or []:
+        if isinstance(brut, dict):
+            modele, piece, qte = brut.get("modele"), brut.get("piece"), brut.get("quantite", 1)
+        else:
+            try:
+                modele, piece = brut[0], brut[1]
+            except (TypeError, IndexError, KeyError):
+                continue
+            qte = brut[2] if len(brut) > 2 else 1
+        try:
+            modele = normaliser_modele(modele)
+            piece = normaliser_piece(piece)
+            qte = int(qte)
+        except (TypeError, ValueError):
+            continue
+        if qte <= 0:
+            continue
+        cle = (modele, piece)
+        groupes[cle] = groupes.get(cle, 0) + qte
+
+    index = _articles_indexes(charger_stock(root, chemin))
+    lignes = []
+    total_cts = 0
+    total_a_commander = 0
+    for (modele, piece), besoin in sorted(groupes.items()):
+        fiche = index.get(_cle(modele, piece)) or {}
+        en_stock = int(fiche.get("quantite") or 0)
+        a_commander = max(0, besoin - en_stock)
+        unitaire = _prix_unitaire_cts(modele, piece)
+        cout = None if unitaire is None else unitaire * a_commander
+        if cout:
+            total_cts += cout
+        total_a_commander += a_commander
+        lignes.append(
+            dict(
+                modele=modele,
+                piece=piece,
+                libelle=LIBELLES_PIECES.get(piece, piece),
+                besoin=besoin,
+                en_stock=en_stock,
+                a_commander=a_commander,
+                prix_unitaire_cts=unitaire,
+                prix_unitaire_eur=None if unitaire is None else round(unitaire / 100, 2),
+                cout_total_cts=cout,
+                cout_total_eur=None if cout is None else round(cout / 100, 2),
+            )
+        )
+    return dict(
+        lignes=lignes,
+        nb_lignes=len(lignes),
+        nb_a_commander=total_a_commander,
+        cout_total_cts=total_cts,
+        cout_total_eur=round(total_cts / 100, 2),
+    )

@@ -215,10 +215,11 @@ class FiltreMargeEtVague(unittest.TestCase):
         cout14, _ = cout_reparation("iPhone 14", ["ecran_casse"])
         batt, _ = cout_reparation("iPhone 13", ["batterie_faible"])
         dos, _ = cout_reparation("iPhone 13", ["dos_casse"])
-        self.assertEqual(cout13, 65.0)
-        self.assertEqual(cout14, 75.0)
-        self.assertEqual(batt, 25.0)
-        self.assertEqual(dos, 35.0)
+        # Grille unique couts_reparation.py : écran 13 = 72, écran 14 = 86, batterie 13 = 30, dos 13 = 36.
+        self.assertEqual(cout13, 72.0)
+        self.assertEqual(cout14, 86.0)
+        self.assertEqual(batt, 30.0)
+        self.assertEqual(dos, 36.0)
         fiche = analyser_iphone(
             "iPhone 13 128Go",
             "Écran cassé, le reste fonctionne, batterie 88%",
@@ -587,8 +588,25 @@ class PresetsEtPause(unittest.TestCase):
             ),
             R.lister_regles(self.root),
         )
-        self.assertEqual(dec.decision, "autobuy")
+        # Écran iPhone 12 = 64 € (grille unique) : à 55 € la marge passe sous le minimum, donc rejet.
+        self.assertEqual(dec.decision, "rejet")
         self.assertIn("ecran_casse", dec.defauts)
+        # Le preset accepte toujours un iPhone 12 à réparer quand le prix laisse la marge.
+        dec_ok = R.evaluer_annonce_regles(
+            dict(
+                titre="iPhone 12 64Go",
+                description="Écran cassé, batterie 85%, Face ID OK, le téléphone s'allume et fonctionne",
+                prix="45",
+                vendeur="alice_fiable",
+                note_vendeur=4.9,
+                nb_avis=80,
+                nb_ventes=120,
+                anciennete_jours=800,
+            ),
+            R.lister_regles(self.root),
+        )
+        self.assertEqual(dec_ok.decision, "autobuy")
+        self.assertIn("ecran_casse", dec_ok.defauts)
 
     def test_iphone15_reparer_preset(self):
         R.activer_preset(self.root, "iphone15-reparer", actif=True)
@@ -801,16 +819,17 @@ class FormulairesDiscord(unittest.TestCase):
 class PrixMaxConseille(unittest.TestCase):
     def test_iphone13_batterie_exemple(self):
         calc = R.calculer_prix_max_conseille("iphone", ["iPhone 13"], ["batterie_faible"])
-        self.assertEqual(calc["prix_max"], 190.0)
+        # 310 − 30 (batterie iPhone 13) − 95 = 185.
+        self.assertEqual(calc["prix_max"], 185.0)
         self.assertEqual(calc["revente"], 310.0)
-        self.assertEqual(calc["cout_reparation"], 25.0)
+        self.assertEqual(calc["cout_reparation"], 30.0)
         self.assertEqual(calc["marge_cible"], 95.0)
         self.assertIn("iPhone 13 (batterie à changer)", calc["explication"])
         self.assertIn("revente ~310 €", calc["explication"])
-        self.assertIn("pièce ~25 €", calc["explication"])
+        self.assertIn("pièce ~30 €", calc["explication"])
         self.assertIn("marge cible 95 €", calc["explication"])
-        self.assertIn("prix max conseillé : 190 €", calc["explication"])
-        self.assertEqual(calc["prix_max_agressif"], 161.5)
+        self.assertIn("prix max conseillé : 185 €", calc["explication"])
+        self.assertEqual(calc["prix_max_agressif"], 157.25)
 
     def test_ddr5_16go_38(self):
         calc = R.calculer_prix_max_conseille("ddr5", ["DDR5 16 Go"], [])
@@ -831,7 +850,7 @@ class PrixMaxConseille(unittest.TestCase):
         )
         self.assertIn("iphone", calc["par_niche"])
         self.assertIn("ddr5", calc["par_niche"])
-        self.assertEqual(calc["par_niche"]["iphone"]["prix_max"], 190.0)
+        self.assertEqual(calc["par_niche"]["iphone"]["prix_max"], 185.0)
         self.assertEqual(calc["par_niche"]["ddr5"]["prix_max"], 38.0)
         self.assertEqual(calc["prix_max"], 38.0)
 
@@ -930,7 +949,7 @@ class FormulaireGuide(unittest.TestCase):
         vue = FormulaireAutocopView(self.salon, vue.etat)
         labels = [c.label for c in vue.children if isinstance(c, discord.ui.Button)]
         self.assertTrue(any(l.startswith("✅ Utiliser le prix max conseillé") for l in labels))
-        self.assertTrue(any("190" in l for l in labels))
+        self.assertTrue(any("185" in l for l in labels))
         self.assertTrue(any(l.startswith("⚡ Mode agressif") for l in labels))
         self.assertIn("✏️ Choisir mon propre prix max", labels)
         self.assertIn("revente ~310 €", vue.embed().description)
@@ -953,7 +972,7 @@ class FormulaireGuide(unittest.TestCase):
         crees = vue.enregistrer()
         self.assertEqual(crees[0]["id"], "guide-iphone")
         sauve = R.trouver(self.root, "guide-iphone")
-        self.assertEqual(sauve["prix_max_article"], 190.0)
+        self.assertEqual(sauve["prix_max_article"], 185.0)
         self.assertEqual(sauve["modeles"], ["iPhone 13"])
         self.assertEqual(sauve["stockage_min_go"], 128)
         self.assertIn("batterie_faible", sauve["defauts_autorises"])
@@ -1023,9 +1042,10 @@ class FormulaireGuide(unittest.TestCase):
         vue.appliquer_modeles(["iphone-13"])
         vue.appliquer_defauts(["batterie_faible"])
         vue.appliquer_prix_agressif()
-        self.assertEqual(vue.etat.prix_choisi, 161.5)
+        # Mode agressif : 85 % de 185 = 157,25.
+        self.assertEqual(vue.etat.prix_choisi, 157.25)
         vue.enregistrer()
-        self.assertEqual(R.trouver(self.root, "guide-iphone")["prix_max_article"], 161.5)
+        self.assertEqual(R.trouver(self.root, "guide-iphone")["prix_max_article"], 157.25)
 
     def test_mise_a_jour_formulaire(self):
         vue = self._vue()
