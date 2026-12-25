@@ -11,9 +11,11 @@ Bot local pour surveiller des barrettes DDR5, alerter le propriétaire et, seule
 python -m pip install -r requirements.txt
 ```
 
+Avec un dossier `.venv` à la racine, `Tester.bat`, `Lancer-Panneaux.bat`, `Configurer-Discord.bat` et `Connecter-Discord.bat` prennent son Python (y installer aussi les dépendances). `Lancer-Autobuy.bat` et `Test-Goofy.bat` prennent toujours le `python` du système. En cas d’échec, la fenêtre reste ouverte et dit s’il manque Python ou un module.
+
 Sous Windows, le bot pilote l’Edge déjà installé : `python -m playwright install` n’est utile que sur un autre système.
 
-3. `Tester.bat` ou `python -m pytest` lance tous les scénarios hors ligne (ajouter `-k "not edge"` sans Edge). Aucune clé requise, les réglages enregistrés ne sont ni lus ni modifiés. `test_demarrage_discord.py` démarre les deux bots sur un faux Discord local.
+3. `Tester.bat` ou `python -m pytest`, avec les mêmes options, lance tous les scénarios hors ligne (ajouter `-k "not edge"` sans Edge). Aucune clé requise, les réglages enregistrés ne sont ni lus ni modifiés. `test_demarrage_discord.py` démarre les deux bots sur un faux Discord local.
 
 ## Modes
 
@@ -34,7 +36,8 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 
 - `Lancer-Panneaux.bat` ouvre les salons privés sans moteur de paiement. `Arreter-Panneaux.bat` le ferme.
 - `Lancer-Autobuy.bat` démarre le moteur, le Searcher et les salons.
-- Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message.
+- `Connecter-Discord.bat` lance exactement le même programme que `Lancer-Autobuy.bat`, moteur d’achat compris.
+- Le jeton se saisit uniquement dans la console masquée (`Configurer-Discord.bat`). Ne jamais le coller dans un message. Une fois le jeton enregistré, la fenêtre propose l’essai de latence Goofy, sans paiement : Entrée sans rien écrire l’arrête là.
 - Salon **#reglages** : panneau interactif pour plafonds, budget jour, format RAM, mots-clés, `dry_run`, source, pause / reprise.
 - Salon **#reglages-autocop** : formulaire guidé en 5 étapes (produit, modèles, défauts, prix max conseillé ou libre, mode), presets 1-clic, simulateur, liste des règles, pause d'urgence, commandes `/autocop` (`lister`, `preset`, `prix`, `mode`, `activer`, `desactiver`, `supprimer`, `ajouter`, `simuler`). Le prix max conseillé suit revente estimée − réparation − marge cible. Activer une règle en autocop live demande une confirmation en MP. La **limite autocop / jour** (défaut 2, bornée 0–10) ne change qu'après confirmation en MP (Valider / Annuler, 10 min, jeton unique).
 - Toutes les interactions Discord (slash, boutons, menus, modales, MP) sont réservées au propriétaire (`proprietaire_discord_id` / `proprietaire_id` / `DISCORD_OWNER_ID`). Sans identifiant configuré, le bot refuse tout le monde. Quota et protection anti-ban : `GET /api/securite/vinted`.
@@ -55,6 +58,16 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 - Un 3DS ou un captcha envoie tout de suite une alerte au propriétaire en MP et dans **#autocop**, avec titre, prix et lien. La validation reste manuelle.
 
 Dans **#autocop**, **Plafond et budget** règle encore le pilote automatique. Dans **#autop**, les filtres d’articles restent des alertes sans paiement.
+
+## Après un redémarrage du PC
+
+Rien ne se relance tout seul, y compris après une coupure : le projet n’installe aucun démarrage automatique.
+
+1. Relancer un seul des deux, à la main : `Lancer-Panneaux.bat` (salons et alertes, sans achat) ou `Lancer-Autobuy.bat`. En mode réel, ce dernier attend la touche Entrée dans sa console avant de démarrer.
+2. Aucun fichier à supprimer. Windows libère `discord.lock` à l’arrêt du programme, même brutal, et le lancement efface `STOP` et `STOP_PANNEAUX`. Une Pause, elle, reste active jusqu’à `/reglages reprendre`.
+3. Les réglages enregistrés s’appliquent au lancement : vérifier mode, pause et Autocop avec `/statut`. Si un achat était en cours à la coupure, regarder d’abord les commandes sur Vinted.
+
+« Un service Discord est déjà actif » : l’autre fenêtre tourne encore. Fermer les panneaux avec `Arreter-Panneaux.bat` (l’autobuy avec Ctrl+C), attendre quelques secondes, puis relancer.
 
 ## Arrêt
 
