@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -59,10 +60,10 @@ SCHEMA = {
 
 
 @contextmanager
-def database(root):
+def database(root, timeout=5):
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
-    with closing(sqlite3.connect(root / "crm.sqlite", timeout=5)) as db, db:
+    with closing(sqlite3.connect(root / "crm.sqlite", timeout=timeout)) as db, db:
         db.row_factory = sqlite3.Row
         preparer_schema(db, SCHEMA, dict(inventaire=dict(vendu_at="REAL")))
         yield db
@@ -326,8 +327,39 @@ def lister_alertes(root, limite=100):
     return [_row(r) for r in rows]
 
 
+# Le bot note sa santé à chaque tour de boucle (jusqu'à 20 fois par seconde). Chaque
+# écriture attend le disque : sur un PC chargé, la boucle Discord restait bloquée.
+SANTE_INTERVALLE_S = 5.0
+SANTE_ATTENTE_S = 1.0
+_SANTE_NOTEE = {}
+
+
 def noter_sante(root, composant, statut="ok", detail="", erreurs=0, extra=None):
-    with database(root) as db:
+    """Enregistre l'état d'un composant. Renvoie False si la base est indisponible.
+
+    Un état identique n'est réécrit que toutes les 5 s ; un changement l'est aussitôt.
+    La santé est accessoire : une base occupée ne lève pas d'erreur et n'attend qu'une seconde.
+    """
+    valeurs = (str(statut), str(detail)[:240], int(erreurs or 0), json.dumps(extra or {}, ensure_ascii=False))
+    cle = (str(Path(root).resolve()), str(composant))
+    vu = _SANTE_NOTEE.get(cle)
+    if vu and vu[0] == valeurs and time.monotonic() - vu[1] < SANTE_INTERVALLE_S:
+        return vu[2]
+    try:
+        _ecrire_sante(root, composant, *valeurs)
+        ecrit = True
+    except sqlite3.OperationalError as exc:
+        logging.getLogger("crm").warning("Santé de %s non enregistrée : %s", composant, exc)
+        ecrit = False
+    _SANTE_NOTEE[cle] = (valeurs, time.monotonic(), ecrit)
+    return ecrit
+
+
+def _ecrire_sante(root, composant, statut, detail, erreurs, extra):
+    with database(root, timeout=SANTE_ATTENTE_S) as db:
+        # Verrou pris d'emblée : passer de lecture à écriture en cours de route peut
+        # échouer tout de suite en « database is locked », sans attendre.
+        db.execute("BEGIN IMMEDIATE")
         db.execute(
             """INSERT INTO sante(composant,statut,detail,heartbeat,erreurs,extra)
                VALUES(?,?,?,?,?,?)
@@ -337,14 +369,13 @@ def noter_sante(root, composant, statut="ok", detail="", erreurs=0, extra=None):
                  extra=excluded.extra""",
             (
                 str(composant),
-                str(statut),
-                str(detail)[:240],
+                statut,
+                detail,
                 _maintenant(),
-                int(erreurs or 0),
-                json.dumps(extra or {}, ensure_ascii=False),
+                erreurs,
+                extra,
             ),
         )
-    return True
 
 
 def lire_sante(root):

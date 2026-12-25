@@ -277,6 +277,8 @@ def analyse_iphone(d, cfg):
     modele = modele_iphone(brut) or modele_iphone(t)
     if not item["disponible"]:
         item["motif"] = "Indisponible"
+    elif item["prix"] <= 0:
+        item["motif"] = "Prix nul ou négatif"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
     elif ACCESSOIRE.search(t):
@@ -364,12 +366,28 @@ def analyser(d, cfg, ddr5=None):
     candidats = []
     if "ddr5" in actives:
         candidats.append(ddr5 if ddr5 is not None else analyse_ddr5(d, cfg))
+    iphone = None
     if "iphone" in actives:
-        candidats.append(analyse_iphone(d, cfg))
+        iphone = analyse_iphone(d, cfg)
+        candidats.append(iphone)
     for item in candidats:
         if not item.get("motif"):
             return item
+    if iphone is not None and _annonce_iphone(d):
+        # Refus d'un iPhone : il garde sa niche pour l'onglet Réparation.
+        return iphone
     return candidats[0] if candidats else analyse_ddr5(d, cfg)
+
+
+def _annonce_iphone(d):
+    """iPhone 11–15 nommé, sans mention DDR5 : l'annonce relève de la niche iPhone."""
+    from searcher import clean
+
+    brut = str(d.get("titre") or "") + " " + str(d.get("description") or "")
+    t = clean(brut)
+    if re.search(r"\bddr[ -]?5\b", t):
+        return False
+    return bool(modele_iphone(brut) or modele_iphone(t))
 
 
 REGISTRE: dict[str, dict[str, Any]] = {

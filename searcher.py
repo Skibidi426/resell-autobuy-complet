@@ -322,7 +322,10 @@ def clean(s):
 
 
 BAD = re.compile(
-    r"\b(?:hs\b|h\.s|casse|defect|defectueux|abim|panne|incomplet|pour pieces|a reparer|instable|erreur|"
+    r"\b(?:hs\b|h\.s|casse|defect|defectueux|abim|panne|incomplet|pour pieces|a reparer|instable|"
+    # Mentions saines : « sans erreur », « aucune erreur », « 0 erreur », « pas d'erreur ».
+    r"(?:pas|jamais|plus) sans (?:aucune )?erreur|"
+    r"(?<!sans )(?<!aucune )(?<!aucun )(?<!sans la moindre )(?<!zero )(?<!\D0 )(?<!pas d.)erreur|"
     r"ne (?:s['’])?(?:fonctionne|marche|demarre|reconn|allume)|(?:fonctionne|marche)\w* (?:pas|plus|mal)|"
     r"non test|pas test|jamais test|non fonction|non reconnu|non detect|grille|plie|"
     r"(?<!sans )(?<!aucun )(?<!pas de )(?<!zero )probleme|"
@@ -330,7 +333,7 @@ BAD = re.compile(
     r"facture seule|radiateur seul|heatsink|ventilateur|waterblock|cle usb|"
     r"(?:une?|1) (?:seule? |sur |/ ?)|pas de (?:barrette|ram|memoire)|(?:boite|emballage) uniquement|"
     r"uniquement (?:la boite|l.emballage)|dummy|factice|photo seule|adaptateur|dissipateur|"
-    r"recherche|j.achete|reserve|vendu\b|a l.unite|par barrette|separement|prix unitaire|"
+    r"recherche|j.achete|reserve|vendu\b(?! suite (?:a|au) (?:un |une |mon |ma |l.)?(?:passage|upgrade|mise a niveau|migration))|a l.unite|par barrette|separement|prix unitaire|"
     r"carte (?:mere|graphique)|ssd\b|rtx|processeur|ordinateur complet|pc complet|pc gamer|"
     r"(?:lp|g)ddr|ddr[ -]?[1-4]|pc[1-4]\b|l?rdimm|(?<!non )(?<!non-)ecc\b)"
 )
@@ -362,8 +365,30 @@ REF_FIXE = re.compile(
 )
 
 
+# Nouvelle configuration du vendeur (« vendue suite au passage à 64 Go »).
+# Tournures volontairement étroites : « remplacée par 16 Go » ou « monté en 2x16 Go »
+# peuvent décrire ce qui est vendu et restent donc ambigus.
+MISE_A_NIVEAU = re.compile(
+    r"\b(?:passage|upgrade|mise a niveau|migration|(?:je|on) passe|"
+    r"(?:suis|j.ai|ayant|etant) (?:passe|upgrade)e?)\s+"
+    r"(?P<avant>de \d{1,3}(?:\s*[x*]\s*\d{1,3})?(?:\s*g[ob])?\s+)?"
+    r"(?:a|en|vers|sur|pour)\s+(?:du |des |une? )?(?:kit |lot )?(?:de )?"
+    r"(?:(?P<nb>\d{1,2})\s*[x*]\s*)?(?P<go>\d{1,3})\s*g[ob]\b"
+)
+
+
 def extraire_kit(t):
     """Retourne (total_go, kit_label, valide) à partir du texte nettoyé."""
+    cibles = [int(m["nb"] or 1) * int(m["go"]) for m in MISE_A_NIVEAU.finditer(t)]
+    if cibles:
+        vendu = _lire_kit(MISE_A_NIVEAU.sub(lambda m: f" {m['avant'] or ''} ", t))
+        # Une mise à niveau va vers plus grand : sinon, on garde la lecture stricte.
+        if vendu[2] and 0 < vendu[0] < min(cibles):
+            return vendu
+    return _lire_kit(t)
+
+
+def _lire_kit(t):
     kits = {(int(a), int(b)) for a, b in KIT.findall(t)}
     kits.update((int(b), int(a)) for a, b in REV.findall(t))
     rest = REV.sub(" ", KIT.sub(" ", t))
