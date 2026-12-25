@@ -46,7 +46,7 @@ def _nombre(valeur, defaut=None):
     if isinstance(valeur, bool):
         return defaut
     try:
-        n = float(str(valeur).strip().replace(",", ".").replace("€", "").replace("%", ""))
+        n = float("".join(str(valeur).split()).replace(",", ".").replace("€", "").replace("%", ""))
     except (TypeError, ValueError):
         return defaut
     return n if math.isfinite(n) else defaut
@@ -133,16 +133,16 @@ def _cout_total_eur(article):
     if article.get("cout_total_eur") not in (None, ""):
         n = _nombre(article.get("cout_total_eur"), None)
         if n is not None:
-            return _arrondi_eur(n)
+            return max(0.0, _arrondi_eur(n))
     if article.get("cout_total_cts") not in (None, ""):
         n = _euros_depuis_cts(article.get("cout_total_cts"))
         if n is not None:
-            return n
+            return max(0.0, n)
     cts = 0
     vu_cts = False
     for cle in ("prix_achat_cts", "frais_vinted_cts", "cout_reparation_cts"):
         if article.get(cle) not in (None, ""):
-            cts += _entier(article.get(cle), 0)
+            cts += max(0, _entier(article.get(cle), 0))
             vu_cts = True
     if vu_cts:
         return _arrondi_eur(cts / 100.0)
@@ -150,7 +150,7 @@ def _cout_total_eur(article):
     vu = False
     for cle in ("prix_achat_eur", "prix_achat", "frais_eur", "frais_vinted", "cout_reparation_eur", "cout_reparation"):
         if article.get(cle) not in (None, ""):
-            total += _nombre(article.get(cle), 0.0) or 0.0
+            total += max(0.0, _nombre(article.get(cle), 0.0))
             vu = True
     return _arrondi_eur(total) if vu else 0.0
 
@@ -433,11 +433,11 @@ def analyser_repricing_et_alertes(
     """
     try:
         jours_stagnation = int(jours_stagnation)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         jours_stagnation = JOURS_STAGNATION_DEFAUT
     try:
         jours_retard_colis = int(jours_retard_colis)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         jours_retard_colis = JOURS_RETARD_COLIS_DEFAUT
     marge = _nombre(marge_min_eur, MARGE_MIN_EUR_DEFAUT)
     if marge is None or marge < 0:
@@ -519,7 +519,8 @@ def charger_articles_stock(root):
         if (racine / "crm.sqlite").is_file():
             return list(crm.lister_inventaire(racine) or []), "crm"
     except Exception:
-        pass
+        # Base occupée ou abîmée : rien à proposer, mais ce n'est pas un stock vide.
+        return [], "crm_illisible"
     return [], "vide"
 
 

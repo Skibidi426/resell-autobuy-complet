@@ -8,6 +8,7 @@ repli Windows sans tzdata. Aucun secret, aucun appel réseau.
 """
 from __future__ import annotations
 
+import math
 import threading
 import uuid
 from datetime import datetime
@@ -193,13 +194,17 @@ def calculer_pmp(quantite_avant, pmp_avant, quantite_entree, prix_unitaire):
     if q_entree <= 0:
         raise ValueError("Quantité d'entrée positive requise")
     prix = float(prix_unitaire)
+    if not math.isfinite(prix):
+        raise ValueError("Prix unitaire invalide")
     if prix < 0:
         raise ValueError("Prix unitaire négatif")
     if q_avant <= 0:
         return round(prix, 4)
     pmp = float(pmp_avant or 0.0)
     total = q_avant + q_entree
-    return round((q_avant * pmp + q_entree * prix) / total, 4)
+    # Huit décimales : arrondi à quatre, le PMP décalait la valeur du stock d'un
+    # centime après une dizaine d'entrées.
+    return round((q_avant * pmp + q_entree * prix) / total, 8)
 
 
 def _vide():
@@ -221,7 +226,12 @@ def _article_vide(modele, piece, seuil=None):
     )
 
 
-def charger_stock(root=None, chemin=None):
+def charger_stock(root=None, chemin=None, strict=False):
+    """Stock enregistré, vide si le fichier est absent ou abîmé.
+
+    ``strict`` (avant une écriture) refuse un fichier abîmé : enregistrer par-dessus
+    effacerait tout l'inventaire.
+    """
     cible = chemin_stockage(root, chemin)
     if not cible.is_file():
         return _vide()
@@ -230,8 +240,13 @@ def charger_stock(root=None, chemin=None):
     except FileNotFoundError:
         return _vide()
     except (ValueError, TypeError):
-        return _vide()
+        data = None
     if not isinstance(data, dict):
+        if strict:
+            raise ValueError(
+                f"Le fichier {cible.name} est abîmé : rien n'a été enregistré. "
+                "Restaure une sauvegarde ou renomme-le."
+            )
         return _vide()
     articles = data.get("articles")
     mouvements = data.get("mouvements")
@@ -249,13 +264,21 @@ def sauver_stock(data, root=None, chemin=None):
     return cible
 
 
+def _entier_exact(valeur, nom):
+    """Nombre entier : « 2,7 pièces » est refusé, pas ramené à 2 sans le dire."""
+    try:
+        n = int(valeur)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{nom} invalide") from exc
+    if isinstance(valeur, float) and n != valeur:
+        raise ValueError(f"{nom} doit être un nombre entier")
+    return n
+
+
 def _entier_positif(valeur, nom="quantite", autorise_zero=False):
     if isinstance(valeur, bool) or valeur in (None, ""):
         raise ValueError(f"{nom} requis")
-    try:
-        n = int(valeur)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{nom} invalide") from exc
+    n = _entier_exact(valeur, nom)
     if n < 0 or (n == 0 and not autorise_zero):
         raise ValueError(f"{nom} doit être {'>= 0' if autorise_zero else '> 0'}")
     return n
@@ -271,11 +294,13 @@ def _prix(valeur, requis=False):
     if isinstance(valeur, (int, float)):
         n = float(valeur)
     else:
-        texte = str(valeur).replace("€", "").replace(" ", "").strip().replace(",", ".")
+        texte = "".join(str(valeur).split()).replace("€", "").replace(",", ".")
         try:
             n = float(texte)
         except ValueError as exc:
             raise ValueError("Prix unitaire invalide") from exc
+    if not math.isfinite(n):
+        raise ValueError("Prix unitaire invalide")
     if n < 0:
         raise ValueError("Prix unitaire négatif")
     return round(n, 4)
@@ -286,7 +311,7 @@ def _article_crm(valeur):
         return None
     try:
         n = int(valeur)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Référence article CRM invalide") from exc
     if n <= 0:
         raise ValueError("Référence article CRM invalide")
@@ -298,10 +323,11 @@ def _fiche_article(brut, modele, piece):
     if isinstance(brut, dict):
         try:
             fiche["quantite"] = max(0, int(brut.get("quantite") or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             fiche["quantite"] = 0
         try:
-            fiche["pmp_eur"] = max(0.0, float(brut.get("pmp_eur") or 0.0))
+            pmp = float(brut.get("pmp_eur") or 0.0)
+            fiche["pmp_eur"] = max(0.0, pmp) if math.isfinite(pmp) else 0.0
         except (TypeError, ValueError):
             fiche["pmp_eur"] = 0.0
         try:
@@ -309,10 +335,15 @@ def _fiche_article(brut, modele, piece):
             fiche["seuil_alerte"] = (
                 SEUIL_ALERTE_DEFAUT if seuil in (None, "") else max(0, int(seuil))
             )
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             fiche["seuil_alerte"] = SEUIL_ALERTE_DEFAUT
-    fiche["valeur_eur"] = round(fiche["quantite"] * fiche["pmp_eur"], 4)
+    fiche["valeur_eur"] = _valeur_eur(fiche)
     return fiche
+
+
+def _valeur_eur(fiche):
+    """Valeur au centime : le total affiché est la somme exacte des lignes."""
+    return round(fiche["quantite"] * float(fiche["pmp_eur"]), 2)
 
 
 def enregistrer_mouvement(data, root=None, chemin=None, maintenant=None):
@@ -330,13 +361,13 @@ def enregistrer_mouvement(data, root=None, chemin=None, maintenant=None):
     if seuil not in (None, ""):
         try:
             seuil = max(0, int(seuil))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("seuil_alerte invalide") from exc
     else:
         seuil = None
 
     with _VERROU:
-        stock = charger_stock(root, chemin)
+        stock = charger_stock(root, chemin, strict=True)
         cle = _cle(modele, piece)
         fiche = _fiche_article(stock["articles"].get(cle), modele, piece)
         if seuil is not None:
@@ -367,10 +398,7 @@ def enregistrer_mouvement(data, root=None, chemin=None, maintenant=None):
                     data.get("quantite"), "quantite", autorise_zero=True
                 )
             elif "delta" in data:
-                try:
-                    delta = int(data.get("delta"))
-                except (TypeError, ValueError) as exc:
-                    raise ValueError("delta invalide") from exc
+                delta = _entier_exact(data.get("delta"), "delta")
                 nouvelle = avant + delta
                 if nouvelle < 0:
                     raise ValueError("Ajustement : stock négatif interdit")
@@ -385,7 +413,7 @@ def enregistrer_mouvement(data, root=None, chemin=None, maintenant=None):
                 fiche["pmp_eur"] = 0.0
             qte = abs(fiche["quantite"] - avant)
 
-        fiche["valeur_eur"] = round(fiche["quantite"] * float(fiche["pmp_eur"]), 4)
+        fiche["valeur_eur"] = _valeur_eur(fiche)
         stock["articles"][cle] = fiche
         mouvement = dict(
             id=uuid.uuid4().hex[:12],
@@ -429,7 +457,9 @@ def alertes_stock(articles):
     alertes = []
     for fiche in articles:
         qte = int(fiche.get("quantite") or 0)
-        seuil = int(fiche.get("seuil_alerte") or SEUIL_ALERTE_DEFAUT)
+        # Un seuil à 0 est un vrai choix : prévenir seulement en cas de rupture.
+        seuil = fiche.get("seuil_alerte")
+        seuil = SEUIL_ALERTE_DEFAUT if seuil in (None, "") else int(seuil)
         if qte <= 0:
             niveau = "rupture"
         elif qte <= seuil:
@@ -484,7 +514,7 @@ def payload_stock(root=None, chemin=None, cfg=None, query=None):
     if filtre:
         nom = normaliser_modele(filtre)
         articles = [a for a in articles if a["modele"] == nom]
-    valeur = round(sum(float(a.get("valeur_eur") or 0.0) for a in index.values()), 4)
+    valeur = round(sum(float(a.get("valeur_eur") or 0.0) for a in index.values()), 2)
     alertes = alertes_stock(list(index.values()))
     capacites = capacite_reparation(index)
     if filtre:

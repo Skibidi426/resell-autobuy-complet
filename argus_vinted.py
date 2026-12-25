@@ -16,6 +16,7 @@ from filtre_iphone import cotes_revente, defauts_reparables, detecter_modele, de
 ETATS = ("neuf", "tres_bon", "bon", "correct", "defectueux")
 MARGE_CIBLE_CTS = 1500
 JOURS_COTE = 30
+PRIX_MAX_CTS = 100_000_000  # un million d'euros : au-delà, c'est une erreur de saisie
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS annonces(
     id INTEGER PRIMARY KEY,
@@ -42,12 +43,10 @@ def _centimes(prix):
         raise ValueError("Prix requis")
     if isinstance(prix, bool):
         raise ValueError("Prix invalide")
-    if isinstance(prix, (int, float)):
-        return int(round(float(prix) * 100))
-    texte = str(prix).replace("€", "").replace(" ", "").strip().replace(",", ".")
+    texte = "".join(str(prix).split()).replace("€", "").replace(",", ".")
     try:
         return int(round(float(texte) * 100))
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise ValueError(f"Prix invalide : {prix!r}") from exc
 
 
@@ -73,15 +72,20 @@ def enregistrer_annonce(
     niche = str(niche or "iphone").strip().lower()
     if niche == "iphone" and not modele:
         raise ValueError("Modèle iPhone requis")
-    prix_cts = int(prix_cts) if prix_cts is not None else _centimes(prix)
+    try:
+        prix_cts = int(prix_cts) if prix_cts is not None else _centimes(prix)
+    except OverflowError as exc:
+        raise ValueError("Prix invalide") from exc
     if prix_cts <= 0:
         raise ValueError("Prix positif requis")
+    if prix_cts > PRIX_MAX_CTS:
+        raise ValueError("Prix trop élevé")
     etat = str(etat or "bon").strip().lower()
     if etat not in ETATS:
         raise ValueError(f"État inconnu : {etat}")
     try:
         capacite_go = int(capacite_go or 0)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Capacité invalide") from exc
     if capacite_go < 0:
         raise ValueError("Capacité négative")
@@ -144,7 +148,7 @@ def argus_dynamique(root, modele, capacite_go=None, etat=None):
         db.row_factory = sqlite3.Row
         try:
             rows = db.execute("SELECT prix_cts,parti_vite FROM annonces" + sql, args).fetchall()
-        except sqlite3.OperationalError:
+        except sqlite3.Error:  # ancienne, occupée ou abîmée
             return vide
     return _cote(vide, rows)
 
@@ -173,7 +177,8 @@ def _lire_flux(root, limite):
     if not p.exists():
         return []
     try:
-        db = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+        # as_uri protège les « # », « % » et « ? » du chemin, sinon le flux passe pour vide.
+        db = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     except sqlite3.Error:
         return []
     with closing(db):
@@ -182,7 +187,7 @@ def _lire_flux(root, limite):
             rows = db.execute(
                 "SELECT * FROM flux_annonces ORDER BY id DESC LIMIT ?", (int(limite),)
             ).fetchall()
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             return []
     return [dict(r) for r in rows]
 
@@ -194,7 +199,7 @@ def _lire_argus(root, limite):
         db.row_factory = sqlite3.Row
         try:
             rows = db.execute("SELECT * FROM annonces ORDER BY id DESC LIMIT ?", (int(limite),)).fetchall()
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             return []
     return [dict(r) for r in rows]
 
@@ -291,6 +296,7 @@ def simuler_backtest(root, regles, limite=500):
         ratees_a_5_euros=[],
         ignorees=0,
     )
+    cotes = {}  # une seule lecture de la base par modèle et capacité
     for ligne in lignes:
         annonce = _vers_annonce(ligne)
         if not annonce:
@@ -323,8 +329,10 @@ def simuler_backtest(root, regles, limite=500):
             resultat["achetees"].append(fiche)
             continue
         regle = dec.regle or (actives[0] if actives else {})
-        argus = argus_dynamique(root, annonce["modele"], annonce["capacite_go"])
-        plafond = _plafond(regle, argus)
+        cle = (annonce["modele"], annonce["capacite_go"])
+        if cle not in cotes:
+            cotes[cle] = argus_dynamique(root, *cle)
+        plafond = _plafond(regle, cotes[cle])
         if plafond is not None and annonce["prix_cts"] <= plafond + 500:
             fiche["ecart_cts"] = max(0, annonce["prix_cts"] - plafond)
             resultat["ratees_a_5_euros"].append(fiche)
@@ -380,7 +388,7 @@ def resume(root, regles=None, limite=200):
                 rows = db.execute(
                     "SELECT modele,capacite_go,prix_cts,parti_vite FROM annonces"
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.Error:
                 rows = []
         for row in rows:
             groupes.setdefault((row["modele"] or "", row["capacite_go"] or 0), []).append(row)

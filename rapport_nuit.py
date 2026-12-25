@@ -7,6 +7,7 @@ aucun contournement captcha / 3DS.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import sqlite3
@@ -85,7 +86,7 @@ def _nombre(valeur, defaut=0.0):
     if valeur in (None, ""):
         return defaut
     try:
-        n = float(str(valeur).strip().replace(",", ".").replace("€", ""))
+        n = float("".join(str(valeur).split()).replace(",", ".").replace("€", ""))
     except (TypeError, ValueError):
         return defaut
     return n if math.isfinite(n) else defaut
@@ -100,6 +101,11 @@ def _entier(valeur, defaut=0):
 
 def _texte(valeur, maxi=160):
     return " ".join(str(valeur or "").split())[:maxi]
+
+
+def _dico(valeur):
+    """Copie d'un dictionnaire lu dans un fichier d'état ; vide s'il est abîmé."""
+    return dict(valeur) if isinstance(valeur, dict) else {}
 
 
 def _centimes_vers_euros(valeur):
@@ -133,13 +139,26 @@ def _prix_annonce_euros(item):
 def _heures_ok(heures):
     try:
         n = int(heures)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = HEURES_DEFAUT
     return max(HEURES_MIN, min(HEURES_MAX, n))
 
 
 def _parse_depuis(depuis):
-    """Timestamp unix, ISO, ou date AAAA-MM-JJ. None si illisible."""
+    """Timestamp unix (s ou ms), ISO, ou date AAAA-MM-JJ. None si illisible."""
+    ts = _lire_depuis(depuis)
+    if ts is None:
+        return None
+    if ts > 1e12:  # horodatage JavaScript, en millisecondes
+        ts /= 1000.0
+    try:
+        datetime.fromtimestamp(ts, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return ts
+
+
+def _lire_depuis(depuis):
     if depuis in (None, ""):
         return None
     if isinstance(depuis, (int, float)) and not isinstance(depuis, bool):
@@ -154,6 +173,11 @@ def _parse_depuis(depuis):
             return ts
     except ValueError:
         pass
+    if brut.endswith("Z"):  # heure UTC, comme « depuis_iso » ; pas l'heure locale
+        try:
+            return datetime.fromisoformat(brut[:-1] + "+00:00").timestamp()
+        except (ValueError, OverflowError, OSError):
+            pass
     for fmt in (
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%d %H:%M:%S",
@@ -165,14 +189,14 @@ def _parse_depuis(depuis):
         try:
             dt = datetime.strptime(brut.replace("Z", ""), fmt)
             return dt.timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):
             continue
     try:
         dt = datetime.fromisoformat(brut.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             return dt.timestamp()
         return dt.timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -313,8 +337,8 @@ def _lire_flux_crm(root, depuis_ts):
                 dict(
                     niche=niche or "ddr5",
                     titre=titre or "",
-                    prix=int(prix or 0),
-                    go=int(go or 0),
+                    prix=_entier(prix),
+                    go=_entier(go),
                     prix_par_go=euro_go,
                     score_affaire=score or "",
                     vendeur=vendeur or "",
@@ -511,10 +535,13 @@ def _affaire_publique(item):
     )
 
 
-def _top_affaires(annonces, limite=5):
+def _top_affaires(annonces, limite=5, bloquees=None):
+    """``bloquees`` : un booléen par annonce, si le tri anti-piège et vendeur est déjà fait."""
+    if bloquees is None:
+        bloquees = [_bloque_antipiege(a) or _bloque_vendeur(a) for a in annonces]
     candidats = []
-    for item in annonces:
-        if _bloque_antipiege(item) or _bloque_vendeur(item):
+    for item, bloquee in zip(annonces, bloquees):
+        if bloquee:
             continue
         if str(item.get("motif") or "").strip():
             continue
@@ -593,15 +620,15 @@ def _sante_watchdog(root, cfg=None):
         live = snapshot(root, cfg) or {}
     except Exception:
         live = _lire_json(Path(root) / "sante_systeme.json") or {}
-    watchdog = dict(live.get("watchdog") or {})
-    session = dict(live.get("session_checkout_perso") or {})
+    watchdog = _dico(live.get("watchdog"))
+    session = _dico(live.get("session_checkout_perso"))
     # Jamais de cookie, jeton ou secret dans le bilan.
     for cle in list(session):
         if any(x in str(cle).lower() for x in ("cookie", "token", "secret", "password", "jeton")):
             session.pop(cle, None)
-    erreurs = int(live.get("erreurs_consecutives") or 0)
-    alertes = dict(live.get("alertes") or {})
-    n_alertes = sum(int(alertes.get(k) or 0) for k in ("captcha", "3ds", "expiration_session"))
+    erreurs = _entier(live.get("erreurs_consecutives"))
+    alertes = _dico(live.get("alertes"))
+    n_alertes = sum(_entier(alertes.get(k)) for k in ("captcha", "3ds", "expiration_session"))
     if erreurs >= 3 or n_alertes:
         statut = "attention"
     elif live:
@@ -610,9 +637,9 @@ def _sante_watchdog(root, cfg=None):
         statut = "inconnu"
     return dict(
         statut=statut,
-        scans=int(watchdog.get("scans") or 0),
-        erreurs=int(watchdog.get("erreurs") or 0),
-        redemarrages=int(watchdog.get("redemarrages") or 0),
+        scans=_entier(watchdog.get("scans")),
+        erreurs=_entier(watchdog.get("erreurs")),
+        redemarrages=_entier(watchdog.get("redemarrages")),
         erreurs_consecutives=erreurs,
         dernier_scan_iso=str(live.get("dernier_scan_iso") or ""),
         latence_moyenne_detection_ms=_nombre(live.get("latence_moyenne_detection_ms"), 0.0),
@@ -665,8 +692,11 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
     else:
         vitesse = round(_nombre(sante.get("latence_moyenne_detection_ms"), 0.0), 2)
 
-    bloque_piege = [a for a in annonces if _bloque_antipiege(a)]
-    bloque_vendeur = [a for a in annonces if _bloque_vendeur(a)]
+    # Un seul examen par annonce : le même tri sert aux compteurs et aux affaires.
+    pieges = [_bloque_antipiege(a) for a in annonces]
+    vendeurs = [_bloque_vendeur(a) for a in annonces]
+    bloque_piege = [a for a, oui in zip(annonces, pieges) if oui]
+    bloque_vendeur = [a for a, oui in zip(annonces, vendeurs) if oui]
     bloques_uniques = {
         str(a.get("url") or a.get("titre") or id(a))
         for a in bloque_piege + bloque_vendeur
@@ -689,7 +719,9 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
         sources_lues=sources,
         annonces=dict(total=len(annonces), ddr5=n_ddr5, iphone=n_iphone),
         vitesse_moyenne_detection_ms=vitesse,
-        meilleures_affaires=_top_affaires(annonces, limite=5),
+        meilleures_affaires=_top_affaires(
+            annonces, limite=5, bloquees=[p or v for p, v in zip(pieges, vendeurs)]
+        ),
         bloquees=dict(
             anti_piege=len(bloque_piege),
             score_vendeur=len(bloque_vendeur),
@@ -713,7 +745,10 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
 
 
 def _ligne_affaire(i, affaire):
-    titre = affaire.get("titre") or "annonce"
+    from discord.utils import escape_markdown
+
+    # Titre écrit par un vendeur : ni mise en forme ni lien déguisé dans la carte.
+    titre = escape_markdown(str(affaire.get("titre") or "annonce").replace("](", "] ("))
     prix = float(affaire.get("prix_euros") or 0)
     argus = float(affaire.get("argus_euros") or 0)
     marge = float(affaire.get("marge_estimee") or 0)
@@ -862,14 +897,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             await interaction.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
             return
         root = root_getter() if callable(root_getter) else root_getter
+        # Sur une grosse veille, le calcul dure plusieurs secondes : dans un fil à part,
+        # il ne bloque ni les alertes ni l'achat, et Discord attend la réponse.
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            payload = generer_bilan(heures=heures, root=root, cfg=cfg)
+            payload = await asyncio.to_thread(generer_bilan, heures=heures, root=root, cfg=cfg)
             carte = formater_bilan_discord(payload)
         except Exception:
-            await interaction.response.send_message(
-                "Bilan indisponible pour le moment.", ephemeral=True
-            )
+            await interaction.followup.send("Bilan indisponible pour le moment.", ephemeral=True)
             return
-        await interaction.response.send_message(embed=carte, ephemeral=True)
+        await interaction.followup.send(embed=carte, ephemeral=True)
 
     return tree

@@ -10,6 +10,7 @@ import base64
 import html
 import io
 import json
+import math
 import re
 import shutil
 import time
@@ -22,6 +23,8 @@ from fichiers import ecrire_json, lire_json
 TITRE_MAX = 80
 DOSSIER = "brouillons_vinted"
 ID_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_DEMI_EMOJI = re.compile(r"[\ud800-\udfff]")
+_CAPACITE = re.compile(r"\s*(\d{1,4})(?:[.,]0+)?\s*(?:go|gb)?\s*", re.I)
 
 CATEGORIES = {
     "ddr5": "Informatique > Composants > Mémoire RAM",
@@ -58,19 +61,19 @@ def _pillow():
 
 
 def _texte(valeur, maxi=250):
-    return " ".join(str(valeur or "").split())[:maxi]
+    # Un émoji coupé en deux par le navigateur empêchait d'écrire le brouillon.
+    return " ".join(_DEMI_EMOJI.sub("", str(valeur or "")).split())[:maxi]
 
 
 def _euros(valeur, defaut=0.0):
-    if valeur in (None, ""):
+    """Montant en euros ; ``defaut`` s'il est absent, illisible, NaN ou infini."""
+    if valeur in (None, "") or isinstance(valeur, bool):
         return defaut
-    if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
-        return float(valeur)
-    s = str(valeur).strip().replace(",", ".").replace("€", "")
     try:
-        return float(s)
+        n = float("".join(str(valeur).split()).replace(",", ".").replace("€", ""))
     except ValueError:
         return defaut
+    return n if math.isfinite(n) else defaut
 
 
 def _cts_vers_euros(valeur):
@@ -78,9 +81,17 @@ def _cts_vers_euros(valeur):
         return 0.0
     try:
         n = int(valeur)
-    except (TypeError, ValueError):
-        return _euros(valeur)
+    except (TypeError, ValueError, OverflowError):
+        n = _euros(valeur)
+        # « 4000.0 » reste un nombre de centimes, pas 4 000 €.
+        return n / 100.0 if n == int(n) else n
     return n / 100.0
+
+
+def _capacite(valeur):
+    """Capacité entière en Go (« 32 Go » vaut 32), sinon None."""
+    m = _CAPACITE.fullmatch(str(valeur or ""))
+    return (int(m.group(1)) or None) if m else None
 
 
 def _detecter_iphone(texte):
@@ -125,7 +136,7 @@ def _simple(texte):
 def _cout_connu(article):
     return round(
         sum(
-            _cts_vers_euros(article.get(cle))
+            max(0.0, _cts_vers_euros(article.get(cle)))
             for cle in ("prix_achat_cts", "frais_vinted_cts", "cout_reparation_cts")
         ),
         2,
@@ -144,13 +155,14 @@ def _prix_ddr5(go):
 
 
 def _prix_conseille(article):
-    estime = article.get("prix_revente_estime_cts")
-    if estime not in (None, "", 0):
-        return round(_cts_vers_euros(estime), 2)
+    estime = round(_cts_vers_euros(article.get("prix_revente_estime_cts")), 2)
+    if estime > 0:
+        return estime
     niche = str(article.get("niche") or "ddr5").lower()
-    titre = f"{article.get('titre') or ''} {article.get('notes') or ''}"
+    titre = f"{article.get('titre') or article.get('modele') or ''} {article.get('notes') or ''}"
     if niche == "iphone":
         modele, stockage = _detecter_iphone(titre)
+        stockage = _capacite(article.get("stockage")) or stockage
         try:
             from filtre_iphone import prix_revente
 
@@ -168,7 +180,7 @@ def _prix_conseille(article):
             pass
         return 150.0
     go, _fmt = _detecter_ddr5(titre)
-    base = _prix_ddr5(article.get("go") or go)
+    base = _prix_ddr5(_capacite(article.get("go")) or go)
     cout = _cout_connu(article)
     if cout > 0:
         return round(max(base, cout * 1.35), 2)
@@ -237,10 +249,11 @@ def generer_annonce_revente(article=None, **kwargs):
 
     if niche == "iphone":
         modele, stockage = _detecter_iphone(titre_src + " " + notes)
-        if not (data.get("modele") or modele):
+        modele = _texte(data.get("modele"), 80) or modele
+        if not modele:
             a_confirmer.append("modèle exact")
-        modele = data.get("modele") or modele or "iPhone"
-        stockage = data.get("stockage") or stockage
+            modele = "iPhone"
+        stockage = _capacite(data.get("stockage")) or stockage
         cap = f" {stockage} Go" if stockage else ""
         if not stockage:
             a_confirmer.append("stockage")
@@ -257,8 +270,8 @@ def generer_annonce_revente(article=None, **kwargs):
             details.append(f"Capacité : {stockage} Go")
     else:
         go, fmt = _detecter_ddr5(titre_src + " " + notes)
-        go = data.get("go") or go
-        fmt = data.get("format") or fmt
+        go = _capacite(data.get("go")) or go
+        fmt = _texte(data.get("format"), 40) or fmt
         titre = " ".join(str(p) for p in ("RAM DDR5", f"{go} Go" if go else "", fmt) if p)
         hashtags = "#ddr5 #ram #pc #vinted" + (" #sodimm" if fmt == "SO-DIMM" else "")
         details = [f"Capacité : {go} Go DDR5" if go else "Mémoire DDR5"]
@@ -565,16 +578,13 @@ def optimiser_photo_naturelle(chemin_entree, chemin_sortie):
     mods = _pillow()
     if not mods:
         raise ValueError("Pillow est requis pour optimiser une photo.")
-    Image, _Draw, _Enhance, ImageFilter, _Font = mods
+    ImageFilter = mods[3]
     from PIL import ImageOps
 
     source = Path(chemin_entree)
     if not source.is_file():
         raise ValueError("Photo d'entrée introuvable")
-    with Image.open(source) as brut:
-        im = ImageOps.exif_transpose(brut)
-        im = im.convert("RGB")
-        im.load()
+    im, _mods = _ouvrir_image(source)
     rw, rh = _ratio_vinted_naturel(*im.size)
     sujet = _boite_sujet(im)
     im = im.crop(_fenetre_recadre(im.size[0], im.size[1], rw, rh, sujet))
@@ -654,8 +664,8 @@ def estimer_courbe_prix_revente(categorie, modele, etat, prix_achat, cout_pieces
     prix_marche = round(max(1.0, base * facteur), 2)
     prix_vente_rapide = round(max(1.0, prix_marche * 0.88), 2)
     prix_marge_max = round(prix_marche * 1.12, 2)
-    achat = round(_euros(prix_achat), 2)
-    pieces = round(_euros(cout_pieces), 2)
+    achat = round(max(0.0, _euros(prix_achat)), 2)
+    pieces = round(max(0.0, _euros(cout_pieces)), 2)
     cout = round(achat + pieces, 2)
 
     def _marge(prix):
@@ -699,12 +709,19 @@ def dossier_brouillon(root, ident):
     return _racine(root) / _id_ok(ident)
 
 
+def _date_dossier(dossier):
+    try:
+        return dossier.stat().st_mtime
+    except OSError:  # brouillon supprimé pendant la lecture de la liste
+        return 0.0
+
+
 def lister_brouillons(root):
     base = Path(root) / DOSSIER
     if not base.is_dir():
         return []
     out = []
-    for dossier in sorted(base.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+    for dossier in sorted(base.iterdir(), key=_date_dossier, reverse=True):
         fiche = dossier / "annonce.json"
         if not dossier.is_dir() or not fiche.is_file():
             continue

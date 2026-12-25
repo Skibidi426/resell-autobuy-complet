@@ -56,7 +56,7 @@ def _nombre(valeur, defaut=0.0):
         return defaut
     try:
         n = float(
-            str(valeur).strip().replace(",", ".").replace("€", "").replace("%", "").replace(" ", "")
+            "".join(str(valeur).split()).replace(",", ".").replace("€", "").replace("%", "")
         )
     except (TypeError, ValueError):
         return defaut
@@ -70,7 +70,7 @@ def _entier(valeur, defaut=0):
     if isinstance(valeur, bool):
         return defaut
     try:
-        return int(round(float(str(valeur).strip().replace(",", "."))))
+        return int(round(float("".join(str(valeur).split()).replace(",", "."))))
     except (TypeError, ValueError, OverflowError):
         return defaut
 
@@ -89,7 +89,7 @@ def _cts_depuis(item, cles_cts, cles_eur):
         if item.get(cle) not in (None, ""):
             try:
                 return int(round(float(item[cle])))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     for cle in cles_eur:
         if item.get(cle) not in (None, ""):
@@ -321,7 +321,7 @@ def cout_total_cts(item):
     if item.get("cout_total_cts") not in (None, ""):
         try:
             return max(0, int(round(float(item["cout_total_cts"]))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     return achat + pieces + frais
 
@@ -330,14 +330,14 @@ def profit_cts(item):
     if item.get("marge_realisee_cts") not in (None, "") and _est_vendue(item):
         try:
             return int(round(float(item["marge_realisee_cts"])))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     if item.get("profit_net") not in (None, ""):
         return int(round(_nombre(item.get("profit_net"), 0.0) * 100.0))
     if item.get("profit_net_cts") not in (None, ""):
         try:
             return int(round(float(item["profit_net_cts"])))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     return ca_cts(item) - cout_total_cts(item)
 
@@ -359,6 +359,11 @@ def niche_vente(item):
 
 def charger_ventes(root=None, ventes=None):
     """Ventes fournies, ou inventaire CRM. Base absente => []."""
+    return _charger(root, ventes)[0]
+
+
+def _charger(root, ventes):
+    """(ventes, lisible) : une base occupée ou abîmée n'est pas un mois sans vente."""
     if ventes is not None:
         if isinstance(ventes, dict):
             ventes = (
@@ -368,19 +373,19 @@ def charger_ventes(root=None, ventes=None):
                 or []
             )
         if not isinstance(ventes, (list, tuple)):
-            return []
-        return [dict(x) for x in ventes if isinstance(x, dict)]
+            return [], True
+        return [dict(x) for x in ventes if isinstance(x, dict)], True
     if root is None:
-        return []
+        return [], True
     racine = Path(root)
     if not (racine / "crm.sqlite").is_file():
-        return []
+        return [], True
     try:
         import crm
 
-        return list(crm.lister_inventaire(racine) or [])
+        return list(crm.lister_inventaire(racine) or []), True
     except Exception:
-        return []
+        return [], False
 
 
 def ventes_du_mois(ventes, maintenant=None):
@@ -489,10 +494,10 @@ def calculer_progression(objectifs=None, ventes=None, maintenant=None):
     roi = _arrondi((profit / cout) * 100.0) if cout else 0.0
     profit_moyen = _arrondi(profit_eur / flips) if flips else 0.0
 
-    obj_profit = float(objectifs.get("objectif_profit_net") or 0.0)
-    obj_ca = float(objectifs.get("objectif_ca") or 0.0)
-    obj_flips = int(objectifs.get("objectif_flips") or 0)
-    obj_roi = float(objectifs.get("objectif_roi_pct") or 0.0)
+    obj_profit = _nombre(objectifs.get("objectif_profit_net"))
+    obj_ca = _nombre(objectifs.get("objectif_ca"))
+    obj_flips = _entier(objectifs.get("objectif_flips"))
+    obj_roi = _nombre(objectifs.get("objectif_roi_pct"))
 
     rythme_profit = _rythme(profit_eur, obj_profit, bornes)
     rythme_ca = _rythme(ca_eur, obj_ca, bornes)
@@ -505,13 +510,20 @@ def calculer_progression(objectifs=None, ventes=None, maintenant=None):
 
     reste_profit = max(0.0, obj_profit - profit_eur)
     if profit_moyen > 0 and reste_profit > 0:
-        flips_restants = int(math.ceil(reste_profit / profit_moyen))
+        # En centimes entiers, sans passer par le profit moyen arrondi, qui
+        # ajoutait ou retirait une vente.
+        reste_cts = int(round(obj_profit * 100)) - profit
+        flips_restants = -(-reste_cts * flips // profit)
     elif reste_profit <= 0 and obj_profit > 0:
         flips_restants = 0
     else:
         flips_restants = None
     jours_restants = max(0, int(bornes["jours_dans_mois"]) - int(bornes["jour"]))
-    if flips_restants is None:
+    if obj_profit <= 0:
+        plan = "Aucun objectif de profit net fixé pour ce mois."
+    elif flips_restants is None and flips:
+        plan = "Les ventes du mois ne dégagent pas de profit : impossible d'estimer les ventes restantes."
+    elif flips_restants is None:
         plan = (
             "Pas encore de profit moyen observé : réaliser au moins un flip "
             "pour estimer les ventes restantes."
@@ -588,8 +600,12 @@ def payload_progression(root=None, cfg=None, query=None, chemin=None, ventes=Non
     cfg = cfg or {}
     query = query or {}
     objectifs = charger_objectifs(root, chemin)
-    liste = charger_ventes(root, ventes=ventes)
+    liste, lisible = _charger(root, ventes)
     payload = calculer_progression(objectifs, liste, maintenant=maintenant)
+    if not lisible:
+        payload["plan_action"]["texte"] = (
+            "Ventes illisibles pour le moment : ces chiffres sont à zéro par défaut. Réessaie dans un instant."
+        )
     payload["dry_run"] = bool(cfg.get("dry_run", True))
     payload["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
     payload["autocop"] = bool(cfg.get("autocop", False))
