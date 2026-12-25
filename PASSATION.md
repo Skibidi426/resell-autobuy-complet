@@ -31,8 +31,8 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 
 | PR | Contenu | CI |
 |---|---|---|
-| [40](https://github.com/Skibidi426/resell-autobuy-complet/pull/40) | URSSAF : vraie date de vente, vente comptée trop tôt, plafond 2026 | en cours |
-| [41](https://github.com/Skibidi426/resell-autobuy-complet/pull/41) | Tests Windows : le nettoyage n'échoue plus au hasard. C'est ce qui a mis `master` en rouge juste après la PR 37 | en cours |
+| [40](https://github.com/Skibidi426/resell-autobuy-complet/pull/40) | URSSAF : vraie date de vente, vente comptée trop tôt, plafond 2026 | verte |
+| [41](https://github.com/Skibidi426/resell-autobuy-complet/pull/41) | Tests Windows : le nettoyage n'échoue plus au hasard. C'est ce qui a mis `master` en rouge juste après la PR 37 ; `master` est repassé au vert depuis, mais l'échec peut revenir | en cours |
 
 **Sur le PC**
 - `Documents\Resell-Autobuy` : le vrai bot, **en marche**, en retard sur `master`. Ne pas le mettre à jour pendant qu'il tourne.
