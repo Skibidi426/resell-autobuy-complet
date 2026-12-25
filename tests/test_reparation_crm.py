@@ -14,9 +14,11 @@ from assistant_ram import Handler, Serveur
 from couts_reparation import cout_pieces
 from fiscalite_resell import TAUX_COTISATIONS, enregistrer_taux_urssaf
 from reparation_crm import (
+    _flags_comme_filtre,
     calculer_fiche,
     collecter_opportunites,
     payload_simuler,
+    vider_cache_analyse,
 )
 from searcher import database
 from serveur_crm import traiter_get, traiter_post
@@ -243,6 +245,7 @@ class FiltrageOpportunites(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        vider_cache_analyse()
 
     def test_base_vide_sans_erreur(self):
         payload = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
@@ -379,6 +382,7 @@ class ValidationEtApi(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        vider_cache_analyse()
         self.httpd = Serveur(("127.0.0.1", 0), Handler)
         self.httpd.origin = f"http://127.0.0.1:{self.httpd.server_port}"
         self.httpd.instance = "test"
@@ -529,6 +533,245 @@ class ValidationEtApi(unittest.TestCase):
         self.assertTrue(body.decode("utf-8"))
         self.assertTrue(any("écran" in (x.get("titre") or "") for x in data["opportunites"]))
         self.assertIn("Écran cassé", data["opportunites"][0]["pannes_libelles"])
+
+
+class ExactitudeEtPerformance(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        vider_cache_analyse()
+
+    def test_flags_crm_identiques_au_filtre(self):
+        from filtre_iphone import analyser_iphone
+
+        cas = (
+            ("iPhone 13 128 Go écran cassé", "Écran cassé, Face ID OK, iCloud débloqué"),
+            ("iPhone 12", "voir photos"),
+            ("iPhone 14 Pro", "Ne s'allume plus, pour pièces"),
+            ("iPhone 13", "Très bon état, batterie 91 %, Face ID OK, iCloud débloqué, aucun défaut"),
+            ("Écran iPhone 13", "écran original"),
+            ("iPhone 12 bloqué iCloud", "Bloqué iCloud, écran cassé"),
+        )
+        for titre, desc in cas:
+            with self.subTest(titre=titre, desc=desc):
+                live = analyser_iphone(titre, desc, prix=120)
+                flags, batterie, modele, stockage = _flags_comme_filtre(titre, desc)
+                self.assertEqual(flags, live["red_flags"])
+                self.assertEqual(batterie, live["batterie_pct"])
+                self.assertEqual(modele, live["modele"])
+                self.assertEqual(stockage, live["stockage_go"])
+
+    def _event_avec_flags(self, root, titre, desc, prix, red_flags, url):
+        item = dict(
+            titre=titre,
+            description=desc,
+            prix=prix,
+            niche="iphone",
+            url=url,
+            disponible=True,
+        )
+        if red_flags is not None:
+            item["red_flags"] = list(red_flags)
+        with database(root) as db:
+            db.execute(
+                "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                (item["url"], json.dumps(item, ensure_ascii=False), 1.0, 12.0),
+            )
+        return item
+
+    def test_drapeaux_vendeur_meme_verdict_que_sans_cache(self):
+        cas = (
+            (
+                "iPhone 13 128 Go",
+                "Très bon état, batterie 91 %, Face ID OK, iCloud débloqué, aucun défaut",
+                28000,
+                ["vendeur_suspect"],
+            ),
+            (
+                "iPhone 13 128 Go écran cassé",
+                "Écran cassé, Face ID OK, iCloud débloqué, fonctionne encore",
+                14000,
+                ["vendeur_scoring"],
+            ),
+            (
+                "iPhone 12 bloqué iCloud",
+                "Bloqué iCloud, écran cassé",
+                7000,
+                ["icloud", "description", "vendeur_suspect", "vendeur_scoring"],
+            ),
+        )
+        for titre, desc, prix, flags in cas:
+            with self.subTest(flags=flags, titre=titre):
+                tmp_live = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp_live.cleanup)
+                racine_live = Path(tmp_live.name)
+                url = "https://www.vinted.fr/items/" + str(abs(hash(titre + flags[0])) % 10_000_000)
+                self._event_avec_flags(self.root, titre, desc, prix, flags, url)
+                self._event_avec_flags(racine_live, titre, desc, prix, None, url)
+                vider_cache_analyse()
+                rapide = collecter_opportunites(
+                    self.root, cfg={"taux_urssaf": 0.0}, query={"source": "annonces"}
+                )
+                vider_cache_analyse()
+                live = collecter_opportunites(
+                    racine_live, cfg={"taux_urssaf": 0.0}, query={"source": "annonces"}
+                )
+                self.assertEqual(rapide["opportunites"], live["opportunites"])
+                self.assertEqual(rapide["kpis"], live["kpis"])
+                for fiche in rapide["opportunites"]:
+                    self.assertNotIn("vendeur_suspect", fiche.get("red_flags") or [])
+                    self.assertNotIn("vendeur_scoring", fiche.get("red_flags") or [])
+                # isole le prochain sous-cas
+                with database(self.root) as db:
+                    db.execute("DELETE FROM events")
+                vider_cache_analyse()
+
+    def test_events_ingeres_memes_fiches_que_reanalyse(self):
+        from niches import analyse_iphone
+        from searcher import config
+
+        cfg = dict(config(), niches_actives=["ddr5", "iphone"], dry_run=True)
+        brut = dict(
+            url="https://www.vinted.fr/items/4242",
+            titre="iPhone 13 128 Go écran cassé",
+            description="Écran cassé, Face ID OK, iCloud débloqué, fonctionne encore, batterie 86%",
+            prix="140.00",
+            disponible=True,
+            vendeur="alice",
+            note_vendeur=4.9,
+            avis_vendeur=80,
+        )
+        ingere = analyse_iphone(brut, cfg)
+        with database(self.root) as db:
+            db.execute(
+                "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                (ingere["url"], json.dumps(ingere, ensure_ascii=False), 1.0, 12.0),
+            )
+        avec_stock = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
+
+        tmp_live = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_live.cleanup)
+        racine_live = Path(tmp_live.name)
+        sans_flags = dict(ingere)
+        sans_flags.pop("red_flags", None)
+        with database(racine_live) as db:
+            db.execute(
+                "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                (sans_flags["url"], json.dumps(sans_flags, ensure_ascii=False), 1.0, 12.0),
+            )
+        vider_cache_analyse()
+        live = collecter_opportunites(racine_live, cfg={"taux_urssaf": 0.0})
+        self.assertEqual(avec_stock["opportunites"], live["opportunites"])
+        self.assertEqual(avec_stock["kpis"], live["kpis"])
+
+    def test_volume_realiste_repond_vite_et_peu_de_requetes(self):
+        from niches import analyse_iphone
+        from searcher import config
+        import searcher
+
+        cfg_bot = dict(config(), niches_actives=["ddr5", "iphone"], dry_run=True)
+        desc_casse = (
+            "Écran cassé, Face ID OK, iCloud débloqué, fonctionne encore, batterie 84%. "
+            "Vendu avec boîte et câble. Envoi sous 24h."
+        )
+        desc_sain = (
+            "Très bon état, batterie 91 %, Face ID OK, iCloud débloqué, aucun défaut. "
+            "Tout fonctionne parfaitement."
+        )
+        with database(self.root) as db:
+            for i in range(1, 241):
+                if i % 3 == 0:
+                    titre, desc, prix = f"iPhone 13 128 Go écran cassé #{i}", desc_casse, "140.00"
+                elif i % 3 == 1:
+                    titre, desc, prix = f"iPhone 12 64 Go #{i}", desc_sain, "180.00"
+                else:
+                    item = dict(
+                        titre=f"DDR5 16Go #{i}",
+                        description="Barrette DDR5 testée",
+                        prix=4500,
+                        niche="ddr5",
+                        url=f"https://www.vinted.fr/items/{i}",
+                    )
+                    db.execute(
+                        "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                        (item["url"], json.dumps(item, ensure_ascii=False), float(i), 12.0),
+                    )
+                    continue
+                brut = dict(
+                    url=f"https://www.vinted.fr/items/{i}",
+                    titre=titre,
+                    description=desc,
+                    prix=prix,
+                    disponible=True,
+                    vendeur="alice",
+                    note_vendeur=4.9,
+                    avis_vendeur=80,
+                )
+                item = analyse_iphone(brut, cfg_bot)
+                db.execute(
+                    "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                    (item["url"], json.dumps(item, ensure_ascii=False), float(i), 12.0),
+                )
+        with crm.database(self.root) as db:
+            for i in range(1, 401):
+                db.execute(
+                    """INSERT INTO flux_annonces(
+                        niche,titre,prix_cts,go,euro_par_go,score,vendeur,decision,raison,
+                        detection_ms,checkout_ms,total_ms,url,ts)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        "iphone",
+                        f"iPhone 13 écran cassé flux #{i}",
+                        13500,
+                        0,
+                        0,
+                        "",
+                        "v",
+                        "deal",
+                        "Écran cassé, iCloud débloqué",
+                        10,
+                        10,
+                        20,
+                        f"https://www.vinted.fr/items/{10000+i}",
+                        float(i),
+                    ),
+                )
+
+        compteurs = {"events": 0, "crm": 0}
+        vrai_searcher = searcher.database
+        vrai_crm = crm.database
+
+        def _compte(vrai, cle):
+            def _wrap(root):
+                compteurs[cle] += 1
+                return vrai(root)
+
+            return _wrap
+
+        searcher.database = _compte(vrai_searcher, "events")
+        crm.database = _compte(vrai_crm, "crm")
+        self.addCleanup(lambda: setattr(searcher, "database", vrai_searcher))
+        self.addCleanup(lambda: setattr(crm, "database", vrai_crm))
+
+        vider_cache_analyse()
+        import time
+
+        debut = time.perf_counter()
+        payload = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
+        froid = time.perf_counter() - debut
+        self.assertTrue(payload["ok"])
+        self.assertGreater(payload["nb"], 0)
+        self.assertLess(froid, 4.0, f"réponse froide trop lente: {froid:.3f}s")
+        self.assertLessEqual(compteurs["events"], 2)
+        self.assertLessEqual(compteurs["crm"], 4)
+
+        debut = time.perf_counter()
+        encore = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
+        chaud = time.perf_counter() - debut
+        self.assertEqual(encore["opportunites"], payload["opportunites"])
+        self.assertLess(chaud, 1.0, f"réponse chaude trop lente: {chaud:.3f}s")
+        self.assertFalse(any("DDR5" in (x.get("titre") or "") for x in payload["opportunites"]))
 
 
 if __name__ == "__main__":

@@ -388,18 +388,22 @@ def _inquiete(passage):
     return any(_premier(_RX_MAUVAIS, m) or _premier(_RX_ETAT_ORGANE, m) for m, _ in _morceaux(_nettoyer(passage)))
 
 
-def lire(titre, description="", niche="iphone"):
+def lire(titre, description="", niche="iphone", filet=True):
     """Verdict sur l'annonce entière, avec les passages qui l'expliquent.
 
     Le tableau relit jusqu'à 100 annonces à chaque nouveauté : le résultat d'un
     même texte est gardé en mémoire, et l'appelant en reçoit sa propre copie.
+    ``filet=False`` saute les notes « À lire » du gros filtre : le verdict
+    refus / les défauts restent ceux du diagnostic, seuls les doutes baissent.
     """
     niche = "ddr5" if str(niche or "").strip().lower() == "ddr5" else "iphone"
-    return copy.deepcopy(_lire(str(titre or ""), str(description or ""), niche))
+    return copy.deepcopy(
+        _lire(str(titre or ""), str(description or ""), niche, bool(filet))
+    )
 
 
 @lru_cache(maxsize=1024)
-def _lire(titre, description, niche):
+def _lire(titre, description, niche, filet=True):
     brut = re.sub(r"\s*\n\s*", "\n", re.sub(r"([^\w\s])\1{3,}", r"\1\1\1", f"{titre or ''}\n{description or ''}"[:TEXTE_MAX]))
     texte = _nettoyer(brut)
     propres = _REFUS_IPHONE if niche == "iphone" else _REFUS_RAM
@@ -453,7 +457,11 @@ def _lire(titre, description, niche):
     if niche == "iphone":
         gros = _gros_filtre()
         if gros is not None:
-            d = gros.diagnostiquer(_NEUTRE_BRUT.sub(" ", brut), seuil_batterie=SEUIL_BATTERIE)
+            d = gros.diagnostiquer(
+                _NEUTRE_BRUT.sub(" ", brut),
+                seuil_batterie=SEUIL_BATTERIE,
+                filet=bool(filet),
+            )
             for cle, libelle in d.reparations:
                 noter(refus, libelle, libelle, [_CLES_GROS_FILTRE.get(cle, "autre_panne")])
             for libelle in list(d.risques) + list(d.arnaques):
