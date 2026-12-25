@@ -72,6 +72,9 @@ DEFAUTS_ANNONCE = {
     "etancheite_joint": "étanchéité non garantie",
 }
 
+# Une fonction en panne se vend, mais jamais avec une note A dans l'annonce.
+FONCTIONS_NOTE_A = ("cameras", "micros_hp", "wifi_bt", "boutons", "vibreur", "batterie_ok")
+
 STATUTS = ("pret_revente", "a_reprendre")
 GRADES = ("A+", "A", "B", "C")
 COSMETIQUES = ("excellent", "tres_bon", "bon", "correct", "use")
@@ -298,7 +301,7 @@ def calculer_grade(points, batterie_pct, cosmetique):
         nb_fail <= 1
         and batterie_pct >= 85
         and cosmetique in ("excellent", "tres_bon")
-        and points.get("batterie_ok")
+        and all(points.get(cle) for cle in FONCTIONS_NOTE_A)
     ):
         return "A"
     if nb_fail <= 3 and batterie_pct >= 80:

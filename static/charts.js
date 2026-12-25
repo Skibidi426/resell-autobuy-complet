@@ -136,7 +136,7 @@
       var row = h('div', 'hbar'), track = h('span', 'track'), fill = h('i', '');
       fill.style.width = (100 * Math.abs(r.value || 0) / max).toFixed(2) + '%';
       if (r.color) fill.style.background = r.color;
-      track.append(fill);
+      if (r.value) track.append(fill);  // zéro : pas de petit trait
       var lab = h('span', '', r.label); lab.title = r.label;
       row.append(lab, track, h('b', '', r.display !== undefined ? r.display : String(r.value)));
       if (r.tip) {

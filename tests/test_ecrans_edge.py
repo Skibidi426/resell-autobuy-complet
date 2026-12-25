@@ -170,6 +170,30 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_studio_vide_et_iphone_avec_defaut(self):
+        remplir_suite(self.root)
+
+        def scenario(page):
+            self.vue(page, "argus")
+            page.locator("#dg-table tbody tr", has_text="iPhone 12").wait_for()
+            for modele, statut in (("iPhone 12", "À vendre avec défaut"), ("iPhone 13", "Prêt à vendre"),
+                                   ("iPhone 14 Pro", "À reprendre")):
+                self.assertIn(statut, page.locator("#dg-table tbody tr", has_text=modele).inner_text())
+            self.assertIn("dont 1 avec un défaut", page.inner_text("#dg-kpis"))
+            tableau = page.locator("#rep-table").bounding_box()
+            cadre = page.locator(".table-wrap:has(#rep-table)").bounding_box()
+            self.assertLessEqual(tableau["width"], cadre["width"] + 1)  # toutes les pièces visibles
+            self.vue(page, "revente")
+            page.click("#rv-generer")
+            page.locator("#rv-meta", has_text="Écris un titre").wait_for()
+            self.assertEqual(page.input_value("#rv-out-titre"), "")
+            page.fill("#rv-titre", "RAM DDR5 16 Go")
+            page.click("#rv-generer")
+            page.locator("#rv-meta", has_text="aperçu").wait_for()
+            self.assertIn("16 Go", page.input_value("#rv-out-titre"))
+
+        self.ouvrir(scenario)
+
     def test_edge_calculateur_sans_prix(self):
         def scenario(page):
             self.vue(page, "argus")

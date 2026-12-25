@@ -304,6 +304,8 @@ class DiagnosticIphone(unittest.TestCase):
     def test_calcul_grade_a_plus_a_b_c(self):
         self.assertEqual(calculer_grade(_points(), 92, "excellent"), "A+")
         self.assertEqual(calculer_grade(_points(true_tone=False), 88, "tres_bon"), "A")
+        for panne in ("cameras", "micros_hp", "wifi_bt", "boutons", "vibreur"):
+            self.assertEqual(calculer_grade(_points(**{panne: False}), 92, "excellent"), "B", panne)
         self.assertEqual(calculer_grade(_points(), 82, "bon"), "B")
         self.assertEqual(calculer_grade(_points(), 70, "bon"), "C")
         self.assertEqual(calculer_grade(_points(icloud_off=False), 99, "excellent"), "C")

@@ -984,6 +984,10 @@ async function photoBase64(f) {
   return btoa(bin);
 }
 async function genererRevente(sauver) {
+  if (!$('rv-deal').value && !$('rv-titre').value.trim() && !$('rv-notes').value.trim()) {
+    $('rv-titre').focus();
+    throw new Error("Écris un titre ou choisis un article du stock.");
+  }
   const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
   const x = await api('api/revente/generer', payload, 'POST', 60000);
   $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
@@ -1578,9 +1582,11 @@ function renderDiagnostics(p) {
   if (!p) { $('dg-kpis').replaceChildren(); return emptyRow(tb, 8, 'Contrôles illisibles pour le moment.'); }
   DG.data = p;
   const g = p.grades || {}, libelles = new Map((p.points_controle || []).map(x => [x.cle, x.libelle]));
+  const avecDefaut = d => d.statut === 'pret_revente' && Object.values(d.points || {}).some(ok => !ok);
+  const nbDefauts = p.diagnostics.filter(avecDefaut).length;
   $('dg-kpis').replaceChildren(
     tile('Contrôlés', num(p.nb), num((p.points_controle || []).length) + ' points par téléphone'),
-    tile('Prêts à vendre', num(p.nb_prets), 'aucun point bloquant', { cls: p.nb_prets ? 'pos' : '' }),
+    tile('Prêts à vendre', num(p.nb_prets), nbDefauts ? 'dont ' + num(nbDefauts) + ' avec un défaut à annoncer' : 'aucun défaut', { cls: p.nb_prets ? 'pos' : '' }),
     tile('À reprendre', num(p.nb_a_reprendre), 'vente suspendue', { cls: p.nb_a_reprendre ? 'neg' : '' }),
     tile('Grades', ['A+', 'A', 'B', 'C'].map(k => num(g[k] || 0)).join(' · '), 'A+ · A · B · C')
   );
@@ -1595,7 +1601,7 @@ function renderDiagnostics(p) {
       h('td', {}, badge(d.grade, /^A/.test(d.grade) ? 'ok' : d.grade === 'B' ? 'accent' : 'warn')),
       h('td', { class: 'num', text: num(d.nb_points_ok) + ' / ' + num(libelles.size) }),
       h('td', { class: 'dim', title: rates.join(' · '), text: rates.length ? rates.slice(0, 2).join(' · ') + (rates.length > 2 ? ' · +' + (rates.length - 2) : '') : 'rien' }),
-      h('td', {}, badge(pret ? 'Prêt à vendre' : 'À reprendre', pret ? 'ok' : 'bad')),
+      h('td', {}, badge(!pret ? 'À reprendre' : rates.length ? 'À vendre avec défaut' : 'Prêt à vendre', !pret ? 'bad' : rates.length ? 'warn' : 'ok')),
       h('td', { class: 'row-actions' },
         h('button', { type: 'button', class: 'btn ghost sm', title: 'Ouvrir le certificat imprimable', on: { click: () => window.open('/api/reparation/diagnostics/fiche.html?id=' + encodeURIComponent(d.id), '_blank', 'noopener') } }, icon('external'), 'Certificat'),
         h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Copier le texte d’annonce', 'aria-label': 'Copier le texte d’annonce de ' + d.modele, on: { click: () => copier(d.texte_vinted || '', 'Texte d’annonce copié') } }, icon('copy')),
