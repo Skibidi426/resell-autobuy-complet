@@ -27,6 +27,8 @@ CLES = (
     "mots_exclus",
     "dry_run",
     "source_annonces",
+    "niches_actives",
+    "max_autocops_par_jour",
 )
 MONTANTS = ("plafond_euros", "plafond_livre_euros", "budget_jour")
 FORMATS = {"any", "dimm", "sodimm"}
@@ -146,6 +148,29 @@ def valider(mises_a_jour):
         if src not in SOURCES:
             raise ValueError("source_annonces doit être dossier ou vinted")
         out["source_annonces"] = src
+    if "niches_actives" in mises_a_jour:
+        brut_n = mises_a_jour["niches_actives"]
+        if not isinstance(brut_n, list) or not brut_n:
+            raise ValueError("niches_actives doit contenir au moins ddr5 ou iphone")
+        propres_n = []
+        for x in brut_n:
+            n = str(x).strip().lower()
+            if n not in ("ddr5", "iphone"):
+                raise ValueError("niche inconnue : " + n)
+            if n not in propres_n:
+                propres_n.append(n)
+        out["niches_actives"] = propres_n
+    if "max_autocops_par_jour" in mises_a_jour:
+        raw_m = mises_a_jour["max_autocops_par_jour"]
+        if isinstance(raw_m, bool):
+            raise ValueError("max_autocops_par_jour doit être un entier entre 0 et 10")
+        try:
+            mv = int(raw_m)
+        except (TypeError, ValueError):
+            raise ValueError("max_autocops_par_jour doit être un entier entre 0 et 10")
+        if not (0 <= mv <= 10):
+            raise ValueError("max_autocops_par_jour doit être entre 0 et 10")
+        out["max_autocops_par_jour"] = mv
     if "plafond_euros" in out and "plafond_livre_euros" in out:
         if _cents(out["plafond_euros"]) > _cents(out["plafond_livre_euros"]):
             raise ValueError("Le plafond livré doit couvrir le prix article")

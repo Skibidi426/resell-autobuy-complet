@@ -2677,5 +2677,328 @@ refresh();
 setInterval(refresh, 600);
 chargerCi();
 setInterval(chargerCi, 15000);
+
+/* =====================================================================
+   Flux live optimisé (delta 1 s) + AUTOBUY + Réglages parité Discord
+   ===================================================================== */
+const FLUX = {
+  niche: 'iphone',
+  admissibles: false,
+  dernierId: 0,
+  items: [],
+  vu: new Set(),
+  enCours: false,
+  initialise: false,
+};
+
+function urlPhotoValide(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  try {
+    const p = new URL(s);
+    if (p.protocol !== 'https:') return '';
+    return p.href;
+  } catch (e) {
+    return '';
+  }
+}
+
+function formaterEurosFloat(v) {
+  if (v === null || v === undefined || !isFinite(Number(v))) return '—';
+  return Number(v).toFixed(2).replace('.', ',') + ' €';
+}
+
+function creerCarteFlux(a, estNouveau) {
+  const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
+
+  const media = h('div', { class: 'flux-media' });
+  const photoUrl = urlPhotoValide(a.photo);
+  if (photoUrl) {
+    const img = h('img', { alt: a.titre || 'Annonce Vinted', loading: 'lazy' });
+    img.src = photoUrl;
+    img.onerror = () => {
+      img.remove();
+      media.append(h('div', { class: 'flux-media-fallback', text: a.niche === 'iphone' ? 'Téléphone sans aperçu' : 'Annonce sans aperçu' }));
+    };
+    media.append(img);
+  } else {
+    media.append(h('div', { class: 'flux-media-fallback', text: a.niche === 'iphone' ? 'Téléphone sans aperçu' : 'Annonce sans aperçu' }));
+  }
+
+  const badgesTop = h('div', { class: 'flux-badges-top' });
+  badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : 'DDR5' }));
+  if (a.score_affaire) {
+    const cls = a.score_affaire === 'EXCELLENTE' ? 'ok' : (a.score_affaire === 'BONNE' ? 'info' : 'neutral');
+    badgesTop.append(h('span', { class: 'badge ' + cls, text: a.score_affaire }));
+  } else {
+    badgesTop.append(h('span', { class: 'badge ' + (a.admissible ? 'ok' : 'bad'), text: a.admissible ? 'Admissible' : 'Écartée' }));
+  }
+  media.append(badgesTop);
+
+  const body = h('div', { class: 'flux-body' });
+  body.append(h('h3', { class: 'flux-title', text: a.titre || 'Annonce Vinted' }));
+
+  const sub = h('div', { class: 'flux-sub' });
+  if (a.modele) sub.append(h('span', { text: a.modele }));
+  if (a.detecte_a) sub.append(h('span', { text: '· ' + a.detecte_a }));
+  if (a.vendeur_note !== null && a.vendeur_note !== undefined) {
+    const avisTxt = a.vendeur_avis !== null && a.vendeur_avis !== undefined ? ' (' + a.vendeur_avis + ' avis)' : '';
+    sub.append(h('span', { text: '· ★ ' + Number(a.vendeur_note).toFixed(1) + avisTxt }));
+  }
+  body.append(sub);
+
+  const priceRow = h('div', { class: 'flux-price-row' });
+  priceRow.append(h('span', { class: 'flux-price', text: formaterEurosFloat(a.prix) }));
+  if (a.frais_port > 0) {
+    priceRow.append(h('span', { class: 'muted', text: 'Livré ' + formaterEurosFloat(a.prix_total) }));
+  }
+  body.append(priceRow);
+
+  const metrics = h('div', { class: 'flux-metrics' });
+  if (a.prix_max_a_payer_eur !== null && a.prix_max_a_payer_eur !== undefined) {
+    metrics.append(h('span', { class: 'badge neutral', text: 'Prix max : ' + formaterEurosFloat(a.prix_max_a_payer_eur) }));
+  }
+  if (a.marge_estimee_eur !== null && a.marge_estimee_eur !== undefined) {
+    const mCls = Number(a.marge_estimee_eur) > 0 ? 'ok' : 'bad';
+    const signe = Number(a.marge_estimee_eur) > 0 ? '+' : '';
+    metrics.append(h('span', { class: 'badge ' + mCls, text: 'Marge ' + signe + formaterEurosFloat(a.marge_estimee_eur) }));
+  }
+  if (a.donneur_pieces) {
+    metrics.append(h('span', { class: 'badge info', text: 'Donneur pièces' }));
+  }
+  if (metrics.childNodes.length) body.append(metrics);
+
+  if (Array.isArray(a.defauts) && a.defauts.length) {
+    body.append(h('div', { class: 'flux-defauts', text: 'Pannes : ' + a.defauts.join(', ') }));
+  }
+  if (!a.admissible && a.raison_rejet) {
+    body.append(h('div', { class: 'flux-rejet', text: a.raison_rejet }));
+  }
+
+  const actions = h('div', { class: 'flux-actions' });
+  const resOut = h('div', { class: 'flux-autobuy-res' });
+  const lienVinted = urlVinted(a.url);
+
+  if (lienVinted) {
+    const btnBuy = h('button', { type: 'button', class: 'btn primary sm', text: 'AUTOBUY' });
+    let arme = 0;
+    btnBuy.onclick = async () => {
+      if (!arme) {
+        btnBuy.textContent = 'Confirmer AUTOBUY ?';
+        btnBuy.classList.add('danger-soft');
+        arme = setTimeout(() => { arme = 0; btnBuy.textContent = 'AUTOBUY'; btnBuy.classList.remove('danger-soft'); }, 4000);
+        return;
+      }
+      clearTimeout(arme); arme = 0;
+      btnBuy.disabled = true;
+      btnBuy.textContent = 'Envoi…';
+      resOut.replaceChildren();
+      try {
+        const rep = await api('api/crm/autobuy', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: a.id,
+            url: lienVinted,
+            titre: a.titre,
+            prix: a.prix,
+            niche: a.niche,
+            confirme: true,
+          }),
+        });
+        const badgeCls = rep.ok ? 'ok' : 'bad';
+        resOut.replaceChildren(h('span', { class: 'badge ' + badgeCls, text: rep.message || 'AUTOBUY envoyé' }));
+        btnBuy.textContent = rep.mode === 'simulation' ? 'Simulé ✓' : 'Lancé ✓';
+      } catch (err) {
+        resOut.replaceChildren(h('span', { class: 'badge bad', text: err.message || 'Refusé' }));
+        btnBuy.disabled = false;
+        btnBuy.textContent = 'AUTOBUY';
+        btnBuy.classList.remove('danger-soft');
+      }
+    };
+    actions.append(btnBuy);
+
+    const ext = h('a', { class: 'btn ghost sm', text: 'Vinted', title: 'Ouvrir sur Vinted' });
+    ext.href = lienVinted;
+    ext.target = '_blank';
+    ext.rel = 'noopener noreferrer';
+    actions.append(ext);
+  }
+  actions.append(resOut);
+  body.append(actions);
+
+  card.append(media, body);
+  return card;
+}
+
+function majCompteurFlux() {
+  const el = $('flux-compteur');
+  if (!el) return;
+  const n = FLUX.items.length;
+  el.textContent = n + ' annonce' + (n > 1 ? 's' : '') + ' affichée' + (n > 1 ? 's' : '');
+}
+
+function afficherFluxComplet() {
+  const box = $('flux-live-cards');
+  if (!box) return;
+  if (!FLUX.items.length) {
+    const msg = FLUX.niche === 'iphone'
+      ? 'Aucun iPhone détecté pour le moment. Les nouvelles annonces apparaissent ici toutes les secondes.'
+      : 'Aucune annonce détectée pour le moment. Le flux se met à jour toutes les secondes.';
+    box.replaceChildren(empty(msg));
+  } else {
+    box.replaceChildren(...FLUX.items.map(a => creerCarteFlux(a, false)));
+  }
+  majCompteurFlux();
+}
+
+async function chargerFluxDelta(reinitialiser) {
+  if (S.stopped || FLUX.enCours) return;
+  if (S.view !== 'cockpit' && !reinitialiser) return;
+  FLUX.enCours = true;
+  const t0 = performance.now();
+  try {
+    const depuis = reinitialiser ? 0 : FLUX.dernierId;
+    const qs = 'api/flux/annonces?depuis_id=' + encodeURIComponent(String(depuis))
+      + '&niche=' + encodeURIComponent(FLUX.niche)
+      + '&limit=40&admissibles=' + (FLUX.admissibles ? '1' : '0');
+    const data = await api(qs);
+    if (S.stopped || !data || !data.ok) return;
+    const dt = Math.max(1, Math.round(performance.now() - t0));
+    const lat = $('flux-latence');
+    if (lat) {
+      const txt = data.mode_pause ? 'Flux en pause' : 'Flux direct · 1 s';
+      if (lat.textContent !== txt) lat.textContent = txt;
+      const cls = data.mode_pause ? 'badge warn' : 'badge info';
+      if (lat.className !== cls) lat.className = cls;
+    }
+
+    if (typeof data.dernier_id === 'number' && data.dernier_id > FLUX.dernierId) {
+      FLUX.dernierId = data.dernier_id;
+    }
+    const recues = Array.isArray(data.annonces) ? data.annonces : [];
+    if (reinitialiser || !FLUX.initialise) {
+      FLUX.initialise = true;
+      FLUX.items = recues.slice(0, 60);
+      FLUX.vu = new Set(FLUX.items.map(x => x.id));
+      afficherFluxComplet();
+      return;
+    }
+    const nouvelles = recues.filter(x => !FLUX.vu.has(x.id));
+    if (!nouvelles.length) return; // Zéro mutation DOM si rien de neuf !
+
+    const box = $('flux-live-cards');
+    if (!box) return;
+    if (!FLUX.items.length) box.replaceChildren();
+    // Prépendre uniquement les nouvelles cartes (ordre chronologique inversé)
+    for (let i = nouvelles.length - 1; i >= 0; i--) {
+      const item = nouvelles[i];
+      FLUX.vu.add(item.id);
+      FLUX.items.unshift(item);
+      box.prepend(creerCarteFlux(item, true));
+    }
+    while (FLUX.items.length > 60) {
+      const old = FLUX.items.pop();
+      if (old) FLUX.vu.delete(old.id);
+      if (box.lastElementChild) box.lastElementChild.remove();
+    }
+    majCompteurFlux();
+  } catch (e) {
+    // Silencieux en cas de PC occupé ; reconnexion automatique au prochain tick.
+  } finally {
+    FLUX.enCours = false;
+  }
+}
+
+async function chargerReglagesCrm() {
+  if (S.stopped) return;
+  try {
+    const r = await api('api/crm/reglages');
+    if (!r || !r.ok) return;
+    $('reg-dry-run').value = r.dry_run ? 'true' : 'false';
+    $('reg-source').value = r.source_annonces || 'dossier';
+    $('reg-plafond').value = String(r.plafond_livre_euros ?? r.plafond_euros ?? 50);
+    $('reg-max-autocops').value = String(r.max_autocops_par_jour ?? 2);
+    $('reg-format-ram').value = r.format_ram || 'tous';
+    const niches = Array.isArray(r.niches_actives) ? r.niches_actives : ['ddr5'];
+    $('reg-niche-iphone').checked = niches.includes('iphone');
+    $('reg-niche-ddr5').checked = niches.includes('ddr5');
+    $('reg-autocop').checked = !!r.autocop;
+    $('reg-pause').checked = !!r.pause;
+    const badge = $('reg-etat-badge');
+    if (badge) {
+      badge.textContent = r.pause ? 'En pause' : (r.dry_run ? 'Simulation' : 'Mode réel');
+      badge.className = 'badge ' + (r.pause ? 'warn' : (r.dry_run ? 'info' : 'ok'));
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function initFluxEtReglages() {
+  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5')];
+  boutons.forEach(btn => {
+    if (!btn) return;
+    btn.onclick = () => {
+      FLUX.niche = btn.dataset.niche || 'tous';
+      FLUX.dernierId = 0;
+      boutons.forEach(b => b && b.classList.toggle('on', b === btn));
+      chargerFluxDelta(true);
+    };
+  });
+  const adm = $('flux-f-admissibles');
+  if (adm) {
+    adm.onchange = () => {
+      FLUX.admissibles = !!adm.checked;
+      FLUX.dernierId = 0;
+      chargerFluxDelta(true);
+    };
+  }
+  const form = $('crm-reglages-form');
+  if (form) {
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const msg = $('reg-msg');
+      const saveBtn = $('reg-save');
+      const niches = [];
+      if ($('reg-niche-iphone').checked) niches.push('iphone');
+      if ($('reg-niche-ddr5').checked) niches.push('ddr5');
+      if (!niches.length) {
+        msg.textContent = 'Sélectionne au moins une niche.';
+        msg.className = 'reg-msg bad';
+        return;
+      }
+      saveBtn.disabled = true;
+      msg.textContent = 'Enregistrement…';
+      msg.className = 'reg-msg';
+      try {
+        const rep = await api('api/crm/reglages', {
+          method: 'POST',
+          body: JSON.stringify({
+            dry_run: $('reg-dry-run').value === 'true',
+            source_annonces: $('reg-source').value,
+            plafond_euros: Number($('reg-plafond').value),
+            max_autocops_par_jour: Number($('reg-max-autocops').value),
+            format_ram: $('reg-format-ram').value,
+            niches_actives: niches,
+            autocop: $('reg-autocop').checked,
+            pause: $('reg-pause').checked,
+          }),
+        });
+        msg.textContent = rep.pause ? 'Enregistré · Bot en pause' : 'Réglages enregistrés ✓';
+        msg.className = 'reg-msg ok';
+        chargerReglagesCrm();
+        chargerFluxDelta(true);
+      } catch (err) {
+        msg.textContent = err.message || 'Erreur lors de l’enregistrement';
+        msg.className = 'reg-msg bad';
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+  }
+  chargerReglagesCrm();
+  chargerFluxDelta(true);
+  setInterval(() => chargerFluxDelta(false), 1000);
+}
+
+initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();
