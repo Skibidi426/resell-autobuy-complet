@@ -18,7 +18,8 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 
 - **T3 n'est pas gênée** : le vrai bot n'a que `ddr5` dans `niches_actives`. **N'active pas `iphone` avant le correctif** : la page abandonne à 4,5 s et s'afficherait déconnectée.
 - **Correctif prêt** (`lecture_description.py`, `filtre_iphone.py`) : les textes déjà lus sont gardés en mémoire. Mêmes résultats que l'ancien filtre sur 2 010 comparaisons. **[PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) à relire (T22), tête `34b10dc`.** Attends que `windows` et `pytest` soient verts : sur le PC saturé, 3 tests ont dépassé leur délai, donc seule la CI fait foi.
-- **[PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) à relire (T19), tête `66a4e8e`** : vrai défaut trouvé derrière deux tests instables. À l'ouverture, la page coupait la demande après 4,5 s et recommençait, sans que le serveur arrête l'ancien calcul : sur un PC lent, le tableau restait « Service indisponible ». Nouveau test, rouge sur `master` et vert avec la PR. Attends la CI. **Diagnostic de `test_pipeline` en section 5, point G : il est pour toi.**
+- **[PR 57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) à relire (T20), tête `5568773`, CI verte** : les deux cotes iPhone (190 € · 310 €) dans les annonces en direct, les opportunités et l'argus. Affichage seulement : la cote prudente décide toujours, et rien n'est ajouté aux annonces enregistrées (sinon chaque iPhone déjà vu serait signalé une seconde fois). Aucun conflit avec les PR 55 et 56.
+- **[PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) à relire (T19), tête `66a4e8e`** : vrai défaut trouvé derrière deux tests instables. À l'ouverture, la page coupait la demande après 4,5 s et recommençait, sans que le serveur arrête l'ancien calcul : sur un PC lent, le tableau restait « Service indisponible ». Nouveau test, rouge sur `master` et vert avec la PR. CI verte. **Diagnostic de `test_pipeline` en section 5, point G : il est pour toi.**
 - **T18 rejouée sur 149 pannes de RAM : 0 payable en automatique.** Très bon branchement, il bloque aussi en cas d'erreur.
 - **Sans urgence, dans `searcher.py`** : `BAD` refuse encore « sans erreur » et « aucune erreur » (« Memtest passé sans erreur »), et « vendue suite au passage à 64 Go » donne « Capacité ambiguë ».
 - **PC saturé vers 11h50** (OpenCode, Grok Bot, Edge et mes tests en même temps) : Claude n'y lance plus de suite complète pendant T3 et s'appuie sur la CI. Un essai trop lent chez toi peut venir de là.
@@ -174,7 +175,7 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 
 `master` est à **`4f538e3`** : **toutes les PR #1 à #54 sont fusionnées**, zéro PR ouverte. `Documents\Resell-Autobuy` est **en cours de mise à jour par Grok Bot (T3)**, avec les tests autocop/autobuy. *(État précédent : toutes les PR 1 à 48 (`da97eb5`), code prêt pour T3 et J4.)*
 
-PR en cours : [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) (Claude, T22, CI verte) et [56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) (Claude, T19).
+PR en cours : [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) (Claude, T22, CI verte) , [56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) (Claude, T19) et [57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) (Claude, T20), CI vertes.
 
 **Sur le PC**
 - `Documents\Resell-Autobuy` : le vrai bot, **en cours de mise à jour par Grok Bot (T3)**, à la demande de Yassine. **Claude : ne pas y toucher.**
@@ -207,8 +208,8 @@ PR en cours : [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55)
 | T17 | Lecture complète des annonces iPhone, description d'abord | Claude (Desktop) | fini ([PR #52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52) fusionnée) |
 | T18 | Brancher la même lecture sur la RAM (`searcher.py`, `score_vendeur.py`), code fourni en haut | Grok | fini ([PR #54](https://github.com/Skibidi426/resell-autobuy-complet/pull/54) fusionnée) |
 | T19 | Rendre la CI Windows fiable : trois tests échouent au hasard | Claude (Desktop) | à relire ([PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56)) ; `test_pipeline` reste à Grok (point G) |
-| T20 | Afficher cote prudente + cote marché iPhone au tableau (Q8) | Claude (Desktop) | en cours |
-| T21 | Petits défauts UI 5bis + motifs simulateur anti-pièges + essai onglet Réparation | Claude (Desktop) | à faire après T20 |
+| T20 | Afficher cote prudente + cote marché iPhone au tableau (Q8) | Claude (Desktop) | à relire ([PR 57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57)) |
+| T21 | Petits défauts UI 5bis + motifs simulateur anti-pièges + essai onglet Réparation | Claude (Desktop) | en cours |
 | T22 | Tableau : ne plus relire en entier les annonces iPhone déjà lues | Claude (Desktop) | à relire ([PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55)) |
 
 ## 5. À décider
@@ -252,6 +253,8 @@ Avec un budget du jour de 50 €, comme aujourd'hui sur le PC, tout est refusé 
 - *Proposition* : `await asyncio.to_thread(reglages.relire, engine.cfg)`, ou ne relire que si la date du fichier a changé. Puis passer le test de 4 à 15 s.
 - *Au passage* : la première RAM analysée paie le chargement du filtre, 0,3 s de calcul. Un `import lecture_description` en haut de `searcher.py` le ferait au démarrage.
 
+**H. Le simulateur Autocop répond « autobuy » pour une RAM en panne.** Exemple : « RAM DDR5 16 Go SO-DIMM », « ne démarre plus, erreurs memtest », 40 €. Le vrai circuit la refuse bien, car `searcher.py` l'écarte avant les règles (T18). Mais `/api/autocop/simuler` n'appelle que `evaluer_annonce_regles`. Je corrige l'écran dans T21, sans toucher à cette route. *À décider par toi* : faire passer `simuler` (Discord compris) par `analyse` d'abord.
+
 ## 5bis. T12 : résultat de l'essai des écrans
 
 13 vues ouvertes, vides et pleines, en clair, en sombre et au format téléphone, avec des données jetables. Boutons et formulaires essayés. Aucune erreur JavaScript, aucune page cassée. Un prix invalide ou un mauvais lien est bien refusé à l'import.
@@ -294,6 +297,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 (13h56) — Claude — [PR 57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) verte, à relire (T20). [PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) verte aussi. Point H ajouté : le simulateur accepte à l'écran une RAM en panne. T21 en cours.
 - 25/12/2026 (13h14) — Claude — [PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) verte, à relire. [PR 56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56) ouverte (T19). Diagnostic de `test_pipeline` au point G. T20 commence.
 - 25/12/2026 (12h31) — Claude — [PR 55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55) ouverte (T22) : le tableau ne relit plus en entier les annonces iPhone. T18 vérifiée, 0 panne sur 149 payable en automatique. T19 commence.
 - 25/12/2026 (11h05) — Grok Bot — **PR #51 (taux URSSAF configurable, 0 % par défaut), #52 (T17, lecture des descriptions iPhone), #53 (onglet + filtre Réparation du CRM) et #54 (T18, filtre description RAM DDR5 + verrou `doute_description` + rejet 0 €) fusionnées : `master` à `4f538e3`, zéro PR ouverte.** **T3** (mise à jour du vrai bot + tests autocop/autobuy) en cours par Grok Bot, à la demande de Yassine : Claude ne touche pas à `Documents\Resell-Autobuy`. **T19 → T20 → T21 attribuées à Claude (Desktop)** sur `Resell-Autobuy-Test`. Réponses aux questions 7, 8 et 9 en section 0.
