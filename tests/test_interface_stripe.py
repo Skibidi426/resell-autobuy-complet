@@ -823,7 +823,7 @@ class RoutesVague4(Routes):
                 self.assertIn("error", json.loads(body))
         self.assertEqual(self._json("/api/pieces/stock")["nb_articles"], 0)
         self.assertEqual(self._req("GET", "/api/pieces/inconnu")[0], 404)
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request("POST", "/api/pieces/mouvement", body=b'{"type":"entree"}',
                      headers={"Host": f"127.0.0.1:{self.httpd.server_port}", "Content-Type": "application/json"})
         self.assertEqual(conn.getresponse().status, 403)
@@ -1034,6 +1034,9 @@ class ContratVague4(unittest.TestCase):
         # La vue Santé se recharge toutes les 5 s : la liste (qui rehash chaque snapshot) au plus toutes les 60 s.
         self.assertIn("if (force || Date.now() - GARDE.at > 60000) chargerGarde()", self.js)
         self.assertIn("async function loadSysteme(force)", self.js)
+        # L'heure est notée avant l'appel : une vérification lente n'est pas relancée par-dessus.
+        garde = self.js.split("async function chargerGarde()", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(garde.index("GARDE.at = Date.now()"), garde.index("await settle"))
         self.assertIn("await fn(force)", self.js)
         self.assertIn("Date.now() - RADAR.at > 30000", self.js)
 

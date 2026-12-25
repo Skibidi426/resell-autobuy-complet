@@ -1787,8 +1787,9 @@ function renderBackups(p) {
   }));
 }
 async function chargerGarde() {
-  const [lt, bk] = await settle([api('api/litiges/dossiers'), api('api/systeme/backups', undefined, undefined, 15000)]);
+  // Noté avant l'appel : la vue se recharge toutes les 5 s, sans relancer une vérification déjà en cours.
   GARDE.at = Date.now();
+  const [lt, bk] = await settle([api('api/litiges/dossiers'), api('api/systeme/backups', undefined, undefined, 15000)]);
   renderLitiges(lt);
   renderBackups(bk);
 }
