@@ -72,6 +72,25 @@ def est_proprietaire_discord(user_id, config) -> bool:
     return uid == owner
 
 
+def etat_verrouillage(config=None) -> dict:
+    """Statut lecture seule du verrou owner-only. N'expose jamais l'identifiant."""
+    cfg = config if isinstance(config, dict) else {}
+    source = "aucune"
+    if any(_entier_positif(cfg.get(c)) is not None for c in ("proprietaire_discord_id", "proprietaire_id")):
+        source = "config"
+    elif _entier_positif(os.environ.get("DISCORD_OWNER_ID")) is not None:
+        source = "env"
+    return dict(
+        owner_only=True,
+        verrouille=True,
+        fail_closed=True,
+        proprietaire_configure=source != "aucune",
+        source_proprietaire=source,
+        refus_session=len(AUDIT_REFUS),
+        message_refus=REFUS_PROPRIETAIRE,
+    )
+
+
 def journal_refus_securite(user_id, action, detail="") -> dict:
     """Trace un refus owner-only. Aucun secret n'est journalisé."""
     evenement = dict(

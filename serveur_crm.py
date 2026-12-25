@@ -271,13 +271,50 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
 
 
 def payload_securite_vinted(root, cfg=None):
-    from securite_vinted import payload_securite, racine_securite
+    """GET /api/securite/vinted — quota, cooldown, verrou Discord, signaux anti-bot.
+
+    Lecture seule : aucun fichier n'est écrit, aucun identifiant Discord exposé.
+    """
+    from securite_discord import etat_verrouillage
+    from securite_vinted import (
+        etat_cooldown,
+        payload_securite,
+        racine_securite,
+        resume_signaux_antibot,
+    )
 
     cfg = cfg or {}
     try:
-        payload = payload_securite(racine_securite(root), cfg)
+        racine = racine_securite(root)
+        payload = payload_securite(racine, cfg)
     except Exception:
+        racine = Path(root)
         payload = payload_securite(root, cfg)
+    try:
+        payload["cooldown_checkout"] = etat_cooldown(racine, cfg)
+    except Exception:
+        payload["cooldown_checkout"] = dict(
+            actif=False, duree_s=payload.get("cooldown_checkout_s", 0), reste_s=0.0,
+            dernier_checkout_ts=0.0,
+        )
+    payload["discord"] = etat_verrouillage(cfg)
+    alertes, historique = {}, []
+    try:
+        from fichiers import lire_json as _lire
+        from watchdog_resell import FICHIER as SANTE
+
+        for base in (racine, Path(root)):
+            if (Path(base) / SANTE).is_file():
+                brut = _lire(Path(base) / SANTE)
+                if isinstance(brut, dict):
+                    alertes = brut.get("alertes") or {}
+                    historique = brut.get("dernieres_alertes") or []
+                break
+    except Exception:
+        alertes, historique = {}, []
+    payload["signaux_antibot"] = resume_signaux_antibot(
+        alertes, historique, payload.get("pause_antiban")
+    )
     payload["ok"] = True
     payload["lecture_seule"] = True
     return payload

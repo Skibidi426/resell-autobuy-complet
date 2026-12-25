@@ -1073,6 +1073,8 @@ def payload_simulation(root, query=None, cfg=None) -> dict:
         kwargs["marge_nette_moyenne_eur"] = query.get("marge")
     if query.get("rotation") not in (None, ""):
         kwargs["rotation_jours"] = query.get("rotation")
+    if query.get("flips") not in (None, ""):
+        kwargs["flips_simultanes_max"] = query.get("flips")
     if query.get("reinvestir") not in (None, ""):
         kwargs["reinvestir"] = _vrai(query.get("reinvestir"), True)
     try:
