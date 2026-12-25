@@ -23,6 +23,9 @@ Dossiers litige Vinted (`/api/litiges/dossiers`, `/api/litiges/enregistrer`,
 Objectifs mensuels (`/api/objectifs/progression`, `/api/objectifs/definir`)
 et étiquettes atelier (`/api/stock/etiquette.svg`, `/api/stock/etiquette.html`)
 suivent le même schéma.
+Allocation du capital (`/api/capital/allocation`) et diagnostics iPhone
+(`/api/reparation/diagnostics`, `/api/reparation/diagnostics/enregistrer`,
+`/api/reparation/diagnostics/fiche.html`) suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -295,6 +298,19 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     if chemin in ("/api/stock/etiquette.svg", "/api/stock/etiquette.html"):
         # SVG / HTML servis par routes_get (Content-Type dédié), pas en JSON.
         return None
+    if chemin == "/api/capital/allocation":
+        from allocation_capital import payload_allocation
+
+        return payload_allocation(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/capital/"):
+        return {}, 404
+    if chemin == "/api/reparation/diagnostics":
+        from diagnostic_iphone import payload_diagnostics
+
+        return payload_diagnostics(root, cfg=cfg, query=query), 200
+    if chemin == "/api/reparation/diagnostics/fiche.html":
+        # HTML servi par routes_get (Content-Type text/html), pas en JSON.
+        return None
     return None
 
 
@@ -515,6 +531,14 @@ def traiter_post(chemin, data, root, cfg=None):
         return payload_definir(data, root=root, cfg=cfg), 200
     if chemin.startswith("/api/objectifs/"):
         return {}, 404
+    if chemin == "/api/reparation/diagnostics/enregistrer":
+        from diagnostic_iphone import enregistrer_diagnostic
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_diagnostic(data, root=root)
+        fiche["ok"] = True
+        return fiche, 200
     return None
 
 
@@ -689,6 +713,30 @@ def routes_get(handler, chemin):
             return True
         handler.reply(html.encode("utf-8"), content_type="text/html; charset=utf-8")
         return True
+    if chemin == "/api/capital/allocation":
+        from allocation_capital import payload_allocation
+
+        handler.reply(payload_allocation(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin.startswith("/api/capital/"):
+        handler.reply({}, 404)
+        return True
+    if chemin == "/api/reparation/diagnostics":
+        from diagnostic_iphone import payload_diagnostics
+
+        handler.reply(payload_diagnostics(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin == "/api/reparation/diagnostics/fiche.html":
+        from diagnostic_iphone import DiagnosticIntrouvable, payload_fiche_html
+
+        ident = q.get("id") or q.get("diag_id") or ""
+        try:
+            html = payload_fiche_html(racine, ident)
+        except DiagnosticIntrouvable:
+            handler.reply({"error": "Diagnostic introuvable"}, 404)
+            return True
+        handler.reply(html.encode("utf-8"), content_type="text/html; charset=utf-8")
+        return True
     return False
 
 
@@ -764,6 +812,15 @@ def routes_post(handler, chemin, data):
         return True
     if chemin.startswith("/api/objectifs/"):
         handler.reply({}, 404)
+        return True
+    if chemin == "/api/reparation/diagnostics/enregistrer":
+        from diagnostic_iphone import enregistrer_diagnostic
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_diagnostic(data, root=handler.server.root)
+        fiche["ok"] = True
+        handler.reply(fiche)
         return True
     if chemin != "/api/argus/backtest":
         return False
