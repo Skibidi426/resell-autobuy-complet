@@ -199,6 +199,10 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         query["limite"] = limite
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
+    if chemin == "/api/systeme/ci":
+        from etat_ci import payload_ci
+
+        return payload_ci(), 200
     if chemin == "/api/systeme/vendeurs":
         return payload_vendeurs(root, cfg), 200
     if chemin == "/api/systeme/backups":

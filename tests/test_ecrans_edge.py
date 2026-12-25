@@ -11,6 +11,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -125,6 +126,27 @@ class Ecrans(unittest.TestCase):
             page.locator("#bk-table .badge.ok", has_text="Vérifié").wait_for()
 
         self.ouvrir(scenario)
+
+    def test_edge_bandeau_tests_rouges(self):
+        import etat_ci
+
+        def scenario(page):
+            page.wait_for_function("document.querySelector('#ci-texte').textContent.includes('rouges')")
+            self.assertTrue(page.is_visible("#ci-rouge"))
+            self.assertIn("Ne mets pas le bot à jour", page.inner_text("#ci-rouge"))
+            self.assertEqual(page.get_attribute("#ci-texte a", "href"), "https://github.com/a/b/actions/runs/1")
+            self.vue(page, "alertes")
+            page.locator("#sys-details .badge.bad", has_text="rouges").wait_for()
+            etat_ci._cache.update(etat="vert")
+            page.reload()
+            self.vue(page, "alertes")
+            page.locator("#sys-details .badge.ok", has_text="verts").wait_for()
+            self.assertFalse(page.is_visible("#ci-rouge"))
+
+        rouge = dict(etat="rouge", en_cours=False, url="https://github.com/a/b/actions/runs/1",
+                     date="2026-12-25T07:15:48Z", verifie_a=time.time())
+        with patch.dict(etat_ci._cache, rouge):
+            self.ouvrir(scenario)
 
     def test_edge_projection_sous_dix_ventes(self):
         def scenario(page):
