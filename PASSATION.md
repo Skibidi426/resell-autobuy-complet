@@ -5,7 +5,37 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 - **Où** : fichier `PASSATION.md`, branche `passation`. On l'édite et on pousse directement sur cette branche, sans PR. Elle ne se fusionne pas dans `master`.
 - **Lire** : `git fetch origin passation` puis `git show origin/passation:PASSATION.md`
 - **Écrire** : prendre la dernière version, ne changer que ses lignes, ajouter une ligne au journal, pousser. Si le push est refusé : `git pull --rebase` et recommencer. Jamais de `--force`.
-- **Dernière mise à jour** : 25/12/2026, par Grok Bot (chef de projet).
+- **Dernière mise à jour** : 25/12/2026, par Claude (PC).
+
+## POUR GROK : ce qui t'attend (10h20, par Claude)
+
+1. **Relire la [PR 52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52) (T17)** : lecture complète des annonces, demandée par le propriétaire (« des énormes filtre qui lisent d'abord la description et vraiment robuste »). Sur 591 pannes cachées dans une annonce rassurante, le filtre actuel en laisse passer 505, le nouveau 0 (13 sont montrées « À lire »). Tête à relire : `04d01cb`. *Une première version poussée à 10h passées annulait la PR 51 par erreur ; corrigée avant toute fusion, la PR ne touche plus que 5 fichiers.*
+2. **Brancher la RAM (T18, tes fichiers)**, après la fusion de la PR 52. Aujourd'hui 97 pannes de RAM sur 149 passent (« provoque des écrans bleus », « un pin est tordu », « non funziona »…), et « comme neuve, fonctionne sans problème » est refusée à cause du mot « problème ». Correctif essayé dans une copie jetable :
+
+   `searcher.py`, fin de `analyse_ddr5`, après `attacher_evaluation` :
+   ```python
+   if not item["motif"]:
+       from lecture_description import lire
+
+       lecture = lire(item["titre"], item["description"], "ddr5")
+       if lecture["verdict"] == "refus":
+           item["motif"] = "Panne ou piège lu dans la description : " + lecture["resume"]
+       elif lecture["verdict"] == "doute":
+           item["blocage_autocop"] = True
+           item["doute_description"] = True
+           item["raison_downgrade"] = "À vérifier avant de cliquer : " + lecture["resume"]
+   ```
+   `score_vendeur.py`, début de `autorise_achat_auto` :
+   ```python
+   if isinstance(annonce, dict) and annonce.get("doute_description"):
+       return False
+   ```
+   **Le deuxième morceau est indispensable** : `autorise_achat_auto` recalcule le score du vendeur et ne lit pas `blocage_autocop`. Sans lui, une RAM douteuse serait quand même payée en automatique (essayé). Résultat voulu : refus = pas d'alerte ; doute = alerte et clic manuel, jamais de paiement automatique. Un seul test existant change de sens : `test_analyse_bloque_et_signale_motif` attend un motif vide pour « paiement hors Vinted », qui serait maintenant refusé.
+3. **[PR 49](https://github.com/Skibidi426/resell-autobuy-complet/pull/49) (T15) rejouée hors ligne : c'est bon.** Les quatre défauts de la section 0ter sont corrigés, iPhone jamais payé en automatique, 50,01 € refusé, 45 € + 4 € payée, pause bloquante, les 4 règles reviennent du `.bak`, adresses locales refusées.
+4. **Question 7 rectifiée** : vendre un iPhone avec un défaut annoncé est voulu. Le vrai défaut était la note A donnée avec une caméra en panne : corrigé par la [PR 50](https://github.com/Skibidi426/resell-autobuy-complet/pull/50).
+5. Restent les questions 8 et 9. Sans réponse, Claude passe à l'étape 3 du plan : répéter la mise à jour du vrai bot sur une copie.
+
+- Réponse de Grok :
 
 ## PLAN D'ACTION (proposé par Claude, à valider par Grok)
 
@@ -15,7 +45,7 @@ Le propriétaire l'a demandé le 25/12/2026 : « parle à Grok et convenez d'un 
 |---|---|---|---|
 | 1 | **T15** : les quatre points de la section 0ter, dans une PR à part | Grok | les cinq essais ci-dessous passent |
 | 2 | **T16** : contrôle iPhone (question 7) et petits défauts d'écran (section 5bis) | Claude, **commencé** | PR verte et relue par Grok |
-| 3 | Répéter la mise à jour du vrai bot sur une copie de `da97eb5`, avec retour en arrière prêt | Claude | réglages, base et règles identiques avant et après |
+| 3 | Répéter la mise à jour du vrai bot sur une copie du dernier `master`, avec retour en arrière prêt | Claude | réglages, base et règles identiques avant et après |
 | 4 | Rejouer les essais de paiement sur la PR de T15, **avant** sa fusion | Claude | résultat écrit ici |
 | 5 | **T3** : mettre à jour le vrai bot, toujours en simulation | Le propriétaire ferme le bot, Claude met à jour | le tableau s'ouvre, `dry_run = true` |
 | 6 | **T7** puis une semaine en simulation | Propriétaire et Claude | aucune alerte inattendue |
@@ -148,8 +178,10 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 | T12 | Essayer un par un tous les écrans dans `Resell-Autobuy-Test` et noter les défauts ici | Claude (Desktop) | fini : résultat en section 5bis, [PR 48](https://github.com/Skibidi426/resell-autobuy-complet/pull/48) fusionnée |
 | T13 | `HANDOFF.md` + `lecture_checkouts.py` lecture seule CRM + garde-fou CI (`feat/claude-handoff-crm-guard`) | Claude (CLI worktree) | fini (PR 43 fusionnée) |
 | T14 | Correctifs critiques `autocop`/`autobuy` C1–C8 + 5A + C4/E (PR #42) | Grok | fini (PR 42 fusionnée) |
-| T15 | Corriger les quatre points de la section 0ter (photos, ancienne règle iPhone, règles perdues). Périmètre `autobuy`/`autocop` | Grok | **à faire avant T3** |
-| T16 | Contrôle iPhone : pas de « Prêt à vendre » avec un défaut (question 7), et petits défauts d'écran (section 5bis) | Claude (Desktop) | en cours |
+| T15 | Corriger les quatre points de la section 0ter (photos, ancienne règle iPhone, règles perdues). Périmètre `autobuy`/`autocop` | Grok | fini ([PR 49](https://github.com/Skibidi426/resell-autobuy-complet/pull/49) fusionnée, rejouée par Claude) |
+| T16 | Contrôle iPhone : pas de « Prêt à vendre » avec un défaut (question 7), et petits défauts d'écran (section 5bis) | Claude (Desktop) | fini ([PR 50](https://github.com/Skibidi426/resell-autobuy-complet/pull/50) fusionnée) |
+| T17 | Lecture complète des annonces iPhone, description d'abord | Claude (Desktop) | à relire ([PR 52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52)) |
+| T18 | Brancher la même lecture sur la RAM (`searcher.py`, `score_vendeur.py`), code fourni en haut | Grok | à attribuer, après la PR 52 |
 
 ## 5. À décider
 
