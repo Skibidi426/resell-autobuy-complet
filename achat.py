@@ -576,14 +576,20 @@ class Achat:
         # Pause d'urgence : coupe immédiatement les règles programmables ET
         # les règles du salon autocop (pilote), avant tout lancement d'achat.
         try:
-            from regles_autocop import charger as charger_regles
+            from regles_autocop import lire_pause_urgence_securite
 
-            if charger_regles(self.root).get("pause_urgence"):
-                LOG.info("Autocop abort : pause d'urgence active")
+            bloque, motif_pause = lire_pause_urgence_securite(self.root)
+            if bloque:
+                LOG.info("Autocop abort : %s", motif_pause or "pause d'urgence active")
+                if motif_pause and "corrompu" in motif_pause:
+                    return motif_pause
                 return None
         except Exception:
             LOG.warning("Pause d'urgence illisible : autocop bloqué (fail-closed)")
-            return None
+            return (
+                "regles_autocop.json corrompu ou illisible. "
+                "Autocop bloqué (fail-closed). Aucun clic Payer."
+            )
         programmable = bool(isinstance(regle, dict) and regle.get("programmable"))
         if programmable:
             if not P.regle_programmable_ok(x, regle, P.budget_centimes(etat)):
@@ -695,6 +701,21 @@ class Achat:
             return plafond_iphone_centimes(self.cfg)
         return self.plafond_article_actuel()
 
+    def motif_pause_urgence_autocop(self):
+        """Relit pause_urgence juste avant un paiement auto. Fail-closed si illisible."""
+        if not self.mode_auto:
+            return ""
+        try:
+            from regles_autocop import lire_pause_urgence_securite
+
+            bloque, motif = lire_pause_urgence_securite(self.root)
+            return motif if bloque else ""
+        except Exception:
+            return (
+                "regles_autocop.json corrompu ou illisible. "
+                "Autocop bloqué (fail-closed). Aucun clic Payer."
+            )
+
     def valid(self, x, checkout=False):
         age_max = FRAICHEUR_CHECKOUT_S if (checkout or self.pending) else FRAICHEUR_ALERTE_S
         base = (
@@ -706,6 +727,8 @@ class Achat:
             and 0 < x["prix"] <= self._plafond_annonce(x)
         )
         if not base:
+            return False
+        if self.mode_auto and self.motif_pause_urgence_autocop():
             return False
         if (x.get("niche") or "ddr5") == "iphone":
             return True
@@ -1045,6 +1068,9 @@ class Achat:
         if self.mode_auto and (x.get("niche") or "ddr5") == "ddr5":
             if total > 5000 or total > self.plafond_livre_actuel():
                 return "Total livré au-dessus du plafond propriétaire 50 €. Aucun paiement."
+        motif_pause = self.motif_pause_urgence_autocop()
+        if motif_pause:
+            return motif_pause
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x, checkout=True):

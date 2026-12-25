@@ -1,6 +1,7 @@
 """Verrous de lancement : DDR5 autocop, photos C7, simulation multicompte."""
 from __future__ import annotations
 
+import asyncio
 import io
 import tempfile
 import time
@@ -351,6 +352,146 @@ class VerrouMulticompteSimulation(unittest.TestCase):
         self.assertIn("simulee", journal)
         self.assertNotIn('"poste": true', journal.lower())
         self.assertNotIn("a_publier_manuellement", journal)
+
+
+class PauseUrgenceEtanche(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = dict(
+            config(),
+            dry_run=False,
+            autorisation_plateforme=True,
+            autocop=True,
+            plafond_euros="50.00",
+            plafond_livre_euros="50.00",
+            point_relais=["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"],
+        )
+
+    async def _checkout_autocop(self, avant_payer=None):
+        from test_moteur_core import FakePage
+
+        class Panneaux:
+            def valide(self):
+                return True
+
+        item = dict(
+            url="https://www.vinted.fr/items/4501",
+            titre="RAM DDR5 16 Go SO-DIMM",
+            description="Fonctionne parfaitement",
+            disponible=True,
+            prix="45.00",
+            **VENDEUR_OK,
+        )
+        ingest(self.root, item, self.cfg)
+        from discord_achat import fresh
+
+        x = fresh(self.root, 0)[0]
+        fiche = dict(
+            titre=item["titre"],
+            description=item["description"],
+            prix="45.00",
+            affiche="45.00",
+            protege="49.00",
+            etat="Bon état",
+            connecte=True,
+        )
+        page = FakePage({"fiche": fiche, "total": 4900})
+        engine = Achat(self.root, self.cfg, page)
+        engine.notifier = AsyncMock()
+        engine.panneaux = Panneaux()
+        engine.mode_auto = True
+        engine.regle_auto = P.analyser_reference("ddr5 ram 16go en dessous de 50€")
+        P.sauvegarder(
+            self.root,
+            dict(arme=True, confirme=True, budget_euros=50.0, regles=[engine.regle_auto]),
+        )
+        R.charger(self.root)
+        orig_sleep = asyncio.sleep
+
+        async def fast_sleep(_delay):
+            await orig_sleep(0)
+
+        async def pause_puis_bascule(etape):
+            if etape == "payer" and avant_payer:
+                avant_payer()
+            await orig_sleep(0)
+
+        asyncio.sleep = fast_sleep
+        try:
+            with patch("securite_vinted.pause_humaine", pause_puis_bascule), patch(
+                "securite_vinted.autoriser_checkout_reel", return_value={"ok": True}
+            ):
+                resultat = await engine.execute(x)
+        finally:
+            asyncio.sleep = orig_sleep
+        return page, resultat
+
+    async def test_pause_urgence_pendant_checkout_bloque_payer(self):
+        page, resultat = await self._checkout_autocop(
+            avant_payer=lambda: R.pause_urgence(self.root, True)
+        )
+        self.assertEqual(page.pay_calls, 0)
+        self.assertNotIn("Paiement demandé", resultat)
+        self.assertIn("Pause d'urgence", resultat)
+        self.assertIn("Aucun clic Payer", resultat)
+
+    async def test_regles_corrompues_bloquent_autocop(self):
+        ingest(
+            self.root,
+            dict(
+                url="https://www.vinted.fr/items/4242",
+                titre="RAM DDR5 16 Go SO-DIMM",
+                description="Fonctionne parfaitement",
+                disponible=True,
+                prix="40.00",
+                **VENDEUR_OK,
+            ),
+            dict(self.cfg, dry_run=True),
+        )
+        from discord_achat import fresh
+
+        x = fresh(self.root, 0)[0]
+        (self.root / "regles_autocop.json").write_text("{ceci n'est pas du json", encoding="utf-8")
+        bloque, motif = R.lire_pause_urgence_securite(self.root)
+        self.assertTrue(bloque)
+        self.assertIn("corrompu", motif)
+        self.assertIn("fail-closed", motif)
+        etat = R.charger(self.root, amorcer=False)
+        self.assertTrue(etat.get("corrompu"))
+        self.assertTrue(etat.get("pause_urgence"))
+        self.assertEqual(
+            (self.root / "regles_autocop.json").read_text(encoding="utf-8"),
+            "{ceci n'est pas du json",
+        )
+
+        engine = Achat(self.root, dict(self.cfg, dry_run=True), None)
+        engine.execute = AsyncMock(return_value="Simulation uniquement. Aucun accès à Vinted ni achat.")
+        etat_pilote = dict(
+            arme=True,
+            confirme=True,
+            budget_euros=50.0,
+            plafond_euros="50.00",
+            regles=[P.analyser_reference("ddr5 ram 16go en dessous de 50€")],
+        )
+        P.sauvegarder(self.root, etat_pilote)
+        res = await engine.executer_autocop(
+            x, regle=etat_pilote["regles"][0], etat=etat_pilote, panneaux=object()
+        )
+        self.assertIsInstance(res, str)
+        self.assertIn("corrompu", res)
+        self.assertIn("fail-closed", res)
+        engine.execute.assert_not_called()
+
+    def test_fichier_absent_n_active_pas_la_pause(self):
+        self.assertFalse((self.root / "regles_autocop.json").exists())
+        bloque, motif = R.lire_pause_urgence_securite(self.root)
+        self.assertFalse(bloque)
+        self.assertEqual(motif, "")
+        etat = R.charger(self.root)
+        self.assertFalse(etat.get("pause_urgence"))
+        self.assertFalse(etat.get("corrompu"))
 
 
 if __name__ == "__main__":

@@ -321,7 +321,7 @@ async def watch(client, engine, start, channel):
                         )
 
                         etat_regles = charger_regles(engine.root)
-                        if not etat_regles.get("pause_urgence"):
+                        if not etat_regles.get("pause_urgence") and not etat_regles.get("corrompu"):
                             dec = evaluer_annonce_regles(
                                 x, etat_regles.get("regles") or [], charger_compteurs(engine.root)
                             )

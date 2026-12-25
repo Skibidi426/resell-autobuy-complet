@@ -149,7 +149,7 @@ def evaluer_programmable(root, annonce, compteurs_jour=None):
     from regles_autocop import charger, charger_compteurs, evaluer_annonce_regles
 
     etat = charger(root)
-    if etat.get("pause_urgence"):
+    if etat.get("pause_urgence") or etat.get("corrompu"):
         return None
     compteurs = compteurs_jour if compteurs_jour is not None else charger_compteurs(root)
     return evaluer_annonce_regles(annonce, etat.get("regles") or [], compteurs)

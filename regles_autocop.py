@@ -463,6 +463,51 @@ def _regles_defaut():
     return [copy.deepcopy(PRESETS_AUTOCOP[i]) for i in ids]
 
 
+MOTIF_PAUSE_URGENCE = "Pause d'urgence Autocop active. Aucun clic Payer."
+MOTIF_PAUSE_ILLISIBLE = (
+    "regles_autocop.json corrompu ou illisible. "
+    "Autocop bloqué (fail-closed). Aucun clic Payer."
+)
+
+
+def _etat_corrompu():
+    """Fichier présent mais illisible : pause forcée, jamais pause_urgence=False."""
+    return dict(
+        pause_urgence=True,
+        initialise=True,
+        regles=[],
+        corrompu=True,
+        motif=MOTIF_PAUSE_ILLISIBLE,
+    )
+
+
+def lire_pause_urgence_securite(root):
+    """Lit pause_urgence pour l'autocop.
+
+    Fichier absent : pas de pause (premier lancement).
+    Fichier présent mais JSON invalide ou erreur d'E/S : fail-closed.
+    Retourne (bloque, motif).
+    """
+    p = _chemin(root)
+    try:
+        existe = p.exists()
+    except OSError:
+        return True, MOTIF_PAUSE_ILLISIBLE
+    if not existe:
+        return False, ""
+    try:
+        etat = lire_json(p)
+        if not isinstance(etat, dict):
+            raise ValueError("etat invalide")
+        if etat.get("pause_urgence"):
+            return True, MOTIF_PAUSE_URGENCE
+        return False, ""
+    except FileNotFoundError:
+        return False, ""
+    except (OSError, ValueError, json.JSONDecodeError):
+        return True, MOTIF_PAUSE_ILLISIBLE
+
+
 def charger(root, amorcer=True):
     p = _chemin(root)
     try:
@@ -472,6 +517,7 @@ def charger(root, amorcer=True):
         etat.setdefault("pause_urgence", False)
         etat.setdefault("regles", [])
         etat.setdefault("initialise", True)
+        etat.setdefault("corrompu", False)
         return etat
     except FileNotFoundError:
         etat = dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
@@ -479,15 +525,8 @@ def charger(root, amorcer=True):
             sauvegarder(root, etat)
         return etat
     except (OSError, ValueError, json.JSONDecodeError):
-        bak = p.with_name(p.name + ".bak")
-        try:
-            etat = lire_json(bak)
-            if isinstance(etat, dict):
-                etat.setdefault("regles", [])
-                return etat
-        except (OSError, ValueError, json.JSONDecodeError, FileNotFoundError):
-            pass
-        return dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
+        # Fichier présent mais corrompu : ne jamais relâcher la pause côté sécurité.
+        return _etat_corrompu()
 
 
 def sauvegarder(root, etat):
@@ -1039,9 +1078,11 @@ def enrichir_annonce(root, item):
         return item
     try:
         etat = charger(root, amorcer=False)
-        if etat.get("pause_urgence"):
+        if etat.get("pause_urgence") or etat.get("corrompu"):
             item["decision_regle"] = "surveillance"
-            item["raison_regle"] = "Pause d'urgence Autocop"
+            item["raison_regle"] = (
+                etat.get("motif") or "Pause d'urgence Autocop"
+            )
             return item
         prix = item.get("prix")
         annonce = dict(
