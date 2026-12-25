@@ -537,7 +537,7 @@ class RoutesVague3(Routes):
             self.assertEqual(set(p), {"plafond_eur", "ca_eur", "reste_eur", "progression_pct", "depasse"})
             self.assertFalse(p["depasse"])
             self.assertAlmostEqual(p["reste_eur"], p["plafond_eur"] - p["ca_eur"], places=2)
-        self.assertEqual(r["plafond_micro_bic"]["plafond_eur"], 188700.0)
+        self.assertEqual(r["plafond_micro_bic"]["plafond_eur"], 203100.0)
         niches = {n["niche"]: n for n in r["par_niche"]}
         self.assertEqual(set(niches), {"ram_ddr5", "iphone_repare", "autre"})
         self.assertEqual((niches["ram_ddr5"]["nb_ventes"], niches["iphone_repare"]["nb_ventes"]), (1, 1))

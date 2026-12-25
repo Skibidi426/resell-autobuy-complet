@@ -147,6 +147,53 @@ class CoteArgus(unittest.TestCase):
         self.assertEqual((cote["echantillon"], cote["mediane_cts"], cote["p25_vente_rapide_cts"]), (2, 25000, 20000))
 
 
+class DateDeVente(unittest.TestCase):
+    """La vente gardait la date de la dernière modification : une note corrigée la changeait de mois."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def _a(self, *date):
+        return patch("crm._maintenant", return_value=datetime(*date, 12, tzinfo=fiscalite_resell.FUSEAU).timestamp())
+
+    def _nb(self, mois):
+        return fiscalite_resell.calculer_fiscalite(root=self.root, periode=mois)["nb_ventes"]
+
+    def test_note_corrigee_ne_deplace_pas_la_vente(self):
+        with self._a(2026, 10, 2):
+            d = crm.ajouter_inventaire(self.root, dict(titre="DDR5", niche="ddr5", prix_achat_cts=4000))
+        with self._a(2026, 11, 20):
+            crm.modifier_inventaire(self.root, d["id"], dict(statut="vendu", prix_revente_reel_cts=8000))
+        with self._a(2026, 12, 5):
+            crm.modifier_inventaire(self.root, d["id"], dict(notes="facture classée"))
+        self.assertEqual((self._nb("2026-11"), self._nb("2026-12")), (1, 0))
+
+    def test_ancienne_base_et_vente_annulee(self):
+        with self._a(2026, 11, 20):
+            d = crm.ajouter_inventaire(self.root, dict(titre="DDR5", niche="ddr5", statut="vendu", prix_revente_reel_cts=8000))
+        # Base créée par une version sans la colonne : elle est ajoutée, la date connue est gardée.
+        with closing(sqlite3.connect(self.root / "crm.sqlite")) as db, db:
+            db.execute("ALTER TABLE inventaire DROP COLUMN vendu_at")
+        self.assertEqual(self._nb("2026-11"), 1)
+        with self._a(2026, 12, 5):
+            crm.modifier_inventaire(self.root, d["id"], dict(notes="x"))
+        self.assertEqual((self._nb("2026-11"), self._nb("2026-12")), (1, 0))
+        # Remise en vente puis revendue : c'est la nouvelle vente qui compte.
+        with self._a(2026, 12, 6):
+            r = crm.modifier_inventaire(self.root, d["id"], dict(statut="en_vente"))
+            self.assertIsNone(r["vendu_at"])
+            self.assertEqual(self._nb("2026"), 0)  # le prix saisi ne suffit pas
+            crm.modifier_inventaire(self.root, d["id"], dict(statut="vendu"))
+        self.assertEqual((self._nb("2026-11"), self._nb("2026-12")), (0, 1))
+
+    def test_plafond_selon_l_annee(self):
+        for annee, plafond in (("2025", 188700.0), ("2026", 203100.0)):
+            r = fiscalite_resell.calculer_fiscalite(operations=[], periode=annee)
+            self.assertEqual(r["plafond_micro_bic"]["plafond_eur"], plafond)
+
+
 class NombresEtStatuts(unittest.TestCase):
     def test_nombres_infinis_ignores(self):
         for module in (publication_multicompte, fiscalite_resell, repricing_stock, rapport_nuit):

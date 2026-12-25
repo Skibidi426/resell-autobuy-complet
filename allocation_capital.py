@@ -282,7 +282,7 @@ def stats_niches(inventaire, maintenant=None):
             if cout > 0 and vente_cts > 0:
                 fiche["rois"].append(((vente_cts / 100.0) - cout) / cout * 100.0)
             debut = _ts_champ(item, ("created_at", "date_achat", "achete_at"))
-            fin = _ts_champ(item, ("updated_at", "vendu_at", "date_vente"))
+            fin = _ts_champ(item, ("date_vente", "vendu_at", "updated_at"))
             jours = _jours_entre(debut, fin)
             if jours is not None:
                 fiche["jours_rotation"].append(jours)
