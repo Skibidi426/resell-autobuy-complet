@@ -1,5 +1,6 @@
 """Surveillance locale : dossier JSON, et producteur Vinted optionnel."""
 
+import copy
 import json
 import logging
 import re
@@ -139,8 +140,27 @@ def config():
         raise ValueError(f"Configuration invalide ({exc})") from exc
 
 
+_CACHE_TOML = {}
+
+
+def _lire_toml_config(chemin):
+    """Relit config.toml seulement si son contenu a changé.
+
+    La lecture reste systématique (0,4 ms) et la clé de cache est le texte
+    lui-même : pas de faux négatif si Windows retarde mtime après un remplace,
+    et jamais de plafond périmé qui laisserait passer un achat.
+    """
+    brut = chemin.read_text("utf-8-sig")
+    cache = _CACHE_TOML.get(str(chemin))
+    if cache is not None and cache[0] == brut:
+        return copy.deepcopy(cache[1])
+    c = tomllib.loads(brut)
+    _CACHE_TOML[str(chemin)] = (brut, copy.deepcopy(c))
+    return c
+
+
 def _config():
-    c = tomllib.loads((ROOT / "config.toml").read_text("utf-8-sig"))
+    c = _lire_toml_config(ROOT / "config.toml")
     from reglages import fusionner
 
     c = fusionner(c)
@@ -838,29 +858,35 @@ def run(root, cfg):
     root = Path(root)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     live = cfg
+    dernier_battement = 0.0
     while not (root / "STOP").exists():
         try:
             live = cfg_live(live)
             assurer_producteur(root, live)
             if not (root / "PAUSE").exists():
                 scan(root, live)
-            try:
-                import crm
+            # Battement de santé borné : inutile d'écrire SQLite + JSON 10 fois
+            # par seconde quand rien ne change (Windows lent / accès disque).
+            maintenant = time.monotonic()
+            if maintenant - dernier_battement >= 5.0:
+                try:
+                    import crm
 
-                crm.noter_sante(
-                    root,
-                    "searcher",
-                    statut="pause" if (root / "PAUSE").exists() else "ok",
-                    detail=str(live.get("source_annonces", "dossier")),
-                )
-            except Exception:
-                pass
-            try:
-                from watchdog_resell import demarrer
+                    crm.noter_sante(
+                        root,
+                        "searcher",
+                        statut="pause" if (root / "PAUSE").exists() else "ok",
+                        detail=str(live.get("source_annonces", "dossier")),
+                    )
+                except Exception:
+                    pass
+                try:
+                    from watchdog_resell import demarrer
 
-                demarrer(root, live)
-            except Exception:
-                pass
+                    demarrer(root, live)
+                except Exception:
+                    pass
+                dernier_battement = maintenant
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
         time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)

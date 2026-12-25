@@ -209,6 +209,17 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
             stored = stored["auto_eligible"]
         if stored["motif"]:
             return False
+        if auto and (
+            stored.get("doute_description")
+            or stored.get("blocage_autocop")
+            or (isinstance(item, dict) and (
+                item.get("doute_description") or item.get("blocage_autocop")
+            ))
+        ):
+            # Dernier verrou autocop : une annonce douteuse ou bloquée par le
+            # scoring ne peut jamais être réservée/payée automatiquement, même
+            # si autorise_achat_auto a été contourné ou modifié en amont.
+            return False
         if db.execute("SELECT 1 FROM orders WHERE url=?", (item["url"],)).fetchone():
             return False
         if reserve and auto:
@@ -727,6 +738,10 @@ class Achat:
             and 0 < x["prix"] <= self._plafond_annonce(x)
         )
         if not base:
+            return False
+        if self.mode_auto and (
+            x.get("doute_description") or x.get("blocage_autocop")
+        ):
             return False
         if self.mode_auto and self.motif_pause_urgence_autocop():
             return False

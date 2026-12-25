@@ -553,6 +553,170 @@ class FiabiliteAutocop(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["statut"], "simulation")
         self.assertTrue((self.root / "journal_checkouts.jsonl").is_file())
 
+    # -- OC-1 : defense en profondeur doute_description / blocage_autocop -------
+
+    async def test_oc1_latest_auto_refuse_doute_et_blocage_manuel_inchange(self):
+        # Doute de description (motif vide) : alerte manuelle possible, jamais auto.
+        ingest(self.root, dict(
+            url="https://www.vinted.fr/items/5101",
+            titre="RAM DDR5 16 Go SO-DIMM",
+            description="voir les photos",
+            disponible=True,
+            prix="40.00",
+            **VENDEUR_OK,
+        ), self.cfg)
+        from discord_achat import fresh
+
+        doute = fresh(self.root, 0)[0]
+        self.assertEqual(doute["motif"], "")
+        self.assertTrue(doute.get("doute_description"))
+        self.assertTrue(doute.get("blocage_autocop"))
+        self.assertFalse(A.latest(self.root, doute, auto=True))
+        # Meme sans les drapeaux sur l'objet en memoire : le stockage fait foi.
+        copie_propre = {
+            k: v for k, v in doute.items()
+            if k not in ("doute_description", "blocage_autocop")
+        }
+        self.assertFalse(A.latest(self.root, copie_propre, auto=True))
+        # Le clic manuel explicite reste possible (comportement voulu inchange).
+        self.assertTrue(A.latest(self.root, doute, auto=False))
+
+        # Blocage vendeur (vendeur inconnu) : meme verrou cote latest auto.
+        ingest(self.root, dict(
+            url="https://www.vinted.fr/items/5102",
+            titre="RAM DDR5 16 Go SO-DIMM",
+            description="Fonctionne parfaitement",
+            disponible=True,
+            prix="40.00",
+        ), self.cfg)
+        bloque = next(x for x in fresh(self.root, 0) if x["url"].endswith("/5102"))
+        self.assertEqual(bloque["motif"], "")
+        self.assertTrue(bloque.get("blocage_autocop"))
+        self.assertFalse(A.latest(self.root, bloque, auto=True))
+        self.assertTrue(A.latest(self.root, bloque, auto=False))
+
+    async def test_oc1_valid_auto_refuse_doute_et_blocage_manuel_inchange(self):
+        P.sauvegarder(
+            self.root,
+            dict(arme=True, confirme=True, budget_euros=50.0, regles=[]),
+        )
+        engine = Achat(self.root, self.cfg, None)
+        base = self._annonce(ts=time.time())
+        engine.mode_auto = True
+        self.assertTrue(engine.valid(base))
+        for cle in ("doute_description", "blocage_autocop"):
+            with self.subTest(cle=cle):
+                douteux = dict(base, **{cle: True})
+                self.assertFalse(engine.valid(douteux))
+                self.assertFalse(engine.valid(douteux, checkout=True))
+                # Mode manuel (clic proprietaire) : comportement inchange.
+                engine.mode_auto = False
+                try:
+                    self.assertTrue(engine.valid(douteux))
+                finally:
+                    engine.mode_auto = True
+
+    async def test_oc1_dernier_verrou_avant_payer_refuse_doute(self):
+        """Meme si autorise_achat_auto est contourne, latest/valid bloquent avant Payer."""
+        from test_moteur_core import FakePage
+
+        class Panneaux:
+            def valide(self):
+                return True
+
+        async def _parcours(perturber, url_id):
+            tmp_root = Path(tempfile.mkdtemp())
+            cfg = dict(
+                self.cfg,
+                dry_run=False,
+                autorisation_plateforme=True,
+                plafond_euros="50.00",
+                plafond_livre_euros="50.00",
+                point_relais=["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"],
+            )
+            item = dict(
+                url=f"https://www.vinted.fr/items/{url_id}",
+                titre="RAM DDR5 16 Go SO-DIMM",
+                description="Fonctionne parfaitement",
+                disponible=True,
+                prix="45.00",
+                **VENDEUR_OK,
+            )
+            ingest(tmp_root, item, cfg)
+            from discord_achat import fresh
+
+            x = fresh(tmp_root, 0)[0]
+            fiche = dict(
+                titre=item["titre"],
+                description=item["description"],
+                prix="45.00",
+                affiche="45.00",
+                protege="49.00",
+                etat="Bon état",
+                connecte=True,
+            )
+            page = FakePage({"fiche": fiche, "total": 4900})
+            engine = Achat(tmp_root, cfg, page)
+            engine.notifier = AsyncMock()
+            engine.panneaux = Panneaux()
+            engine.mode_auto = True
+            engine.regle_auto = P.analyser_reference("ddr5 ram 16go en dessous de 50€")
+            P.sauvegarder(
+                tmp_root,
+                dict(
+                    arme=True,
+                    confirme=True,
+                    budget_euros=50.0,
+                    regles=[engine.regle_auto],
+                ),
+            )
+            orig_sleep = asyncio.sleep
+
+            async def fast_sleep(_delay):
+                await orig_sleep(0)
+
+            async def pause_puis_bascule(etape):
+                if etape == "payer":
+                    perturber(tmp_root, x)
+                await orig_sleep(0)
+
+            asyncio.sleep = fast_sleep
+            try:
+                with patch("securite_vinted.pause_humaine", pause_puis_bascule), patch(
+                    "securite_vinted.autoriser_checkout_reel", return_value={"ok": True}
+                ), patch("score_vendeur.autorise_achat_auto", return_value=True):
+                    resultat = await engine.execute(x)
+            finally:
+                asyncio.sleep = orig_sleep
+            return page, resultat
+
+        def rendre_doute_stocke(root, x):
+            with A.database(root) as db:
+                row = db.execute(
+                    "SELECT id,data FROM events WHERE url=? ORDER BY id DESC LIMIT 1",
+                    (x["url"],),
+                ).fetchone()
+                data = json.loads(row[1])
+                data["doute_description"] = True
+                data["blocage_autocop"] = True
+                db.execute(
+                    "UPDATE events SET data=? WHERE id=?",
+                    (json.dumps(data, ensure_ascii=False), row[0]),
+                )
+
+        def rendre_doute_memoire(root, x):
+            x["doute_description"] = True
+
+        page_stocke, res_stocke = await _parcours(rendre_doute_stocke, 5201)
+        self.assertEqual(page_stocke.pay_calls, 0)
+        self.assertNotIn("Paiement demandé", res_stocke)
+        self.assertIn("Ordre bloqué", res_stocke)
+
+        page_memoire, res_memoire = await _parcours(rendre_doute_memoire, 5202)
+        self.assertEqual(page_memoire.pay_calls, 0)
+        self.assertNotIn("Paiement demandé", res_memoire)
+        self.assertIn("Ordre bloqué", res_memoire)
+
 
 if __name__ == "__main__":
     unittest.main()
