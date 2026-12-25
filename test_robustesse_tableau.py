@@ -2,6 +2,7 @@
 
 Hors ligne : serveur local sur un port libre, dossiers temporaires.
 """
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -76,6 +77,19 @@ class SchemaSqlite(Base):
             for _ in range(2):
                 preparer_schema(db, {"t": "CREATE TABLE IF NOT EXISTS t(a, b TEXT)"}, {"t": {"b": "TEXT"}})
             self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(t)")], ["a", "b"])
+
+
+class Rafale(unittest.TestCase):
+    def test_connexions_en_attente_pendant_un_blocage(self):
+        """Serveur ouvert mais occupé : les connexions patientent au lieu d'être refusées."""
+        with Serveur(("127.0.0.1", 0), Handler) as httpd:
+            clients = []
+            try:
+                for _ in range(20):
+                    clients.append(socket.create_connection(httpd.server_address, timeout=5))
+            finally:
+                [c.close() for c in clients]
+        self.assertEqual(len(clients), 20)
 
 
 class ReponseLente(Base):

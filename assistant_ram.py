@@ -560,6 +560,8 @@ class Handler(BaseHTTPRequestHandler):
 class Serveur(ThreadingHTTPServer):
     # Sous Windows, SO_REUSEADDR laisserait deux tableaux écouter le même port.
     allow_reuse_address = os.name != "nt"
+    # 5 par défaut : PC occupé, Windows refusait le reste et le tableau s'affichait hors ligne.
+    request_queue_size = 64
 
 
 def serve(root, cfg, open_edge=True, ready=None):
