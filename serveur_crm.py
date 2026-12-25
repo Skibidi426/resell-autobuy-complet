@@ -859,8 +859,48 @@ def payload_marge_reparation(data):
     return out
 
 
+def payload_lecture_annonce(data, cfg):
+    """Ce que le filtre lit dans une annonce, et si le chercheur l'écarte avant les règles.
+
+    Affichage seulement : rien n'est enregistré et aucune décision n'en dépend.
+    """
+    from lecture_description import lire
+    from niches import analyse_iphone
+    from searcher import analyse_ddr5
+
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    titre, description = (str(data.get(k) or "").strip() for k in ("titre", "description"))
+    if not titre or not description:
+        raise ValueError("Titre et description requis")
+    # Même coupée, la niche iPhone reste essayable dans le simulateur.
+    niche = "iphone" if "iphone" in titre.lower().replace(" ", "") else "ddr5"
+    fiche = (analyse_iphone if niche == "iphone" else analyse_ddr5)(
+        dict(
+            data,
+            url="https://www.vinted.fr/items/1",
+            titre=titre,
+            description=description,
+            prix=str(data.get("prix") or "").strip().replace(",", "."),
+            disponible=True,
+        ),
+        cfg,
+    )
+    lu = lire(titre, description, niche)
+    return dict(
+        niche=niche,
+        motif=fiche.get("motif") or "",
+        verdict=lu["verdict"],
+        refus=lu["refus"],
+        doutes=lu["doutes"],
+    )
+
+
 def routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
+    if chemin == "/api/annonce/lecture":
+        handler.reply(payload_lecture_annonce(data, handler.server.cfg))
+        return True
     if chemin == "/api/reparation/marge":
         handler.reply(payload_marge_reparation(data))
         return True

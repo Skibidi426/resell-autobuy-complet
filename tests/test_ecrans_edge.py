@@ -96,6 +96,28 @@ class Ecrans(unittest.TestCase):
         page.click('button.nav[data-view="%s"]' % nom)
         page.locator("#view-" + nom).wait_for()
 
+    def test_edge_simulateur_dit_ce_qui_a_ete_lu(self):
+        def simuler(page, titre, description, prix):
+            for champ, valeur in (("titre", titre), ("desc", description), ("prix", prix)):
+                page.fill("#sim-" + champ, valeur)
+            page.click("#sim-go")
+            page.locator("#sim-lecture", has_text="«").wait_for()
+            return page.inner_text("#sim-out").lower()
+
+        def scenario(page):
+            self.vue(page, "regles")
+            texte = simuler(page, "iPhone 13 128 Go", "caméra HS, bloqué iCloud", "90")
+            self.assertIn("refusée", texte)
+            self.assertIn("icloud", texte)
+            self.assertNotIn("aucun\nred flags", texte)
+            # Les règles seules acceptent cette RAM : l'écran doit dire que le chercheur l'écarte.
+            page.evaluate("document.querySelector('#sim-out').replaceChildren()")
+            texte = simuler(page, "RAM DDR5 16 Go SO-DIMM", "ne démarre plus, erreurs memtest " + PIEGE, "40")
+            self.assertIn("le chercheur l’écarte", texte)
+            self.assertNotIn("verdict · autobuy", texte)
+
+        self.ouvrir(scenario)
+
     def test_edge_pieces_radar_litiges_backups(self):
         def scenario(page):
             self.vue(page, "argus")
