@@ -16,8 +16,13 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-FOURNISSEURS = ("openai", "anthropic", "ollama")
-MODELES = {"openai": "gpt-4o-mini", "anthropic": "claude-opus-5-6", "ollama": "llama3"}
+FOURNISSEURS = ("openai", "anthropic", "ollama", "chatgpt_gratuit")
+MODELES = {
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-opus-5-6",
+    "ollama": "llama3",
+    "chatgpt_gratuit": "chatgpt-gratuit",
+}
 DELAI_REDACTION_S = 40
 DELAI_AVIS_S = 20
 SERVICE_COFFRE = "Resell-Autobuy/IA"
@@ -70,7 +75,12 @@ def _cfg(cfg=None):
             cfg = config()
         except Exception:
             cfg = {}
-    return cfg or {}
+    try:
+        from chatgpt_gratuit import fusionner_cfg
+
+        return fusionner_cfg(cfg or {})
+    except Exception:
+        return cfg or {}
 
 
 def _cfg_active(cfg=None):
@@ -118,12 +128,16 @@ def detecter_fournisseur(cfg=None):
     """`ia_fournisseur` de config.toml s'il est rempli, sinon la première clé trouvée."""
     s = _secrets()
     voulu = str(_cfg(cfg).get("ia_fournisseur") or "").strip().lower()
+    if voulu == "chatgpt_gratuit":
+        return "chatgpt_gratuit"
     if voulu:
-        return voulu if voulu in FOURNISSEURS and s[voulu] else None
-    return next((nom for nom in FOURNISSEURS if s[nom]), None)
+        return voulu if voulu in FOURNISSEURS and s.get(voulu) else None
+    return next((nom for nom in ("openai", "anthropic", "ollama") if s[nom]), None)
 
 
 def modele(fournisseur):
+    if fournisseur == "chatgpt_gratuit":
+        return MODELES[fournisseur]
     return (os.environ.get(fournisseur.upper() + "_MODEL") or "").strip() or MODELES[fournisseur]
 
 
@@ -132,7 +146,17 @@ def statut_ia(cfg=None):
     cfg = _cfg(cfg)
     fournisseur = detecter_fournisseur(cfg)
     actif = _cfg_active(cfg)
-    pret = bool(actif and fournisseur)
+    gratuit = None
+    try:
+        from chatgpt_gratuit import statut as statut_chatgpt
+
+        gratuit = statut_chatgpt(cfg)
+    except Exception:
+        gratuit = None
+    if fournisseur == "chatgpt_gratuit":
+        pret = bool(actif and gratuit and gratuit.get("pret"))
+    else:
+        pret = bool(actif and fournisseur)
     s = _secrets()
     return dict(
         ia_active=actif,
@@ -144,6 +168,8 @@ def statut_ia(cfg=None):
         openai=bool(s["openai"]),
         anthropic=bool(s["anthropic"]),
         ollama=bool(s["ollama"]),
+        chatgpt_gratuit=gratuit or {},
+        message=(gratuit or {}).get("message") if fournisseur == "chatgpt_gratuit" or (gratuit or {}).get("chatgpt_gratuit") else "",
     )
 
 
@@ -245,6 +271,15 @@ def _appeler_modele(consigne, donnees, schema, delai, cfg=None):
     fournisseur = detecter_fournisseur(cfg)
     if not fournisseur:
         raise IAIndisponible("aucune clé trouvée")
+    if fournisseur == "chatgpt_gratuit":
+        try:
+            from chatgpt_gratuit import ChatGPTGratuitIndisponible, demander_json
+
+            return demander_json(consigne, donnees, schema, delai=max(float(delai or 0), 40))
+        except ChatGPTGratuitIndisponible as exc:
+            raise IAIndisponible(str(exc)) from exc
+        except Exception as exc:
+            raise IAIndisponible("ChatGPT gratuit indisponible") from exc
     appel = {"openai": _appeler_openai, "anthropic": _appeler_anthropic, "ollama": _appeler_ollama}[fournisseur]
     try:
         brut = appel(consigne, json.dumps(donnees, ensure_ascii=False), schema, delai, _secrets()[fournisseur])
@@ -328,9 +363,21 @@ def polir_annonce_ia(annonce_dict, cfg=None):
     cfg = _cfg(cfg)
     if not _cfg_active(cfg):
         return base
-    if not detecter_fournisseur(cfg):
+    fournisseur = detecter_fournisseur(cfg)
+    if not fournisseur:
         base["ia_info"] = "IA active mais aucune clé trouvée."
         return base
+    if fournisseur == "chatgpt_gratuit":
+        try:
+            from chatgpt_gratuit import statut as statut_chatgpt
+
+            st = statut_chatgpt(cfg)
+            if not st.get("pret"):
+                base["ia_info"] = st.get("message") or "ChatGPT gratuit indisponible. Texte local conservé."
+                return base
+        except Exception:
+            base["ia_info"] = "ChatGPT gratuit indisponible. Texte local conservé."
+            return base
     donnees = {
         cle: base.get(cle) for cle in ("titre", "description", "categorie", "prix_conseille")
     }
@@ -390,8 +437,13 @@ def second_avis_ia(annonce_vinted, decision_locale, cfg=None):
         resultat["avis"] = "Filtre local : rejet conservé."
         return resultat
     cfg = _cfg(cfg)
-    if not _cfg_active(cfg) or not detecter_fournisseur(cfg):
+    fournisseur = detecter_fournisseur(cfg)
+    if not _cfg_active(cfg) or not fournisseur:
         resultat["avis"] = "IA inactive : avis local conservé."
+        return resultat
+    # ChatGPT gratuit est réservé aux annonces et à la négociation, pas au second avis.
+    if fournisseur == "chatgpt_gratuit":
+        resultat["avis"] = "Second avis réservé aux clés API : avis local conservé."
         return resultat
     x = dict(annonce_vinted or {})
     if verdict and not annonce_ambigue(x):

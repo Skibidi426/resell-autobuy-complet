@@ -38,6 +38,10 @@ simulation/
 *.db-wal
 reglages.json
 reglages.json.tmp
+ia_reglages.json
+ia_reglages.json.tmp
+chatgpt_gratuit_etat.json
+chatgpt_gratuit_etat.json.tmp
 alertes.json
 alertes_vinted.jsonl
 

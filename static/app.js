@@ -937,7 +937,45 @@ async function loadRevente() {
     if (garde) sel.value = garde;
   }
   if (brouillons) renderBrouillons(brouillons);
-  if (ia) $('ia-statut').textContent = 'IA · ' + (ia.mode || 'deterministe') + (ia.fournisseur ? ' · ' + ia.fournisseur : '') + (ia.ia_active ? '' : ' · désactivée');
+  if (ia) {
+    const g = ia.chatgpt_gratuit || {};
+    const etats = { desactive: 'désactivé', connexion_requise: 'connexion requise', pret: 'prêt', limite: 'limite atteinte', captcha: 'vérification requise', occupe: 'fenêtre ouverte', indisponible: 'indisponible' };
+    const libelle = g.chatgpt_gratuit
+      ? ('ChatGPT gratuit · ' + (etats[g.connexion] || g.connexion || 'inconnu'))
+      : ('IA · ' + (ia.mode || 'deterministe') + (ia.fournisseur ? ' · ' + ia.fournisseur : '') + (ia.ia_active ? '' : ' · désactivée'));
+    $('ia-statut').textContent = libelle;
+    if ($('chatgpt-gratuit-actif')) $('chatgpt-gratuit-actif').checked = !!g.chatgpt_gratuit;
+    if ($('chatgpt-gratuit-etat')) $('chatgpt-gratuit-etat').textContent = g.message || ia.message || 'ChatGPT gratuit désactivé. Les textes restent générés en local.';
+  }
+}
+if ($('chatgpt-gratuit-actif')) {
+  $('chatgpt-gratuit-actif').onchange = async () => {
+    const actif = $('chatgpt-gratuit-actif').checked;
+    try {
+      const g = await api('api/ia/chatgpt-gratuit', { actif }, 'POST', 8000);
+      $('chatgpt-gratuit-etat').textContent = g.message || '';
+      toast(actif ? 'ChatGPT gratuit activé' : 'ChatGPT gratuit désactivé');
+      loadRevente();
+    } catch (err) {
+      $('chatgpt-gratuit-actif').checked = !actif;
+      $('chatgpt-gratuit-etat').textContent = err.message;
+    }
+  };
+}
+if ($('chatgpt-gratuit-connexion')) {
+  $('chatgpt-gratuit-connexion').onclick = async () => {
+    const btn = $('chatgpt-gratuit-connexion');
+    btn.disabled = true;
+    try {
+      const g = await api('api/ia/chatgpt-gratuit/connexion', { action_explicite: true }, 'POST', 10000);
+      $('chatgpt-gratuit-etat').textContent = g.message || 'Fenêtre Edge-ChatGPT ouverte. Connecte-toi à ChatGPT, puis reviens ici.';
+      toast('Edge-ChatGPT ouvert');
+    } catch (err) {
+      $('chatgpt-gratuit-etat').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 }
 function renderBrouillons(list) {
   const box = $('brouillons');
@@ -998,7 +1036,7 @@ async function genererRevente(sauver) {
     throw new Error("Écris un titre ou choisis un article du stock.");
   }
   const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
-  const x = await api('api/revente/generer', payload, 'POST', 60000);
+  const x = await api('api/revente/generer', payload, 'POST', 120000);
   $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
   let photos = 0; const refus = [];
   if (sauver) for (const f of ($('rv-photo').files || [])) {
