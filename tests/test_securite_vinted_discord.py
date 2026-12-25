@@ -457,6 +457,26 @@ class CadenceAntiBan(unittest.TestCase):
         self.assertEqual(jitter_ms(180, 480), 0)
         self.assertEqual(delai_ui_ms(), 0)
 
+    def test_refus_sans_paiement_ne_declenche_pas_le_cooldown(self):
+        # Un essai refusé avant Payer n'écrit rien : le suivant reste autorisé.
+        self.assertTrue(
+            autoriser_checkout_reel(
+                self.root, {"id": 42, "vendeur": "alice"}, self.cfg, self.t0
+            )["ok"]
+        )
+        self.assertFalse((self.root / "quota_autocop_jour.json").exists())
+        encore = autoriser_checkout_reel(
+            self.root, {"id": 42, "vendeur": "alice"}, self.cfg, self.t0
+        )
+        self.assertTrue(encore["ok"])
+        noter_checkout(
+            self.root, {"id": 42, "vendeur": "alice"}, self.cfg, self.t0, statut="paiement"
+        )
+        bloque = autoriser_checkout_reel(
+            self.root, {"id": 42, "vendeur": "alice"}, self.cfg, self.t0
+        )
+        self.assertFalse(bloque["ok"])
+
     def test_cooldown_inter_checkout(self):
         annonce = {"id": 7, "vendeur": "alice"}
         self.assertTrue(autoriser_checkout_reel(self.root, annonce, self.cfg, self.t0)["ok"])

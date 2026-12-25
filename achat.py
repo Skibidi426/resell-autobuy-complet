@@ -616,13 +616,12 @@ class Achat:
                 return "Annonce expirée, modifiée ou déjà traitée."
             if self.cfg["dry_run"]:
                 return "Simulation uniquement. Aucun accès à Vinted ni achat."
-            from securite_vinted import autoriser_checkout_reel, noter_checkout, pause_humaine
+            from securite_vinted import autoriser_checkout_reel, pause_humaine
 
             garde = autoriser_checkout_reel(self.root, x, self.cfg)
             if not garde.get("ok"):
                 await self.alerter_urgence(garde.get("motif") or "Checkout bloqué (anti-ban).")
                 return garde.get("motif") or "Checkout bloqué (anti-ban)."
-            noter_checkout(self.root, x, cfg=self.cfg, statut="tente")
             await pause_humaine("ui")
             page = await self.assurer_page()
             if not permitted(self.cfg) or page is None:
@@ -878,6 +877,12 @@ class Achat:
         ):
             self._paiement_engage = False
             return "Contrôle final refusé. Vérifie Edge."
+        # Un refus avant Payer (prix, frais, relais) ne compte pas : un nouvel
+        # essai légitime sur la même annonce reste possible. Le cooldown,
+        # l'anti-doublon et les plafonds ne s'arment qu'après un clic Payer réel.
+        from securite_vinted import noter_checkout
+
+        noter_checkout(self.root, x, cfg=self.cfg, statut="paiement")
         motif = await self.defi_visible(p)
         if not motif:
             motif = await self.surveiller_defi(p, tours=4)
