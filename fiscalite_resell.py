@@ -731,7 +731,9 @@ def exporter_declaration_urssaf_csv(
             "",
             cellule_csv(resume["plafond_micro_bic"]["reste_eur"]),
             cellule_csv(resume["plafond_micro_bic"]["progression_pct"]),
-            cellule_csv("plafond 188700 EUR"),
+            cellule_csv(
+                "plafond %d EUR" % int(round(resume["plafond_micro_bic"]["plafond_eur"]))
+            ),
         ]
     )
     writer.writerow(
