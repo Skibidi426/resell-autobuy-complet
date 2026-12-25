@@ -69,6 +69,8 @@ quota_autocop_jour.json.tmp
 sauvegardes/
 dossiers_litige.json
 dossiers_litige.json.tmp
+temps_lots.json
+temps_lots.json.tmp
 
 # OS / éditeur
 Thumbs.db

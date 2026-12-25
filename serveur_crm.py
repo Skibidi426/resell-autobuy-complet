@@ -26,6 +26,8 @@ suivent le même schéma.
 Allocation du capital (`/api/capital/allocation`) et diagnostics iPhone
 (`/api/reparation/diagnostics`, `/api/reparation/diagnostics/enregistrer`,
 `/api/reparation/diagnostics/fiche.html`) suivent le même schéma.
+Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
+et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -311,6 +313,16 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     if chemin == "/api/reparation/diagnostics/fiche.html":
         # HTML servi par routes_get (Content-Type text/html), pas en JSON.
         return None
+    if chemin == "/api/rentabilite/horaire":
+        from rentabilite_horaire import payload_horaire
+
+        return payload_horaire(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/rentabilite/"):
+        return {}, 404
+    if chemin == "/api/revente/calendrier":
+        from calendrier_publication import payload_calendrier
+
+        return payload_calendrier(root, cfg=cfg, query=query), 200
     return None
 
 
@@ -539,6 +551,16 @@ def traiter_post(chemin, data, root, cfg=None):
         fiche = enregistrer_diagnostic(data, root=root)
         fiche["ok"] = True
         return fiche, 200
+    if chemin == "/api/rentabilite/temps":
+        from rentabilite_horaire import enregistrer_temps
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_temps(data, root=root, cfg=cfg)
+        fiche["ok"] = True
+        return fiche, 200
+    if chemin.startswith("/api/rentabilite/"):
+        return {}, 404
     return None
 
 
@@ -737,6 +759,19 @@ def routes_get(handler, chemin):
             return True
         handler.reply(html.encode("utf-8"), content_type="text/html; charset=utf-8")
         return True
+    if chemin == "/api/rentabilite/horaire":
+        from rentabilite_horaire import payload_horaire
+
+        handler.reply(payload_horaire(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin.startswith("/api/rentabilite/"):
+        handler.reply({}, 404)
+        return True
+    if chemin == "/api/revente/calendrier":
+        from calendrier_publication import payload_calendrier
+
+        handler.reply(payload_calendrier(racine, cfg=handler.server.cfg, query=q))
+        return True
     return False
 
 
@@ -821,6 +856,18 @@ def routes_post(handler, chemin, data):
         fiche = enregistrer_diagnostic(data, root=handler.server.root)
         fiche["ok"] = True
         handler.reply(fiche)
+        return True
+    if chemin == "/api/rentabilite/temps":
+        from rentabilite_horaire import enregistrer_temps
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_temps(data, root=handler.server.root, cfg=handler.server.cfg)
+        fiche["ok"] = True
+        handler.reply(fiche)
+        return True
+    if chemin.startswith("/api/rentabilite/"):
+        handler.reply({}, 404)
         return True
     if chemin != "/api/argus/backtest":
         return False

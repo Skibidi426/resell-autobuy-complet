@@ -488,6 +488,7 @@ async def main():
                     enregistrer_commandes_objectifs_etiquettes,
                     enregistrer_commandes_capital_diagnostic,
                     enregistrer_commandes_pieces_tendances,
+                    enregistrer_commandes_planning_horaire,
                 )
 
                 guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
@@ -545,11 +546,19 @@ async def main():
                         lambda: cfg,
                         guilds[0],
                     )
+                    enregistrer_commandes_planning_horaire(
+                        client,
+                        channel.recipient.id,
+                        lambda: engine.root,
+                        lambda: cfg,
+                        guilds[0],
+                    )
             except Exception as exc:
                 logging.warning("Commandes revente/serveur/bilan indisponibles (%s)", type(exc).__name__)
             # Une seule synchro après /reglages /statut /autocop /revente /serveur /bilan
             # /negociation /multicompte /urssaf /colis /pieces /tendances
-            # /litige /backup /objectifs /etiquette /capital /diagnostic.
+            # /litige /backup /objectifs /etiquette /capital /diagnostic
+            # /taux-horaire /planning.
             # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
             try:
                 from salon_autocop import planifier_sync_commandes
