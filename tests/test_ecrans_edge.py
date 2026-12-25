@@ -126,6 +126,28 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_projection_sous_dix_ventes(self):
+        def scenario(page):
+            self.vue(page, "croissance")
+            page.locator("#cr-chart", has_text="2 vente(s) réelle(s) sur 10").wait_for()
+            for ident in ("#cr-kpis", "#cr-legend", "#cr-jalons"):
+                self.assertFalse(page.is_visible(ident), ident)
+            page.fill("#cr-marge", "20")
+            page.fill("#cr-rotation", "6")
+            page.locator("#cr-chart svg").wait_for()
+            self.assertIn("hypothèse", page.inner_text("#cr-calib"))
+            self.assertTrue(page.is_visible("#cr-kpis") and page.is_visible("#cr-jalons"))
+
+            for _ in range(8):
+                crm.ajouter_inventaire(self.root, dict(titre="RAM DDR5 16 Go", niche="ddr5", statut="vendu",
+                                                       prix_achat_cts=3000, prix_revente_reel_cts=5000))
+            page.fill("#cr-marge", "")
+            page.fill("#cr-rotation", "")
+            page.locator("#cr-calib", has_text="10 ventes réelles").wait_for()
+            self.assertTrue(page.is_visible("#cr-chart svg"))
+
+        self.ouvrir(scenario)
+
     def test_edge_objectifs_et_capital(self):
         def scenario(page):
             self.vue(page, "croissance")
