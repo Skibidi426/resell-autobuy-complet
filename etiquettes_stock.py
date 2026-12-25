@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -128,9 +129,14 @@ START_B = 104
 STOP = 106
 QUIET = 10
 _CODE_MAX = 48
+_ID_MAX = 2**63 - 1  # plus grand identifiant que SQLite accepte
+_BASE_INDISPONIBLE = "Inventaire illisible pour le moment (base occupée ou abîmée). Réessaie dans un instant."
 _IMEI_RX = re.compile(r"\b(\d{15})\b")
+# Un mot entier suivi d'un code avec au moins un chiffre : « IMEI bloqué » et
+# « snapchat » ne sont pas des numéros de série.
 _SERIE_RX = re.compile(
-    r"(?:imei|s/?n|n[°o]?\s*s[ée]rie|serie|serial)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{3,31})",
+    r"(?:\bimei|\bs/?n|\bn[°o]?\s*s[ée]rie|\bserie|\bserial)\s*[:#]?\s*"
+    r"(?=[A-Za-z._/-]*\d)([A-Za-z0-9][A-Za-z0-9._/-]{3,31})",
     re.IGNORECASE,
 )
 
@@ -180,7 +186,7 @@ def normaliser_code_lot(code):
 def code_lot_depuis_id(ident):
     try:
         n = int(ident)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Identifiant de lot invalide") from exc
     if n <= 0:
         raise ValueError("Identifiant de lot invalide")
@@ -258,6 +264,15 @@ def generer_svg_code128(code, module=2, hauteur=64, marge=8):
     return svg
 
 
+def _cts(valeur, en_euros=False):
+    """Montant en centimes entiers ; 0 s'il est absent, négatif ou illisible."""
+    try:
+        n = float("".join(str(valeur).split()).replace("€", "").replace(",", "."))
+        return max(0, int(round(n * 100 if en_euros else n)))
+    except (ValueError, OverflowError):
+        return 0
+
+
 def _eur_cts(cts):
     try:
         return round(int(cts or 0) / 100.0, 2)
@@ -278,6 +293,15 @@ def _fmt_eur(valeur):
 def _fmt_date(ts):
     if ts in (None, ""):
         return "—"
+    if not isinstance(ts, (int, float, datetime)):
+        # Une date écrite en texte ne doit pas devenir la date du jour.
+        try:
+            ts = float(ts)
+        except (TypeError, ValueError):
+            try:
+                ts = datetime.fromisoformat(str(ts).strip().replace("Z", "+00:00"))
+            except ValueError:
+                return "—"
     try:
         dt = maintenant_paris(ts)
     except Exception:
@@ -310,9 +334,7 @@ def extraire_defaut_specs(item):
     return ""
 
 
-def fiche_depuis_lot(item):
-    """Normalise un deal CRM vers les champs de la fiche atelier."""
-    item = dict(item or {})
+def _code_du_lot(item):
     ident = item.get("id")
     code = str(item.get("code_lot") or "").strip() or (
         code_lot_depuis_id(ident) if ident not in (None, "") else ""
@@ -322,24 +344,27 @@ def fiche_depuis_lot(item):
             code = normaliser_code_lot(code)
         except ValueError:
             code = code_lot_depuis_id(ident) if ident not in (None, "") else "RSL-0000"
-    achat = item.get("prix_achat_cts")
-    if achat in (None, "") and item.get("prix_achat") not in (None, ""):
-        achat = int(round(float(item.get("prix_achat") or 0) * 100))
-    pieces = item.get("cout_reparation_cts")
-    if pieces in (None, "") and item.get("cout_pieces") not in (None, ""):
-        pieces = int(round(float(item.get("cout_pieces") or 0) * 100))
-    frais = item.get("frais_vinted_cts") or 0
-    cible = item.get("prix_revente_estime_cts")
-    if cible in (None, "") and item.get("prix_cible") not in (None, ""):
-        cible = int(round(float(item.get("prix_cible") or 0) * 100))
-    achat_cts = int(achat or 0)
-    pieces_cts = int(pieces or 0)
-    frais_cts = int(frais or 0)
-    cible_cts = int(cible or 0)
+    return code
+
+
+def _montant_cts(item, cle_cts, cle_eur):
+    """Champ en centimes, ou à défaut le même montant écrit en euros."""
+    if item.get(cle_cts) in (None, ""):
+        return _cts(item.get(cle_eur), en_euros=True)
+    return _cts(item.get(cle_cts))
+
+
+def fiche_depuis_lot(item):
+    """Normalise un deal CRM vers les champs de la fiche atelier."""
+    item = dict(item or {})
+    achat_cts = _montant_cts(item, "prix_achat_cts", "prix_achat")
+    pieces_cts = _montant_cts(item, "cout_reparation_cts", "cout_pieces")
+    frais_cts = _cts(item.get("frais_vinted_cts"))
+    cible_cts = _montant_cts(item, "prix_revente_estime_cts", "prix_cible")
     marge_cts = cible_cts - achat_cts - pieces_cts - frais_cts
     return dict(
-        id=ident,
-        code_lot=code,
+        id=item.get("id"),
+        code_lot=_code_du_lot(item),
         titre=str(item.get("titre") or item.get("modele") or "Lot"),
         niche=str(item.get("niche") or ""),
         defaut_specs=extraire_defaut_specs(item),
@@ -357,17 +382,20 @@ def fiche_depuis_lot(item):
 def charger_lot(root, lot_id):
     try:
         ident = int(lot_id)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Identifiant de lot invalide") from exc
     if ident <= 0:
         raise ValueError("Identifiant de lot invalide")
     racine = Path(root) if root is not None else None
-    if racine is None or not (racine / "crm.sqlite").is_file():
+    if racine is None or ident > _ID_MAX or not (racine / "crm.sqlite").is_file():
         raise LotIntrouvable("Lot introuvable")
     import crm
 
-    with crm.database(racine) as db:
-        row = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
+    try:
+        with crm.database(racine) as db:
+            row = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
+    except sqlite3.Error as exc:
+        raise ValueError(_BASE_INDISPONIBLE) from exc
     if not row:
         raise LotIntrouvable("Lot introuvable")
     return crm.enrichir_deal(dict(row))
@@ -382,13 +410,18 @@ def trouver_lot_par_code(root, code):
 
     m = re.fullmatch(r"RSL-0*(\d+)", texte, re.IGNORECASE)
     if m:
+        if int(m.group(1)) <= 0:  # « RSL-0000 » : code d'une fiche sans numéro
+            return None
         try:
             return charger_lot(racine, int(m.group(1)))
         except LotIntrouvable:
             return None
-    for item in crm.lister_inventaire(racine) or []:
-        fiche = fiche_depuis_lot(item)
-        if fiche.get("code_lot") == texte:
+    try:
+        articles = crm.lister_inventaire(racine) or []
+    except sqlite3.Error as exc:
+        raise ValueError(_BASE_INDISPONIBLE) from exc
+    for item in articles:
+        if _code_du_lot(item) == texte:
             return item
     return None
 
@@ -422,6 +455,7 @@ def generer_html_etiquette(fiche, svg=None, maintenant=None):
         ".code{font-family:monospace;font-size:1.1rem;letter-spacing:0.04em;}\n"
         "table{border-collapse:collapse;width:100%;margin-top:8px;font-size:0.92rem;}\n"
         "th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top;}\n"
+        "h1,th,td,.code{overflow-wrap:anywhere;}\n"
         "th{width:42%;background:#f4f4f4;}\n"
         ".barcode{margin:6px 0;}\n"
         ".meta{color:#444;font-size:0.85rem;}\n"

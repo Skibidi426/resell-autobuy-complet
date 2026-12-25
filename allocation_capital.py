@@ -74,12 +74,10 @@ def _nombre(valeur, defaut=0.0):
         return n
     try:
         n = float(
-            str(valeur)
-            .strip()
+            "".join(str(valeur).split())
             .replace(",", ".")
             .replace("€", "")
             .replace("%", "")
-            .replace(" ", "")
         )
     except (TypeError, ValueError):
         return defaut
@@ -117,7 +115,7 @@ def _cts_depuis(item, cles_cts, cles_eur):
         if item.get(cle) not in (None, ""):
             try:
                 return int(round(float(item[cle])))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     for cle in cles_eur:
         if item.get(cle) not in (None, ""):
@@ -129,7 +127,7 @@ def cout_total_cts(item):
     if item.get("cout_total_cts") not in (None, ""):
         try:
             return max(0, int(round(float(item["cout_total_cts"]))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     achat = max(
         0,
@@ -166,7 +164,7 @@ def _ts_champ(item, cles):
             n = float(brut)
             if n > 1e12:
                 n = n / 1000.0
-            if n > 0:
+            if 0 < n < math.inf:
                 return n
         except (TypeError, ValueError):
             pass
@@ -214,6 +212,11 @@ def _est_stock(item):
 
 def charger_inventaire(root=None, inventaire=None):
     """Inventaire fourni, ou CRM sqlite. Base absente => []."""
+    return _charger(root, inventaire)[0]
+
+
+def _charger(root, inventaire):
+    """(articles, lisible) : une base occupée ou abîmée n'est pas un stock vide."""
     if inventaire is not None:
         if isinstance(inventaire, dict):
             inventaire = (
@@ -223,19 +226,19 @@ def charger_inventaire(root=None, inventaire=None):
                 or []
             )
         if not isinstance(inventaire, (list, tuple)):
-            return []
-        return [dict(x) for x in inventaire if isinstance(x, dict)]
+            return [], True
+        return [dict(x) for x in inventaire if isinstance(x, dict)], True
     if root is None:
-        return []
+        return [], True
     racine = Path(root)
     if not (racine / "crm.sqlite").is_file():
-        return []
+        return [], True
     try:
         import crm
 
-        return list(crm.lister_inventaire(racine) or [])
+        return list(crm.lister_inventaire(racine) or []), True
     except Exception:
-        return []
+        return [], False
 
 
 def _jours_entre(debut_ts, fin_ts):
@@ -561,7 +564,7 @@ def calculer_allocation(
     """Calcule réserve, répartition, plan du jour et indice de liquidité."""
     cfg = cfg or {}
     maintenant = maintenant_paris(maintenant)
-    items = charger_inventaire(root, inventaire)
+    items, lisible = _charger(root, inventaire)
     stats = stats_niches(items, maintenant=maintenant)
     stock = [x for x in items if isinstance(x, dict) and _est_stock(x)]
     capital_immobilise = _arrondi(sum(cout_total_cts(x) for x in stock) / 100.0)
@@ -600,6 +603,18 @@ def calculer_allocation(
         stats,
         capital_immobilise,
     )
+    if not lisible:
+        alertes.insert(
+            0,
+            dict(
+                code="inventaire_illisible",
+                niveau="urgent",
+                message=(
+                    "Inventaire illisible pour le moment : ces chiffres ne tiennent pas "
+                    "compte de ton stock. Réessaie dans un instant."
+                ),
+            ),
+        )
     return dict(
         ok=True,
         fuseau="Europe/Paris",
