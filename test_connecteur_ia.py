@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -12,6 +13,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
 import discord
+import pytest
 
 import connecteur_ia as C
 import second_avis
@@ -92,6 +94,8 @@ class Base(unittest.TestCase):
         self.cfg = dict(config(), ia_active=True)
 
     def avec_claude(self, reponse=None, code=200):
+        # Les tests du SDK Claude ne s'exécutent que si le paquet optionnel est là.
+        pytest.importorskip("anthropic")
         os.environ.update(ANTHROPIC_API_KEY=CLE, ANTHROPIC_BASE_URL=self.url)
         self.srv.reponse, self.srv.code = reponse or {}, code
 
@@ -198,6 +202,21 @@ class Redaction(Base):
         self.assertEqual(corps["format"], C.SCHEMA_ANNONCE)
         self.srv.code = 404
         self.assertIn("modèle introuvable", C.polir_annonce_ia(BROUILLON, self.cfg)["ia_info"])
+
+    def test_paquet_anthropic_absent_produit_ia_indisponible(self):
+        # Simule l'absence du SDK sans désinstaller le paquet, même s'il est installé.
+        os.environ.update(ANTHROPIC_API_KEY=CLE, ANTHROPIC_BASE_URL=self.url)
+        cfg = dict(self.cfg, ia_fournisseur="anthropic")
+        with patch.dict(sys.modules, {"anthropic": None}):
+            with self.assertRaises(C.IAIndisponible) as ctx:
+                C._appeler_anthropic("consigne", "{}", C.SCHEMA_ANNONCE, 5, CLE)
+            self.assertIn("anthropic absent", str(ctx.exception))
+            out = C.polir_annonce_ia(BROUILLON, cfg)
+        self.assertFalse(out["ia"])
+        self.assertEqual(out["description"], BROUILLON["description"])
+        self.assertIn("paquet anthropic absent", out["ia_info"])
+        self.assertNotIn(CLE, json.dumps(out))
+        self.assertEqual(self.srv.recu, [])
 
 
 class AvisApresAlerte(Base):
