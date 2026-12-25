@@ -139,6 +139,8 @@
         <div id="health"></div>
         <div class="sante" id="sante"></div>
       </div>
+    </div>
+    <div class="grid-2">
       <div class="card">
         <div class="card-head"><div class="card-title"><h2>Pipeline stock</h2></div><button type="button" class="btn ghost sm" data-go="stock">Ouvrir</button></div>
         <div id="pipeline"></div>
@@ -214,7 +216,7 @@
     <div class="kpis flat" id="rh-kpis"></div>
     <div class="table-wrap"><table class="table" id="rh-table"><thead><tr><th>Vente</th><th>Travail</th><th>Minutes</th><th class="num">Profit</th><th class="num">€/h</th><th class="num">€/h après URSSAF</th></tr></thead><tbody></tbody></table></div>
   </div>
-  <div class="card flush"><div class="table-wrap"><table class="table" id="stock"><thead><tr><th>Titre</th><th>Niche</th><th class="num">Achat</th><th class="num">Coût total</th><th>Statut</th><th class="num">Marge</th><th></th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Tous les articles</h2></div></div><div class="table-wrap"><table class="table" id="stock"><thead><tr><th>Titre</th><th>Niche</th><th class="num">Achat</th><th class="num">Coût total</th><th>Statut</th><th class="num">Marge</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
 <!-- ============ STUDIO ============ -->
@@ -343,7 +345,10 @@
     <div class="table-wrap"><table class="table cap-table" id="pc-capacite"><thead></thead><tbody></tbody></table></div>
   </div>
   <div class="grid-pieces">
-    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Stock &amp; PMP</h2><span class="muted" id="pc-valeur">prix moyen pondéré recalculé à chaque entrée</span></div></div><div class="table-wrap"><table class="table" id="pc-table"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Qté</th><th class="num">Seuil</th><th class="num">PMP</th><th class="num">Valeur</th><th>État</th></tr></thead><tbody></tbody></table></div></div>
+    <div class="col">
+      <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Stock &amp; PMP</h2><span class="muted" id="pc-valeur">prix moyen pondéré recalculé à chaque entrée</span></div></div><div class="table-wrap"><table class="table" id="pc-table"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Qté</th><th class="num">Seuil</th><th class="num">PMP</th><th class="num">Valeur</th><th>État</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-head"><div class="card-title"><h2>Derniers mouvements</h2></div></div><div id="pc-mouvements"></div></div>
+    </div>
     <div class="col">
       <div class="card">
         <div class="card-head"><div class="card-title"><h2>Entrée / sortie de pièce</h2></div><span class="badge neutral" id="pc-type-hint"></span></div>
@@ -361,7 +366,6 @@
         </form>
       </div>
       <div class="card"><div class="card-head"><div class="card-title"><svg class="ico warn-ico"><use href="#i-alert"/></svg><h2>Alertes stock bas</h2></div><span class="badge" id="pc-alertes-count"></span></div><div id="pc-alertes"></div></div>
-      <div class="card"><div class="card-head"><div class="card-title"><h2>Derniers mouvements</h2></div></div><div id="pc-mouvements"></div></div>
     </div>
   </div>
 </section>
@@ -425,8 +429,8 @@
     <button type="button" class="btn" id="fisc-taux-sauver">Enregistrer le taux</button>
     <label class="check"><input id="fisc-acre" type="checkbox"> ACRE</label>
     <label class="check"><input id="fisc-vl" type="checkbox"> Versement libératoire · 1 %</label>
-    <span class="muted hint" id="fisc-regime"></span>
     <button type="button" class="btn primary push" id="fisc-csv"><svg class="ico"><use href="#i-download"/></svg>CSV URSSAF</button>
+    <span class="muted hint" id="fisc-regime"></span>
   </div>
   <div class="kpis" id="fisc-kpis"></div>
   <div class="grid-fisc">
@@ -484,7 +488,7 @@
     <div class="card">
       <div class="card-head"><div class="card-title"><h2>Backtest</h2><span class="muted">rejoue les règles actives sur les annonces vues</span></div></div>
       <div class="actions"><button type="button" class="btn" id="bt-go"><svg class="ico"><use href="#i-refresh"/></svg>Lancer le backtest</button><label class="field inline"><span>Annonces</span><select id="bt-limite"><option>100</option><option selected>500</option><option>2000</option></select></label></div>
-      <div id="bt-out"></div>
+      <div id="bt-out"><p class="empty">Lance le backtest pour voir quelles annonces déjà vues auraient été retenues.</p></div>
     </div>
   </div>
 </section>
@@ -493,7 +497,7 @@
 <section class="view" id="view-checkouts" data-title="Checkouts" hidden>
   <div class="kpis" id="co-kpis"></div>
   <div class="card"><div class="card-head"><div class="card-title"><h2>Latence par tentative</h2><span class="muted">détection + checkout, ms</span></div><div class="legend" id="co-legend"></div></div><div class="chart" id="co-chart"></div></div>
-  <div class="card flush"><div class="table-wrap"><table class="table" id="co-table"><thead><tr><th>Horodatage</th><th>Annonce</th><th>Niche</th><th class="num">Prix</th><th class="num">Détection</th><th class="num">Checkout</th><th>Statut</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Dernières tentatives</h2></div></div><div class="table-wrap"><table class="table" id="co-table"><thead><tr><th>Horodatage</th><th>Annonce</th><th>Niche</th><th class="num">Prix</th><th class="num">Détection</th><th class="num">Checkout</th><th>Statut</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
 <!-- ============ NICHES ============ -->
@@ -509,7 +513,7 @@
   </div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Composants</h2></div></div><div id="sys-composants"></div></div>
-    <div class="card"><div class="card-head"><div class="card-title"><h2>Cadence & session</h2></div></div><div id="sys-details"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Cadence &amp; session</h2></div></div><div id="sys-details"></div></div>
   </div>
   <h3 class="section-title">Bouclier litiges &amp; sauvegardes</h3>
   <div class="card flush" id="litiges">
@@ -535,7 +539,7 @@
 <section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>
   <div class="kpis" id="vd-kpis"></div>
   <div class="card"><div class="card-head"><div class="card-title"><h2>Répartition par niveau de confiance</h2></div><div class="legend" id="vd-legend"></div></div><div id="vd-bar"></div></div>
-  <div class="card flush"><div class="table-wrap"><table class="table" id="vd-table"><thead><tr><th>Vendeur</th><th>Annonce</th><th class="num">Score</th><th>Niveau</th><th>Signaux</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Détail par vendeur</h2></div></div><div class="table-wrap"><table class="table" id="vd-table"><thead><tr><th>Vendeur</th><th>Annonce</th><th class="num">Score</th><th>Niveau</th><th>Signaux</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
 </div>
