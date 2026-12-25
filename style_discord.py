@@ -241,11 +241,14 @@ def embed_succes_revente(annonce, *, niche=None, quand=None):
     x = dict(annonce or {})
     titre = x.get("titre") or "Brouillon Vinted"
     prix = x.get("prix_conseille") or x.get("prix") or ""
-    desc = (
-        f"{badge_marge(x.get('marge') or 0)}\n\n"
-        f"**{titre}**\n"
-        f"{x.get('description') or ''}"
-    )[:1800]
+    marge = x.get("marge")
+    lignes = [badge_marge(marge) + "\n"] if marge is not None else []
+    lignes += [f"**{titre}**", str(x.get("description") or "")[:1400]]
+    if x.get("alerte"):
+        lignes.append(f"\n⚠️ {x['alerte']}")
+    if x.get("a_confirmer"):
+        lignes.append("\n**À confirmer avant de publier** : " + ", ".join(map(str, x["a_confirmer"])))
+    desc = "\n".join(lignes)[:2400]
     extra = f"prix conseillé {prix} €" if prix != "" else "brouillon local"
     return _embed(
         "SUCCES_REVENTE",

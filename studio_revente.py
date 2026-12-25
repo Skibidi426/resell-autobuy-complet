@@ -6,11 +6,13 @@ sans lui, le fichier d'origine est recopié sans planter.
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import re
 import shutil
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -26,6 +28,23 @@ CATEGORIES = {
 }
 
 PRIX_DDR5 = {16: 55.0, 32: 95.0}
+PHOTOS_MAX = 20
+
+# Une annonce ne doit promettre que ce que le propriétaire a écrit lui-même.
+_TESTE = re.compile(r"\b(?:testee?s?|fonctionnel(?:le)?s?|fonctionne(?:nt)?)\b")
+_PAS_TESTE = re.compile(
+    r"\b(?:non|pas|jamais|sans)\s+(?:\w+\s+){0,2}(?:test|fonction)\w*"
+    r"|\b(?:test|fonction)\w*\s+(?:pas|plus|mal)\b"
+    r"|\b(?:a|reste a|faut)\s+(?:le |la |les )?tester\b"
+)
+_NOUVELLE = r"(?:\s+(?:a ete|est|etait|vient d etre))?\s+(?:neu(?:f|ve)s?|change[es]*|remplace[es]*)\b"
+_PIECES = (
+    ("batterie", "e", re.compile(r"\bbatterie" + _NOUVELLE)),
+    ("écran", "", re.compile(r"\becran" + _NOUVELLE)),
+    ("vitre arrière", "e", re.compile(r"\b(?:vitre arriere|face arriere|dos)" + _NOUVELLE)),
+    ("connecteur de charge", "", re.compile(r"\b(?:connecteur(?: de charge)?|port de charge)" + _NOUVELLE)),
+)
+_SANS_PIECE = re.compile(r"\b(?:sans|pas|pas de|non|prevoir|faut|manque|besoin d)\s+(?:(?:une?|la|le)\s+)?$")
 
 
 def _pillow():
@@ -45,9 +64,7 @@ def _euros(valeur, defaut=0.0):
     if valeur in (None, ""):
         return defaut
     if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
-        # CRM stocke des centimes : au-delà de 1000 on suppose des centimes.
-        n = float(valeur)
-        return n / 100.0 if n >= 1000 else n
+        return float(valeur)
     s = str(valeur).strip().replace(",", ".").replace("€", "")
     try:
         return float(s)
@@ -81,19 +98,48 @@ def _detecter_iphone(texte):
 
 def _detecter_ddr5(texte):
     go = None
-    m = re.search(r"\b(16|32)\s*(?:go|gb)\b", texte or "", re.I)
-    if m:
+    # Le kit d'abord : « 2 x 16 Go » fait 32 Go, pas 16.
+    kit = re.search(r"\b([1-4])\s*[x×*]\s*(8|16|24|32|48|64)(?:\s*(?:go|gb))?\b", texte or "", re.I)
+    m = re.search(r"\b(8|16|24|32|48|64|96|128)\s*(?:go|gb)\b", texte or "", re.I)
+    if kit:
+        go = int(kit.group(1)) * int(kit.group(2))
+    elif m:
         go = int(m.group(1))
-    elif re.search(r"\b2\s*[x×]\s*8\b", texte or "", re.I):
-        go = 16
-    elif re.search(r"\b2\s*[x×]\s*16\b", texte or "", re.I):
-        go = 32
     fmt = ""
     if re.search(r"so-?dimm", texte or "", re.I):
         fmt = "SO-DIMM"
     elif re.search(r"\bdimm\b", texte or "", re.I):
         fmt = "DIMM"
     return go, fmt
+
+
+def _simple(texte):
+    """Minuscules, sans accents ni apostrophes, ponctuation remplacée par une barre."""
+    texte = unicodedata.normalize("NFD", str(texte or "").lower())
+    texte = "".join(c for c in texte if unicodedata.category(c) != "Mn")
+    texte = re.sub(r"['’_-]", " ", texte)
+    return " ".join(re.sub(r"[.,;:!?()\n/+]", " | ", texte).split())
+
+
+def _cout_connu(article):
+    return round(
+        sum(
+            _cts_vers_euros(article.get(cle))
+            for cle in ("prix_achat_cts", "frais_vinted_cts", "cout_reparation_cts")
+        ),
+        2,
+    )
+
+
+def _prix_ddr5(go):
+    try:
+        go = int(go or 0)
+    except (TypeError, ValueError):
+        go = 0
+    if go <= 0:
+        return PRIX_DDR5[16]
+    reference = 16 if go < 32 else 32
+    return PRIX_DDR5.get(go) or round(PRIX_DDR5[reference] * go / reference, 2)
 
 
 def _prix_conseille(article):
@@ -121,32 +167,53 @@ def _prix_conseille(article):
             pass
         return 150.0
     go, _fmt = _detecter_ddr5(titre)
-    base = PRIX_DDR5.get(go or 16, 55.0)
-    cout = _cts_vers_euros(article.get("prix_achat_cts")) + _cts_vers_euros(
-        article.get("frais_vinted_cts")
-    ) + _cts_vers_euros(article.get("cout_reparation_cts"))
+    base = _prix_ddr5(article.get("go") or go)
+    cout = _cout_connu(article)
     if cout > 0:
         return round(max(base, cout * 1.35), 2)
     return base
 
 
-def _piece_changee(article):
-    notes = f"{article.get('notes') or ''} {article.get('titre') or ''}".lower()
+def est_teste(texte):
+    """Vrai seulement si le propriétaire a écrit que l'article est testé."""
+    simple = _simple(texte)
+    return bool(_TESTE.search(simple)) and not _PAS_TESTE.search(simple)
+
+
+def _piece_changee(texte):
+    """Pièces écrites comme neuves ou changées. « Batterie à changer » n'en est pas une."""
+    simple = _simple(texte)
     pieces = []
-    if article.get("cout_reparation_cts"):
-        if "batterie" in notes or "battery" in notes:
-            pieces.append("batterie neuve")
-        if "ecran" in notes or "écran" in notes:
-            pieces.append("écran neuf")
-        if "dos" in notes or "vitre" in notes:
-            pieces.append("vitre arrière neuve")
-        if not pieces:
-            pieces.append("pièce neuve posée")
+    for nom, accord, motif in _PIECES:
+        if any(not _SANS_PIECE.search(simple[: m.start()]) for m in motif.finditer(simple)):
+            pieces.append(f"{nom} changé{accord}")
     return pieces
 
 
+def _defaut_ecrit(texte):
+    simple = _simple(texte)
+    try:
+        from filtre_iphone import defauts_reparables, red_flags
+
+        if defauts_reparables(texte) or red_flags(texte):
+            return True
+    except Exception:
+        pass
+    return any(
+        not re.search(r"\b(?:aucun\w*|sans|pas de|pas|ni|zero|0)\s+(?:\w+\s+)?$", simple[: m.start()])
+        for m in re.finditer(
+            r"\b(?:hs|casse\w*|fissur\w*|raye\w*|rayures?|defectueu\w*|defauts?|panne|abime\w*|oxyd\w*|erreurs?)\b",
+            simple,
+        )
+    )
+
+
 def generer_annonce_revente(article=None, **kwargs):
-    """Titre ≤ 80, description structurée, catégorie et prix conseillé."""
+    """Titre ≤ 80, description structurée, catégorie et prix conseillé.
+
+    Rien n'est inventé : ce que le propriétaire n'a pas écrit part dans
+    `a_confirmer`, jamais dans l'annonce.
+    """
     data = dict(article or {})
     data.update({k: v for k, v in kwargs.items() if v is not None})
     niche = str(data.get("niche") or "ddr5").strip().lower()
@@ -154,58 +221,73 @@ def generer_annonce_revente(article=None, **kwargs):
         niche = "iphone" if "iphone" in str(data.get("titre") or "").lower() else "ddr5"
     titre_src = _texte(data.get("titre") or data.get("modele") or "Article", 250)
     notes = _texte(data.get("notes") or data.get("description") or "", 2000)
-    etat = _texte(data.get("etat") or "", 80) or "très bon état, testé"
-    pieces = _piece_changee(data)
-    prix = data.get("prix_conseille")
-    if prix in (None, ""):
+    etat = _texte(data.get("etat") or "", 80)
+    dit = f"{titre_src} . {notes} . {etat}"
+    teste = est_teste(dit)
+    pieces = _piece_changee(dit)
+    a_confirmer = []
+    if not etat:
+        a_confirmer.append("état de l'article")
+    if not teste:
+        a_confirmer.append("test de fonctionnement")
+    prix = round(_euros(data.get("prix_conseille")), 2)
+    if prix <= 0:
         prix = _prix_conseille(data)
-    else:
-        prix = round(_euros(prix), 2)
 
     if niche == "iphone":
         modele, stockage = _detecter_iphone(titre_src + " " + notes)
+        if not (data.get("modele") or modele):
+            a_confirmer.append("modèle exact")
         modele = data.get("modele") or modele or "iPhone"
         stockage = data.get("stockage") or stockage
         cap = f" {stockage} Go" if stockage else ""
-        titre = f"{modele}{cap} · état vérifié · envoi rapide"
+        if not stockage:
+            a_confirmer.append("stockage")
+        if not re.search(r"\bbatterie\b[^|]*\d{2,3}\s*%", _simple(dit)) and not any(
+            p.startswith("batterie") for p in pieces
+        ):
+            a_confirmer.append("santé de la batterie")
+        titre = f"{modele}{cap}"
+        # « Reconditionné » est une mention encadrée par la loi : jamais ajoutée seule.
         hashtags = "#iphone #apple #vinted"
-        details = [
-            f"Modèle : {modele}",
-            f"Capacité : {stockage} Go" if stockage else "Capacité : voir photos",
-            f"Stockage : {stockage} Go" if stockage else "Stockage : voir photos",
-            f"État : {etat} — état vérifié",
-        ]
-        mots_cles = [modele, "iPhone"]
+        details = [f"Modèle : {modele}"]
+        mots_cles = [str(modele), f"{stockage} Go" if stockage else ""]
         if stockage:
-            mots_cles.append(f"{stockage} Go")
-        mots_cles.append("état vérifié")
+            details.append(f"Capacité : {stockage} Go")
     else:
         go, fmt = _detecter_ddr5(titre_src + " " + notes)
-        go = data.get("go") or go or 16
-        fmt = data.get("format") or fmt or "DIMM"
-        titre = f"RAM DDR5 {go} Go {fmt} · état vérifié"
-        hashtags = "#ddr5 #ram #vinted"
-        if str(fmt).upper().replace("-", "") == "SODIMM":
-            hashtags += " #sodimm"
-        details = [
-            f"Capacité : {go} Go DDR5",
-            f"Format : {fmt}",
-            f"Type : mémoire DDR5 {fmt}",
-            f"État : {etat} — état vérifié",
-        ]
-        mots_cles = ["DDR5", f"{go} Go", str(fmt), "RAM", "état vérifié"]
+        go = data.get("go") or go
+        fmt = data.get("format") or fmt
+        titre = " ".join(str(p) for p in ("RAM DDR5", f"{go} Go" if go else "", fmt) if p)
+        hashtags = "#ddr5 #ram #pc #vinted" + (" #sodimm" if fmt == "SO-DIMM" else "")
+        details = [f"Capacité : {go} Go DDR5" if go else "Mémoire DDR5"]
+        mots_cles = ["mémoire RAM", f"{go} Go" if go else "", str(fmt)]
+        if not go:
+            a_confirmer.append("capacité")
+        if fmt:
+            details.append(f"Format : {fmt}")
+        else:
+            a_confirmer.append("format (DIMM pour PC fixe, SO-DIMM pour portable)")
+    details.append(f"État : {etat or 'à préciser'}")
+    if etat:
+        titre += f" · {etat}"
+    if teste:
+        titre += " · testé" if niche == "iphone" else " · testée"
+    titre += " · envoi rapide"
     if pieces:
         details.append("Pièce changée : " + ", ".join(pieces))
-    details.extend(
-        [
-            "Article testé avant l'envoi.",
-            "Envoi rapide et soigné, emballage protégé.",
-            "Photos réelles de l'article.",
-            "Mots-clés : " + ", ".join(mots_cles) + ".",
-        ]
-    )
+        a_confirmer.append("pièce changée : d'origine ou compatible")
+    elif data.get("cout_reparation_cts"):
+        a_confirmer.append("réparation faite (un coût est noté dans l'inventaire)")
+    if _defaut_ecrit(dit):
+        a_confirmer.append("défaut signalé : photo du défaut et état annoncé")
+    if teste:
+        details.append("Article testé avant l'envoi.")
+    details.extend(["Envoi rapide et soigné, emballage protégé.", "Photos réelles de l'article."])
+    details.append("Mots-clés : " + ", ".join(m for m in mots_cles if m) + ".")
     if notes:
-        details.append("Notes : " + notes[:400])
+        # En entier : un défaut écrit en fin de note ne doit pas disparaître.
+        details.append("Notes : " + notes)
     description = "\n".join(details) + "\n\n" + hashtags
     titre = titre[:TITRE_MAX]
     annonce = dict(
@@ -217,7 +299,13 @@ def generer_annonce_revente(article=None, **kwargs):
         hashtags=hashtags,
         source="deterministe",
         publication_auto=False,
+        a_confirmer=a_confirmer,
     )
+    cout = _cout_connu(data)
+    if cout > 0:
+        annonce["marge"] = round(prix - cout, 2)
+        if annonce["marge"] < 0:
+            annonce["alerte"] = f"À {prix:.2f} €, tu perds {-annonce['marge']:.2f} € (coût total {cout:.2f} €)."
     try:
         from connecteur_ia import polir_annonce_ia
 
@@ -239,12 +327,17 @@ def _ouvrir_image(source):
     if not mods:
         return None, None
     Image = mods[0]
+    from PIL import ImageOps
+
     if hasattr(source, "save") and hasattr(source, "size"):
-        return source.convert("RGB"), mods
-    if isinstance(source, (bytes, bytearray)):
-        return Image.open(io.BytesIO(source)).convert("RGB"), mods
-    chemin = Path(source)
-    return Image.open(chemin).convert("RGB"), mods
+        return ImageOps.exif_transpose(source).convert("RGB"), mods
+    flux = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else Path(source)
+    try:
+        with Image.open(flux) as brut:
+            # Les téléphones notent l'orientation à part : sans ça, la photo sort couchée.
+            return ImageOps.exif_transpose(brut).convert("RGB"), mods
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("Photo illisible. Utilise un JPG, PNG ou WebP (convertis les HEIC d'iPhone).") from exc
 
 
 def _ratio(ratio):
@@ -285,9 +378,9 @@ def _fond_studio(im, mods):
         g = int(246 - 16 * t)
         b = int(248 - 12 * t)
         draw.line([(0, y), (w, y)], fill=(r, g, b))
-    marge = int(min(w, h) * 0.06)
-    photo = im.resize((w - 2 * marge, h - 2 * marge))
-    fond.paste(photo, (marge, marge))
+    # Même réduction dans les deux sens : l'article n'est pas déformé.
+    photo = im.resize((round(w * 0.88), round(h * 0.88)))
+    fond.paste(photo, ((w - photo.size[0]) // 2, (h - photo.size[1]) // 2))
     return fond
 
 
@@ -550,7 +643,7 @@ def _prix_marche_base(categorie, modele):
     go, fmt = _detecter_ddr5(texte)
     go = go or 16
     fmt = fmt or "DIMM"
-    return "ddr5", f"DDR5 {go} Go {fmt}", float(PRIX_DDR5.get(go, 55.0))
+    return "ddr5", f"DDR5 {go} Go {fmt}", float(_prix_ddr5(go))
 
 
 def estimer_courbe_prix_revente(categorie, modele, etat, prix_achat, cout_pieces=0.0):
@@ -687,7 +780,11 @@ def creer_brouillon_vinted(
     for i, photo in enumerate(photos or [], 1):
         brut = _decoder_photo(photo) if not isinstance(photo, (str, Path)) or not Path(str(photo)).is_file() else Path(photo)
         dest = dossier / f"studio_{i:02d}.jpg"
-        preparee = preparer_photo_studio(brut, ratio=ratio, badge=badge, destination=dest)
+        try:
+            preparee = preparer_photo_studio(brut, ratio=ratio, badge=badge, destination=dest)
+        except ValueError:
+            shutil.rmtree(dossier, ignore_errors=True)
+            raise
         photos_ok.append(
             dict(
                 fichier=dest.name,
@@ -707,17 +804,45 @@ def creer_brouillon_vinted(
         mode_edge=bool(mode_edge and action_explicite),
     )
     ecrire_json(dossier / "annonce.json", payload)
-    apercu = (
-        f"<article><h1>{payload['titre']}</h1>"
-        f"<p>{payload['prix_conseille']} €</p>"
-        f"<pre>{payload['description']}</pre>"
-        f"<p>Brouillon local · publication manuelle uniquement.</p></article>"
-    )
-    (dossier / "apercu.html").write_text(apercu, encoding="utf-8")
+    _ecrire_apercu(dossier, payload)
     if mode_edge and action_explicite:
         payload["edge"] = preparer_brouillon_edge(payload, action_explicite=True)
         ecrire_json(dossier / "annonce.json", payload)
     return payload
+
+
+def _ecrire_apercu(dossier, brouillon):
+    """Aperçu local. Titre et notes peuvent venir d'un vendeur : tout est échappé."""
+    e = html.escape
+    images = "".join(
+        f'<img src="{e(str(p.get("fichier") or ""))}" alt="" width="270">' for p in brouillon.get("photos") or []
+    )
+    reste = "".join(f"<li>{e(str(x))}</li>" for x in brouillon.get("a_confirmer") or [])
+    (dossier / "apercu.html").write_text(
+        '<!doctype html><html lang="fr"><meta charset="utf-8"><title>Brouillon</title>'
+        f"<article><h1>{e(str(brouillon.get('titre') or ''))}</h1>"
+        f"<p>{e(str(brouillon.get('prix_conseille') or ''))} €</p>"
+        f"<pre style=\"white-space:pre-wrap\">{e(str(brouillon.get('description') or ''))}</pre>{images}"
+        + (f"<h2>À confirmer avant de publier</h2><ul>{reste}</ul>" if reste else "")
+        + "<p>Brouillon local · publication manuelle uniquement.</p></article></html>",
+        encoding="utf-8",
+    )
+
+
+def ajouter_photo(root, ident, photo, *, ratio="4:5", badge=False):
+    """Ajoute une vraie photo mise au propre à un brouillon déjà enregistré."""
+    brouillon = lire_brouillon(root, ident)
+    dossier = dossier_brouillon(root, ident)
+    photos = list(brouillon.get("photos") or [])
+    if len(photos) >= PHOTOS_MAX:
+        raise ValueError(f"{PHOTOS_MAX} photos maximum par annonce")
+    dest = dossier / f"studio_{len(photos) + 1:02d}.jpg"
+    preparee = preparer_photo_studio(photo, ratio=ratio, badge=badge, destination=dest)
+    photos.append(dict(fichier=dest.name, pillow=preparee["pillow"], ratio=preparee["ratio"], badge=preparee["badge"]))
+    brouillon["photos"] = photos
+    ecrire_json(dossier / "annonce.json", brouillon)
+    _ecrire_apercu(dossier, brouillon)
+    return dict(preparee, id=brouillon.get("id") or ident, photos=len(photos))
 
 
 def preparer_brouillon_edge(annonce, action_explicite=False):

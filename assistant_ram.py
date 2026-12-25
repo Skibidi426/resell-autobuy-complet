@@ -428,7 +428,8 @@ class Handler(BaseHTTPRequestHandler):
                 fusion.update({k: v for k, v in article.items() if v not in (None, "")})
                 article = fusion
             sauver = bool(article.pop("sauver", False) or data.get("brouillon"))
-            photos = data.get("photos") or []
+            # Du navigateur viennent des images encodées, jamais des chemins du disque.
+            photos = [studio_revente.decoder_photo(p) for p in data.get("photos") or []]
             if sauver:
                 brouillon = studio_revente.creer_brouillon_vinted(
                     s.root,
@@ -443,11 +444,13 @@ class Handler(BaseHTTPRequestHandler):
             brut = data.get("photo") or data.get("image") or data.get("data")
             if not brut:
                 raise ValueError("Photo requise")
-            preparee = studio_revente.preparer_photo_studio(
-                brut if isinstance(brut, (bytes, bytearray)) else studio_revente.decoder_photo(brut),
-                ratio=data.get("ratio") or "4:5",
-                badge=bool(data.get("badge")),
-            )
+            image = studio_revente.decoder_photo(brut)
+            options = dict(ratio=data.get("ratio") or "4:5", badge=bool(data.get("badge")))
+            if data.get("brouillon"):
+                preparee = studio_revente.ajouter_photo(s.root, data["brouillon"], image, **options)
+                preparee.pop("chemin", None)
+            else:
+                preparee = studio_revente.preparer_photo_studio(image, **options)
             octets = preparee.pop("octets", b"") or b""
             preparee["apercu"] = "data:image/jpeg;base64," + base64.b64encode(octets).decode("ascii")
             preparee["publication_auto"] = False
