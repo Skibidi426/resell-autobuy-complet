@@ -270,11 +270,15 @@ button.chip.on { background: var(--accent-soft); color: var(--accent-text); bord
 .grid-cockpit { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.grid-calc { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .grid-studio { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
 
 /* ---------- KPI ---------- */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
+/* Sept tuiles : 4 puis 3, la dernière plus large, au lieu d'une tuile seule sur sa ligne. */
+.kpis:has(> .kpi:nth-child(7):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpis:has(> .kpi:nth-child(7):last-child) > .kpi:last-child { grid-column: span 2; }
 .kpi { background: var(--surface); box-shadow: 1px 0 0 var(--border), 0 1px 0 var(--border); padding: 13px 16px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; position: relative; }
 .kpi > span { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi b { font-size: 21px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); line-height: 1.25; white-space: nowrap; }
@@ -691,6 +695,7 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 }
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .kpis:has(> .kpi:nth-child(7):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sidebar { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--border); }
   .nav-groups { flex-direction: row; }
   .nav-label, .side-foot, .search-trigger, .brand-text { display: none; }
