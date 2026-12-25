@@ -1910,6 +1910,7 @@ async function loadSysteme(force) {
       ['Scan adaptatif', badge(hor.scan_adaptatif ? 'activé' : 'désactivé', hor.scan_adaptatif ? 'ok' : 'neutral')],
       ['Session checkout', (ss.etat || '—').replace(/_/g, ' ') + (ss.profil ? ' · ' + ss.profil : '')],
       ['Scans watchdog', num(wd.scans)],
+      ['Tests GitHub de master', h('span', {}, badge(...CI[(S.ci || {}).etat || 'inconnu']), S.ci && S.ci.verifie_a ? h('small', { class: 'muted', text: ' ' + ilya(S.ci.verifie_a) }) : '')],
       ['Autocop', badge(s.autocop ? 'activé' : 'désactivé', s.autocop ? 'accent' : 'neutral')]
     ]), ss.detail ? h('p', { class: 'muted small', style: { marginTop: '10px' }, text: ss.detail }) : '');
   }
@@ -2268,6 +2269,24 @@ document.addEventListener('keydown', e => {
   if (b) { e.preventDefault(); go(b.dataset.view); }
 });
 
+/* Tests GitHub de master (/api/systeme/ci) : le serveur les lit en fond et répond tout de suite. */
+const CI = { vert: ['verts', 'ok'], rouge: ['rouges', 'bad'], inconnu: ['inconnus', 'neutral'] };
+async function chargerCi() {
+  if (S.stopped) return;
+  const c = await api('api/systeme/ci').catch(() => null);
+  if (!c || S.stopped) return;
+  S.ci = c;
+  $('ci-rouge').hidden = c.etat !== 'rouge';
+  if (c.etat !== 'rouge') return;
+  const d = new Date(c.date);
+  const texte = 'Les tests de la version en ligne (master) sont rouges'
+    + (isNaN(d) ? '' : ' depuis le ' + d.toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))
+    + '. Ne mets pas le bot à jour pour le moment.' + (c.en_cours ? ' Nouvelle vérification en cours.' : '');
+  if ($('ci-texte').dataset.vu === texte + c.url) return;  // le lien garde le focus
+  $('ci-texte').dataset.vu = texte + c.url;
+  $('ci-texte').replaceChildren(texte + ' ', c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener noreferrer', text: 'Voir sur GitHub' }) : '');
+}
+
 /* =====================================================================
    Boucles
    ===================================================================== */
@@ -2291,5 +2310,7 @@ const depart = (location.hash || '').slice(1);
 if (depart && $('view-' + depart)) go(depart, { silent: true }); else loadView(true);
 refresh();
 setInterval(refresh, 600);
+chargerCi();
+setInterval(chargerCi, 15000);
 setInterval(() => loadView(false), 5000);
 })();
