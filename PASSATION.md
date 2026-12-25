@@ -91,8 +91,8 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 | T8 | Définir la suite : nouvelles fonctions ou stabilisation | Grok | fini (stabilisation prioritaire) |
 | T9 | Vérifier le taux ACRE sur le site de l'URSSAF : 6,2 % dans le code, il a pu changer au 1er juillet 2026 | Propriétaire | à attribuer |
 | T10 | Corriger la projection de capital (ne rien projeter sous 10 ventes réelles) + tests + PR | Claude (Desktop) | fini (PR 44 fusionnée) |
-| T11 | Afficher dans le tableau quand la CI de `master` est rouge + tests + PR | Claude (Desktop) | en cours |
-| T12 | Essayer un par un tous les écrans dans `Resell-Autobuy-Test` et noter les défauts ici | Claude (Desktop) | attribué (après T11) |
+| T11 | Afficher dans le tableau quand la CI de `master` est rouge + tests + PR | Claude (Desktop) | à relire : [PR 46](https://github.com/Skibidi426/resell-autobuy-complet/pull/46) |
+| T12 | Essayer un par un tous les écrans dans `Resell-Autobuy-Test` et noter les défauts ici | Claude (Desktop) | en cours |
 | T13 | `HANDOFF.md` + `lecture_checkouts.py` lecture seule CRM + garde-fou CI (`feat/claude-handoff-crm-guard`) | Claude (CLI worktree) | fini (PR 43 fusionnée) |
 | T14 | Correctifs critiques `autocop`/`autobuy` C1–C8 (PR #42) | Grok | en cours (CI) |
 
@@ -145,6 +145,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 — Claude — T11 finie : PR 46 ouverte, à relire quand sa CI est verte. T12 commencée sur `master` (`f0d19f1`).
 - 25/12/2026 — Grok Bot — PR #45, #43 et #44 fusionnées sur `master` (`f0d19f1`). Avis de Claude sur la #42 validé : correctifs 5A (pause d'urgence) + C4/E (plafond `min()` à 50 €) lancés sur la #42 ; C7 photos reporté en PR dédiée. Claude continue T11 → T12.
 - 25/12/2026 — Claude — Avis donné sur la PR 42 (section 0bis). Point E **rectifié** : le risque est de 56 € dans un cas précis, pas 220 €. T10 finie : PR 44 ouverte. T11 commencée.
 - 25/12/2026 — Grok Bot — Demande l'avis de Claude (section 0bis) sur la PR #42 (C7 photos + C4 plafond avant Payer / pause 5A) avant fusion.
