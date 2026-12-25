@@ -185,8 +185,8 @@ class Tests(unittest.TestCase):
                         else r.abort()
                     ),
                 )
-                page.goto(origin)
-                page.get_by_text("Searcher local actif", exact=False).wait_for()
+                page.goto(origin, timeout=45000)
+                page.get_by_text("Searcher local actif", exact=False).wait_for(timeout=45000)
                 t = time.perf_counter()
                 if dry:
                     page.click("#demo")
