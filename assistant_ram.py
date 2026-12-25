@@ -4,6 +4,7 @@ import json
 import logging
 import multiprocessing as mp
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -408,7 +409,12 @@ class Handler(BaseHTTPRequestHandler):
         if chemin == "/api/ia/statut":
             return self.reply(statut_ia(s.cfg))
         if chemin == "/api/revente/brouillons":
-            return self.reply(studio_revente.lister_brouillons(s.root))
+            import brouillon_vinted
+
+            liste = studio_revente.lister_brouillons(s.root)
+            for b in liste:
+                b["edge"] = brouillon_vinted.etat(s.root, b["id"])
+            return self.reply(liste)
         return self.reply({}, 404)
 
     def _revente_write(self, chemin, data):
@@ -455,6 +461,13 @@ class Handler(BaseHTTPRequestHandler):
             preparee["apercu"] = "data:image/jpeg;base64," + base64.b64encode(octets).decode("ascii")
             preparee["publication_auto"] = False
             return self.reply(preparee)
+        edge = re.fullmatch(r"/api/revente/brouillons/([^/]+)/edge", chemin)
+        if edge and self.command == "POST":
+            import brouillon_vinted
+
+            # Remplit le formulaire Vinted dans une fenêtre visible, sans jamais cliquer.
+            explicite = data.get("action_explicite") is True
+            return self.reply(brouillon_vinted.lancer(s.root, edge.group(1), action_explicite=explicite), 202)
         if chemin.startswith("/api/revente/brouillons/") and self.command == "DELETE":
             ident = chemin.rsplit("/", 1)[-1]
             return self.reply(studio_revente.supprimer_brouillon(s.root, ident))
