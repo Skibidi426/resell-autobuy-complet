@@ -116,6 +116,7 @@ EXTRAIRE_CATALOGUE = r"""() => {
     vus.add(id);
     const carte = carteDe(a) || a;
     const img = (carte && carte.querySelector('img')) || a.querySelector('img');
+    const photo = attr(img, 'src') || attr(img, 'data-src') || '';
     const labels = [
       attr(a, 'title'), attr(a, 'aria-label'),
       attr(carte, 'title'), attr(carte, 'aria-label'),
@@ -158,6 +159,7 @@ EXTRAIRE_CATALOGUE = r"""() => {
       titre: titre.slice(0, 250),
       prix,
       texte,
+      photos: photo ? [photo] : [],
     });
   }
 
@@ -238,6 +240,22 @@ LIRE_FICHE = r"""() => {
     const brut = parseFloat(noteM[1]);
     note = brut <= 1 ? Math.round(brut * 50) / 10 : brut;
   }
+  const photos = [];
+  const vues = new Set();
+  const pousser = (u) => {
+    u = String(u || '').trim();
+    if (u.startsWith('//')) u = 'https:' + u;
+    if (!/^https?:\/\//i.test(u) || vues.has(u) || photos.length >= 8) return;
+    vues.add(u);
+    photos.push(u);
+  };
+  const imgLd = produit.image;
+  if (typeof imgLd === 'string') pousser(imgLd);
+  else if (Array.isArray(imgLd)) imgLd.forEach(x => pousser(typeof x === 'string' ? x : (x && (x.url || x.contentUrl))));
+  else if (imgLd && typeof imgLd === 'object') pousser(imgLd.url || imgLd.contentUrl);
+  for (const img of document.querySelectorAll('img[src], img[data-src]')) {
+    pousser(img.getAttribute('src') || img.getAttribute('data-src'));
+  }
   return {
     titre: String(produit.name || titre).trim(),
     description: String(produit.description || titre).trim(),
@@ -246,6 +264,8 @@ LIRE_FICHE = r"""() => {
     vendeur,
     avis_vendeur: avisM ? parseInt(avisM[1], 10) : null,
     note_vendeur: note,
+    photos,
+    photo_urls: photos,
   };
 }"""
 
@@ -618,6 +638,72 @@ def extraire_catalogue_json(page_html):
     return annonces
 
 
+MAX_PHOTOS_FICHE = 8
+RE_PHOTO_SRC = re.compile(
+    r"""<(?:img|source)\b[^>]*(?:src|data-src|srcset)=["']([^"']+)["']""",
+    re.I,
+)
+RE_PHOTO_VINTED = re.compile(
+    r"https?://(?:images\d*\.)?vinted\.[a-z.]+/[^\"'\s>]+",
+    re.I,
+)
+
+
+def _url_photo(brut):
+    texte = html.unescape(str(brut or "").strip())
+    if not texte:
+        return ""
+    if "," in texte and " " in texte:
+        texte = texte.split(",")[0].strip().split(" ")[0]
+    if texte.startswith("//"):
+        texte = "https:" + texte
+    if not re.match(r"^https?://", texte, re.I):
+        return ""
+    return texte.split()[0][:500]
+
+
+def extraire_photos_html(page_html):
+    """URLs photo http(s) d'une page catalogue ou fiche Vinted."""
+    page = page_html or ""
+    urls = []
+    vus = set()
+
+    def ajouter(brut):
+        url = _url_photo(brut)
+        if not url or url in vus:
+            return
+        bas = url.lower()
+        if any(x in bas for x in (".svg", "logo", "avatar", "sprite", "icon")):
+            return
+        vus.add(url)
+        urls.append(url)
+
+    for bloc in RE_LDJSON.findall(page):
+        try:
+            data = json.loads(bloc)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        image = data.get("image")
+        if isinstance(image, str):
+            ajouter(image)
+        elif isinstance(image, list):
+            for item in image:
+                if isinstance(item, str):
+                    ajouter(item)
+                elif isinstance(item, dict):
+                    ajouter(item.get("url") or item.get("contentUrl"))
+        elif isinstance(image, dict):
+            ajouter(image.get("url") or image.get("contentUrl"))
+    for m in RE_PHOTO_SRC.finditer(page):
+        ajouter(m.group(1))
+    if not urls:
+        for m in RE_PHOTO_VINTED.finditer(page):
+            ajouter(m.group(0))
+    return urls[:MAX_PHOTOS_FICHE]
+
+
 def extraire_catalogue(page_html):
     """Lit une page catalogue HTML (fixture, Playwright, DOM Vinted actuel)."""
     if page_bloquee(page_html):
@@ -634,6 +720,7 @@ def extraire_catalogue(page_html):
             titre="",
             prix="",
             description="",
+            photos=[],
         )
         if titre and not actuel["titre"]:
             actuel["titre"] = titre_catalogue(titre)[:250]
@@ -655,6 +742,12 @@ def extraire_catalogue(page_html):
         titre = parsed["titre"] if parsed else titre_catalogue(alt)
         prix = _prix_texte(parsed["prix"]) if parsed else prix_catalogue(alt)
         poser(id_, titre, prix)
+        src = attrs.get("src") or attrs.get("data-src") or ""
+        photo = _url_photo(src)
+        if photo:
+            actuel = par_id.get(id_)
+            if actuel is not None and photo not in (actuel.get("photos") or []):
+                actuel.setdefault("photos", []).append(photo)
 
     # 2) Cartes modernes : overlay hors image, title/aria-label, price-text.
     for m in re.finditer(r'href="(/items/([1-9][0-9]{0,17})[^"]*)"', page):
@@ -673,6 +766,10 @@ def extraire_catalogue(page_html):
         if not titre:
             titre = titre_depuis_slug(chemin)
         poser(int(id_s), titre, prix, chemin)
+        for photo in extraire_photos_html(fenetre):
+            actuel = par_id.get(int(id_s))
+            if actuel is not None and photo not in (actuel.get("photos") or []):
+                actuel.setdefault("photos", []).append(photo)
 
     # 3) JSON hydraté si le DOM n'a toujours pas de titres / prix.
     if not par_id or any(not x["titre"] or not x["prix"] for x in par_id.values()):
@@ -712,6 +809,10 @@ def lire_fiche_html(page_html):
         return None
     fiche = dict(titre=titre, description=description, prix=prix, disponible=dispo)
     fiche.update(extraire_vendeur_html(page_html))
+    photos = extraire_photos_html(page_html)
+    if photos:
+        fiche["photos"] = photos
+        fiche["photo_urls"] = photos
     return fiche
 
 
@@ -769,6 +870,29 @@ def fiche_vers_json(url, fiche):
         payload["avis_vendeur"] = fiche.get("avis_vendeur")
     if fiche.get("note_vendeur") not in (None, ""):
         payload["note_vendeur"] = fiche.get("note_vendeur")
+    photos = []
+    for cle in ("photos", "photo_urls"):
+        val = fiche.get(cle)
+        if isinstance(val, str) and val.strip():
+            photos.append(val.strip())
+        elif isinstance(val, (list, tuple)):
+            photos.extend(str(x).strip() for x in val if str(x).strip())
+    propres = []
+    vus = set()
+    for url in photos:
+        if url in vus:
+            continue
+        if not re.match(r"^https?://", url, re.I) and not url.startswith("//"):
+            continue
+        if url.startswith("//"):
+            url = "https:" + url
+        vus.add(url)
+        propres.append(url[:500])
+        if len(propres) >= MAX_PHOTOS_FICHE:
+            break
+    if propres:
+        payload["photos"] = propres
+        payload["photo_urls"] = propres
     return payload
 
 
@@ -971,6 +1095,12 @@ def lire_catalogue_page(page, cfg, query=None):
             actuel["prix"] = item.get("prix")
         if not actuel.get("url") and item.get("url"):
             actuel["url"] = item.get("url")
+        photos = list(actuel.get("photos") or [])
+        for src in list(item.get("photos") or item.get("photo_urls") or []):
+            if src and src not in photos:
+                photos.append(src)
+        if photos:
+            actuel["photos"] = photos[:MAX_PHOTOS_FICHE]
         par_id[ident] = actuel
     bruts = list(par_id.values())
     propres = []
@@ -979,6 +1109,11 @@ def lire_catalogue_page(page, cfg, query=None):
             url = canonical(item.get("url") or f"{VINTED}/items/{item.get('id')}")
         except (ValueError, TypeError):
             continue
+        photos = []
+        for src in list(item.get("photos") or item.get("photo_urls") or []):
+            url_photo = _url_photo(src)
+            if url_photo and url_photo not in photos:
+                photos.append(url_photo)
         propres.append(
             dict(
                 id=str(item.get("id") or url.rsplit("/", 1)[-1]),
@@ -986,6 +1121,7 @@ def lire_catalogue_page(page, cfg, query=None):
                 titre=(item.get("titre") or "").strip(),
                 prix=_prix_texte(item.get("prix")),
                 description=(item.get("description") or "").strip(),
+                photos=photos[:MAX_PHOTOS_FICHE],
             )
         )
     return propres
@@ -995,12 +1131,24 @@ def lire_fiche_page(page, url):
     response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
     _verifier_page(page, response)
     fiche = None
+    html_page = ""
+    try:
+        html_page = page.content()
+    except Exception:
+        html_page = ""
     try:
         fiche = page.evaluate(LIRE_FICHE)
     except Exception:
         fiche = None
     if not fiche:
-        fiche = lire_fiche_html(page.content())
+        fiche = lire_fiche_html(html_page)
+    elif isinstance(fiche, dict):
+        photos = list(fiche.get("photos") or fiche.get("photo_urls") or [])
+        if not photos:
+            photos = extraire_photos_html(html_page)
+        if photos:
+            fiche["photos"] = photos
+            fiche["photo_urls"] = photos
     return fiche
 
 
@@ -1049,6 +1197,10 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
             vus.add(ident)
             marquer_vu(root, ident, prix_connu)
             continue
+        if isinstance(fiche, dict) and not (fiche.get("photos") or fiche.get("photo_urls")):
+            photos_cat = item.get("photos") or item.get("photo_urls") or []
+            if photos_cat:
+                fiche = dict(fiche, photos=list(photos_cat), photo_urls=list(photos_cat))
         try:
             payload = fiche_vers_json(item["url"], fiche)
         except (ValueError, TypeError):

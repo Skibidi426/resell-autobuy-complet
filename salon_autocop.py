@@ -1163,33 +1163,36 @@ class SalonAutocop:
         )
 
     def appliquer_action(self, action):
-        genre = action.get("genre")
-        if genre == "preset":
-            R.activer_preset(self.root, action["id"], actif=True, mode=action.get("mode"))
-            return f"Preset `{action['id']}` activé."
-        if genre == "mode":
-            ids = action.get("ids") or [action["id"]]
-            faits = []
-            for ident in ids:
-                r = R.trouver(self.root, ident)
+        try:
+            genre = action.get("genre")
+            if genre == "preset":
+                R.activer_preset(self.root, action["id"], actif=True, mode=action.get("mode"))
+                return f"Preset `{action['id']}` activé."
+            if genre == "mode":
+                ids = action.get("ids") or [action["id"]]
+                faits = []
+                for ident in ids:
+                    r = R.trouver(self.root, ident)
+                    if not r:
+                        continue
+                    r["mode"] = action["mode"]
+                    if action["mode"] == "autocop":
+                        r["actif"] = True
+                    R.upsert(self.root, r)
+                    faits.append(ident)
+                if not faits:
+                    return "Règle introuvable."
+                return "Règle " + ", ".join(f"`{x}`" for x in faits) + f" → {action['mode']}."
+            if genre == "activer":
+                r = R.trouver(self.root, action["id"])
                 if not r:
-                    continue
-                r["mode"] = action["mode"]
-                if action["mode"] == "autocop":
-                    r["actif"] = True
+                    return "Règle introuvable."
+                r["actif"] = True
                 R.upsert(self.root, r)
-                faits.append(ident)
-            if not faits:
-                return "Règle introuvable."
-            return "Règle " + ", ".join(f"`{x}`" for x in faits) + f" → {action['mode']}."
-        if genre == "activer":
-            r = R.trouver(self.root, action["id"])
-            if not r:
-                return "Règle introuvable."
-            r["actif"] = True
-            R.upsert(self.root, r)
-            return f"Règle `{action['id']}` activée."
-        return "Action inconnue."
+                return f"Règle `{action['id']}` activée."
+            return "Action inconnue."
+        except ValueError as exc:
+            return str(exc) or "Activation autocop refusée."
 
     async def actualiser(self):
         if self.ch is None:

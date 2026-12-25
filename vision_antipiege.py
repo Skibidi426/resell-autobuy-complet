@@ -7,7 +7,10 @@ assouplir un verdict local à risque élevé.
 from __future__ import annotations
 
 import io
+import urllib.error
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 RISQUES = ("faible", "moyen", "eleve")
 _ORDRE_RISQUE = {"faible": 0, "moyen": 1, "eleve": 2}
@@ -16,6 +19,10 @@ _SEUIL_NOIR_MOYEN = 18.0
 _SEUIL_NOIR_P95 = 32.0
 _FRACTION_BANDE = 0.52
 _LARGEUR_BANDE_MAX = 0.14
+TIMEOUT_PHOTO_S = 1.8
+MAX_PHOTO_OCTETS = 1_500_000
+MAX_PHOTOS_DISTANTES = 4
+_USER_AGENT_PHOTO = "Resell-Autobuy-vision/1.0"
 
 
 def _pillow():
@@ -71,11 +78,71 @@ def _normaliser_sources(chemins_ou_bytes):
         return [chemins_ou_bytes]
 
 
+def _est_url_http(source):
+    if not isinstance(source, str):
+        return False
+    texte = source.strip()
+    if texte.startswith("//"):
+        texte = "https:" + texte
+    try:
+        parts = urlsplit(texte)
+    except Exception:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+
+def _url_http_normalisee(source):
+    texte = str(source or "").strip()
+    if texte.startswith("//"):
+        texte = "https:" + texte
+    return texte
+
+
+class _RedirectHttpSeulement(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _est_url_http(newurl):
+            raise urllib.error.URLError("redirection photo hors http(s)")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def telecharger_photo_url(url, timeout=TIMEOUT_PHOTO_S, max_octets=MAX_PHOTO_OCTETS):
+    """Télécharge une photo distante en octets, timeout court et taille bornée.
+
+    Aucun suivi hors http(s). Lève TimeoutError / OSError / ValueError en cas d'échec.
+    """
+    cible = _url_http_normalisee(url)
+    if not _est_url_http(cible):
+        raise ValueError("URL photo invalide")
+    delai = max(0.2, min(float(timeout or TIMEOUT_PHOTO_S), 2.0))
+    plafond = max(1024, int(max_octets or MAX_PHOTO_OCTETS))
+    requete = urllib.request.Request(
+        cible,
+        headers={"User-Agent": _USER_AGENT_PHOTO, "Accept": "image/*,*/*;q=0.8"},
+        method="GET",
+    )
+    opener = urllib.request.build_opener(_RedirectHttpSeulement)
+    with opener.open(requete, timeout=delai) as reponse:
+        final = getattr(reponse, "geturl", lambda: cible)()
+        if final and not _est_url_http(final):
+            raise ValueError("URL photo finale invalide")
+        data = reponse.read(plafond + 1)
+    if not data:
+        raise ValueError("Photo distante vide")
+    if len(data) > plafond:
+        raise ValueError("Photo distante trop volumineuse")
+    return data
+
+
 def _ouvrir_image(source, Image):
     if hasattr(source, "convert") and hasattr(source, "size"):
         return source.convert("RGB")
     if isinstance(source, (bytes, bytearray, memoryview)):
         return Image.open(io.BytesIO(bytes(source))).convert("RGB")
+    if isinstance(source, dict):
+        source = source.get("url") or source.get("src") or source.get("chemin") or ""
+    if _est_url_http(source):
+        octets = telecharger_photo_url(source)
+        return Image.open(io.BytesIO(octets)).convert("RGB")
     chemin = Path(source)
     return Image.open(chemin).convert("RGB")
 
@@ -271,8 +338,14 @@ def analyser_photos_iphone(chemins_ou_bytes, cfg=None):
     if not sources:
         return _verdict(False, "moyen", ["aucune_photo"], 0.2)
     verdicts = []
+    distantes = 0
     for src in sources:
         try:
+            if _est_url_http(src if isinstance(src, str) else (src.get("url") if isinstance(src, dict) else "")):
+                distantes += 1
+                if distantes > MAX_PHOTOS_DISTANTES:
+                    verdicts.append(_verdict(True, "moyen", ["photo_distante_ignoree"], 0.4))
+                    continue
             im = _ouvrir_image(src, Image)
             verdicts.append(_analyser_image(im))
         except Exception:

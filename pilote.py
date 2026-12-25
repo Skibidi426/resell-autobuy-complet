@@ -111,7 +111,13 @@ def analyser_reference(texte):
 def correspond(x, regle, budget_c):
     """Une annonce correspond si le cœur descriptif est couvert, capacité/format
     compatibles et prix sous le max de la règle ET du budget global."""
+    niche = str(x.get("niche") or "ddr5").strip().lower()
+    if niche != "ddr5":
+        return False
     texte = normaliser(x.get("titre", "") + " " + x.get("description", ""))
+    if "iphone" in texte:
+        return False
+    prix_article = x.get("prix", 10**9)
     for mot in regle.get("coeur", "").split():
         if mot not in texte:
             return False
@@ -124,7 +130,6 @@ def correspond(x, regle, budget_c):
     # Les max de règle / budget portent sur le PRIX ARTICLE (hors frais).
     # Le total livré (article + port + protection) est revérifié au checkout
     # contre le plafond livré et le budget quotidien restant.
-    prix_article = x.get("prix", 10**9)
     if prix_article > regle.get("max_centimes", 10**9):
         return False
     if prix_article > budget_c:
@@ -144,7 +149,7 @@ def evaluer_programmable(root, annonce, compteurs_jour=None):
     from regles_autocop import charger, charger_compteurs, evaluer_annonce_regles
 
     etat = charger(root)
-    if etat.get("pause_urgence"):
+    if etat.get("pause_urgence") or etat.get("corrompu"):
         return None
     compteurs = compteurs_jour if compteurs_jour is not None else charger_compteurs(root)
     return evaluer_annonce_regles(annonce, etat.get("regles") or [], compteurs)
@@ -153,6 +158,12 @@ def evaluer_programmable(root, annonce, compteurs_jour=None):
 def regle_programmable_ok(x, regle, budget_c):
     """Contrôle de dernière minute pour une règle programmable."""
     if not isinstance(regle, dict) or not regle.get("id"):
+        return False
+    niche_regle = str(regle.get("niche") or "").strip().lower()
+    if niche_regle and niche_regle != "ddr5":
+        return False
+    niche_annonce = str((x or {}).get("niche") or "ddr5").strip().lower()
+    if niche_annonce != "ddr5":
         return False
     prix = x.get("prix", 10**9)
     try:

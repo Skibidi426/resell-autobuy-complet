@@ -296,6 +296,12 @@ def analyse_iphone(d, cfg):
     if note is not None and note != "":
         item["note_vendeur"] = note
     try:
+        from searcher import attacher_photos
+
+        attacher_photos(item, d)
+    except Exception:
+        pass
+    try:
         from score_vendeur import attacher_evaluation
 
         attacher_evaluation(item, d)

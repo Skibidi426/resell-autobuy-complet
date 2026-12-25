@@ -34,6 +34,42 @@ ETATS_STANDARD = (
     "neuf sans étiquette",
 )
 
+MOTIF_AUTOCOP_DDR5_SEUL = (
+    "Autocop refusé : paiement automatique autorisé uniquement "
+    "pour la niche DDR5 (RAM à moins de 50 €). "
+    "Les iPhone restent disponibles en AUTOBUY manuel. Aucun clic Payer."
+)
+MOTIF_AUTOCOP_DDR5_PRIX = (
+    "Autocop refusé : RAM DDR5 uniquement à moins de 50 €. Aucun clic Payer."
+)
+
+
+def niche_annonce_autocop(x):
+    """Niche effective d'une fiche. Un titre iPhone n'est jamais traité comme DDR5."""
+    if not isinstance(x, dict):
+        return ""
+    niche = str(x.get("niche") or "").strip().lower()
+    texte = f"{x.get('titre') or ''} {x.get('description') or ''}".lower()
+    if "iphone" in texte:
+        return "iphone"
+    return niche or "ddr5"
+
+
+def motif_verrou_autocop_ddr5(x, regle=None):
+    """Verrou 5B : autocop = DDR5 < 50 € uniquement. iPhone = AUTOBUY manuel."""
+    if niche_annonce_autocop(x) != "ddr5":
+        return MOTIF_AUTOCOP_DDR5_SEUL
+    if isinstance(regle, dict):
+        niche_regle = str(regle.get("niche") or "").strip().lower()
+        if niche_regle and niche_regle != "ddr5":
+            return MOTIF_AUTOCOP_DDR5_SEUL
+        if str(regle.get("mode") or "").strip().lower() == "autocop" and niche_regle and niche_regle != "ddr5":
+            return MOTIF_AUTOCOP_DDR5_SEUL
+    prix = (x or {}).get("prix") if isinstance(x, dict) else None
+    if isinstance(prix, int) and prix > 5000:
+        return MOTIF_AUTOCOP_DDR5_PRIX
+    return ""
+
 
 def seuil_autocop_centimes(cfg):
     """0 = désactivé, repli sur le plafond livré (comportement historique)."""
@@ -540,20 +576,32 @@ class Achat:
         # Pause d'urgence : coupe immédiatement les règles programmables ET
         # les règles du salon autocop (pilote), avant tout lancement d'achat.
         try:
-            from regles_autocop import charger as charger_regles
+            from regles_autocop import lire_pause_urgence_securite
 
-            if charger_regles(self.root).get("pause_urgence"):
-                LOG.info("Autocop abort : pause d'urgence active")
+            bloque, motif_pause = lire_pause_urgence_securite(self.root)
+            if bloque:
+                LOG.info("Autocop abort : %s", motif_pause or "pause d'urgence active")
+                if motif_pause and "corrompu" in motif_pause:
+                    return motif_pause
                 return None
         except Exception:
             LOG.warning("Pause d'urgence illisible : autocop bloqué (fail-closed)")
-            return None
+            return (
+                "regles_autocop.json corrompu ou illisible. "
+                "Autocop bloqué (fail-closed). Aucun clic Payer."
+            )
         programmable = bool(isinstance(regle, dict) and regle.get("programmable"))
         if programmable:
             if not P.regle_programmable_ok(x, regle, P.budget_centimes(etat)):
-                return None
+                motif = motif_verrou_autocop_ddr5(x, regle)
+                return motif or None
         elif not regle or not P.correspond(x, regle, P.budget_centimes(etat)):
-            return None
+            motif = motif_verrou_autocop_ddr5(x, regle)
+            return motif or None
+        motif_niche = motif_verrou_autocop_ddr5(x, regle)
+        if motif_niche:
+            LOG.info("Autocop abort : %s", motif_niche)
+            return motif_niche
         dispo = self.budget_autocop_disponible()
         if dispo is None or dispo <= 0:
             return None
@@ -653,6 +701,21 @@ class Achat:
             return plafond_iphone_centimes(self.cfg)
         return self.plafond_article_actuel()
 
+    def motif_pause_urgence_autocop(self):
+        """Relit pause_urgence juste avant un paiement auto. Fail-closed si illisible."""
+        if not self.mode_auto:
+            return ""
+        try:
+            from regles_autocop import lire_pause_urgence_securite
+
+            bloque, motif = lire_pause_urgence_securite(self.root)
+            return motif if bloque else ""
+        except Exception:
+            return (
+                "regles_autocop.json corrompu ou illisible. "
+                "Autocop bloqué (fail-closed). Aucun clic Payer."
+            )
+
     def valid(self, x, checkout=False):
         age_max = FRAICHEUR_CHECKOUT_S if (checkout or self.pending) else FRAICHEUR_ALERTE_S
         base = (
@@ -664,6 +727,8 @@ class Achat:
             and 0 < x["prix"] <= self._plafond_annonce(x)
         )
         if not base:
+            return False
+        if self.mode_auto and self.motif_pause_urgence_autocop():
             return False
         if (x.get("niche") or "ddr5") == "iphone":
             return True
@@ -707,7 +772,7 @@ class Achat:
     def _photos_annonce(self, x):
         if not isinstance(x, dict):
             return []
-        for cle in ("photos", "images", "photo", "image"):
+        for cle in ("photos", "photo_urls", "images", "photo", "image"):
             val = x.get(cle)
             if val:
                 return val
@@ -728,6 +793,7 @@ class Achat:
             photo = analyser_photos_iphone(photos, cfg=self.cfg)
             fusion = fusionner_verdict_iphone(x, photo)
         except Exception:
+            # Timeout / réseau : jamais de crash checkout. DDR5 n'arrive pas ici.
             return False, "Vision anti-piège indisponible. Validation manuelle. Aucun paiement."
         if fusion.get("blocage_autocop") or fusion.get("risque") == "eleve" or not fusion.get("ok", True):
             return False, "Piège photo détecté. Validation manuelle. Aucun paiement."
@@ -945,6 +1011,9 @@ class Achat:
         if self.mode_auto:
             import pilote as P
 
+            motif_niche = motif_verrou_autocop_ddr5(x, getattr(self, "regle_auto", None))
+            if motif_niche:
+                return motif_niche
             etat = P.charger(self.root)
             if not (etat.get("arme") and etat.get("confirme")):
                 return "Pilote désarmé en cours de parcours. Aucun paiement."
@@ -999,6 +1068,9 @@ class Achat:
         if self.mode_auto and (x.get("niche") or "ddr5") == "ddr5":
             if total > 5000 or total > self.plafond_livre_actuel():
                 return "Total livré au-dessus du plafond propriétaire 50 €. Aucun paiement."
+        motif_pause = self.motif_pause_urgence_autocop()
+        if motif_pause:
+            return motif_pause
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x, checkout=True):

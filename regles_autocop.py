@@ -33,6 +33,35 @@ COMPTEURS = "compteurs_regles.json"
 MODES = ("autocop", "autobuy", "surveillance")
 NICHES = ("iphone", "ddr5", "custom")
 BADGE_VAGUE = "⚠️ Description trop vague pour autocop, validation manuelle requise"
+MOTIF_AUTOCOP_DDR5_SEUL = (
+    "Autocop refusé : paiement automatique autorisé uniquement "
+    "pour la niche DDR5 (RAM à moins de 50 €). "
+    "Les iPhone restent disponibles en AUTOBUY manuel."
+)
+PLAFOND_AUTOCOP_DDR5_EUROS = 50.0
+
+
+def motif_refus_autocop_regle(regle):
+    """Raison de refus si une règle demande un paiement auto hors DDR5 < 50 €."""
+    if not isinstance(regle, dict):
+        return MOTIF_AUTOCOP_DDR5_SEUL
+    mode = str(regle.get("mode") or "").strip().lower()
+    if mode != "autocop":
+        return ""
+    niche = str(regle.get("niche") or "").strip().lower()
+    if niche != "ddr5":
+        return MOTIF_AUTOCOP_DDR5_SEUL
+    try:
+        article = float(regle.get("prix_max_article") or 0)
+        livre = float(regle.get("prix_max_livre") or 0)
+    except (TypeError, ValueError):
+        return "Autocop refusé : plafond DDR5 illisible. RAM uniquement à moins de 50 €."
+    if article > PLAFOND_AUTOCOP_DDR5_EUROS or livre > PLAFOND_AUTOCOP_DDR5_EUROS:
+        return (
+            "Autocop refusé : RAM DDR5 uniquement à moins de 50 € "
+            "(plafond propriétaire)."
+        )
+    return ""
 
 CHAMPS = (
     "id",
@@ -434,6 +463,51 @@ def _regles_defaut():
     return [copy.deepcopy(PRESETS_AUTOCOP[i]) for i in ids]
 
 
+MOTIF_PAUSE_URGENCE = "Pause d'urgence Autocop active. Aucun clic Payer."
+MOTIF_PAUSE_ILLISIBLE = (
+    "regles_autocop.json corrompu ou illisible. "
+    "Autocop bloqué (fail-closed). Aucun clic Payer."
+)
+
+
+def _etat_corrompu():
+    """Fichier présent mais illisible : pause forcée, jamais pause_urgence=False."""
+    return dict(
+        pause_urgence=True,
+        initialise=True,
+        regles=[],
+        corrompu=True,
+        motif=MOTIF_PAUSE_ILLISIBLE,
+    )
+
+
+def lire_pause_urgence_securite(root):
+    """Lit pause_urgence pour l'autocop.
+
+    Fichier absent : pas de pause (premier lancement).
+    Fichier présent mais JSON invalide ou erreur d'E/S : fail-closed.
+    Retourne (bloque, motif).
+    """
+    p = _chemin(root)
+    try:
+        existe = p.exists()
+    except OSError:
+        return True, MOTIF_PAUSE_ILLISIBLE
+    if not existe:
+        return False, ""
+    try:
+        etat = lire_json(p)
+        if not isinstance(etat, dict):
+            raise ValueError("etat invalide")
+        if etat.get("pause_urgence"):
+            return True, MOTIF_PAUSE_URGENCE
+        return False, ""
+    except FileNotFoundError:
+        return False, ""
+    except (OSError, ValueError, json.JSONDecodeError):
+        return True, MOTIF_PAUSE_ILLISIBLE
+
+
 def charger(root, amorcer=True):
     p = _chemin(root)
     try:
@@ -443,6 +517,7 @@ def charger(root, amorcer=True):
         etat.setdefault("pause_urgence", False)
         etat.setdefault("regles", [])
         etat.setdefault("initialise", True)
+        etat.setdefault("corrompu", False)
         return etat
     except FileNotFoundError:
         etat = dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
@@ -450,15 +525,8 @@ def charger(root, amorcer=True):
             sauvegarder(root, etat)
         return etat
     except (OSError, ValueError, json.JSONDecodeError):
-        bak = p.with_name(p.name + ".bak")
-        try:
-            etat = lire_json(bak)
-            if isinstance(etat, dict):
-                etat.setdefault("regles", [])
-                return etat
-        except (OSError, ValueError, json.JSONDecodeError, FileNotFoundError):
-            pass
-        return dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
+        # Fichier présent mais corrompu : ne jamais relâcher la pause côté sécurité.
+        return _etat_corrompu()
 
 
 def sauvegarder(root, etat):
@@ -506,11 +574,18 @@ def upsert(root, data):
         if r.get("id") == propre["id"]:
             fusion = dict(r)
             fusion.update(propre)
-            regs.append(valider_regle(fusion))
+            fusion = valider_regle(fusion)
+            motif = motif_refus_autocop_regle(fusion)
+            if motif:
+                raise ValueError(motif)
+            regs.append(fusion)
             remplace = True
         else:
             regs.append(r)
     if not remplace:
+        motif = motif_refus_autocop_regle(propre)
+        if motif:
+            raise ValueError(motif)
         regs.append(propre)
     etat["regles"] = regs
     sauvegarder(root, etat)
@@ -537,6 +612,15 @@ def activer_preset(root, ident, actif=True, mode=None):
     preset["actif"] = bool(actif)
     if mode:
         preset["mode"] = mode
+    motif = motif_refus_autocop_regle(preset)
+    if motif:
+        # Activation 1-clic d'un preset iPhone : AUTOBUY manuel, jamais autocop.
+        if str(mode or "").strip().lower() == "autocop":
+            raise ValueError(motif)
+        if str(preset.get("niche") or "").strip().lower() != "ddr5":
+            preset["mode"] = "autobuy"
+        else:
+            raise ValueError(motif)
     return upsert(root, preset)
 
 
@@ -774,6 +858,11 @@ def _evaluer_une(annonce, regle, analyse, compteurs):
     decision = regle.get("mode") or "autobuy"
     downgrade = ""
     vague = bool(analyse.get("vague"))
+    motif_niche = motif_refus_autocop_regle(regle)
+    if decision == "autocop" and motif_niche:
+        decision = "autobuy"
+        downgrade = motif_niche
+        expl.append(motif_niche)
     if (
         decision == "autocop"
         and regle.get("exiger_zero_defaut")
@@ -989,9 +1078,11 @@ def enrichir_annonce(root, item):
         return item
     try:
         etat = charger(root, amorcer=False)
-        if etat.get("pause_urgence"):
+        if etat.get("pause_urgence") or etat.get("corrompu"):
             item["decision_regle"] = "surveillance"
-            item["raison_regle"] = "Pause d'urgence Autocop"
+            item["raison_regle"] = (
+                etat.get("motif") or "Pause d'urgence Autocop"
+            )
             return item
         prix = item.get("prix")
         annonce = dict(

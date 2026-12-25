@@ -222,8 +222,10 @@ class NombresEtStatuts(unittest.TestCase):
             publication_multicompte.planifier_publication(d, dict(titre="DDR5 32 Go", article_id="7", prix=80))
             r = publication_multicompte.executer_file_publication(d, dry_run=False)
             self.assertFalse(r["poste"])
+            self.assertTrue(r["dry_run"])
+            self.assertTrue(r.get("verrou_simulation"))
             [pub] = publication_multicompte.resume_multicompte(d)["file"]
-            self.assertEqual(pub["statut"], "a_publier_manuellement")
+            self.assertEqual(pub["statut"], "simulee")
             self.assertIn(pub["statut"], publication_multicompte.STATUTS_FILE)
             # L'article reste réservé : il ne part pas sur un second compte.
             with self.assertRaises(ValueError):
