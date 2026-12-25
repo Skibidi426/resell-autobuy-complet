@@ -1,9 +1,12 @@
 """Onglet Réparation du CRM : téléphones à réparer, coût, temps, risque, bénéfice.
 
-Réutilise les barèmes pièces (`couts_reparation`), la détection de pannes
+Réutilise la barème pièces unique (`couts_reparation`), la détection de pannes
 (`filtre_iphone`), le stock de pièces (`stock_pieces`), les diagnostics
-iPhone et le taux URSSAF configurable (défaut 0 %). Aucun secret, aucun
-appel réseau. Bases absentes ou vides : listes vides, jamais d'exception.
+iPhone et le taux URSSAF configurable (défaut 0 %). Donne aussi, pour chaque
+fiche, le prix d'achat maximum à payer et, pour un téléphone à la carte mère
+morte, une estimation prudente de ses pièces récupérables (donneur) — sans
+jamais déclencher d'achat. Aucun secret, aucun appel réseau. Bases absentes
+ou vides : listes vides, jamais d'exception.
 """
 from __future__ import annotations
 
@@ -133,6 +136,88 @@ def _nombre(valeur, defaut=None):
 
 def _arrondi(valeur, decimales=2):
     return round(float(valeur or 0.0), decimales)
+
+
+# Bénéfice net visé par défaut par téléphone réparé (€).
+BENEFICE_NET_CIBLE = 40.0
+
+
+def _benefice_pour(achat, revente, pieces, taux, annexes):
+    """Bénéfice net tel que ``calculer_fiche`` le calcule (mêmes arrondis)."""
+    urssaf = _arrondi(revente * float(taux))
+    if annexes is None:
+        frais = (
+            _arrondi(
+                achat * couts_reparation.FRAIS_VINTED_PCT / 100.0
+                + couts_reparation.FRAIS_VINTED_FIXE
+            )
+            + float(couts_reparation.FRAIS_PORT)
+        )
+    else:
+        frais = float(annexes)
+    return _arrondi(revente - achat - pieces - frais - urssaf)
+
+
+def _plafond_achat(revente, pieces, taux, cible, annexes=None):
+    """Prix d'achat maximum en euros entiers, arrondi vers le bas.
+
+    ``annexes`` à None : frais Vinted (5 % + 0,70 €) et port (4,99 €) calculés
+    sur le prix d'achat. Sinon : frais annexes fixes. Renvoie 0 si le bénéfice
+    ``cible`` est impossible.
+    """
+    urssaf = _arrondi(revente * float(taux))
+    reste = revente - urssaf - pieces - cible
+    if annexes is None:
+        brut = (
+            reste
+            - float(couts_reparation.FRAIS_VINTED_FIXE)
+            - float(couts_reparation.FRAIS_PORT)
+        ) / (1.0 + couts_reparation.FRAIS_VINTED_PCT / 100.0)
+    else:
+        brut = reste - float(annexes)
+    if brut < 1:
+        return 0
+    plafond = int(math.floor(brut + 1e-9))
+    # Les arrondis au centime des frais Vinted peuvent coûter un euro : on baisse
+    # jusqu'à ce que le bénéfice calculé par calculer_fiche atteigne la cible.
+    while plafond > 0 and _benefice_pour(plafond, revente, pieces, taux, annexes) < cible:
+        plafond -= 1
+    return max(0, plafond)
+
+
+def prix_max_a_payer(
+    modele,
+    pannes,
+    benefice_net_cible=BENEFICE_NET_CIBLE,
+    prix_revente=None,
+    taux_urssaf=None,
+    stockage_go=0,
+):
+    """Prix d'achat maximum (€, entier, jamais négatif) pour garder le bénéfice net cible.
+
+    Par défaut la revente est la cote PRUDENTE du modèle (``filtre_iphone.prix_revente``),
+    les pièces celles de la grille unique, les frais Vinted (5 % + 0,70 €) et le
+    port (4,99 €) ceux de ``calculer_fiche``, l'URSSAF au taux donné (0 % sinon).
+    Le résultat est arrondi vers le bas : on ne dépasse jamais le plafond.
+    """
+    nom = couts_reparation.normaliser_modele(modele)
+    pannes = normaliser_pannes(pannes)
+    cible = _nombre(benefice_net_cible, None)
+    if cible is None or cible < 0:
+        raise ValueError("Bénéfice net cible invalide")
+    if prix_revente in (None, ""):
+        revente = filtre_iphone.prix_revente(nom, int(stockage_go or 0))
+    else:
+        revente = _nombre(prix_revente, None)
+        if revente is None or revente < 0:
+            raise ValueError("Prix de revente invalide")
+    taux = (
+        TAUX_URSSAF_DEFAUT
+        if taux_urssaf in (None, "")
+        else valider_taux_urssaf(taux_urssaf)
+    )
+    pieces = couts_reparation.cout_pieces(nom, pannes)
+    return _plafond_achat(revente, pieces, taux, cible)
 
 
 def _vrai(valeur):
@@ -556,6 +641,16 @@ def calculer_fiche(
         benefice_net_eur=benefice,
         marge_nette_pct=marge_pct,
         euro_par_heure=euro_heure,
+        # Ajout : prix d'achat maximum pour garder le bénéfice cible, calculé
+        # sur la même revente, les mêmes pièces, frais et taux que cette fiche.
+        benefice_net_cible_eur=BENEFICE_NET_CIBLE,
+        prix_max_a_payer_eur=_plafond_achat(
+            revente,
+            pieces,
+            taux,
+            BENEFICE_NET_CIBLE,
+            None if frais_annexes in (None, "") else annexes,
+        ),
         **risque,
     )
 
@@ -862,6 +957,275 @@ def _cle_dedup(item, source, ident):
     return (source, str(ident or ""), titre)
 
 
+# ---- Téléphones donneurs de pièces ----
+# Un iPhone à la carte mère morte vaut ses pièces récupérables. Cette estimation
+# éclaire une décision humaine : elle ne déclenche aucun achat et ne change
+# aucune règle d'achat.
+
+# Part du prix de la grille retenue pour une pièce d'occasion démontée
+# (dépose, test, revente en pièce détachée, panne non visible).
+TAUX_RECUPERATION_DONNEUR = 0.5
+# Un téléphone mort ne vaut jamais plus qu'une fraction de la cote prudente
+# d'un exemplaire du même modèle remis en état.
+PLAFOND_DONNEUR_PCT = 60.0
+PIECES_DONNEUR = (
+    ("ecran", "Écran"),
+    ("batterie", "Batterie"),
+    ("vitre_arriere", "Vitre arrière"),
+    ("connecteur_charge", "Connecteur de charge"),
+    ("camera", "Caméra"),
+)
+# Défaut qui retire une pièce de la valeur d'un donneur (cassée, faible, ou déjà
+# remplacée par un écran non officiel, sans valeur de revente).
+_DEFUT_PIECE_DONNEUR = {
+    "ecran_casse": "ecran",
+    "ecran_non_officiel": "ecran",
+    "dos_casse": "vitre_arriere",
+    "batterie_faible": "batterie",
+    "camera_hs": "camera",
+    "connecteur_charge": "connecteur_charge",
+}
+# Signaux d'un téléphone donneur, lus dans le texte (négations ignorées).
+_DONNEUR_MOTIFS = (
+    (
+        "carte_mere",
+        re.compile(r"\b(?:carte mere\s*(?:hs|morte|grillee|ko)|hs carte mere|motherboard)\b"),
+        False,
+    ),
+    (
+        "pour_pieces",
+        re.compile(r"\b(?:pour pieces?|a demonter|pour demontage|vendu hs)\b"),
+        False,
+    ),
+    (
+        "ne_demarre_plus",
+        re.compile(r"\b(?:ne s allume plus|ne demarre plus|no power)\b"),
+        True,
+    ),
+)
+_DONNEUR_FLAGS = frozenset({"carte_mere", "ne_demarre_plus", "bootloop"})
+# Blocages qui excluent un téléphone du statut de donneur, quoi que dise l'annonce.
+_EXCLUS_DONNEUR = {
+    "icloud": "iCloud / FMI bloqué",
+    "activation": "verrouillage d'activation",
+    "compte_apple": "compte Apple bloqué",
+    "code_oublie": "code oublié",
+    "mdm": "MDM (entreprise)",
+    "simlock": "simlock / bloqué opérateur",
+    "blacklist": "IMEI blacklisté",
+    "vole": "volé, perdu ou trouvé",
+    "clone": "clone ou contrefaçon",
+}
+# Eau ou court-circuit : les pièces sont indignes de confiance, on ne chiffre pas.
+_DONNEUR_NON_FIABLE = frozenset({"oxyde", "court_circuit"})
+# Refus de la lecture compatibles avec un donneur : la panne attendue, rien d'autre.
+_GRAVES_DONNEUR = (
+    "carte mere",
+    "ne s allume pas",
+    "ne fonctionne pas",
+    "panne non precisee",
+)
+# Blocages formulés autrement que par les motifs du filtre.
+_BLOCAGE_DONNEUR = re.compile(
+    r"\b(?:(?:verrouill\w*|bloque(?:e)?)\s+(?:activation|apple|compte)|"
+    r"find my iphone\s+(?:actif|active|on)|(?:localiser|fmi)\s+(?:actif|active|on))\b"
+)
+_MOT_PIECE = re.compile(
+    r"\b(?:ecran|vitre|batterie|camera|micro|haut parleur|hp|tactile|dos|"
+    r"charge|chargeur|connecteur|face id|capteur|bouton|coque|etui|cable|accessoire)\b"
+)
+_MOT_HS = re.compile(r"\bhs\b")
+# Négation rapprochée uniquement : « pas pour pièces », « jamais vendu HS ».
+# « Carte mère morte, pas bloqué iCloud » reste un signe de donneur.
+_NEGATION_DONNEUR = re.compile(
+    r"\b(?:pas|sans|non|aucun|aucune|jamais|ni)\b(?:\s+\w+){0,2}\s*$"
+)
+
+
+def _mentions(t, motif, piece_avant=False):
+    """Occurrences d'un motif non annulées par une négation qui le précède.
+
+    ``piece_avant`` : ignore l'occurrence quand une pièce est nommée juste avant
+    (« écran HS », « l'écran ne s'allume plus ») : ce n'est pas le téléphone.
+    """
+    trouves = []
+    for m in motif.finditer(t):
+        avant = t[max(0, m.start() - 24) : m.start()]
+        if _NEGATION_DONNEUR.search(avant):
+            continue
+        if piece_avant and _MOT_PIECE.search(avant[-16:]):
+            continue
+        trouves.append(m)
+    return trouves
+
+
+def _hs_telephone(t):
+    """Vrai si « HS » qualifie le téléphone lui-même (« vendu HS », « iPhone 13 HS »)."""
+    return bool(_mentions(t, _MOT_HS, piece_avant=True))
+
+
+def valeur_donneur(modele, pannes=(), batterie_pct=None):
+    """Valeur prudente (€) des pièces récupérables d'un téléphone donneur.
+
+    Prudence, en trois temps : (1) une pièce signalée cassée, une batterie sous
+    80 % ou un écran déjà remplacé par un non officiel ne compte pas ; (2) chaque
+    pièce restante est comptée pour ``TAUX_RECUPERATION_DONNEUR`` de son prix
+    dans la grille unique ; (3) le total est plafonné à ``PLAFOND_DONNEUR_PCT``
+    de la cote prudente du modèle remis en état. Main-d'œuvre et frais de
+    revente ne sont pas déduits ici (ils le sont dans ``prix_max_donneur_eur``).
+    """
+    nom = couts_reparation.normaliser_modele(modele)
+    grille = couts_reparation.COUTS_PIECES[nom]
+    hs = {_DEFUT_PIECE_DONNEUR[p] for p in pannes or [] if p in _DEFUT_PIECE_DONNEUR}
+    if batterie_pct not in (None, ""):
+        try:
+            if float(batterie_pct) < 80:
+                hs.add("batterie")
+        except (TypeError, ValueError):
+            pass
+    pieces = [
+        dict(
+            piece=piece,
+            libelle=libelle,
+            prix_grille_eur=float(grille[piece]),
+            recupere=piece not in hs,
+        )
+        for piece, libelle in PIECES_DONNEUR
+    ]
+    brute = _arrondi(sum(p["prix_grille_eur"] for p in pieces if p["recupere"]))
+    plafond = _arrondi(filtre_iphone.prix_revente(nom, 0) * PLAFOND_DONNEUR_PCT / 100.0)
+    valeur = min(_arrondi(brute * TAUX_RECUPERATION_DONNEUR), plafond)
+    return dict(
+        pieces=pieces,
+        valeur_brute_eur=brute,
+        plafond_eur=plafond,
+        valeur_pieces_eur=valeur,
+        prix_max_donneur_eur=_plafond_achat(
+            valeur, 0.0, TAUX_URSSAF_DEFAUT, BENEFICE_NET_CIBLE
+        ),
+    )
+
+
+def classer_donneur(item, modele=None, flags=None, texte="", batterie_pct=None):
+    """Classe un téléphone face au statut de donneur de pièces.
+
+    ``classe`` vaut ``"donneur"`` (carte mère morte ou équivalent, iCloud propre),
+    ``"a_verifier"`` (donneur probable mais iCloud non précisé ou description
+    douteuse : pas achetable en l'état), ``"exclu"`` (iCloud, MDM, volé,
+    blacklisté, simlock, clone, eau) ou ``""`` (pas un donneur). Négations
+    (« pas bloqué iCloud », « pas pour pièces ») ne sont jamais des signaux.
+    """
+    item = item or {}
+    texte = texte or _texte_item(item)
+    if flags is None:
+        flags = list((_analyse_crm(item) or {}).get("red_flags") or [])
+    flags = list(flags)
+    t = filtre_iphone.normaliser(texte)
+    if modele is None:
+        modele = detecter_modele_item(item)
+    try:
+        nom = couts_reparation.normaliser_modele(modele) if modele else ""
+    except ValueError:
+        nom = ""
+    signaux = [
+        nom_signal
+        for nom_signal, motif, piece_avant in _DONNEUR_MOTIFS
+        if _mentions(t, motif, piece_avant)
+    ]
+    if _hs_telephone(t):
+        signaux.append("hs")
+    signaux += [f for f in flags if f in _DONNEUR_FLAGS and f not in signaux]
+    for brut in item.get("defauts") or item.get("pannes") or []:
+        if normaliser_panne(brut) == "pour_pieces" and "pour_pieces" not in signaux:
+            signaux.append("pour_pieces")
+    icloud = _icloud_statut(texte, flags)
+    exclusions = [_EXCLUS_DONNEUR[f] for f in flags if f in _EXCLUS_DONNEUR]
+    # Le texte est aussi relu directement : un blocage n'est jamais raté, même si
+    # les drapeaux stockés sont incomplets (« volé, pas bloqué iCloud »).
+    for nom_flag, motif in filtre_iphone._HARD:
+        if nom_flag == "icloud":
+            continue
+        if (nom_flag in _EXCLUS_DONNEUR or nom_flag in _DONNEUR_NON_FIABLE) and _mentions(t, motif):
+            libelle = _EXCLUS_DONNEUR.get(nom_flag, "oxydation ou court-circuit, pièces non fiables")
+            if libelle not in exclusions:
+                exclusions.append(libelle)
+    if _mentions(t, _ICLOUD_BLOQUE) and _EXCLUS_DONNEUR["icloud"] not in exclusions:
+        exclusions.append(_EXCLUS_DONNEUR["icloud"])
+    if _mentions(t, _BLOCAGE_DONNEUR) and _EXCLUS_DONNEUR["icloud"] not in exclusions:
+        exclusions.append(_EXCLUS_DONNEUR["icloud"])
+    if icloud == "bloque" and _EXCLUS_DONNEUR["icloud"] not in exclusions:
+        exclusions.append(_EXCLUS_DONNEUR["icloud"])
+    if any(f in _DONNEUR_NON_FIABLE for f in flags):
+        libelle = "oxydation ou court-circuit, pièces non fiables"
+        if libelle not in exclusions:
+            exclusions.append(libelle)
+    resultat = dict(
+        classe="",
+        donneur=False,
+        a_verifier=False,
+        motif="",
+        signaux=signaux,
+        exclusions=exclusions,
+        icloud=icloud,
+        pieces=[],
+        valeur_brute_eur=0.0,
+        valeur_pieces_eur=0.0,
+        prix_max_donneur_eur=0,
+    )
+    if exclusions:
+        resultat.update(classe="exclu", motif="Jamais donneur : " + ", ".join(exclusions))
+        return resultat
+    if not signaux or "accessoire" in flags:
+        return resultat
+    if not nom:
+        resultat.update(motif="Modèle iPhone hors liste 11–15 : pièces non chiffrables")
+        return resultat
+    # Défauts signalés, lus avec la négation rapprochée : « écran cassé, iCloud
+    # débloqué » retire bien l'écran de la valeur du donneur.
+    pannes = [
+        nom_panne for nom_panne, motif in filtre_iphone._DEFAUT_MOTIFS if _mentions(t, motif)
+    ]
+    for brut in item.get("defauts") or item.get("pannes") or []:
+        cle = normaliser_panne(brut)
+        if cle and cle not in pannes:
+            pannes.append(cle)
+    resultat.update(valeur_donneur(nom, pannes, batterie_pct))
+    doute = ""
+    if icloud != "ok":
+        doute = "iCloud / FMI non précisé"
+    elif "description" in flags:
+        doute = _doute_lecture(texte)
+    if doute:
+        resultat.update(
+            classe="a_verifier",
+            a_verifier=True,
+            motif=f"Donneur probable ({doute}) : à vérifier avant tout achat",
+        )
+    else:
+        resultat.update(
+            classe="donneur",
+            donneur=True,
+            motif="Donneur de pièces : " + ", ".join(signaux),
+        )
+    return resultat
+
+
+def _doute_lecture(texte):
+    """Raison du refus de la lecture quand elle dépasse la panne d'un donneur, sinon ''."""
+    try:
+        from lecture_description import lire
+
+        graves = [
+            filtre_iphone.normaliser(g)
+            for g in (lire("", texte, "iphone", filet=False).get("graves") or [])
+        ]
+    except Exception:
+        return "lecture de la description indisponible"
+    if all(any(ok in g for ok in _GRAVES_DONNEUR) for g in graves):
+        return ""
+    return "description refusée par la lecture" + (f" ({', '.join(graves)})" if graves else "")
+
+
 def _fiche_depuis_item(
     item,
     *,
@@ -879,15 +1243,27 @@ def _fiche_depuis_item(
     if diagnostic is None and not est_telephone(item):
         return None
     pannes, flags, analyse, texte = _pannes_item(item, diagnostic)
-    if not _est_a_reparer(item, pannes, flags, historique=historique):
-        return None
     modele = detecter_modele_item(item) or (analyse.get("modele") if analyse else "")
+    donneur = classer_donneur(item, modele=modele, flags=flags, texte=texte)
+    # Un donneur de pièces (ou un probable donneur à vérifier) a sa place dans la
+    # liste même sans panne chiffrable ; les autres fiches sont inchangées.
+    if (
+        not _est_a_reparer(item, pannes, flags, historique=historique)
+        and donneur["classe"] not in ("donneur", "a_verifier")
+    ):
+        return None
     if not modele:
         return None
     try:
         modele = couts_reparation.normaliser_modele(modele)
     except ValueError:
         return None
+    # Un téléphone à la carte mère morte reste « à éviter » comme réparation :
+    # les signaux du donneur complètent les drapeaux quand le filtre les a ratés
+    # (« carte mère HS, pas bloqué iCloud »).
+    for signal in donneur["signaux"]:
+        if signal in _DONNEUR_FLAGS and signal not in flags:
+            flags.append(signal)
     statut = str(item.get("statut") or "")
     hist = statut in STATUTS_HISTORIQUE
     frais = _frais_stock(item) if source == "stock" else None
@@ -915,6 +1291,10 @@ def _fiche_depuis_item(
         return None
     fiche["red_flags"] = flags
     fiche["stockage_go"] = (analyse or {}).get("stockage_go") or 0
+    fiche["donneur"] = donneur
+    # Un donneur ne se révise pas : son plafond est celui de ses pièces.
+    if donneur["classe"] in ("donneur", "a_verifier"):
+        fiche["prix_max_a_payer_eur"] = donneur["prix_max_donneur_eur"]
     return fiche
 
 
@@ -1033,12 +1413,15 @@ def _kpis(fiches):
     )
     repartition = {k: 0 for k in NIVEAUX_RISQUE}
     a_eviter = 0
+    donneurs = 0
     for f in fiches:
         niv = f.get("niveau_risque")
         if niv in repartition:
             repartition[niv] += 1
         if f.get("a_eviter"):
             a_eviter += 1
+        if (f.get("donneur") or {}).get("donneur"):
+            donneurs += 1
     return dict(
         nb_telephones=n,
         budget_total_eur=budget,
@@ -1047,6 +1430,7 @@ def _kpis(fiches):
         benefice_net_cumule_eur=benefice,
         risque=repartition,
         nb_a_eviter=a_eviter,
+        nb_donneurs=donneurs,
     )
 
 

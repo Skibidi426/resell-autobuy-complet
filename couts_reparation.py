@@ -1,5 +1,8 @@
 """Coûts pièces détachées iPhone 11–15 et calcul de marge de réparation.
 
+Grille unique des prix de pièces : ``filtre_iphone``, ``niches`` et l'onglet
+Réparation du CRM la lisent ici (aucune grille dupliquée ailleurs).
+
 Montants en euros. Écrans LCD pour les modèles d'entrée de gamme, OLED pour
 les Pro / Pro Max / Plus et les générations 12 à 15. Les prix sont des
 estimations prudentes de pièces après-vente, hors main-d'œuvre.
@@ -63,10 +66,32 @@ def normaliser_modele(modele):
     )
 
 
+def modele_ou_defaut(modele, defaut="iPhone 13"):
+    """Nom normalisé du modèle, ou ``defaut`` s'il est absent ou inconnu."""
+    try:
+        return normaliser_modele(modele)
+    except ValueError:
+        return defaut
+
+
+def prix_piece(modele, defaut):
+    """Prix (€) de la pièce d'un défaut ; 0 si le défaut est inconnu.
+
+    ``ecran_non_officiel`` vaut 35 % du prix de l'écran du modèle.
+    """
+    table = COUTS_PIECES[normaliser_modele(modele)]
+    defaut = str(defaut or "").strip().lower()
+    piece = _DEFAUT_PIECE.get(defaut)
+    if piece:
+        return float(table[piece])
+    if defaut == "ecran_non_officiel":
+        return round(float(table["ecran"]) * 0.35, 2)
+    return float(COUTS_AUTRES.get(defaut) or 0.0)
+
+
 def cout_pieces(modele, defauts):
     """Coût pièces en euros, défauts dédupliqués et inconnus ignorés."""
     nom = normaliser_modele(modele)
-    table = COUTS_PIECES[nom]
     total = 0.0
     vus = set()
     for defaut in defauts or []:
@@ -74,13 +99,7 @@ def cout_pieces(modele, defauts):
         if not defaut or defaut in vus:
             continue
         vus.add(defaut)
-        piece = _DEFAUT_PIECE.get(defaut)
-        if piece:
-            total += float(table[piece])
-        elif defaut == "ecran_non_officiel":
-            total += round(float(table["ecran"]) * 0.35, 2)
-        else:
-            total += float(COUTS_AUTRES.get(defaut) or 0.0)
+        total += prix_piece(nom, defaut)
     return round(total, 2)
 
 
