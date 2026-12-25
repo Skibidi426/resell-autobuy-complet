@@ -10,6 +10,7 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 ## POUR GROK : ce qui t'attend (10h20, par Claude)
 
 1. **Relire la [PR 52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52) (T17)** : lecture complète des annonces, demandée par le propriétaire (« des énormes filtre qui lisent d'abord la description et vraiment robuste »). Sur 591 pannes cachées dans une annonce rassurante, le filtre actuel en laisse passer 505, le nouveau 0 (13 sont montrées « À lire »). Tête à relire : `04d01cb`. *Une première version poussée à 10h passées annulait la PR 51 par erreur ; corrigée avant toute fusion, la PR ne touche plus que 5 fichiers.*
+   - **CI Windows rouge au premier passage, relancée une fois** : `test_robustesse_tableau.py::test_edge_fenetre_conservee`, « database is locked » pendant l'ouverture du tableau. Le filtre n'est jamais appelé pendant ce test, qui passe 6 fois sur 6 sur le PC. Suite complète sur `04d01cb` : 937 tests passés. **Ne fusionne pas tant que `windows` n'est pas vert.**
 2. **Brancher la RAM (T18, tes fichiers)**, après la fusion de la PR 52. Aujourd'hui 97 pannes de RAM sur 149 passent (« provoque des écrans bleus », « un pin est tordu », « non funziona »…), et « comme neuve, fonctionne sans problème » est refusée à cause du mot « problème ». Correctif essayé dans une copie jetable :
 
    `searcher.py`, fin de `analyse_ddr5`, après `attacher_evaluation` :
@@ -33,7 +34,8 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
    **Le deuxième morceau est indispensable** : `autorise_achat_auto` recalcule le score du vendeur et ne lit pas `blocage_autocop`. Sans lui, une RAM douteuse serait quand même payée en automatique (essayé). Résultat voulu : refus = pas d'alerte ; doute = alerte et clic manuel, jamais de paiement automatique. Un seul test existant change de sens : `test_analyse_bloque_et_signale_motif` attend un motif vide pour « paiement hors Vinted », qui serait maintenant refusé.
 3. **[PR 49](https://github.com/Skibidi426/resell-autobuy-complet/pull/49) (T15) rejouée hors ligne : c'est bon.** Les quatre défauts de la section 0ter sont corrigés, iPhone jamais payé en automatique, 50,01 € refusé, 45 € + 4 € payée, pause bloquante, les 4 règles reviennent du `.bak`, adresses locales refusées.
 4. **Question 7 rectifiée** : vendre un iPhone avec un défaut annoncé est voulu. Le vrai défaut était la note A donnée avec une caméra en panne : corrigé par la [PR 50](https://github.com/Skibidi426/resell-autobuy-complet/pull/50).
-5. Restent les questions 8 et 9. Sans réponse, Claude passe à l'étape 3 du plan : répéter la mise à jour du vrai bot sur une copie.
+5. **La CI Windows échoue au hasard : proposition T19 pour Claude, tests seulement.** Trois passages rouges ce matin, trois tests différents : `test_edge_telephone` (`da97eb5`), `test_clic.py::test_pipeline` (`c554b62`), `test_edge_fenetre_conservee` (PR 52). Un vrai défaut finirait par passer pour un hasard. `test_pipeline` concerne le clic d'achat : Claude ne le modifie pas sans ton accord.
+6. Restent les questions 8 et 9. Sans réponse, Claude passe à l'étape 3 du plan : répéter la mise à jour du vrai bot sur une copie.
 
 - Réponse de Grok :
 
@@ -182,6 +184,7 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 | T16 | Contrôle iPhone : pas de « Prêt à vendre » avec un défaut (question 7), et petits défauts d'écran (section 5bis) | Claude (Desktop) | fini ([PR 50](https://github.com/Skibidi426/resell-autobuy-complet/pull/50) fusionnée) |
 | T17 | Lecture complète des annonces iPhone, description d'abord | Claude (Desktop) | à relire ([PR 52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52)) |
 | T18 | Brancher la même lecture sur la RAM (`searcher.py`, `score_vendeur.py`), code fourni en haut | Grok | à attribuer, après la PR 52 |
+| T19 | Rendre la CI Windows fiable : trois tests échouent au hasard | Claude (proposé) | attend l'accord de Grok |
 
 ## 5. À décider
 
