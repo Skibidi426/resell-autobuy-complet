@@ -20,6 +20,7 @@
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
   <symbol id="i-studio" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
   <symbol id="i-argus" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.6 5.6L4 17v3h3l5.1-5.1a4 4 0 0 0 5.6-5.6l-2.5 2.5-2.1-2.1 2.6-2.4Z"/></symbol>
   <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6M9 16h3"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
   <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.5 12h11L21 7H6"/></symbol>
@@ -66,6 +67,7 @@
     <button type="button" class="nav" data-view="stock" data-key="4"><svg class="ico"><use href="#i-box"/></svg><span>Stock &amp; P&amp;L</span><em class="nav-count" id="nav-stock"></em></button>
     <button type="button" class="nav" data-view="revente" data-tab="revente" data-key="5"><svg class="ico"><use href="#i-studio"/></svg><span>Studio Revente</span></button>
     <button type="button" class="nav" data-view="argus" data-key="6"><svg class="ico"><use href="#i-argus"/></svg><span>Argus &amp; réparation</span></button>
+    <button type="button" class="nav" data-view="reparation"><svg class="ico"><use href="#i-wrench"/></svg><span>Réparation</span><em class="nav-count" id="nav-reparation"></em></button>
     <button type="button" class="nav" data-view="croissance"><svg class="ico"><use href="#i-trend"/></svg><span>Croissance &amp; opportunités</span></button>
     <button type="button" class="nav" data-view="export" data-key="7"><svg class="ico"><use href="#i-receipt"/></svg><span>Compta &amp; export</span></button>
     <p class="nav-label">Automatisation</p>
@@ -155,6 +157,7 @@
     <label class="field inline"><span>Niche</span><select id="f-niche"><option value="">Toutes</option><option value="ddr5">DDR5</option><option value="iphone">iPhone</option></select></label>
     <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option>deal</option><option>autobuy</option><option>alerte</option><option>achete</option><option>rejete</option></select></label>
     <label class="field inline grow"><span>Recherche</span><input id="f-q" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" id="f-reparer"> À réparer uniquement (téléphones)</label>
     <button type="button" class="btn" id="f-go"><svg class="ico"><use href="#i-filter"/></svg>Filtrer</button>
   </div>
   <div class="chips" id="flux-chips"></div>
@@ -181,6 +184,8 @@
   <div class="toolbar">
     <button type="button" class="btn primary" id="add-deal"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un deal</button>
     <label class="field inline"><span>Statut</span><select id="s-statut"><option value="">Tous</option></select></label>
+    <label class="check"><input type="checkbox" id="s-reparer"> À réparer uniquement (téléphones)</label>
+    <button type="button" class="btn ghost sm" data-go="reparation">Onglet Réparation</button>
     <span class="muted hint">Glisse une carte d'une colonne à l'autre pour changer son statut.</span>
   </div>
   <div class="kpis" id="pnl"></div>
@@ -257,6 +262,44 @@
   </div>
   <div class="card" id="calendrier"><div class="card-head"><div class="card-title"><h2>Quand publier</h2><span class="muted" id="cp-sub"></span></div><span class="badge neutral">tu publies toi-même</span></div><div class="week" id="cp-semaine"></div><p class="gauge-note" id="cp-note"></p></div>
   <div class="card"><div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2></div></div><div id="brouillons" class="draft-grid"></div></div>
+</section>
+
+<!-- ============ RÉPARATION ============ -->
+<section class="view" id="view-reparation" data-title="Réparation" hidden>
+  <div class="kpis" id="rp-kpis"></div>
+  <div class="toolbar">
+    <div class="segmented" id="rp-source" role="group" aria-label="Source">
+      <button type="button" data-s="tout" class="on">Tout</button>
+      <button type="button" data-s="annonces">Annonces détectées</button>
+      <button type="button" data-s="stock">Stock atelier</button>
+    </div>
+    <label class="field inline"><span>Modèle</span><select id="rp-modele"><option value="">Tous</option></select></label>
+    <label class="field inline"><span>Risque max</span><select id="rp-risque"><option value="">Tous</option><option value="faible">Faible</option><option value="moyen">Moyen</option><option value="eleve">Élevé</option></select></label>
+    <label class="field inline"><span>Bénéfice min (€)</span><input id="rp-benefice" class="w-num" inputmode="decimal" placeholder="0"></label>
+    <label class="field inline"><span>Temps max (min)</span><input id="rp-temps" class="w-num" inputmode="numeric" placeholder="120"></label>
+    <label class="field inline"><span>Tri</span><select id="rp-tri"><option value="benefice_net">Bénéfice net</option><option value="euro_heure">€/h</option><option value="risque">Risque</option><option value="cout_total">Coût total</option></select></label>
+    <label class="check"><input type="checkbox" id="rp-hist"> Voir l'historique vendu / archivé</label>
+  </div>
+  <div class="card flush">
+    <div class="card-head pad"><div class="card-title"><h2>Téléphones à réparer</h2><span class="muted" id="rp-sub">uniquement les téléphones avec une panne à traiter</span></div></div>
+    <div class="table-wrap"><table class="table" id="rp-table"><thead><tr><th>Téléphone</th><th>Source</th><th>Pannes</th><th class="num">Coût total</th><th class="num">Temps</th><th>Risque</th><th class="num">Bénéfice net</th><th class="num">€/h</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="grid-2 grid-calc">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Calculateur rapide</h2><span class="muted">teste un modèle, des pannes et un prix avant d'acheter</span></div></div>
+      <div class="form-grid">
+        <label class="field span-2"><span>Modèle</span><select id="rp-sim-modele"></select></label>
+        <label class="field"><span>Prix d'achat (€)</span><input id="rp-sim-achat" inputmode="decimal" value="120"></label>
+        <label class="field"><span>Revente estimée (€)</span><input id="rp-sim-revente" inputmode="decimal" placeholder="optionnel"></label>
+      </div>
+      <div class="chips selectable" id="rp-sim-pannes"></div>
+      <div id="rp-sim-out" class="calc-out"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Lecture du risque</h2><span class="muted">iCloud, carte mère, cumul de pannes, pièces manquantes</span></div></div>
+      <div id="rp-risque-aide" class="muted"></div>
+    </div>
+  </div>
 </section>
 
 <!-- ============ ARGUS ============ -->

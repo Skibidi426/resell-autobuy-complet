@@ -28,6 +28,8 @@ Allocation du capital (`/api/capital/allocation`) et diagnostics iPhone
 `/api/reparation/diagnostics/fiche.html`) suivent le même schéma.
 Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
 et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
+Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
+suit le même schéma.
 """
 from __future__ import annotations
 
@@ -342,6 +344,12 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         from calendrier_publication import payload_calendrier
 
         return payload_calendrier(root, cfg=cfg, query=query), 200
+    if chemin == "/api/reparations/opportunites":
+        from reparation_crm import payload_opportunites as payload_reparations
+
+        return payload_reparations(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/reparations/"):
+        return {}, 404
     return None
 
 
@@ -588,6 +596,14 @@ def traiter_post(chemin, data, root, cfg=None):
         return fiche, 200
     if chemin.startswith("/api/rentabilite/"):
         return {}, 404
+    if chemin == "/api/reparations/simuler":
+        from reparation_crm import payload_simuler
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        return payload_simuler(data, root=root, cfg=cfg), 200
+    if chemin.startswith("/api/reparations/"):
+        return {}, 404
     return None
 
 
@@ -814,6 +830,14 @@ def routes_get(handler, chemin):
 
         handler.reply(payload_calendrier(racine, cfg=handler.server.cfg, query=q))
         return True
+    if chemin == "/api/reparations/opportunites":
+        from reparation_crm import payload_opportunites as payload_reparations
+
+        handler.reply(payload_reparations(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin.startswith("/api/reparations/"):
+        handler.reply({}, 404)
+        return True
     return False
 
 
@@ -839,6 +863,16 @@ def routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
     if chemin == "/api/reparation/marge":
         handler.reply(payload_marge_reparation(data))
+        return True
+    if chemin == "/api/reparations/simuler":
+        from reparation_crm import payload_simuler
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(payload_simuler(data, root=handler.server.root, cfg=handler.server.cfg))
+        return True
+    if chemin.startswith("/api/reparations/"):
+        handler.reply({}, 404)
         return True
     if chemin == "/api/fiscalite/taux":
         from fiscalite_resell import enregistrer_taux_urssaf

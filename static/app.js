@@ -180,7 +180,7 @@ document.addEventListener('click', e => {
 
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, revente: loadRevente,
-  argus: loadArgus, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
+  argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
   alertes: loadSysteme, vendeurs: loadVendeurs
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
@@ -549,7 +549,8 @@ async function loadJournal() {
   if ($('f-niche').value) q.set('niche', $('f-niche').value);
   if ($('f-decision').value) q.set('decision', $('f-decision').value);
   if ($('f-q').value) q.set('q', $('f-q').value);
-  const rows = await api('api/crm/flux' + (q.toString() ? '?' + q : ''));
+  let rows = await api('api/crm/flux' + (q.toString() ? '?' + q : ''));
+  if ($('f-reparer') && $('f-reparer').checked) rows = rows.filter(estTelephoneAReparer);
   const counts = {};
   rows.forEach(r => { counts[r.decision || '—'] = (counts[r.decision || '—'] || 0) + 1; });
   const choisie = $('f-decision').value;
@@ -574,6 +575,7 @@ async function loadJournal() {
 $('f-go').onclick = () => loadView(true);
 $('f-q').addEventListener('keydown', e => { if (e.key === 'Enter') loadView(true); });
 $('f-niche').onchange = $('f-decision').onchange = () => loadView(true);
+if ($('f-reparer')) $('f-reparer').onchange = () => loadView(true);
 
 /* =====================================================================
    Bilan nocturne (/api/rapport/bilan)
@@ -631,6 +633,7 @@ for (const s of STATUTS) {
   document.querySelector('#deal-form [name=statut]').append(h('option', { value: s, text: STATUT_LABEL[s] }));
 }
 $('s-statut').onchange = () => loadView(true);
+if ($('s-reparer')) $('s-reparer').onchange = () => loadView(true);
 let dragId = null;
 async function loadStock() {
   const [rows, o, kan, rp, sc, rh] = await settle([
@@ -643,6 +646,7 @@ async function loadStock() {
   renderSuiviColis(sc, rows || S.inventaire);
   if (!rows) throw Error('Inventaire indisponible');
   S.inventaire = rows;
+  if ($('s-reparer') && $('s-reparer').checked) rows = rows.filter(estTelephoneAReparer);
   if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
   const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
   if (o) $('pnl').replaceChildren(...[
@@ -1050,6 +1054,138 @@ $('rv-studio').onclick = () => {
   lecteur.onerror = () => { $('rv-meta').textContent = 'Lecture de la photo impossible'; btn.disabled = false; };
   lecteur.readAsDataURL(f);
 };
+
+/* =====================================================================
+   Onglet Réparation (/api/reparations/opportunites, POST /simuler)
+   ===================================================================== */
+const RP = { source: 'tout', pannes: new Set(['ecran_casse']), pret: false };
+const RISQUE_TONE = { faible: 'ok', moyen: 'warn', eleve: 'bad' };
+function estTelephoneAReparer(x) {
+  if (!x) return false;
+  const niche = String(x.niche || '').toLowerCase();
+  const texte = sansAccent([x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' '));
+  if (niche === 'ddr5' || (/\bddr\s*5\b|\bram\b/.test(texte) && !/iphone/.test(texte))) return false;
+  const tel = niche === 'iphone' || /iphone/.test(texte);
+  if (!tel) return false;
+  if (x.statut === 'vendu' || x.statut === 'annule') return false;
+  if (x.statut === 'en_reparation') return true;
+  if (Number(x.cout_reparation_cts || 0) > 0) return true;
+  return /casse|fissure|\bhs\b|batterie|face id|pour pieces|a reparer|ecran|vitre|connecteur|camera|oxyd|icloud/.test(texte);
+}
+function queryReparation() {
+  const q = new URLSearchParams();
+  q.set('source', RP.source);
+  if ($('rp-modele').value) q.set('modele', $('rp-modele').value);
+  if ($('rp-risque').value) q.set('risque_max', $('rp-risque').value);
+  if ($('rp-benefice').value.trim()) q.set('benefice_net_min', String(euros($('rp-benefice').value)));
+  if ($('rp-temps').value.trim()) q.set('temps_max', $('rp-temps').value.trim());
+  q.set('tri', $('rp-tri').value || 'benefice_net');
+  if ($('rp-hist').checked) q.set('historique', '1');
+  return q.toString();
+}
+async function loadReparation() {
+  const data = await api('api/reparations/opportunites?' + queryReparation());
+  renderReparation(data);
+  if (!RP.pret) preparerSimulateur(data);
+  simulerReparation();
+}
+function renderReparation(p) {
+  p = p || {};
+  const k = p.kpis || {}, risque = k.risque || {};
+  $('nav-reparation').textContent = k.nb_telephones || '';
+  $('rp-kpis').replaceChildren(
+    tile('À réparer', num(k.nb_telephones), 'téléphones uniquement'),
+    tile('Budget nécessaire', eur(k.budget_total_eur), 'achat + pièces + frais'),
+    tile('Temps estimé', k.temps_total_minutes ? (k.temps_total_heures + ' h') : '—', num(k.temps_total_minutes) + ' min au total'),
+    tile('Bénéfice net possible', signeE(k.benefice_net_cumule_eur), 'URSSAF ' + pct((p.taux_urssaf || 0) * 100), { cls: tone(k.benefice_net_cumule_eur) }),
+    tile('Risque faible', num(risque.faible), 'score < 35'),
+    tile('Risque moyen', num(risque.moyen), 'score 35–64'),
+    tile('Risque élevé', num(risque.eleve), num(k.nb_a_eviter) + ' à éviter', { cls: risque.eleve ? 'neg' : '' })
+  );
+  $('rp-sub').textContent = (p.nb || 0) + ' téléphone(s) · source ' + (p.source || 'tout');
+  const sel = $('rp-modele');
+  if (sel.options.length <= 1) {
+    (p.modeles || []).forEach(m => sel.append(h('option', { value: m, text: m })));
+  }
+  const tb = $('rp-table').querySelector('tbody');
+  const rows = p.opportunites || [];
+  if (!rows.length) return emptyRow(tb, 8, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.');
+  tb.replaceChildren(...rows.map(x => h('tr', {},
+    h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null),
+    h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
+    h('td', {}, h('div', { class: 'rp-pannes' }, (x.pannes_libelles || []).map(l => badge(l, 'neutral')))),
+    h('td', { class: 'num', title: 'Achat ' + eur(x.prix_achat_eur) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
+    h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
+    h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
+    h('td', { class: 'num ' + tone(x.benefice_net_eur), text: signeE(x.benefice_net_eur) }),
+    h('td', { class: 'num', text: eur(x.euro_par_heure) })
+  )));
+  $('rp-risque-aide').replaceChildren(
+    h('p', { text: 'Le score va de 0 à 100. Un iCloud / FMI bloqué, une carte mère suspecte ou un flip non rentable passe en risque élevé et « À éviter ».' }),
+    h('ul', {},
+      h('li', { text: 'Faible : réparation simple, marge correcte, pièces disponibles.' }),
+      h('li', { text: 'Moyen : Face ID inconnu, iCloud non confirmé, pièce à commander ou 3 pannes.' }),
+      h('li', { text: 'Élevé : iCloud bloqué, oxydation / carte mère, cumul lourd ou bénéfice net négatif.' })
+    )
+  );
+}
+function preparerSimulateur(p) {
+  const sel = $('rp-sim-modele');
+  if (!sel.options.length) {
+    (p.modeles || []).forEach(m => sel.append(h('option', { value: m, text: m })));
+    sel.value = (p.modeles || []).includes('iPhone 13') ? 'iPhone 13' : (p.modeles || [''])[0];
+  }
+  const catalogue = p.pannes || DEFAUTS.map(([k, lab]) => ({ cle: k, libelle: lab }));
+  $('rp-sim-pannes').replaceChildren(...catalogue.map(d => h('button', {
+    type: 'button', class: 'chip' + (RP.pannes.has(d.cle) ? ' on' : ''),
+    'aria-pressed': RP.pannes.has(d.cle) ? 'true' : 'false', text: d.libelle,
+    on: { click: e => {
+      RP.pannes.has(d.cle) ? RP.pannes.delete(d.cle) : RP.pannes.add(d.cle);
+      e.currentTarget.classList.toggle('on');
+      e.currentTarget.setAttribute('aria-pressed', RP.pannes.has(d.cle));
+      simulerReparation();
+    } }
+  })));
+  RP.pret = true;
+}
+let rpTimer = 0;
+function simulerReparation() {
+  clearTimeout(rpTimer);
+  rpTimer = setTimeout(async () => {
+    const out = $('rp-sim-out');
+    const achat = euros($('rp-sim-achat').value);
+    const revente = euros($('rp-sim-revente').value);
+    if (achat === null || !(achat >= 0)) {
+      out.replaceChildren(h('p', { class: 'muted', text: "Indique un prix d'achat en euros." }));
+      return;
+    }
+    const corps = { modele: $('rp-sim-modele').value, prix_achat: achat, defauts: [...RP.pannes] };
+    if (revente !== null && revente > 0) corps.prix_revente_estime = revente;
+    try {
+      const r = await api('api/reparations/simuler', corps);
+      out.replaceChildren(
+        h('div', { class: 'rp-sim-grid' },
+          h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') })),
+          h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
+          h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
+          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: 'marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
+        ),
+        r.a_eviter ? h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }) : null,
+        h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f })))
+      );
+    } catch (err) { out.replaceChildren(h('p', { class: 'muted', text: err.message })); }
+  }, 180);
+}
+document.querySelectorAll('#rp-source button').forEach(b => b.onclick = () => {
+  RP.source = b.dataset.s;
+  document.querySelectorAll('#rp-source button').forEach(x => x.classList.toggle('on', x === b));
+  loadView(true);
+});
+['rp-modele', 'rp-risque', 'rp-tri', 'rp-hist'].forEach(id => { if ($(id)) $(id).onchange = () => loadView(true); });
+['rp-benefice', 'rp-temps'].forEach(id => { if ($(id)) $(id).onchange = () => loadView(true); });
+if ($('rp-sim-modele')) $('rp-sim-modele').onchange = simulerReparation;
+if ($('rp-sim-achat')) $('rp-sim-achat').oninput = simulerReparation;
+if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
 
 /* =====================================================================
    Argus & réparation
@@ -2244,6 +2380,7 @@ function commandes() {
     { groupe: 'Actions', label: 'Enregistrer un dossier litige Vinted', icone: 'shield', run: () => { go('alertes'); ouvrirLitige(null); } },
     { groupe: 'Actions', label: 'Créer un backup vérifié SHA-256', icone: 'shield', run: () => { go('alertes'); $('bk-creer').click(); } },
     { groupe: 'Actions', label: 'Entrée / sortie de pièce iPhone', icone: 'argus', run: () => { go('argus'); setTimeout(() => $('pc-quantite').focus(), 50); } },
+    { groupe: 'Actions', label: 'Téléphones à réparer', icone: 'wrench', run: () => go('reparation') },
     { groupe: 'Actions', label: 'Fixer mes objectifs du mois', icone: 'trend', run: () => { go('croissance'); $('ob-edit').click(); } },
     { groupe: 'Actions', label: 'Contrôler un iPhone avant revente', icone: 'check', run: async () => { go('argus'); if (!DG.data) renderDiagnostics(await api('api/reparation/diagnostics').catch(() => null)); ouvrirDiagnostic(null); } },
     { groupe: 'Actions', label: 'Calendrier de publication', icone: 'studio', run: () => { go('revente'); setTimeout(() => $('calendrier').scrollIntoView({ block: 'start' }), 50); } },
