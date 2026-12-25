@@ -8,6 +8,7 @@ sans tzdata (``securite_vinted.FUSEAU``).
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -252,6 +253,33 @@ def _vide():
     return {"version": 1, "colis": []}
 
 
+_VERROU = threading.Lock()
+
+
+class ColisIntrouvable(ValueError):
+    code_http = 404
+
+
+class FichierColisIllisible(ValueError):
+    code_http = 409
+
+
+def _stock_pour_ecrire(root, chemin):
+    """Stock à fusionner ; un fichier existant mais illisible n'est jamais remplacé."""
+    cible = chemin_stockage(root, chemin)
+    if cible.is_file() and cible.stat().st_size:
+        try:
+            data = lire_json(cible)
+        except (OSError, ValueError, TypeError) as exc:
+            raise FichierColisIllisible(cible.name + " illisible, rien n'a été enregistré") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("colis"), list):
+            raise FichierColisIllisible(cible.name + " illisible, rien n'a été enregistré")
+    try:
+        return charger_colis(root, chemin)
+    except (OSError, ValueError, TypeError) as exc:
+        raise FichierColisIllisible(cible.name + " illisible, rien n'a été enregistré") from exc
+
+
 def charger_colis(root=None, chemin=None):
     cible = chemin_stockage(root, chemin)
     if not cible.is_file():
@@ -314,7 +342,7 @@ def valider_colis(data, partiel=False):
     if "deal_id" in data:
         try:
             out["deal_id"] = int(data.get("deal_id"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError("deal_id invalide") from None
     if "notes" in data:
         out["notes"] = _texte(data.get("notes") or "", 400)
@@ -322,8 +350,14 @@ def valider_colis(data, partiel=False):
 
 
 def enregistrer_colis(data, root=None, chemin=None, maintenant=None):
-    """Ajoute ou met à jour un colis. Écriture JSON atomique."""
-    stock = charger_colis(root, chemin)
+    """Ajoute ou met à jour un colis. Lecture, fusion et écriture sous verrou."""
+    with _VERROU:
+        return _enregistrer_colis(data, root, chemin, maintenant)
+
+
+def _enregistrer_colis(data, root=None, chemin=None, maintenant=None):
+    """Écriture JSON atomique ; à appeler sous ``_VERROU``."""
+    stock = _stock_pour_ecrire(root, chemin)
     existants = list(stock.get("colis") or [])
     ident = str((data or {}).get("id") or "").strip()
     actuel = None
@@ -335,7 +369,7 @@ def enregistrer_colis(data, root=None, chemin=None, maintenant=None):
                 index = i
                 break
         if actuel is None:
-            raise ValueError("Colis introuvable")
+            raise ColisIntrouvable("Colis introuvable")
         propre = valider_colis(data, partiel=True)
     else:
         propre = valider_colis(data, partiel=False)

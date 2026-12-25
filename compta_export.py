@@ -97,7 +97,9 @@ def _cle_recente(row):
 
 def _totaux(rows):
     achats = frais = pieces = ventes = cout_vendus = 0
-    for r in rows:
+    # Les achats annulés ne comptent pas (comme crm.pnl et le kanban).
+    actifs = [r for r in rows if r.get("statut") != "annule"]
+    for r in actifs:
         achats += int(r.get("prix_achat_cts") or 0)
         frais += int(r.get("frais_vinted_cts") or 0)
         pieces += int(r.get("cout_reparation_cts") or 0)
@@ -111,7 +113,7 @@ def _totaux(rows):
     profit = ventes - cout_vendus
     roi = round(profit * 100 / cout_vendus, 2) if cout_vendus else 0.0
     return {
-        "nb": len(rows),
+        "nb": len(actifs),
         "achats": achats,
         "frais": frais,
         "pieces": pieces,

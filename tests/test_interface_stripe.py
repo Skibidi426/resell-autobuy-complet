@@ -608,7 +608,8 @@ class RoutesVague3(Routes):
         ]:
             with self.subTest(corps=corps):
                 code, r = self._post(corps)
-                self.assertEqual(code, 400)
+                # Colis introuvable : 404 ; données refusées : 400.
+                self.assertEqual(code, 404 if "id" in corps else 400)
                 self.assertIn("error", r)
         self.assertEqual(self._json("/api/colis/suivi")["nb"], 0)
         # Écriture sans Origin locale : refusée (même garde que les autres POST).
@@ -907,7 +908,7 @@ class RoutesVague4(Routes):
             with self.subTest(corps=corps):
                 code, body, _ = self._req("POST", "/api/litiges/enregistrer", corps)
                 self.assertEqual(code, 400)
-        self.assertEqual(self._req("GET", "/api/litiges/export?id=inconnu")[0], 400)
+        self.assertEqual(self._req("GET", "/api/litiges/export?id=inconnu")[0], 404)
         self.assertEqual(self._req("GET", "/api/litiges/inconnu")[0], 404)
 
     def test_backups_sha256_verifies_sans_secret(self):

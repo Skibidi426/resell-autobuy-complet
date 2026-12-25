@@ -194,7 +194,7 @@ def _poids_grammes(valeur):
         return None
     try:
         n = int(round(float(str(valeur).replace(",", ".").replace(" ", ""))))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Poids du colis invalide") from exc
     if n <= 0 or n > 50_000:
         raise ValueError("Poids du colis hors bornes (1–50000 g)")
@@ -294,6 +294,30 @@ def chemin_stockage(root=None, chemin=None):
 
 def _vide():
     return {"version": 1, "dossiers": []}
+
+
+class DossierIntrouvable(ValueError):
+    code_http = 404
+
+
+class FichierLitigesIllisible(ValueError):
+    code_http = 409
+
+
+def _stock_pour_ecrire(root, chemin):
+    """Stock à fusionner ; un fichier existant mais illisible n'est jamais remplacé."""
+    cible = chemin_stockage(root, chemin)
+    if cible.is_file() and cible.stat().st_size:
+        try:
+            data = lire_json(cible)
+        except (OSError, ValueError, TypeError) as exc:
+            raise FichierLitigesIllisible(cible.name + " illisible, rien n'a été enregistré") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("dossiers"), list):
+            raise FichierLitigesIllisible(cible.name + " illisible, rien n'a été enregistré")
+    try:
+        return charger_dossiers(root, chemin)
+    except (OSError, ValueError, TypeError) as exc:
+        raise FichierLitigesIllisible(cible.name + " illisible, rien n'a été enregistré") from exc
 
 
 def charger_dossiers(root=None, chemin=None):
@@ -405,7 +429,7 @@ def enregistrer_dossier(data, root=None, chemin=None, maintenant=None):
     if not isinstance(data, dict):
         raise ValueError("Corps JSON attendu")
     with _VERROU:
-        stock = charger_dossiers(root, chemin)
+        stock = _stock_pour_ecrire(root, chemin)
         ident = str(data.get("id") or "").strip()
         precedent = None
         if ident:
@@ -428,7 +452,7 @@ def trouver_dossier(ident, root=None, chemin=None):
     for fiche in charger_dossiers(root, chemin).get("dossiers") or []:
         if str(fiche.get("id")) == ident:
             return dict(fiche)
-    raise ValueError("Dossier litige introuvable")
+    raise DossierIntrouvable("Dossier litige introuvable")
 
 
 def texte_reponse_vinted(dossier, maintenant=None):
