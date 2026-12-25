@@ -27,19 +27,14 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 
 ## 3. Où on en est
 
-`master` contient les PR 1 à 36. Quatre PR attendent, **à fusionner dans cet ordre** :
+`master` contient les PR 1 à 39. Les PR 37, 38 et 39 ont été fusionnées le 25/12 à 07h55, et le résultat est identique au code testé. Une PR attend :
 
 | PR | Contenu | CI |
 |---|---|---|
-| [37](https://github.com/Skibidi426/resell-autobuy-complet/pull/37) | Répare la CI Windows, qui était rouge sur `master` : réponse lente, création du CRM, connexions refusées | verte |
-| [38](https://github.com/Skibidi426/resell-autobuy-complet/pull/38) | Pièces iPhone, radar des prix, dossiers litiges, sauvegardes | verte |
-| [39](https://github.com/Skibidi426/resell-autobuy-complet/pull/39) | Objectifs, capital, gain par heure, étiquettes, contrôle iPhone, calendrier. Corrige aussi l'Argus toujours vide et l'IA appelée alors qu'elle est coupée | en cours |
 | [40](https://github.com/Skibidi426/resell-autobuy-complet/pull/40) | URSSAF : vraie date de vente, vente comptée trop tôt, plafond 2026 | en cours |
 
-Les PR 38, 39 et 40 partent chacune de la précédente. Après chaque fusion, vérifier que la suivante vise bien `master` avant de la fusionner.
-
 **Sur le PC**
-- `Documents\Resell-Autobuy` : le vrai bot, **en marche**, en retard de 23 commits sur `master`. Ne pas le mettre à jour pendant qu'il tourne.
+- `Documents\Resell-Autobuy` : le vrai bot, **en marche**, en retard sur `master`. Ne pas le mettre à jour pendant qu'il tourne.
 - `Documents\Resell-Autobuy-Test` : copie de test sur la branche de la PR 40, en simulation, port 47833, avec son propre Python (`.venv`). Se lance avec `Lancer-Test.bat`. Elle ne se connecte ni à Discord ni à Vinted.
 - Le Python du PC n'a pas le paquet `anthropic` : sans effet tant que `ia_active = false`, mais 7 tests de `test_connecteur_ia.py` y échouent. À installer pendant T3.
 
@@ -49,9 +44,9 @@ Les PR 38, 39 et 40 partent chacune de la précédente. Après chaque fusion, v�
 
 | N° | Tâche | Qui | État |
 |---|---|---|---|
-| T1 | Relire les PR 37, 38, 39 et 40 | Grok | à attribuer |
-| T2 | Autoriser puis faire les fusions, dans l'ordre | Propriétaire, puis Grok ou Claude | bloqué par T1 |
-| T3 | Mettre à jour le vrai bot sur le PC, bot fermé | Claude | bloqué par T2 et l'arrêt du bot |
+| T1 | Relire la PR 40 | Grok | à attribuer |
+| T2 | Fusionner la PR 40 | Propriétaire, puis Grok ou Claude | bloqué par T1 |
+| T3 | Mettre à jour le vrai bot sur le PC, bot fermé | Claude | attend que le propriétaire ferme le bot |
 | T4 | Décider des deux points de sécurité de l'autocop (section 5) | Propriétaire | à attribuer |
 | T5 | Essai réel d'AUTOBUY puis de l'autocop (jalon J4 de `PLAN-ACIER.md`) | Propriétaire | bloqué par T4 |
 | T6 | Trier les vieilles branches `cursor/*`, `claude/*`, `opencode/*` : lesquelles supprimer | Grok | à attribuer |
@@ -94,5 +89,6 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 — Claude — PR 37, 38 et 39 constatées dans `master` (fusion non faite par Claude). PR 40 redirigée vers `master`.
 - 25/12/2026 — Claude — PR 40 ouverte (déclarations URSSAF). Tableau de la copie de test démarré, pages vérifiées, puis arrêté.
 - 25/12/2026 — Claude — Création du document. PR 37, 38 et 39 ouvertes. Copie de test installée sur le PC. En attente des tâches de Grok.
