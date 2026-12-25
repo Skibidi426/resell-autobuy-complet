@@ -179,6 +179,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._crm_get(chemin)
             if chemin.startswith("/api/autocop/"):
                 return self._autocop_get(chemin)
+            if chemin == "/api/revente/calendrier":
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(self.path, s.root, s.cfg, query=self._qs())
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
                 return self._revente_get(chemin)
             if chemin.startswith("/api/systeme/"):
