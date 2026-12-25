@@ -1969,24 +1969,38 @@ async function loadRegles() {
 }
 $('pause-autocop').onclick = async () => { try { await api('api/autocop/pause', { actif: true }); toast('Pause d’urgence Autocop activée'); } catch (err) { toast(err.message); } loadView(true); };
 $('reprendre-autocop').onclick = async () => { try { await api('api/autocop/pause', { actif: false }); toast('Règles Autocop reprises'); } catch (err) { toast(err.message); } loadView(true); };
+// Les passages de l'annonce qui expliquent un refus ou un doute.
+function lectureAnnonce(lu) {
+  if (lu.erreur) return h('p', { class: 'small', text: 'Lecture de l’annonce indisponible (' + lu.erreur + ') : ce verdict ne tient compte que des règles.' });
+  const passages = (lu.refus || []).length ? lu.refus : lu.doutes || [];
+  const [texte, ton] = { refus: ['Refusée', 'bad'], doute: ['À vérifier', 'warn'], ok: ['Rien d’inquiétant', 'ok'] }[lu.verdict] || [lu.verdict, 'neutral'];
+  return h('div', { id: 'sim-lecture' },
+    h('p', {}, 'Lecture de l’annonce : ', badge(texte, ton)),
+    passages.length ? h('ul', { class: 'small' }, passages.slice(0, 6).map(p => h('li', { text: p.raison + (p.extrait && p.extrait !== p.raison ? ' : « ' + p.extrait + ' »' : '') }))) : '',
+    lu.motif ? h('p', { class: 'small', text: 'Le chercheur l’écarte avant les règles : ' + lu.motif }) : '');
+}
 const DECISION_VERDICT = { autobuy: 'ok', autocop: 'ok', achete: 'ok', alerte: 'warn', rejet: 'bad' };
 $('sim-go').onclick = async () => {
   const box = $('sim-out'), btn = $('sim-go');
   btn.disabled = true; btn.textContent = 'Simulation…';
   try {
-    const x = await api('api/autocop/simuler', { prix: $('sim-prix').value, titre: $('sim-titre').value, description: $('sim-desc').value, avis_vendeur: $('sim-avis').value, note_vendeur: $('sim-note').value });
+    const fiche = { prix: $('sim-prix').value, titre: $('sim-titre').value, description: $('sim-desc').value, avis_vendeur: $('sim-avis').value, note_vendeur: $('sim-note').value };
+    const [x, lu] = await Promise.all([api('api/autocop/simuler', fiche, 'POST', 20000), api('api/annonce/lecture', fiche, 'POST', 20000).catch(err => ({ erreur: err.message }))]);
+    // Les règles ne voient pas tout : le chercheur peut écarter l'annonce avant elles.
+    const ecartee = !!lu.motif && x.decision !== 'rejet';
     const ring = h('div', { class: 'score-ring', title: 'Score de confiance', style: { '--v': String(x.score_confiance || 0) } }, h('span', { text: String(x.score_confiance ?? '—') }));
     ring.style.setProperty('--v', String(x.score_confiance || 0));
     box.replaceChildren(h('div', { class: 'verdict' },
-      h('div', { class: 'verdict-head' }, h('div', {}, h('strong', { text: 'Verdict · ' + (x.decision || '') }), ' ', badge(((x.regle || {}).nom) || 'aucune règle', DECISION_VERDICT[x.decision] || 'neutral')), ring),
+      h('div', { class: 'verdict-head' }, h('div', {}, h('strong', { text: 'Verdict · ' + (ecartee ? 'écartée' : x.decision || '') }), ' ', badge(((x.regle || {}).nom) || 'aucune règle', ecartee ? 'neutral' : DECISION_VERDICT[x.decision] || 'neutral')), ring),
       h('div', { class: 'verdict-body' },
-        h('p', { text: (x.texte || '').replace(/\*\*/g, '') }),
+        lectureAnnonce(lu),
+        h('p', { text: (ecartee ? 'Règles seules : ' : '') + (x.texte || '').replace(/\*\*/g, '') }),
         dl([
           ['Modèle détecté', [x.modele, x.stockage_go ? x.stockage_go + ' Go' : '', x.batterie_pct ? 'batterie ' + x.batterie_pct + ' %' : ''].filter(Boolean).join(' · ') || '—'],
           ['Coût réparation', eur(x.cout_reparation || 0)],
           ['Coût total · revente', eur(x.cout_total) + ' → ' + eur(x.prix_revente)],
           ['Marge nette · ROI', h('b', { class: tone(x.marge_nette), text: signeE(x.marge_nette || 0) + ' · ' + pct(x.roi_pct || 0) })],
-          ['Défauts', (x.defauts || []).join(', ') || 'aucun'],
+          ['Défauts', (x.defauts || []).join(', ') || ((lu.refus || []).length ? 'voir ce qui a été lu, au-dessus' : 'aucun')],
           ['Red flags', (x.red_flags || []).length ? h('span', {}, ...(x.red_flags || []).map(f => badge(f, 'bad'))) : 'aucun'],
           x.vague && ['Description', badge('vague', 'warn')]
         ]),
