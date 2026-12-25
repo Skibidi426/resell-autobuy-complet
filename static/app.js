@@ -187,7 +187,7 @@ async function loadView(force) {
   if (!force && !LIVE_VIEWS.has(v)) return;
   if (document.querySelector('dialog[open]') && !force) return;
   S.loading[v] = true;
-  try { await fn(); } catch (e) { /* hors ligne : la barre d'état l'affiche déjà */ }
+  try { await fn(force); } catch (e) { /* hors ligne : la barre d'état l'affiche déjà */ }
   finally { S.loading[v] = false; }
 }
 
@@ -1045,7 +1045,8 @@ $('rv-studio').onclick = () => {
    Argus & réparation
    ===================================================================== */
 async function loadArgus() {
-  const [argus, couts] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts')]);
+  const [argus, couts, pieces] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8')]);
+  if (pieces) { PC.data = pieces; renderPieces(pieces); }
   const box = $('argus');
   const mods = (argus && argus.modeles) || [];
   if (!mods.length) box.replaceChildren(empty('L’argus se remplit au fil de la veille : aucune annonce enregistrée pour l’instant.'));
@@ -1099,6 +1100,138 @@ function calculMarge() {
 $('rep-modele').onchange = calculMarge;
 $('rep-achat').oninput = $('rep-revente').oninput = calculMarge;
 
+/* Pièces détachées iPhone & capacité de réparation
+   (/api/pieces/stock, POST /api/pieces/mouvement). Clés alignées sur
+   stock_pieces.TYPES_PIECES / TYPES_MOUVEMENT ; le serveur revalide tout. */
+const PIECES_STOCK = {
+  ecran_oled: 'Écran OLED',
+  ecran_lcd: 'Écran LCD',
+  batterie: 'Batterie',
+  vitre_arriere: 'Vitre arrière',
+  connecteur_charge: 'Connecteur de charge',
+  camera: 'Caméra',
+  kit_joints: 'Kit joints'
+};
+const PIECES_MOUVEMENTS = {
+  entree: ['Entrée', 'recalcule le PMP'],
+  sortie_reparation: ['Sortie réparation', 'décrémente le stock'],
+  ajustement: ['Inventaire', 'fixe la quantité comptée']
+};
+// Défaut iPhone → pièce consommée (l'écran suit le type du modèle : OLED ou LCD).
+const PIECES_DEFAUTS = [['ecran', 'Écran cassé'], ['batterie', 'Batterie faible'], ['vitre_arriere', 'Dos cassé'], ['connecteur_charge', 'Connecteur'], ['camera', 'Caméra HS'], ['kit_joints', 'Joints']];
+const PC = { filtre: 'stock', type: 'entree', data: null };
+const pieceLabel = k => PIECES_STOCK[k] || String(k || '—').replace(/_/g, ' ');
+function renderPieces(p) {
+  const articles = p.articles || [], alertes = p.alertes || [], caps = p.capacite_reparation || [];
+  const ruptures = alertes.filter(a => a.niveau === 'rupture').length;
+  const reparables = caps.reduce((a, c) => a + (Number(c.capacite) || 0), 0);
+  const meilleur = caps.slice().sort((a, b) => (b.capacite || 0) - (a.capacite || 0))[0];
+  const unites = articles.reduce((a, x) => a + (Number(x.quantite) || 0), 0);
+  $('pc-kpis').replaceChildren(
+    tile('Valeur immobilisée', eur(p.valeur_immobilisee_eur), num(unites) + ' pièce(s) au PMP'),
+    tile('Références suivies', num(p.nb_articles), 'modèle × type de pièce'),
+    tile('Alertes stock', num(p.nb_alertes), ruptures ? num(ruptures) + ' rupture(s)' : 'aucune rupture', { cls: p.nb_alertes ? 'neg' : '' }),
+    tile('Réparables maintenant', num(reparables), 'remises à neuf complètes', { cls: reparables ? 'pos' : '' }),
+    tile('Meilleure capacité', meilleur && meilleur.capacite ? meilleur.modele : '—', meilleur && meilleur.capacite ? num(meilleur.capacite) + ' téléphone(s) complets' : 'aucun kit complet')
+  );
+  // Matrice modèle × défaut : chaque cellule = réparations possibles pour ce défaut.
+  const qte = (c, k) => Number((c.pieces || {})[k === 'ecran' ? c.ecran : k]) || 0;
+  const lignes = PC.filtre === 'tous' ? caps : caps.filter(c => PIECES_DEFAUTS.some(([k]) => qte(c, k) > 0));
+  const maxQ = Math.max(1, ...caps.flatMap(c => PIECES_DEFAUTS.map(([k]) => qte(c, k))));
+  const t = $('pc-capacite');
+  t.querySelector('thead').replaceChildren(h('tr', {}, h('th', { text: 'Modèle' }), ...PIECES_DEFAUTS.map(([, lab]) => h('th', { class: 'num', text: lab })), h('th', { class: 'num', text: 'Remise à neuf' })));
+  $('pc-cap-sub').textContent = PC.filtre === 'tous' ? caps.length + ' modèles gérés' : lignes.length + ' modèle(s) avec pièces en stock';
+  const tb = t.querySelector('tbody');
+  if (!lignes.length) emptyRow(tb, PIECES_DEFAUTS.length + 2, 'Aucune pièce en stock. Enregistre une entrée pour calculer la capacité de réparation.');
+  else tb.replaceChildren(...lignes.map(c => h('tr', {},
+    h('td', { class: 'title' }, c.modele, ' ', badge(c.ecran === 'ecran_lcd' ? 'LCD' : 'OLED', c.ecran === 'ecran_lcd' ? 'neutral' : 'accent')),
+    ...PIECES_DEFAUTS.map(([k, lab]) => {
+      const n = qte(c, k);
+      return h('td', { class: 'heat' + (n ? '' : ' nul'), title: lab + ' · ' + pieceLabel(k === 'ecran' ? c.ecran : k) + ' : ' + n + ' en stock', text: String(n), style: n ? { background: 'color-mix(in srgb, var(--series-1) ' + Math.round(6 + 22 * n / maxQ) + '%, transparent)' } : null });
+    }),
+    h('td', { class: 'num' }, c.capacite ? badge(num(c.capacite) + ' prêt(s)', 'ok') : h('span', { class: 'dim', text: '0' })))));
+  // Stock & PMP
+  const etat = new Map(alertes.map(a => [a.modele + '|' + a.piece, a.niveau]));
+  $('pc-valeur').textContent = eur(p.valeur_immobilisee_eur) + ' immobilisés · PMP recalculé à chaque entrée';
+  const tbs = $('pc-table').querySelector('tbody');
+  if (!articles.length) emptyRow(tbs, 7, 'Inventaire vide.');
+  else tbs.replaceChildren(...articles.map(a => {
+    const niv = etat.get(a.modele + '|' + a.piece);
+    return h('tr', { class: niv ? 'has-alert' : null },
+      h('td', { class: 'title', text: a.modele }),
+      h('td', { class: 'dim', text: pieceLabel(a.piece) }),
+      h('td', { class: 'num' }, h('b', { text: num(a.quantite) })),
+      h('td', { class: 'num dim', text: num(a.seuil_alerte) }),
+      h('td', { class: 'num', text: a.quantite ? eur(a.pmp_eur) : '—' }),
+      h('td', { class: 'num', text: eur(a.valeur_eur) }),
+      h('td', {}, niv === 'rupture' ? badge('Rupture', 'bad') : niv === 'stock_bas' ? badge('Stock bas', 'warn') : badge('OK', 'ok')));
+  }));
+  // Alertes
+  const cnt = $('pc-alertes-count');
+  cnt.className = 'badge ' + (ruptures ? 'bad' : alertes.length ? 'warn' : 'ok');
+  cnt.textContent = alertes.length ? num(alertes.length) + ' à réassortir' : 'Stock sain';
+  $('pc-alertes').replaceChildren(alertes.length
+    ? h('div', { class: 'mini' }, alertes.slice(0, 6).map(a => h('div', {},
+      h('strong', { text: a.modele + ' · ' + pieceLabel(a.piece) }),
+      h('small', { text: (a.niveau === 'rupture' ? 'Rupture' : 'Stock bas') + ' · seuil ' + num(a.seuil_alerte) + (a.pmp_eur ? ' · PMP ' + eur(a.pmp_eur) : '') }),
+      h('span', { class: 'num ' + (a.niveau === 'rupture' ? 'neg' : 'warn'), text: num(a.quantite) }))))
+    : empty('Aucune pièce sous son seuil d’alerte.'));
+  // Mouvements
+  const mv = p.mouvements || [];
+  $('pc-mouvements').replaceChildren(mv.length
+    ? h('div', { class: 'mini' }, mv.slice(0, 6).map(m => h('div', { title: m.note || '' },
+      h('strong', { text: m.modele + ' · ' + pieceLabel(m.piece) }),
+      h('small', { text: (PIECES_MOUVEMENTS[m.type] || [m.type])[0] + ' · ' + (m.horodatage ? new Date(m.horodatage).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + (m.prix_unitaire !== null && m.prix_unitaire !== undefined ? ' · ' + eur(m.prix_unitaire) + ' / u' : '') }),
+      h('span', { class: 'num ' + (m.quantite_apres > m.quantite_avant ? 'pos' : m.quantite_apres < m.quantite_avant ? 'neg' : ''), text: num(m.quantite_avant) + ' → ' + num(m.quantite_apres) }))))
+    : empty('Aucun mouvement enregistré.'));
+  // Formulaire : listes servies par le backend (modèles et types gérés).
+  const selM = $('pc-modele'), selP = $('pc-piece');
+  if (!selM.options.length && (p.modeles || []).length) {
+    selM.replaceChildren(...p.modeles.map(m => h('option', { value: m, text: m })));
+    selM.value = p.modeles.includes('iPhone 13') ? 'iPhone 13' : p.modeles[0];
+  }
+  if (!selP.options.length && (p.types_pieces || []).length) selP.replaceChildren(...p.types_pieces.map(k => h('option', { value: k, text: pieceLabel(k) })));
+  majTypeMouvement();
+}
+function majTypeMouvement() {
+  const t = PC.type, [lab, aide] = PIECES_MOUVEMENTS[t];
+  document.querySelectorAll('#pc-type button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('pc-type-hint').textContent = lab + ' · ' + aide;
+  $('pc-qte-label').textContent = t === 'ajustement' ? 'Quantité comptée' : 'Quantité';
+  $('pc-prix').required = t === 'entree';
+  $('pc-prix').placeholder = t === 'entree' ? '38,50' : 'Optionnel';
+  $('pc-prix-field').hidden = t === 'sortie_reparation';
+}
+document.querySelectorAll('#pc-type button').forEach(b => b.onclick = () => { PC.type = b.dataset.t; majTypeMouvement(); });
+document.querySelectorAll('#pc-filtre button').forEach(b => b.onclick = () => {
+  PC.filtre = b.dataset.f;
+  document.querySelectorAll('#pc-filtre button').forEach(x => x.classList.toggle('on', x === b));
+  if (PC.data) renderPieces(PC.data);
+});
+$('pc-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = $('pc-out'), d = Object.fromEntries(new FormData(f));
+  const corps = { type: PC.type, modele: d.modele, piece: d.piece, quantite: String(d.quantite || '').trim(), note: d.note || '' };
+  if (PC.type !== 'sortie_reparation' && String(d.prix_unitaire || '').trim()) {
+    const prix = euros(d.prix_unitaire);
+    if (isNaN(prix) || prix < 0) { out.textContent = 'Prix unitaire invalide'; out.className = 'bad'; return; }
+    corps.prix_unitaire = prix;
+  }
+  if (String(d.article_crm_id || '').trim()) corps.article_crm_id = String(d.article_crm_id).trim();
+  out.textContent = ''; out.className = '';
+  $('pc-go').disabled = true;
+  try {
+    const r = await api('api/pieces/mouvement', corps);
+    const m = r.mouvement || {}, a = r.article || {};
+    out.textContent = pieceLabel(m.piece) + ' ' + m.modele + ' : ' + num(m.quantite_avant) + ' → ' + num(m.quantite_apres) + ' · PMP ' + eur(a.pmp_eur);
+    out.className = 'ok';
+    toast((PIECES_MOUVEMENTS[m.type] || [m.type])[0] + ' enregistrée · ' + m.modele + ' · ' + pieceLabel(m.piece));
+    f.elements.quantite.value = ''; f.elements.prix_unitaire.value = ''; f.elements.note.value = ''; f.elements.article_crm_id.value = '';
+    if (r.stock) { PC.data = r.stock; renderPieces(r.stock); }
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+  finally { $('pc-go').disabled = false; }
+};
+
 /* =====================================================================
    Croissance du capital & top opportunités
    (/api/croissance/simulation, /api/opportunites/classement)
@@ -1129,9 +1262,12 @@ async function loadCroissance() {
     const v = euros($(id).value);
     if (v !== null && !isNaN(v) && v >= 0) q.set(k, String(v));
   }
-  const [sim, op] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15')]);
+  // Le radar relit l'historique CRM : inutile de le recalculer à chaque frappe des paramètres.
+  const radarFrais = Date.now() - RADAR.at > 30000;
+  const [sim, op, radar] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null)]);
   if (sim) renderCroissance(sim);
   if (op) renderOpportunites(op);
+  if (radar) { RADAR.at = Date.now(); renderRadar(radar); }
 }
 function renderCroissance(sim) {
   const sc = sim.scenarios || {}, re = sim.courbe || [], pr = (sc.prudent || {}).courbe || [], ag = (sc.agressif || {}).courbe || [];
@@ -1203,6 +1339,68 @@ function renderOpportunites(op) {
       h('td', { class: 'num ' + tone(x.marge_estimee_eur), text: x.marge_estimee_eur === null || x.marge_estimee_eur === undefined ? '—' : signeE(x.marge_estimee_eur) }),
       h('td', {}, score),
       h('td', {}, badge(vlab, vton)),
+      h('td', { class: 'row-actions' }, boutonOuvrir(x.url)));
+  }));
+}
+
+/* Radar tendances marché & heures d'or (/api/marche/tendances).
+   Niches alignées sur radar_tendances.NICHES ; heures en Europe/Paris. */
+const RADAR = { at: 0 };
+const fleche = v => v === null || v === undefined ? '' : v > 0.5 ? '↑ ' : v < -0.5 ? '↓ ' : '→ ';
+const pctSigne = v => v === null || v === undefined || isNaN(Number(v)) ? '—' : (v > 0 ? '+' : '') + nf.format(v) + ' %';
+const nicheBadge = n => badge(n, /^iPhone/.test(n || '') ? 'info' : 'accent');
+function renderRadar(r) {
+  const hd = r.heures_dor || {}, arb = r.arbitrage || {}, top = (hd.heures || [])[0];
+  const seuil = r.seuil_sous_cote_pct || arb.seuil_pct || 25;
+  $('mt-kpis').replaceChildren(
+    tile('Observations', num(r.nb_observations), 'DDR5 16/32 Go · iPhone 11–15'),
+    tile('Pépites repérées', num(hd.nb_pepites), '> ' + seuil + ' % sous la médiane'),
+    tile('Heure d’or n° 1', top ? top.creneau : '—', top ? num(top.nb_pepites) + ' pépite(s) · ' + (hd.fuseau || 'Europe/Paris') : 'pas assez d’historique'),
+    tile('Sous-cotes', num(arb.nb_sous_cotes), num((arb.lots_fort_levier || []).length) + ' lot(s) à fort levier', { cls: arb.nb_sous_cotes ? 'pos' : '' })
+  );
+  $('mt-sub').textContent = 'prix unitaire · lots ramenés à la pièce · ' + (r.genere_le ? 'calculé à ' + new Date(r.genere_le).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '');
+  const tb = $('mt-tendances').querySelector('tbody');
+  const tend = r.tendances || [];
+  if (!tend.length) emptyRow(tb, 6, 'Aucune niche suivie.');
+  else tb.replaceChildren(...tend.map(t => {
+    const v = t.variation_7j_vs_30j_pct;
+    return h('tr', { class: t.echantillon_30j ? null : 'is-empty' },
+      h('td', {}, nicheBadge(t.niche)),
+      h('td', { class: 'num' }, h('b', { text: eur(t.mediane_7j) })),
+      h('td', { class: 'num', text: eur(t.mediane_30j) }),
+      h('td', { class: 'num trend-cell', title: 'Médiane 7 j comparée à la médiane 30 j', text: v === null || v === undefined ? '—' : fleche(v) + pctSigne(v) }),
+      h('td', { class: 'dim nowrap', text: t.p25_7j !== null && t.p25_7j !== undefined ? eurE(t.p25_7j) + ' – ' + eurE(t.p75_7j) : '—' }),
+      h('td', { class: 'num dim', title: 'Annonces vues sur 7 j · sur 30 j', text: num(t.echantillon_7j) + ' · ' + num(t.echantillon_30j) }));
+  }));
+  // Heures d'or : grille 24 créneaux (2 × 12), intensité = pépites sous-cotées vues à cette heure.
+  const rep = hd.repartition && hd.repartition.length === 24 ? hd.repartition : Array.from({ length: 24 }, (_, i) => ({ heure: i, nb_pepites: ((hd.heures || []).find(x => x.heure === i) || {}).nb_pepites || 0 }));
+  const rang = new Map((hd.heures || []).map((x, i) => [x.heure, i + 1]));
+  const hh = n => String(n).padStart(2, '0');
+  $('mt-heures-sub').textContent = (hd.fuseau || 'Europe/Paris') + ' · ' + num(hd.nb_pepites) + ' pépite(s)';
+  $('mt-legend').replaceChildren(h('span', { class: 'ramp-legend' }, 'moins', h('i', { class: 'ramp', 'aria-hidden': 'true' }), 'plus'));
+  const cells = rep.map(x => ({
+    label: hh(x.heure), value: x.nb_pepites, title: hh(x.heure) + 'h – ' + hh((x.heure + 1) % 24) + 'h',
+    rows: [{ label: 'Pépites > ' + seuil + ' %', value: num(x.nb_pepites) }].concat(rang.has(x.heure) ? [{ label: 'Classement', value: 'n° ' + rang.get(x.heure) }] : [])
+  }));
+  const liste = (hd.heures || []).length
+    ? h('ol', { class: 'gold-list' }, hd.heures.map((x, i) => h('li', {}, h('span', { class: 'gold-rank', text: String(i + 1) }), h('b', { text: x.creneau }), h('span', { class: 'muted', text: num(x.nb_pepites) + ' pépite(s)' }))))
+    : empty('Les heures d’or apparaissent dès que la veille a vu des annonces sous-cotées.');
+  $('mt-heures').replaceChildren(C.heatmap(cells, { cols: 12, label: 'Pépites sous-cotées par heure, Europe/Paris', unit: 'pépite(s)' }), liste);
+  // Top sous-cotes
+  const sc = arb.sous_cotes || [];
+  $('mt-sc-sub').textContent = 'plus de ' + seuil + ' % sous la médiane récente · ' + num(arb.nb_sous_cotes) + ' au total';
+  const tbs = $('mt-sous-cotes').querySelector('tbody');
+  if (!sc.length) return emptyRow(tbs, 8, 'Aucune annonce à plus de ' + seuil + ' % sous la médiane pour l’instant.');
+  tbs.replaceChildren(...sc.slice(0, 12).map(x => {
+    const d = Math.max(0, Math.min(100, Number(x.decote_pct) || 0));
+    return h('tr', {},
+      h('td', { class: 'title', text: x.titre || '—', title: x.titre || '' }),
+      h('td', {}, nicheBadge(x.niche)),
+      h('td', { class: 'num' }, h('b', { text: eur(x.prix_unitaire_eur) }), x.lot ? h('small', { class: 'muted', text: ' (' + eur(x.prix_eur) + ')' }) : ''),
+      h('td', { class: 'num dim', text: eur(x.mediane_eur) }),
+      h('td', {}, h('div', { class: 'score-bar decote ok', title: 'Décote ' + pctSigne(-d) }, h('b', { text: '−' + nf.format(d) + ' %' }), h('span', { class: 'track' }, h('i', { style: { width: d + '%' } })))),
+      h('td', {}, x.lot ? badge('Lot ×' + x.quantite_lot, 'accent') : h('span', { class: 'dim', text: '—' })),
+      h('td', { class: 'num dim', text: x.heure !== undefined && x.heure !== null ? hh(x.heure) + ' h' : '—', title: x.horodatage ? new Date(x.horodatage).toLocaleString('fr-FR') : '' }),
       h('td', { class: 'row-actions' }, boutonOuvrir(x.url)));
   }));
 }
@@ -1442,9 +1640,11 @@ async function loadNiches() {
 /* =====================================================================
    Santé & alertes
    ===================================================================== */
-async function loadSysteme() {
+async function loadSysteme(force) {
   const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')]);
   renderSecuriteSysteme(sec);
+  // Vue live (5 s) : la liste des backups recalcule chaque SHA-256, on la relit au plus toutes les 60 s.
+  if (force || Date.now() - GARDE.at > 60000) chargerGarde().catch(() => {});
   if (s) {
     const al = s.alertes || {}, wd = s.watchdog || {}, hor = s.horaire_adaptatif || {}, ss = s.session_checkout_perso || {};
     $('sys-kpis').replaceChildren(
@@ -1487,6 +1687,174 @@ async function loadSysteme() {
     }));
   }
 }
+
+/* Bouclier Litiges Vinted (/api/litiges/dossiers, POST /api/litiges/enregistrer,
+   GET /api/litiges/export?id=…) et Backups CRM SHA-256 (/api/systeme/backups,
+   POST /api/systeme/backups/creer). Clés alignées sur dossier_litige.STATUTS /
+   CHECKLIST_CLES / CATEGORIES ; la validation (Luhn, suivi, poids) reste côté serveur. */
+const LITIGE_STATUTS = {
+  pret_expedition: ['Prêt à expédier', 'info'],
+  expedie: ['Expédié', 'accent'],
+  litige_ouvert: ['Litige ouvert', 'bad'],
+  clos: ['Clos', 'neutral']
+};
+const LITIGE_PREUVES = {
+  photo_identifiant: ['Photo IMEI / S/N', 'ID'],
+  photo_test_fonctionnel: ['Photo du test fonctionnel', 'TF'],
+  photo_emballage_etiquette: ['Photo emballage + étiquette', 'EM'],
+  video_fermeture: ['Vidéo de fermeture du colis', 'VI']
+};
+const LITIGE_CATEGORIES = {
+  iphone: ['iPhone', 'info'],
+  ram_ddr5: ['RAM DDR5', 'accent'],
+  autre: ['Autre', 'neutral']
+};
+// Même pondération que dossier_litige.score_completude (aperçu seulement).
+const LITIGE_POIDS = { identifiant: 15, poids: 10, suivi: 10, transporteur: 5, preuve: 15 };
+const GARDE = { at: 0 };
+function luhn(ch) {
+  if (!/^\d+$/.test(ch)) return false;
+  let t = 0;
+  for (let i = 0; i < ch.length; i++) { let n = Number(ch[ch.length - 1 - i]); if (i % 2) { n *= 2; if (n > 9) n -= 9; } t += n; }
+  return t % 10 === 0;
+}
+function octets(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' o';
+  if (n < 1048576) return nf.format(n / 1024) + ' Ko';
+  return nf.format(n / 1048576) + ' Mo';
+}
+const dateCourte = iso => iso ? new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+function renderLitiges(p) {
+  const tb = $('lt-table').querySelector('tbody');
+  if (!p) { $('lt-chips').replaceChildren(); return emptyRow(tb, 7, 'Dossiers de litige illisibles pour le moment.'); }
+  const dossiers = p.dossiers || [];
+  $('lt-sub').textContent = num(p.nb) + ' dossier(s) · preuves horodatées ' + (p.fuseau || 'Europe/Paris');
+  const chips = [];
+  if (p.nb_litiges_ouverts) chips.push(badge(num(p.nb_litiges_ouverts) + ' litige(s) ouvert(s)', 'bad'));
+  if (p.nb_incomplets) chips.push(badge(num(p.nb_incomplets) + ' dossier(s) incomplet(s)', 'warn'));
+  for (const [k, n] of Object.entries(p.compteurs || {})) if (n) chips.push(h('span', { class: 'chip' }, (LITIGE_STATUTS[k] || [k])[0], h('b', { text: num(n) })));
+  $('lt-chips').replaceChildren(...chips);
+  if (!dossiers.length) return emptyRow(tb, 7, 'Aucun dossier. Enregistre IMEI, poids et preuves avant chaque expédition.');
+  tb.replaceChildren(...dossiers.map(d => {
+    const [cl, ct] = LITIGE_CATEGORIES[d.categorie] || [d.categorie || '—', 'neutral'];
+    const [sl, st] = LITIGE_STATUTS[d.statut] || [d.statut || '—', 'neutral'];
+    const s = Math.max(0, Math.min(100, Number(d.score_completude) || 0));
+    const ck = d.checklist || {};
+    const preuves = h('span', { class: 'proof-dots', role: 'list', 'aria-label': 'Preuves fournies' }, Object.entries(LITIGE_PREUVES).map(([k, [lab, abbr]]) => {
+      const ok = !!(ck[k] && ck[k].present);
+      return h('i', { class: ok ? 'on' : '', role: 'listitem', title: lab + (ok ? ' · fournie ' + dateCourte(ck[k].horodatage) : ' · manquante'), 'aria-label': lab + (ok ? ' fournie' : ' manquante'), text: abbr });
+    }));
+    const exp = [d.transporteur, d.numero_suivi, d.poids_grammes ? d.poids_grammes + ' g' : ''].filter(Boolean).join(' · ');
+    const nom = 'dossier-litige-' + String(d.id || '').replace(/[^\w.-]/g, '') + '.html';
+    return h('tr', { class: d.statut === 'litige_ouvert' ? 'has-alert' : null },
+      h('td', { class: 'title', title: (d.titre || '') + (d.numero_commande ? ' · commande ' + d.numero_commande : '') }, badge(cl, ct), ' ', d.titre || '—'),
+      h('td', { class: 'mono', title: d.type_identifiant === 'imei' ? 'IMEI vérifié (Luhn)' : 'N° de série / référence', text: d.identifiant_materiel || '—' }),
+      h('td', { class: 'dim', text: exp || '—' }),
+      h('td', {}, preuves),
+      h('td', {}, h('div', { class: 'score-bar ' + (s >= 100 ? 'ok' : s >= 60 ? 'warn' : 'bad') }, h('b', { text: String(s) }), h('span', { class: 'track' }, h('i', { style: { width: s + '%' } })))),
+      h('td', {}, badge(sl, st)),
+      h('td', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn ghost sm', title: 'Télécharger le dossier HTML imprimable', 'aria-label': 'Exporter le dossier ' + (d.titre || ''), on: { click: () => telecharger('/api/litiges/export?id=' + encodeURIComponent(d.id), nom) } }, icon('download'), 'Export HTML'),
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Copier le texte pour le support Vinted', 'aria-label': 'Copier le texte support Vinted', on: { click: () => copier(d.texte_vinted || '', 'Texte support Vinted copié') } }, icon('copy')),
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Compléter le dossier', 'aria-label': 'Compléter le dossier ' + (d.titre || ''), on: { click: () => ouvrirLitige(d) } }, icon('edit'))));
+  }));
+}
+function renderBackups(p) {
+  const tb = $('bk-table').querySelector('tbody');
+  if (!p) { $('bk-chips').replaceChildren(); return emptyRow(tb, 6, 'Liste des sauvegardes illisible pour le moment.'); }
+  const snaps = p.snapshots || [], ko = snaps.filter(x => x.integrite_ok === false).length;
+  $('bk-sub').textContent = 'copie à chaud vérifiée, sans secret · ' + num(p.nb) + ' snapshot(s)';
+  $('bk-sub').title = p.dossier || '';
+  const dernier = snaps[0];
+  $('bk-chips').replaceChildren(...[
+    dernier ? h('span', { class: 'chip' }, 'Dernier', h('b', { text: dateCourte(dernier.horodatage) })) : null,
+    snaps.length ? badge(ko ? num(ko) + ' snapshot(s) altéré(s)' : 'Toutes les empreintes concordent', ko ? 'bad' : 'ok') : null,
+    h('span', { class: 'chip' }, 'Exclus', h('b', { text: 'config.toml · .env · jetons · profils Edge' }))
+  ].filter(Boolean));
+  if (!snaps.length) return emptyRow(tb, 6, 'Aucun backup pour l’instant. Crée le premier pour figer crm.sqlite et les journaux métier.');
+  tb.replaceChildren(...snaps.map(x => {
+    const hash = String(x.empreinte_sha256 || '');
+    const ok = x.integrite_ok !== false;
+    return h('tr', { class: ok ? null : 'has-alert' },
+      h('td', { class: 'nowrap', title: x.nom || '', text: dateCourte(x.horodatage) }),
+      h('td', { class: 'num', text: octets(x.taille_totale) }),
+      h('td', { class: 'num', text: num(x.nb_fichiers) }),
+      h('td', {}, hash ? h('span', { class: 'hash' }, h('code', { title: 'SHA-256 du manifeste : ' + hash, text: hash.slice(0, 12) + '…' + hash.slice(-4) }),
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Copier l’empreinte complète', 'aria-label': 'Copier l’empreinte SHA-256', on: { click: () => copier(hash, 'Empreinte SHA-256 copiée') } }, icon('copy'))) : h('span', { class: 'dim', text: '—' })),
+      h('td', { class: 'dim', text: x.sqlite || '—' }),
+      h('td', {}, ok ? h('span', { class: 'badge ok' }, icon('check'), 'Vérifié') : h('span', { class: 'badge bad', title: (x.erreurs || []).join(' · ') }, icon('alert'), 'Altéré')));
+  }));
+}
+async function chargerGarde() {
+  // Noté avant l'appel : la vue se recharge toutes les 5 s, sans relancer une vérification déjà en cours.
+  GARDE.at = Date.now();
+  const [lt, bk] = await settle([api('api/litiges/dossiers'), api('api/systeme/backups', undefined, undefined, 15000)]);
+  renderLitiges(lt);
+  renderBackups(bk);
+}
+$('bk-creer').onclick = async () => {
+  const b = $('bk-creer');
+  b.disabled = true;
+  b.replaceChildren(icon('refresh'), 'Sauvegarde en cours…');
+  try {
+    const r = await api('api/systeme/backups/creer', {}, 'POST', 60000);
+    toast('Backup ' + (r.nom || '') + ' vérifié · ' + num(r.nb_fichiers) + ' fichier(s) · SHA-256 ' + String(r.empreinte_sha256 || '').slice(0, 12));
+    await chargerGarde();
+  } catch (err) { toast(err.message); }
+  finally { b.disabled = false; b.replaceChildren(icon('shield'), 'Créer un backup vérifié SHA-256'); }
+};
+$('lt-statut').replaceChildren(...Object.entries(LITIGE_STATUTS).map(([k, [lab]]) => h('option', { value: k, text: lab })));
+$('lt-transporteur').replaceChildren(h('option', { value: '', text: 'Non renseigné' }), ...Object.values(COLIS_TRANSPORTEURS).map(([lab]) => h('option', { value: lab, text: lab })));
+$('lt-preuves').append(...Object.entries(LITIGE_PREUVES).map(([k, [lab]]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', name: k }), ' ' + lab)));
+function majIdentLitige() {
+  const f = $('lt-form'), cat = $('lt-categorie').value, input = $('lt-ident');
+  $('lt-ident-label').textContent = cat === 'iphone' ? 'IMEI (15 chiffres)' : cat === 'ram_ddr5' ? 'N° de série / référence' : 'IMEI ou n° de série';
+  input.inputMode = cat === 'iphone' ? 'numeric' : 'text';
+  input.placeholder = cat === 'iphone' ? '35 209900 176148 1' : 'ex. CMK32GX5M2B5600C36';
+  const ch = input.value.replace(/\D/g, '');
+  input.setCustomValidity(cat === 'iphone' && input.value && !(ch.length === 15 && luhn(ch)) ? 'IMEI invalide : 15 chiffres et formule de Luhn' : '');
+  // Aperçu du score de complétude (le serveur fait foi).
+  let s = 0;
+  if (input.value.trim()) s += LITIGE_POIDS.identifiant;
+  if (Number(String(f.elements.poids_grammes.value).replace(',', '.')) > 0) s += LITIGE_POIDS.poids;
+  if (f.elements.numero_suivi.value.trim()) s += LITIGE_POIDS.suivi;
+  if (f.elements.transporteur.value) s += LITIGE_POIDS.transporteur;
+  for (const k of Object.keys(LITIGE_PREUVES)) if (f.elements[k].checked) s += LITIGE_POIDS.preuve;
+  $('lt-score').replaceChildren('Complétude estimée ', h('b', { text: s + ' / 100' }), s >= 100 ? ' · dossier complet' : ' · complète les preuves manquantes avant expédition');
+}
+$('lt-form').addEventListener('input', majIdentLitige);
+function ouvrirLitige(d) {
+  const f = $('lt-form'); f.reset();
+  const out = f.querySelector('output'); out.textContent = ''; out.className = '';
+  f.dataset.id = d ? d.id : '';
+  if (d) {
+    for (const k of ['titre', 'categorie', 'identifiant_materiel', 'poids_grammes', 'numero_suivi', 'numero_commande', 'reference_lot', 'statut']) if (f.elements[k]) f.elements[k].value = d[k] ?? '';
+    if (d.transporteur && ![...f.elements.transporteur.options].some(o => o.value === d.transporteur)) f.elements.transporteur.append(h('option', { value: d.transporteur, text: d.transporteur }));
+    f.elements.transporteur.value = d.transporteur || '';
+    for (const k of Object.keys(LITIGE_PREUVES)) f.elements[k].checked = !!((d.checklist || {})[k] || {}).present;
+  }
+  majIdentLitige();
+  $('lt-modal').showModal();
+  f.elements.titre.focus();
+}
+$('lt-add').onclick = () => ouvrirLitige(null);
+$('lt-close').onclick = $('lt-x').onclick = () => $('lt-modal').close();
+$('lt-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output'), d = Object.fromEntries(new FormData(f));
+  const corps = { titre: d.titre, categorie: d.categorie, identifiant_materiel: d.identifiant_materiel, statut: d.statut, transporteur: d.transporteur || '', numero_suivi: d.numero_suivi || '', numero_commande: d.numero_commande || '', reference_lot: d.reference_lot || '', checklist: {} };
+  if (String(d.poids_grammes || '').trim()) corps.poids_grammes = d.poids_grammes;
+  for (const k of Object.keys(LITIGE_PREUVES)) corps.checklist[k] = f.elements[k].checked;
+  if (f.dataset.id) corps.id = f.dataset.id;
+  out.textContent = ''; out.className = '';
+  try {
+    const r = await api('api/litiges/enregistrer', corps);
+    $('lt-modal').close();
+    toast('Dossier « ' + r.titre + ' » enregistré · complétude ' + r.score_completude + ' / 100');
+    if (S.view === 'alertes') chargerGarde().catch(() => {});
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
 
 /* =====================================================================
    Vendeurs
@@ -1597,6 +1965,10 @@ function commandes() {
     { groupe: 'Actions', label: 'Télécharger export.csv', icone: 'download', run: () => $('csv').click() },
     { groupe: 'Actions', label: 'Télécharger la déclaration CSV URSSAF', icone: 'receipt', run: () => $('fisc-csv').click() },
     { groupe: 'Actions', label: 'Enregistrer un colis', icone: 'box', run: () => { go('stock'); ouvrirColis(); } },
+    { groupe: 'Actions', label: 'Enregistrer un dossier litige Vinted', icone: 'shield', run: () => { go('alertes'); ouvrirLitige(null); } },
+    { groupe: 'Actions', label: 'Créer un backup vérifié SHA-256', icone: 'shield', run: () => { go('alertes'); $('bk-creer').click(); } },
+    { groupe: 'Actions', label: 'Entrée / sortie de pièce iPhone', icone: 'argus', run: () => { go('argus'); setTimeout(() => $('pc-quantite').focus(), 50); } },
+    { groupe: 'Actions', label: 'Radar tendances & heures d’or', icone: 'trend', run: () => { go('croissance'); setTimeout(() => $('radar').scrollIntoView({ block: 'start' }), 50); } },
     { groupe: 'Actions', label: 'Pause d’urgence Autocop', icone: 'pause', run: () => $('pause-autocop').click() },
     { groupe: 'Actions', label: 'Reprendre les règles Autocop', icone: 'play', run: () => $('reprendre-autocop').click() },
     { groupe: 'Actions', label: 'Basculer le thème clair / sombre', icone: 'moon', run: basculerTheme },

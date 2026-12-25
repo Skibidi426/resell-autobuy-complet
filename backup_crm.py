@@ -453,11 +453,21 @@ def creer_snapshot(
         nb_fichiers=len(entrees),
         taille_totale=taille_totale,
         sqlite_integrity=sqlite_statut,
+        empreinte_sha256=empreinte_manifeste(final),
         integrite=controle,
         snapshots_conserves=len(restants),
         garder=int(garder or GARDER_DEFAUT),
         manifeste=manifeste,
     )
+
+
+def empreinte_manifeste(chemin):
+    """SHA-256 du manifeste : empreinte unique du snapshot (il liste chaque hash)."""
+    cible = Path(chemin) / MANIFESTE
+    try:
+        return sha256_fichier(cible) if cible.is_file() else ""
+    except OSError:
+        return ""
 
 
 def lister_backups(root=None, dest=None, verifier=True):
@@ -474,6 +484,7 @@ def lister_backups(root=None, dest=None, verifier=True):
         fiche["taille_totale"] = int(manifeste.get("taille_totale") or 0)
         fiche["nb_fichiers"] = int(manifeste.get("nb_fichiers") or 0)
         fiche["fuseau"] = manifeste.get("fuseau") or "Europe/Paris"
+        fiche["empreinte_sha256"] = empreinte_manifeste(chemin)
         if verifier:
             controle = verifier_snapshot(chemin)
             fiche["integrite_ok"] = bool(controle.get("ok"))

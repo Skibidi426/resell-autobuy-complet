@@ -463,6 +463,7 @@ def heures_dor(observations, tendances=None, maintenant=None, top=TOP_HEURES):
             break
     return dict(
         heures=heures,
+        repartition=[dict(heure=h, nb_pepites=compteur[h]) for h in range(24)],
         nb_pepites=len(pepites),
         fuseau="Europe/Paris",
         seuil_sous_cote_pct=int(SEUIL_SOUS_COTE * 100),
