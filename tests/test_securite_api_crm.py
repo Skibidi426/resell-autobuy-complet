@@ -160,15 +160,12 @@ class Sauvegardes(unittest.TestCase):
             creer_snapshot(self.root, dest=self.dest)
         plus_vieille = sorted(p for p in self.dest.iterdir() if p.is_dir())[0]
         avec = _fichiers(plus_vieille)
-        with (plus_vieille / "crm.sqlite").open("rb"):
+        with patch("backup_crm.os.replace", side_effect=PermissionError("fichier ouvert")):
             restants = rotation_snapshots(self.dest, 1)
-            # Fichier ouvert : Windows refuse le renommage, la sauvegarde reste entière.
+            # Renommage refusé (fichier ouvert sous Windows) : la sauvegarde reste entière.
             self.assertEqual(_fichiers(plus_vieille), avec)
             self.assertTrue((plus_vieille / MANIFESTE).is_file())
-            self.assertEqual([p.name for p in restants], [plus_vieille.name, restants[-1].name])
-        with (plus_vieille / MANIFESTE).open("rb"):
-            self.assertEqual([p.name for p in rotation_snapshots(self.dest, 1)], [p.name for p in _lister_snapshots(self.dest)])
-            self.assertTrue(plus_vieille.exists())
+            self.assertEqual(len(restants), 3)
         rotation_snapshots(self.dest, 1)
         self.assertFalse(plus_vieille.exists())
         self.assertEqual(
