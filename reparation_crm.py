@@ -440,8 +440,9 @@ def calculer_fiche(
     """Calcule coût, temps, risque et bénéfice net d'un téléphone."""
     nom = couts_reparation.normaliser_modele(modele)
     pannes = normaliser_pannes(pannes)
-    achat = _nombre(prix_achat, None)
-    if achat is None or achat < 0:
+    achat_inconnu = prix_achat in (None, "")
+    achat = None if achat_inconnu else _nombre(prix_achat, None)
+    if not achat_inconnu and (achat is None or achat < 0):
         raise ValueError("Prix d'achat invalide")
     if prix_revente in (None, ""):
         stockage = int(stockage_go or 0) or filtre_iphone.detecter_stockage(texte or titre)
@@ -451,12 +452,17 @@ def calculer_fiche(
         if revente is None or revente < 0:
             raise ValueError("Prix de revente invalide")
     if frais_annexes in (None, ""):
-        frais_vinted = _arrondi(
-            achat * couts_reparation.FRAIS_VINTED_PCT / 100.0
-            + couts_reparation.FRAIS_VINTED_FIXE
-        )
-        frais_port = float(couts_reparation.FRAIS_PORT)
-        annexes = _arrondi(frais_vinted + frais_port)
+        if achat_inconnu:
+            frais_vinted = None
+            frais_port = float(couts_reparation.FRAIS_PORT)
+            annexes = _arrondi(frais_port)
+        else:
+            frais_vinted = _arrondi(
+                achat * couts_reparation.FRAIS_VINTED_PCT / 100.0
+                + couts_reparation.FRAIS_VINTED_FIXE
+            )
+            frais_port = float(couts_reparation.FRAIS_PORT)
+            annexes = _arrondi(frais_vinted + frais_port)
     else:
         annexes = _nombre(frais_annexes, None)
         if annexes is None or annexes < 0:
@@ -473,10 +479,16 @@ def calculer_fiche(
     minutes = _minutes(pannes)
     heures = minutes / 60.0
     urssaf = _arrondi(revente * float(taux))
-    investi = _arrondi(achat + pieces + annexes)
-    benefice = _arrondi(revente - achat - pieces - annexes - urssaf)
-    marge_pct = _arrondi(benefice / investi * 100.0, 2) if investi else 0.0
-    euro_heure = _arrondi(benefice / heures, 2) if heures else 0.0
+    if achat_inconnu:
+        investi = _arrondi(pieces + annexes)
+        benefice = None
+        marge_pct = None
+        euro_heure = None
+    else:
+        investi = _arrondi(achat + pieces + annexes)
+        benefice = _arrondi(revente - achat - pieces - annexes - urssaf)
+        marge_pct = _arrondi(benefice / investi * 100.0, 2) if investi else 0.0
+        euro_heure = _arrondi(benefice / heures, 2) if heures else 0.0
     flags = list(flags if flags is not None else filtre_iphone.red_flags(texte or titre))
     if _icloud_statut(texte or titre, flags) != "bloque":
         flags = [f for f in flags if f not in _FLAGS_ICLOUD]
@@ -505,7 +517,8 @@ def calculer_fiche(
         pannes_libelles=[LIBELLES_PANNES.get(p, p) for p in pannes],
         pieces=details,
         pieces_en_stock=pieces_en_stock,
-        prix_achat_eur=_arrondi(achat),
+        prix_achat_eur=None if achat_inconnu else _arrondi(achat),
+        prix_achat_inconnu=achat_inconnu,
         cout_pieces_eur=_arrondi(pieces),
         frais_annexes_eur=_arrondi(annexes),
         frais_vinted_eur=frais_vinted,
@@ -542,7 +555,7 @@ def _prix_achat_item(item, source):
             return _arrondi(n)
     if item.get("prix_cts") not in (None, ""):
         return _arrondi(float(item.get("prix_cts") or 0) / 100.0)
-    return 0.0
+    return None
 
 
 def _frais_stock(item):
@@ -571,7 +584,7 @@ def _pannes_item(item, diagnostic=None):
     analyse = filtre_iphone.analyser_iphone(
         item.get("titre") or "",
         item.get("description") or item.get("notes") or item.get("raison") or "",
-        prix=_prix_achat_item(item, "annonces"),
+        prix=_prix_achat_item(item, "annonces") or 0,
     )
     flags = list(analyse.get("red_flags") or [])
     pannes = list(
@@ -829,14 +842,27 @@ def _trier(fiches, tri):
         return sorted(fiches, key=lambda f: (int(f.get("score_risque") or 0), -(f.get("benefice_net_eur") or 0)))
     if tri == "cout_total":
         return sorted(fiches, key=lambda f: (float(f.get("cout_total_eur") or 0), f.get("titre") or ""))
-    return sorted(fiches, key=lambda f: (-float(f.get("benefice_net_eur") or 0), f.get("titre") or ""))
+    return sorted(
+        fiches,
+        key=lambda f: (
+            f.get("benefice_net_eur") is None,
+            -float(f.get("benefice_net_eur") or 0),
+            f.get("titre") or "",
+        ),
+    )
 
 
 def _kpis(fiches):
     n = len(fiches)
     budget = _arrondi(sum(float(f.get("cout_total_eur") or 0) for f in fiches))
     minutes = int(sum(int(f.get("temps_minutes") or 0) for f in fiches))
-    benefice = _arrondi(sum(float(f.get("benefice_net_eur") or 0) for f in fiches))
+    benefice = _arrondi(
+        sum(
+            float(f.get("benefice_net_eur"))
+            for f in fiches
+            if f.get("benefice_net_eur") is not None
+        )
+    )
     repartition = {k: 0 for k in NIVEAUX_RISQUE}
     a_eviter = 0
     for f in fiches:
@@ -907,7 +933,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                     modele=diag.get("modele"),
                     notes=" ".join(diag.get("defauts_annonce") or []),
                     statut="en_reparation" if diag.get("statut") == "a_reprendre" else "en_vente",
-                    prix_achat_cts=0,
+                    prix_achat_inconnu=True,
                     description=" ".join(
                         str(x) for x in (diag.get("defauts_annonce") or [])
                     ),
@@ -955,7 +981,8 @@ def collecter_opportunites(root, cfg=None, query=None):
         fiches = [
             f
             for f in fiches
-            if float(f.get("benefice_net_eur") or 0) >= filtres["benefice_net_min"]
+            if f.get("benefice_net_eur") is not None
+            and float(f.get("benefice_net_eur")) >= filtres["benefice_net_min"]
         ]
     if filtres["temps_max"] is not None:
         fiches = [

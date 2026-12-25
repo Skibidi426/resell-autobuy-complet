@@ -1192,10 +1192,17 @@ def enrichir_annonce(root, item):
         item["marge_nette"] = dec.marge_nette
         item["roi_pct"] = dec.roi_pct
         item["cout_reparation"] = dec.cout_reparation
-        item["raison_downgrade"] = dec.raison_downgrade
+        deja = str(item.get("raison_downgrade") or "").strip()
+        nouveau = str(dec.raison_downgrade or "").strip()
+        if deja and nouveau and nouveau not in deja:
+            item["raison_downgrade"] = deja + " · " + nouveau
+        elif deja:
+            item["raison_downgrade"] = deja
+        else:
+            item["raison_downgrade"] = nouveau
         item["modele_filtre"] = dec.modele
-        if dec.raison_downgrade:
-            item["alerte_vague"] = dec.raison_downgrade
+        if item.get("raison_downgrade"):
+            item["alerte_vague"] = item["raison_downgrade"]
     except Exception:
         pass
     return item
