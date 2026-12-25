@@ -956,6 +956,20 @@ def _verdict_depuis_score(score, risque, confiance):
     return "eviter"
 
 
+def _cotes_annonce(annonce):
+    """Cotes prudente et marché d'un iPhone, à titre d'information : le score n'en dépend pas."""
+    vide = dict(cote_prudente_cts=None, cote_marche_cts=None)
+    if "iphone" not in _categorie_annonce(annonce) + " " + _norm(annonce.get("titre") or ""):
+        return vide
+    try:
+        from filtre_iphone import cotes_revente, detecter_modele, detecter_stockage
+
+        texte = f"{annonce.get('modele') or ''} {annonce.get('titre') or ''} {annonce.get('description') or ''}"
+        return cotes_revente(detecter_modele(texte), detecter_stockage(texte))
+    except Exception:
+        return vide
+
+
 def _evaluer_opportunite(annonce):
     marge = _marge_annonce(annonce)
     confiance = _score_vendeur_annonce(annonce)
@@ -994,6 +1008,7 @@ def _evaluer_opportunite(annonce):
             risque_piege=_arrondi(risque, 1),
         ),
     )
+    fiche.update(_cotes_annonce(annonce))
     if annonce.get("id") not in (None, ""):
         fiche["id"] = annonce.get("id")
     if annonce.get("vendeur") not in (None, ""):

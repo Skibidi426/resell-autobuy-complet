@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from filtre_iphone import defauts_reparables, detecter_modele, detecter_stockage, red_flags
+from filtre_iphone import cotes_revente, defauts_reparables, detecter_modele, detecter_stockage, red_flags
 
 ETATS = ("neuf", "tres_bon", "bon", "correct", "defectueux")
 MARGE_CIBLE_CTS = 1500
@@ -392,6 +392,8 @@ def resume(root, regles=None, limite=200):
         )
         for modele, capacite in sorted(groupes)
     ]
+    for fiche in modeles:
+        fiche.update(cotes_revente(fiche["modele"], fiche["capacite_go"]))
     out = dict(modeles=modeles, backtest=None)
     if regles:
         out["backtest"] = simuler_backtest(root, regles, limite)
