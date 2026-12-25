@@ -347,7 +347,11 @@ def frais_port_emballage_cts(item):
 
 
 def charger_operations(root=None, operations=None):
-    """Opérations CRM vendues, ou liste fournie. Base absente => []."""
+    """Opérations CRM vendues, ou liste fournie. Base absente => [].
+
+    Base présente mais illisible, verrouillée ou corrompue => ValueError, jamais
+    [] : sinon le résumé (et la déclaration) sortirait à 0 € sans prévenir.
+    """
     if operations is not None:
         if isinstance(operations, dict):
             operations = (
@@ -368,8 +372,8 @@ def charger_operations(root=None, operations=None):
         import crm
 
         return list(crm.lister_inventaire(racine) or [])
-    except Exception:
-        return []
+    except Exception as exc:
+        raise ValueError("Base CRM illisible ou occupée, réessayez") from exc
 
 
 def resoudre_periode(periode=None, maintenant=None):
@@ -644,6 +648,19 @@ def cellule_csv(valeur):
     return texte
 
 
+def _taux_csv(taux):
+    """Taux exact pour le CSV : 4 décimales au moins, 6 au plus (précision du réglage).
+
+    6,25 % s'écrit 0.0625 et non 0.062 ; 6,2 % s'écrit 0.0620 et 12,3 % 0.1230.
+    """
+    valeur = float(taux)
+    for decimales in (4, 5, 6):
+        texte = f"{valeur:.{decimales}f}"
+        if float(texte) == valeur:
+            return texte
+    return texte
+
+
 def exporter_declaration_urssaf_csv(
     root=None,
     operations=None,
@@ -696,7 +713,11 @@ def exporter_declaration_urssaf_csv(
                 cellule_csv(fiche.get("nb_ventes") or 0),
                 cellule_csv(fiche.get("ca_encaisse_eur") or 0.0),
                 cellule_csv(
-                    f"{float(fiche['taux_cotisations'] if fiche.get('taux_cotisations') is not None else resume['taux_cotisations']):.3f}"
+                    _taux_csv(
+                        fiche["taux_cotisations"]
+                        if fiche.get("taux_cotisations") is not None
+                        else resume["taux_cotisations"]
+                    )
                 ),
                 cellule_csv(fiche.get("cotisations_eur") or 0.0),
                 cellule_csv(fiche.get("versement_liberatoire_eur") or 0.0),
