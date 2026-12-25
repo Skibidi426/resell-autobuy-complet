@@ -31,6 +31,7 @@ from securite_discord import (
     REFUS_PROPRIETAIRE,
     AUDIT_REFUS,
     brancher_arbre,
+    cfg_pour_garde,
     est_proprietaire_discord,
     garde_interaction,
     garde_message,
@@ -46,6 +47,7 @@ from securite_vinted import (
     detecter_signal_antibot,
     jitter_ms,
     limite_autocop_jour,
+    max_checkouts_jour,
     noter_autocop,
     noter_checkout,
     payload_securite,
@@ -200,6 +202,53 @@ class OwnerOnlyDiscord(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(e["user_id"] == INTRUS for e in AUDIT_REFUS))
         await client.close()
 
+    async def test_bilan_proprietaire_id_zero_reste_fail_closed_sans_repli(self):
+        import os
+        from rapport_nuit import enregistrer_commandes as enregistrer_bilan
+        from securite_discord import id_proprietaire_discord
+
+        ancien = os.environ.pop("DISCORD_OWNER_ID", None)
+        self.addCleanup(
+            lambda: os.environ.__setitem__("DISCORD_OWNER_ID", ancien)
+            if ancien is not None
+            else None
+        )
+        cfg_zero = dict(config(), proprietaire_id=0, proprietaire_discord_id=0)
+        self.assertIsNone(id_proprietaire_discord(cfg_zero))
+        self.assertFalse(est_proprietaire_discord(PROPRIO, cfg_zero))
+        self.assertFalse(est_proprietaire_discord(PROPRIO, {"proprietaire_id": "abc"}))
+        self.assertFalse(est_proprietaire_discord(PROPRIO, cfg_pour_garde(cfg_zero, 0)))
+        self.assertFalse(est_proprietaire_discord(PROPRIO, cfg_pour_garde(cfg_zero, None)))
+
+        client = discord.Client(intents=discord.Intents.none())
+        client.tree = app_commands.CommandTree(client)
+        enregistrer_bilan(client, 0, self.root, lambda: cfg_zero)
+        cmd = client.tree.get_command("bilan")
+        i = _interaction(PROPRIO)
+        await cmd.callback(i)
+        self.assertEqual(_texte(i), REFUS_PROPRIETAIRE)
+        await client.close()
+
+    async def test_bilan_repli_owner_si_proprietaire_id_zero(self):
+        from rapport_nuit import enregistrer_commandes as enregistrer_bilan
+
+        cfg_zero = dict(config(), proprietaire_id=0, proprietaire_discord_id=0)
+        garde = cfg_pour_garde(cfg_zero, PROPRIO)
+        self.assertTrue(est_proprietaire_discord(PROPRIO, garde))
+        self.assertFalse(est_proprietaire_discord(INTRUS, garde))
+
+        client = discord.Client(intents=discord.Intents.none())
+        client.tree = app_commands.CommandTree(client)
+        enregistrer_bilan(client, PROPRIO, self.root, lambda: cfg_zero)
+        cmd = client.tree.get_command("bilan")
+        intrus = _interaction(INTRUS)
+        await cmd.callback(intrus)
+        self.assertEqual(_texte(intrus), REFUS_PROPRIETAIRE)
+        ok = _interaction(PROPRIO)
+        await cmd.callback(ok)
+        self.assertNotEqual(_texte(ok), REFUS_PROPRIETAIRE)
+        await client.close()
+
     async def test_commande_autocop_refuse_intrus(self):
         client = discord.Client(intents=discord.Intents.none())
         client.tree = app_commands.CommandTree(client)
@@ -321,6 +370,8 @@ class ConfirmationLimiteMp(unittest.IsolatedAsyncioTestCase):
         ok = _interaction(PROPRIO, guild=False)
         await vue._decider(ok, True)
         self.assertEqual(limite_autocop_jour(self.root, self.cfg), 5)
+        self.assertEqual(max_checkouts_jour(self.cfg, self.root), 5)
+        self.assertEqual(self.cfg["max_checkouts_par_jour"], 5)
         self.assertIsNone(self.salon.pending_limite)
 
     async def test_intrus_ne_peut_pas_valider(self):
@@ -405,6 +456,50 @@ class CadenceAntiBan(unittest.TestCase):
             self.root, {"id": 9, "vendeur": "alice"}, self.cfg, self.t0 + timedelta(seconds=10)
         )
         self.assertFalse(vendeur["ok"])
+
+    def test_limite_mp_aligne_plafond_checkout_jour(self):
+        cfg = dict(self.cfg, cooldown_checkout_s=0, max_checkouts_par_heure=2)
+        definir_limite_autocop(self.root, 3, cfg, self.t0)
+        self.assertEqual(limite_autocop_jour(self.root, cfg, self.t0), 3)
+        self.assertEqual(max_checkouts_jour(cfg, self.root, self.t0), 3)
+        for n, vendeur in enumerate(("a", "b", "c"), start=1):
+            instant = self.t0 + timedelta(seconds=n)
+            self.assertTrue(
+                autoriser_checkout_reel(
+                    self.root, {"id": n, "vendeur": vendeur}, cfg, instant
+                )["ok"]
+            )
+            noter_checkout(
+                self.root, {"id": n, "vendeur": vendeur}, cfg, instant
+            )
+        bloque = autoriser_checkout_reel(
+            self.root, {"id": 4, "vendeur": "d"}, cfg, self.t0 + timedelta(seconds=10)
+        )
+        self.assertFalse(bloque["ok"])
+        self.assertIn("3/3", bloque["motif"])
+
+        definir_limite_autocop(self.root, 1, cfg, self.t0)
+        # Le compteur du jour reste, donc 3 checkouts déjà faits bloquent à 1.
+        encore = autoriser_checkout_reel(
+            self.root, {"id": 9, "vendeur": "z"}, cfg, self.t0 + timedelta(seconds=20)
+        )
+        self.assertFalse(encore["ok"])
+
+        autre = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(autre, ignore_errors=True))
+        definir_limite_autocop(autre, 1, cfg, self.t0)
+        self.assertTrue(
+            autoriser_checkout_reel(autre, {"id": 1, "vendeur": "a"}, cfg, self.t0)["ok"]
+        )
+        noter_checkout(autre, {"id": 1, "vendeur": "a"}, cfg, self.t0)
+        second = autoriser_checkout_reel(
+            autre, {"id": 2, "vendeur": "b"}, cfg, self.t0 + timedelta(seconds=5)
+        )
+        self.assertFalse(second["ok"])
+        self.assertIn("1/1", second["motif"])
+        snap = payload_securite(autre, cfg, self.t0)
+        self.assertEqual(snap["max_autocops_par_jour"], 1)
+        self.assertEqual(snap["max_checkouts_par_jour"], 1)
 
     def test_plafond_horaire(self):
         noter_checkout(self.root, {"id": 1, "vendeur": "a"}, self.cfg, self.t0)

@@ -1058,6 +1058,7 @@ class ConfirmationLimiteAutocop(discord.ui.View):
                 definir_limite_autocop(salon.root, self.nouvelle, salon.cfg)
                 if isinstance(salon.cfg, dict):
                     salon.cfg["max_autocops_par_jour"] = self.nouvelle
+                    salon.cfg["max_checkouts_par_jour"] = self.nouvelle
                 msg = (
                     f"Limite autocop / jour mise à jour : {actuelle} → {self.nouvelle}."
                 )

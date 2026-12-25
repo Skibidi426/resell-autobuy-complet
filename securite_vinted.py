@@ -103,6 +103,9 @@ def _etat_vide(jour, cfg=None) -> dict:
         max_autocops_par_jour=borner_limite_autocop(
             cfg.get("max_autocops_par_jour", MAX_AUTOCOPS_DEFAUT)
         ),
+        max_checkouts_par_jour=borner_limite_autocop(
+            cfg.get("max_autocops_par_jour", cfg.get("max_checkouts_par_jour", MAX_AUTOCOPS_DEFAUT))
+        ),
         autocops=[],
         checkouts=[],
         pause_jusqu=0.0,
@@ -130,10 +133,12 @@ def charger_quota(root, cfg=None, maintenant=None) -> dict:
         # Nouveau jour local : on conserve seulement la limite confirmée.
         limite = brut.get("max_autocops_par_jour", etat["max_autocops_par_jour"])
         etat["max_autocops_par_jour"] = borner_limite_autocop(limite)
+        etat["max_checkouts_par_jour"] = etat["max_autocops_par_jour"]
         return etat
     etat["max_autocops_par_jour"] = borner_limite_autocop(
         brut.get("max_autocops_par_jour", etat["max_autocops_par_jour"])
     )
+    etat["max_checkouts_par_jour"] = etat["max_autocops_par_jour"]
     etat["autocops"] = [x for x in (brut.get("autocops") or []) if isinstance(x, dict)]
     etat["checkouts"] = [x for x in (brut.get("checkouts") or []) if isinstance(x, dict)]
     try:
@@ -162,11 +167,19 @@ def limite_autocop_jour(root, cfg=None, maintenant=None) -> int:
 
 
 def definir_limite_autocop(root, valeur, cfg=None, maintenant=None) -> int:
-    """Applique une limite déjà confirmée. Bornée 0..10."""
+    """Applique une limite déjà confirmée. Bornée 0..10.
+
+    La même valeur borne aussi les checkouts réels du jour, pour éviter
+    qu'un plafond checkout figé à 2 contredise une limite MP à 3 ou 1.
+    """
     limite = borner_limite_autocop(valeur)
     etat = charger_quota(root, cfg, maintenant)
     etat["max_autocops_par_jour"] = limite
+    etat["max_checkouts_par_jour"] = limite
     sauver_quota(root, etat)
+    if isinstance(cfg, dict):
+        cfg["max_autocops_par_jour"] = limite
+        cfg["max_checkouts_par_jour"] = limite
     return limite
 
 
@@ -290,16 +303,26 @@ def cooldown_checkout_s(cfg=None) -> float:
         return float(COOLDOWN_CHECKOUT_S)
 
 
-def max_checkouts_heure(cfg=None) -> int:
+def max_checkouts_heure(cfg=None, root=None, maintenant=None) -> int:
     cfg = cfg or {}
     try:
-        return max(0, int(cfg.get("max_checkouts_par_heure", MAX_CHECKOUTS_HEURE)))
+        horaire = max(0, int(cfg.get("max_checkouts_par_heure", MAX_CHECKOUTS_HEURE)))
     except (TypeError, ValueError):
-        return MAX_CHECKOUTS_HEURE
+        horaire = MAX_CHECKOUTS_HEURE
+    if root is None:
+        return horaire
+    # Une limite quotidienne relevée en MP ne doit pas rester coincée
+    # derrière le plafond horaire par défaut (2).
+    return max(horaire, limite_autocop_jour(root, cfg, maintenant))
 
 
-def max_checkouts_jour(cfg=None) -> int:
+def max_checkouts_jour(cfg=None, root=None, maintenant=None) -> int:
+    """Plafond checkout / jour aligné sur la limite autocop confirmée."""
+    if root is not None:
+        return limite_autocop_jour(root, cfg, maintenant)
     cfg = cfg or {}
+    if cfg.get("max_autocops_par_jour") is not None:
+        return borner_limite_autocop(cfg.get("max_autocops_par_jour"))
     try:
         return max(0, int(cfg.get("max_checkouts_par_jour", MAX_CHECKOUTS_JOUR)))
     except (TypeError, ValueError):
@@ -326,20 +349,22 @@ def autoriser_checkout_reel(root, annonce=None, cfg=None, maintenant=None) -> di
     recents_heure = [
         c for c in checkouts if maintenant_ts - float(c.get("ts") or 0) < 3600
     ]
-    if len(recents_heure) >= max_checkouts_heure(cfg):
+    plafond_heure = max_checkouts_heure(cfg, root, maintenant)
+    if len(recents_heure) >= plafond_heure:
         return dict(
             ok=False,
             motif=(
                 f"Plafond horaire atteint ({len(recents_heure)}/"
-                f"{max_checkouts_heure(cfg)}) — protection anti-ban active"
+                f"{plafond_heure}) — protection anti-ban active"
             ),
         )
-    if len(checkouts) >= max_checkouts_jour(cfg):
+    plafond_jour = max_checkouts_jour(cfg, root, maintenant)
+    if len(checkouts) >= plafond_jour:
         return dict(
             ok=False,
             motif=(
                 f"Plafond quotidien checkout atteint ({len(checkouts)}/"
-                f"{max_checkouts_jour(cfg)}) — protection anti-ban active"
+                f"{plafond_jour}) — protection anti-ban active"
             ),
         )
     aid = _annonce_id(annonce)
@@ -473,8 +498,8 @@ def payload_securite(root, cfg=None, maintenant=None) -> dict:
         autoriser_autocop=bool(autorise.get("ok")),
         alerte_quota=autorise.get("alerte") or "",
         cooldown_checkout_s=cooldown_checkout_s(cfg),
-        max_checkouts_par_heure=max_checkouts_heure(cfg),
-        max_checkouts_par_jour=max_checkouts_jour(cfg),
+        max_checkouts_par_heure=max_checkouts_heure(cfg, root, maintenant),
+        max_checkouts_par_jour=max_checkouts_jour(cfg, root, maintenant),
         checkouts_jour=len(etat.get("checkouts") or []),
         pause_antiban=pause,
         profil_humain_anti_ban=dict(PROFIL_HUMAIN_ANTI_BAN),

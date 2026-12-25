@@ -827,6 +827,7 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     from securite_discord import (
         REFUS_PROPRIETAIRE,
         brancher_arbre,
+        cfg_pour_garde,
         est_proprietaire_discord,
         journal_refus_securite,
     )
@@ -841,9 +842,10 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
         if cfg_getter is not None:
             cfg = cfg_getter() if callable(cfg_getter) else cfg_getter
             cfg = dict(cfg or {})
-        if owner:
-            cfg.setdefault("proprietaire_id", int(owner))
-        return cfg
+        # proprietaire_id = 0 (défaut config.toml) n'est pas un propriétaire :
+        # cfg_pour_garde ignore 0 / invalide, puis repli sur l'owner déjà vérifié.
+        # Sans aucun identifiant valide, est_proprietaire_discord refuse tout le monde.
+        return cfg_pour_garde(cfg, owner)
 
     brancher_arbre(tree, _cfg_garde)
 
