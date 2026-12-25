@@ -393,6 +393,146 @@ class FiabiliteAutocop(unittest.IsolatedAsyncioTestCase):
                     regles=[P.analyser_reference("ddr5 ram 16go en dessous de 70€")])
         self.assertIsNone(await engine.executer_autocop(x, etat=etat, panneaux=object()))
 
+    async def test_5a_pause_urgence_coupe_regle_salon_et_programmable(self):
+        ingest(self.root, dict(
+            url="https://www.vinted.fr/items/88",
+            titre="RAM DDR5 16 Go SO-DIMM",
+            description="Fonctionne parfaitement",
+            disponible=True,
+            prix="40.00",
+            **VENDEUR_OK,
+        ), self.cfg)
+        from discord_achat import fresh
+
+        x = fresh(self.root, 0)[0]
+        engine = Achat(self.root, dict(self.cfg, dry_run=True), None)
+        engine.execute = AsyncMock(return_value="Simulation uniquement. Aucun accès à Vinted ni achat.")
+        etat = dict(
+            arme=True,
+            confirme=True,
+            budget_euros=70.0,
+            plafond_euros="50.00",
+            regles=[P.analyser_reference("ddr5 ram 16go en dessous de 70€")],
+        )
+        P.sauvegarder(self.root, etat)
+        R.charger(self.root)
+        R.pause_urgence(self.root, True)
+
+        salon = await engine.executer_autocop(
+            x, regle=etat["regles"][0], etat=etat, panneaux=object()
+        )
+        self.assertIsNone(salon)
+        engine.execute.assert_not_called()
+
+        programmable = dict(
+            R.PRESETS_AUTOCOP["ddr5-16go-autobuy"],
+            programmable=True,
+            actif=True,
+            mode="autocop",
+        )
+        auto = await engine.executer_autocop(
+            x, regle=programmable, etat=etat, panneaux=object()
+        )
+        self.assertIsNone(auto)
+        engine.execute.assert_not_called()
+
+        R.pause_urgence(self.root, False)
+        repris = await engine.executer_autocop(
+            x, regle=etat["regles"][0], etat=etat, panneaux=object()
+        )
+        self.assertTrue(repris)
+        engine.execute.assert_awaited()
+
+    def test_c4_regle_ne_releve_jamais_le_plafond_proprietaire(self):
+        engine = Achat(self.root, dict(self.cfg, plafond_euros="50.00", plafond_livre_euros="50.00"), None)
+        engine.mode_auto = True
+        engine.annonce_en_cours = dict(niche="ddr5")
+        P.sauvegarder(self.root, dict(arme=True, confirme=True, budget_euros=50.0, regles=[]))
+        engine.regle_auto = dict(id="ddr5-16go-autobuy", prix_max_livre=220.0, niche="ddr5")
+        self.assertEqual(engine.plafond_livre_actuel(), 5000)
+        self.assertLessEqual(engine.plafond_livre_actuel(), 5000)
+
+    async def test_c4_plafond_50_avant_payer_56_refuse_49_accepte(self):
+        from test_moteur_core import FakePage
+
+        class Panneaux:
+            def valide(self):
+                return True
+
+        async def _parcours(prix_article, total_cts, url_id):
+            tmp_root = Path(tempfile.mkdtemp())
+            self.addCleanup(lambda: None)
+            cfg = dict(
+                self.cfg,
+                dry_run=False,
+                autorisation_plateforme=True,
+                plafond_euros="50.00",
+                plafond_livre_euros="50.00",
+                point_relais=["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"],
+            )
+            prix_txt = f"{prix_article / 100:.2f}".replace(".", ",")
+            protege_txt = f"{total_cts / 100:.2f}".replace(".", ",")
+            item = dict(
+                url=f"https://www.vinted.fr/items/{url_id}",
+                titre="RAM DDR5 16 Go SO-DIMM",
+                description="Fonctionne parfaitement",
+                disponible=True,
+                prix=f"{prix_article / 100:.2f}",
+                **VENDEUR_OK,
+            )
+            ingest(tmp_root, item, cfg)
+            from discord_achat import fresh
+
+            x = fresh(tmp_root, 0)[0]
+            fiche = dict(
+                titre=item["titre"],
+                description=item["description"],
+                prix=f"{prix_article / 100:.2f}",
+                affiche=f"{prix_article / 100:.2f}",
+                protege=f"{total_cts / 100:.2f}",
+                etat="Bon état",
+                connecte=True,
+            )
+            page = FakePage({"fiche": fiche, "total": total_cts})
+            engine = Achat(tmp_root, cfg, page)
+            engine.notifier = AsyncMock()
+            engine.panneaux = Panneaux()
+            engine.mode_auto = True
+            engine.regle_auto = P.analyser_reference("ddr5 ram 16go en dessous de 70€")
+            P.sauvegarder(
+                tmp_root,
+                dict(
+                    arme=True,
+                    confirme=True,
+                    budget_euros=50.0,
+                    regles=[engine.regle_auto],
+                ),
+            )
+            orig_sleep = asyncio.sleep
+
+            async def fast_sleep(_delay):
+                await orig_sleep(0)
+
+            asyncio.sleep = fast_sleep
+            try:
+                resultat = await engine.execute(x)
+            finally:
+                asyncio.sleep = orig_sleep
+            return engine, page, resultat
+
+        eng_ko, page_ko, res_ko = await _parcours(4800, 5600, 4801)
+        self.assertNotIn("Paiement demandé", res_ko)
+        self.assertEqual(page_ko.pay_calls, 0)
+        self.assertTrue(
+            "plafond" in res_ko.lower() or "fiche" in res_ko.lower() or "budget" in res_ko.lower(),
+            res_ko,
+        )
+
+        eng_ok, page_ok, res_ok = await _parcours(4500, 4900, 4501)
+        self.assertIn("Paiement demandé", res_ok)
+        self.assertGreaterEqual(page_ok.pay_calls, 1)
+        self.assertIn("49.00", res_ok)
+
     async def test_m8_journal_checkout_enregistre(self):
         ingest(self.root, dict(
             url="https://www.vinted.fr/items/42",

@@ -537,15 +537,19 @@ class Achat:
                 (r for r in etat.get("regles", []) if P.correspond(x, r, P.budget_centimes(etat))),
                 None,
             )
+        # Pause d'urgence : coupe immédiatement les règles programmables ET
+        # les règles du salon autocop (pilote), avant tout lancement d'achat.
+        try:
+            from regles_autocop import charger as charger_regles
+
+            if charger_regles(self.root).get("pause_urgence"):
+                LOG.info("Autocop abort : pause d'urgence active")
+                return None
+        except Exception:
+            LOG.warning("Pause d'urgence illisible : autocop bloqué (fail-closed)")
+            return None
         programmable = bool(isinstance(regle, dict) and regle.get("programmable"))
         if programmable:
-            try:
-                from regles_autocop import charger as charger_regles
-
-                if charger_regles(self.root).get("pause_urgence"):
-                    return None
-            except Exception:
-                return None
             if not P.regle_programmable_ok(x, regle, P.budget_centimes(etat)):
                 return None
         elif not regle or not P.correspond(x, regle, P.budget_centimes(etat)):
@@ -582,6 +586,7 @@ class Achat:
             # qu'après un clic Payer réel.
             noter_tentative_autocop(self.root, x, cfg=self.cfg)
         self.regle_auto = regle
+        self.annonce_en_cours = x
         self.mode_auto = True
         try:
             if x["prix"] > self.plafond_article_actuel():
@@ -630,7 +635,8 @@ class Achat:
             regle = getattr(self, "regle_auto", None)
             if isinstance(regle, dict) and regle.get("prix_max_livre"):
                 try:
-                    cap = max(cap, cents(regle.get("prix_max_livre")))
+                    # Une règle ne peut que baisser le plafond propriétaire, jamais le relever.
+                    cap = min(cap, cents(regle.get("prix_max_livre")))
                 except (TypeError, ValueError):
                     pass
             return min(cap, PLAFOND_GLOBAL_CENTIMES)
@@ -922,6 +928,8 @@ class Achat:
             return "Récapitulatif non vérifiable. Aucun paiement."
         if total > cap_livre:
             return "Total livré au-dessus du plafond. Aucun paiement."
+        if self.mode_auto and (x.get("niche") or "ddr5") == "ddr5" and total > 5000:
+            return "Total livré au-dessus du plafond propriétaire 50 €. Aucun paiement."
         if await p.evaluate(CONTROLE, args) != total or not self.valid(x, checkout=True):
             return "Total instable ou arrêt demandé. Aucun paiement."
         # Point relais : vérifier la liste blanche avant tout paiement.
@@ -987,6 +995,10 @@ class Achat:
         from securite_vinted import pause_humaine
 
         await pause_humaine("payer")
+        # Contrôle final strict juste avant Payer : DDR5 auto ≤ 50 € livré.
+        if self.mode_auto and (x.get("niche") or "ddr5") == "ddr5":
+            if total > 5000 or total > self.plafond_livre_actuel():
+                return "Total livré au-dessus du plafond propriétaire 50 €. Aucun paiement."
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x, checkout=True):
