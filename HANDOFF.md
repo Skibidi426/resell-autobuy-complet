@@ -1,6 +1,6 @@
 # HANDOFF — Gouvernance du dépôt `resell-autobuy-complet`
 
-À lire avant toute tâche, par tout agent. Mis à jour le 25/12/2026 (base : `master` = `2587638`).
+À lire avant toute tâche, par tout agent. Mis à jour le 25/12/2026 (base : `master` = `749d675`).
 
 Documents liés :
 
@@ -64,11 +64,18 @@ Dossiers à ne pas toucher pendant un chantier Claude :
 |---|---|---|---|
 | Vagues 4–5 Stripe, écrans, CI Windows | Claude | #37, #38, #39 | Mergées (`8dc27bb`) |
 | Vraie date de vente, plafond micro-BIC 2026 | Claude | #40 `fix/claude-dates-ventes` | Mergée (`2587638`) |
-| Nettoyage des tests Windows | Claude | #41 `fix/claude-nettoyage-tests` | Ouverte |
-| Handoff, `journal_checkout` en lecture seule côté CRM, garde-fou CI | Claude | `feat/claude-handoff-crm-guard` | Cette PR |
+| Tests Windows, handoff, garde-fou CI, écrans, lecture des annonces, onglet Réparation | Claude, Cursor | #41 à #54 | Mergées (`4f538e3`) |
+| Tableau : annonces iPhone lues une seule fois | Claude | #55 | Mergée (`e5d39f6`) |
+| Tableau : attendre la première réponse | Claude | #56 | Mergée (`1e160d7`) |
+| Cotes iPhone prudente et marché côte à côte (T20) | Claude | #57 | Mergée (`866fbdb`) |
+| Onglet Réparation plus rapide | Cursor | #58 | Mergée (`e6c6936`) |
+| ChatGPT gratuit : négociation et annonces | Cursor | #59 | Mergée (`312dbc7`) |
+| Simulateur : motifs lus dans l'annonce (T21) | Claude | #60 | Mergée (`79b4503`) |
+| Dernier verrou autocop, cache config, battement du searcher | OpenCode | #61 | Mergée (`749d675`) |
 | Autocop / autobuy : C1–C8, M2, M5–M8, `enregistrer_checkout` dans `achat.py` | Grok Bot | branche dédiée | En cours |
+| Réparation (T23), prix nul, faux rejets RAM, santé SQLite | Claude | `fix/claude-sprint-final` | À relire |
 
-Branchement en lecture seule de `journal_checkout` (cette PR) :
+Branchement en lecture seule de `journal_checkout` (#43) :
 
 - `serveur_crm.py` : `/api/checkouts/historique` ajoute `lecture_seule` et `journal` (présence, lignes, SHA-256) ; ne crée plus `simulation/` ni le journal ;
 - `rapport_nuit.py` : le bilan reprend p50 / p95 du checkout, le nombre sous la seconde et le dernier statut de la fenêtre ; ligne « Checkout p50 » dans l'embed Discord ;
