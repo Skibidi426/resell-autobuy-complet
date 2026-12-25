@@ -293,3 +293,27 @@ def test_autobuy_crm_garde_fous_simulation_et_file(tmp_path, monkeypatch):
     finally:
         srv3.shutdown()
         srv3.server_close()
+
+def test_direct_sse_et_pause(tmp_path, monkeypatch):
+    monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
+    srv, fil = _demarrer_serveur(tmp_path)
+    try:
+        with urllib.request.urlopen(srv.origin + "/api/flux/direct?niche=ddr5", timeout=5) as reponse:
+            assert reponse.headers.get_content_type() == "text/event-stream"
+
+            def lire():
+                for _ in range(12):
+                    ligne = reponse.readline()
+                    if ligne.startswith(b"data: "):
+                        return json.loads(ligne[6:])
+
+            assert lire()["annonces"] == []
+            identifiant = _inserer_event(tmp_path, {"niche": "ddr5", "titre": "DDR5", "prix": 3200})
+            assert [a["id"] for a in lire()["annonces"]] == [identifiant]
+            (tmp_path / "PAUSE").touch()
+            pause = lire()
+            assert pause["mode_pause"] and not pause["annonces"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        fil.join(2)
