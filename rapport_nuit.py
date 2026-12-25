@@ -152,8 +152,12 @@ def _parse_depuis(depuis):
     if ts > 1e12:  # horodatage JavaScript, en millisecondes
         ts /= 1000.0
     try:
-        datetime.fromtimestamp(ts, tz=timezone.utc)
+        annee = datetime.fromtimestamp(ts, tz=timezone.utc).year
     except (OverflowError, OSError, ValueError):
+        return None
+    # « 9999-12-31 » est une date valide sous Linux, impossible sous Windows :
+    # hors de 1970-2100, la date est impossible partout.
+    if not 1970 <= annee <= 2100:
         return None
     return ts
 
