@@ -5,6 +5,7 @@ Chaque commande vérifie ``securite_discord.est_proprietaire_discord``
 """
 from __future__ import annotations
 
+from commandes_capital_diagnostic import repondre_en_prive
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     brancher_arbre,
@@ -52,7 +53,7 @@ def embed_litiges(resume):
     lignes = []
     for dossier in (resume.get("dossiers") or [])[:8]:
         lignes.append(
-            f"{dossier.get('titre') or 'Article'} · "
+            f"{discord.utils.escape_markdown(str(dossier.get('titre') or 'Article'))} · "
             f"{dossier.get('categorie') or ''} · "
             f"{int(dossier.get('score_completude') or 0)} % · "
             f"{dossier.get('statut') or ''}"
@@ -66,7 +67,7 @@ def embed_litiges(resume):
         textes = []
         for dossier in incomplets[:6]:
             textes.append(
-                f"⚠ {dossier.get('titre') or dossier.get('id')} · "
+                f"⚠ {discord.utils.escape_markdown(str(dossier.get('titre') or dossier.get('id')))} · "
                 f"{int(dossier.get('score_completude') or 0)} % · "
                 f"{dossier.get('identifiant_materiel') or 'sans identifiant'}"
             )
@@ -85,7 +86,7 @@ def embed_litiges(resume):
         textes = []
         for dossier in ouverts[:6]:
             textes.append(
-                f"⚠ {dossier.get('titre') or dossier.get('id')} · "
+                f"⚠ {discord.utils.escape_markdown(str(dossier.get('titre') or dossier.get('id')))} · "
                 f"commande {dossier.get('numero_commande') or '—'} · "
                 f"suivi {dossier.get('numero_suivi') or '—'}"
             )
@@ -194,17 +195,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_litige")
                 return
-            from dossier_litige import payload_dossiers
 
-            try:
-                resume = payload_dossiers(_root(), cfg=_cfg_garde())
-                carte = embed_litiges(resume)
-            except Exception:
-                await interaction.response.send_message(
-                    "Dossiers litige indisponibles pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from dossier_litige import payload_dossiers
+
+                return embed_litiges(payload_dossiers(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Dossiers litige indisponibles pour le moment."
+            )
 
     if not deja_backup:
 
@@ -218,17 +217,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_backup")
                 return
-            from backup_crm import lister_backups, payload_creer_backup
 
-            try:
+            def calcul():
+                from backup_crm import lister_backups, payload_creer_backup
+
                 snapshot = payload_creer_backup(_root(), cfg=_cfg_garde())
-                liste = lister_backups(_root(), verifier=False)
-                carte = embed_backup(snapshot, liste)
-            except Exception:
-                await interaction.response.send_message(
-                    "Sauvegarde CRM indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+                return embed_backup(snapshot, lister_backups(_root(), verifier=False))
+
+            await repondre_en_prive(
+                interaction, calcul, "Sauvegarde CRM indisponible pour le moment."
+            )
 
     return tree

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+import aiohttp
 import discord
 from acces_discord import connexion
 import reglages
@@ -52,6 +53,8 @@ async def diffuser(root, cfg, panels, curseur):
                 await panels.signaler(annonce)
         except (ValueError, TypeError):
             logging.warning("Annonce locale illisible, numéro %s", ident)
+        except aiohttp.ClientError as exc:  # coupure réseau : le service continue
+            logging.warning("Alerte article non remise (%s)", type(exc).__name__)
         curseur = ident
     return curseur
 
@@ -66,7 +69,12 @@ async def main():
     # Laissé par chaque arrêt du moteur ou du tableau. Ce service ne paie rien :
     # le relancer à la main vaut reprise, sinon il tournerait sans rien signaler.
     (root/"STOP").unlink(missing_ok=True)
-    curseur = dernier(root)
+    try:
+        curseur = dernier(root)
+    except sqlite3.Error:
+        raise SystemExit(
+            "Base des annonces occupée ou abîmée. Ferme les autres fenêtres du bot, puis relance."
+        ) from None
     async with discord.Client(intents=discord.Intents(guilds=True)) as c:
         await connexion(c)
         app = await c.application_info()
@@ -105,7 +113,7 @@ async def main():
                     try:
                         from vinted_searcher import lire_alertes_ipc
 
-                        for alerte in lire_alertes_ipc(root):
+                        for alerte in await asyncio.to_thread(lire_alertes_ipc, root):
                             await alerter_discord(
                                 alerte.get("texte") or "URGENT · Vinted",
                                 owner,
@@ -117,7 +125,9 @@ async def main():
                     try:
                         import crm
 
-                        crm.noter_sante(root, "discord", statut="ok", detail="panneaux")
+                        await asyncio.to_thread(
+                            crm.noter_sante, root, "discord", statut="ok", detail="panneaux"
+                        )
                     except Exception:
                         pass
                 await asyncio.sleep(1)

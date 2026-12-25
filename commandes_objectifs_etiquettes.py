@@ -5,6 +5,7 @@ Chaque commande vérifie ``securite_discord.est_proprietaire_discord``
 """
 from __future__ import annotations
 
+from commandes_capital_diagnostic import repondre_en_prive
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     brancher_arbre,
@@ -150,7 +151,7 @@ def embed_objectifs(progression):
     extras = []
     if meilleur:
         extras.append(
-            f"Meilleur flip : {meilleur.get('titre') or '—'} · "
+            f"Meilleur flip : {discord.utils.escape_markdown(str(meilleur.get('titre') or '—'))} · "
             f"{_euros(meilleur.get('profit_eur'))}"
         )
     if niche:
@@ -174,7 +175,7 @@ def embed_etiquette(fiche, lien=""):
         title="Fiche atelier · étiquette Code 128",
         description=(
             f"**{fiche.get('code_lot') or '—'}** · "
-            f"{fiche.get('titre') or 'Lot'}"
+            f"{discord.utils.escape_markdown(str(fiche.get('titre') or 'Lot'))}"
         ),
         color=couleur("AUTOBUY_ALERTE"),
     )
@@ -248,17 +249,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_objectifs")
                 return
-            from objectifs_resell import payload_progression
 
-            try:
-                progression = payload_progression(_root(), cfg=_cfg_garde())
-                carte = embed_objectifs(progression)
-            except Exception:
-                await interaction.response.send_message(
-                    "Objectifs indisponibles pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from objectifs_resell import payload_progression
+
+                return embed_objectifs(payload_progression(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Objectifs indisponibles pour le moment."
+            )
 
     if not deja_etiquette:
 
@@ -273,21 +272,20 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_etiquette")
                 return
-            from etiquettes_stock import LotIntrouvable, payload_fiche_lot
 
-            try:
-                fiche = payload_fiche_lot(_root(), id)
-                carte = embed_etiquette(fiche, lien_etiquette(id, _cfg_garde()))
-            except LotIntrouvable:
-                await interaction.response.send_message(
-                    "Lot CRM introuvable.", ephemeral=True
-                )
-                return
-            except Exception:
-                await interaction.response.send_message(
-                    "Fiche atelier indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from etiquettes_stock import LotIntrouvable, payload_fiche_lot
+
+                if id <= 0:
+                    return "Numéro de lot invalide. Indique un nombre supérieur à zéro."
+                try:
+                    fiche = payload_fiche_lot(_root(), id)
+                except LotIntrouvable:
+                    return "Lot CRM introuvable."
+                return embed_etiquette(fiche, lien_etiquette(id, _cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Fiche atelier indisponible pour le moment."
+            )
 
     return tree

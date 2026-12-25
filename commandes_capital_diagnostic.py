@@ -5,6 +5,9 @@ Chaque commande vérifie ``securite_discord.est_proprietaire_discord``
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     brancher_arbre,
@@ -12,6 +15,41 @@ from securite_discord import (
     est_proprietaire_discord,
     journal_refus_securite,
 )
+
+DELAI_CALCUL_S = 120  # la copie de /backup attend sans fin une base occupée
+
+
+async def _envoyer(interaction, **contenu):
+    """Réponse privée, par le followup si Discord a déjà reçu une réponse."""
+    import discord
+    from salon_reglages import DEJA_REPONDU
+
+    if not interaction.response.is_done():
+        try:
+            return await interaction.response.send_message(ephemeral=True, **contenu)
+        except discord.HTTPException as exc:
+            if exc.code != DEJA_REPONDU:
+                raise
+    await interaction.followup.send(ephemeral=True, **contenu)
+
+
+async def repondre_en_prive(interaction, calcul, indisponible):
+    """Accuse réception, lance le calcul hors de la boucle, puis répond au propriétaire.
+
+    Sans réponse, Discord coupe l'interaction après 3 secondes, et un calcul fait dans la
+    boucle gèle tout le bot. ``calcul`` renvoie une carte, ou un texte à afficher."""
+    from salon_reglages import accuser
+
+    await accuser(interaction, ephemeral=True, thinking=True)
+    try:
+        resultat = await asyncio.wait_for(asyncio.to_thread(calcul), DELAI_CALCUL_S)
+        if isinstance(resultat, str):
+            await _envoyer(interaction, content=resultat)
+        else:
+            await _envoyer(interaction, embed=resultat)
+    except Exception as exc:
+        logging.warning("Commande sans résultat (%s)", type(exc).__name__)
+        await _envoyer(interaction, content=indisponible)
 
 
 def _euros(valeur):
@@ -192,17 +230,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_capital")
                 return
-            from allocation_capital import payload_allocation
 
-            try:
-                allocation = payload_allocation(_root(), cfg=_cfg_garde())
-                carte = embed_capital(allocation)
-            except Exception:
-                await interaction.response.send_message(
-                    "Allocation de capital indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from allocation_capital import payload_allocation
+
+                return embed_capital(payload_allocation(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Allocation de capital indisponible pour le moment."
+            )
 
     if not deja_diagnostic:
 
@@ -216,16 +252,14 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_diagnostic")
                 return
-            from diagnostic_iphone import payload_diagnostics
 
-            try:
-                resume = payload_diagnostics(_root(), cfg=_cfg_garde())
-                carte = embed_diagnostic(resume)
-            except Exception:
-                await interaction.response.send_message(
-                    "Diagnostics iPhone indisponibles pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from diagnostic_iphone import payload_diagnostics
+
+                return embed_diagnostic(payload_diagnostics(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Diagnostics iPhone indisponibles pour le moment."
+            )
 
     return tree

@@ -5,6 +5,7 @@ Chaque commande vérifie ``securite_discord.est_proprietaire_discord``
 """
 from __future__ import annotations
 
+from commandes_capital_diagnostic import repondre_en_prive
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     brancher_arbre,
@@ -117,7 +118,7 @@ def embed_planning(payload):
             action = "republication" if creneau.get("action") == "republication" else "publication"
             lignes.append(
                 f"{creneau.get('date')} {creneau.get('heure')} · {action} · "
-                f"{creneau.get('titre') or 'article'}"
+                f"{discord.utils.escape_markdown(str(creneau.get('titre') or 'article'))}"
             )
         carte.add_field(name="Prochains créneaux", value="\n".join(lignes)[:1024], inline=False)
     pics = payload.get("pics") or {}
@@ -181,17 +182,15 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_taux_horaire")
                 return
-            from rentabilite_horaire import payload_horaire
 
-            try:
-                payload = payload_horaire(_root(), cfg=_cfg_garde())
-                carte = embed_taux_horaire(payload)
-            except Exception:
-                await interaction.response.send_message(
-                    "Rentabilité horaire indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from rentabilite_horaire import payload_horaire
+
+                return embed_taux_horaire(payload_horaire(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Rentabilité horaire indisponible pour le moment."
+            )
 
     if not deja_planning:
 
@@ -205,16 +204,14 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_planning")
                 return
-            from calendrier_publication import payload_calendrier
 
-            try:
-                payload = payload_calendrier(_root(), cfg=_cfg_garde())
-                carte = embed_planning(payload)
-            except Exception:
-                await interaction.response.send_message(
-                    "Planning de publication indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from calendrier_publication import payload_calendrier
+
+                return embed_planning(payload_calendrier(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Planning de publication indisponible pour le moment."
+            )
 
     return tree
