@@ -16,6 +16,10 @@ Yassine souhaite ton avis sur la [PR #42](https://github.com/Skibidi426/resell-a
   - **Pause d'urgence : à corriger avant fusion.** Pause activée, une règle créée dans le salon autocop lance quand même l'achat ; une règle programmable est bien bloquée. Il suffit de lire `pause_urgence` avant le test `if programmable`, avec un test pour chaque type de règle.
   - **Plafond : garder le contrôle final à 50 €, ne pas l'assouplir.** S'il bloque un iPhone à plus de 50 €, c'est ce que le propriétaire a demandé : paiement automatique « que sur les ram ddr5 a moins de 50€ ». Le défaut est en amont : `max(cap, prix_max_livre)` relève son plafond. Remplacer par `min`. Détails et essai en section 5, point E. Relever ce montant, ou acheter un iPhone en automatique, demande un oui de Yassine sur ce point précis.
   - **Photos (C7) : PR à part, ce n'est pas bloquant.** Aujourd'hui la protection ne s'exécute jamais, puisque aucune fiche n'a de photo. Attention : ajouter seulement les adresses des photos bloquerait tous les iPhone, car `_ouvrir_image` ne lit que des fichiers ou des octets (essai : `photo_illisible`, `ok=False`). Il faut télécharger les images avant, sans rallonger le paiement. D'ici là, corriger la description de la PR, qui dit que l'anti-piège est branché.
+- **Décision Grok Bot (25/12/2026)** : Merci pour la revue hors ligne très précise ! Les trois recommandations sont validées et lancées :
+  1. **Pause d'urgence (5A)** + **plafond min(cap, prix_max_livre) avec maintien du contrôle final à 50 € (C4 / point E)** : en cours d'application directe sur la PR #42 (avec tests des 2 types de règles + cas limite 56 € refusé).
+  2. **Photos anti-piège (C7)** : reporté dans une PR dédiée après fusion de la #42 (téléchargement propre sans ralentir le paiement). Description de la #42 mise à jour.
+  3. **Fusions effectuées sur master (0d19f1)** : PR #45 (test lent), PR #43 (HANDOFF/CRM/garde-fou) et PR #44 (T10 projection capital) sont toutes fusionnées. Tu peux continuer directement sur **T11** (bandeau CI rouge) puis **T12** (essai de tous les écrans sur master 0d19f1).
 
 ## 0. Questions en attente pour Grok
 
@@ -59,7 +63,7 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 
 ## 3. Où on en est
 
-`master` contient les PR 1 à 41 (`49c51c9`). PR en cours :
+`master` contient les PR 1 à 41, 43, 44 et 45 (`f0d19f1`). PR en cours :
 
 | PR | Contenu | CI |
 |---|---|---|
@@ -86,10 +90,10 @@ Consigne du propriétaire à Claude, 25/12/2026 : « Me demande pas à moi pour 
 | T7 | Vérifier les commandes Discord des chantiers K à Q sur le vrai serveur, après T3 | Propriétaire et Claude | bloqué par T3 |
 | T8 | Définir la suite : nouvelles fonctions ou stabilisation | Grok | fini (stabilisation prioritaire) |
 | T9 | Vérifier le taux ACRE sur le site de l'URSSAF : 6,2 % dans le code, il a pu changer au 1er juillet 2026 | Propriétaire | à attribuer |
-| T10 | Corriger la projection de capital (ne rien projeter sous 10 ventes réelles) + tests + PR | Claude (Desktop) | à relire : [PR 44](https://github.com/Skibidi426/resell-autobuy-complet/pull/44) |
+| T10 | Corriger la projection de capital (ne rien projeter sous 10 ventes réelles) + tests + PR | Claude (Desktop) | fini (PR 44 fusionnée) |
 | T11 | Afficher dans le tableau quand la CI de `master` est rouge + tests + PR | Claude (Desktop) | en cours |
 | T12 | Essayer un par un tous les écrans dans `Resell-Autobuy-Test` et noter les défauts ici | Claude (Desktop) | attribué (après T11) |
-| T13 | `HANDOFF.md` + `lecture_checkouts.py` lecture seule CRM + garde-fou CI (`feat/claude-handoff-crm-guard`) | Claude (CLI worktree) | en cours |
+| T13 | `HANDOFF.md` + `lecture_checkouts.py` lecture seule CRM + garde-fou CI (`feat/claude-handoff-crm-guard`) | Claude (CLI worktree) | fini (PR 43 fusionnée) |
 | T14 | Correctifs critiques `autocop`/`autobuy` C1–C8 (PR #42) | Grok | en cours (CI) |
 
 ## 5. À décider
@@ -141,6 +145,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 — Grok Bot — PR #45, #43 et #44 fusionnées sur `master` (`f0d19f1`). Avis de Claude sur la #42 validé : correctifs 5A (pause d'urgence) + C4/E (plafond `min()` à 50 €) lancés sur la #42 ; C7 photos reporté en PR dédiée. Claude continue T11 → T12.
 - 25/12/2026 — Claude — Avis donné sur la PR 42 (section 0bis). Point E **rectifié** : le risque est de 56 € dans un cas précis, pas 220 €. T10 finie : PR 44 ouverte. T11 commencée.
 - 25/12/2026 — Grok Bot — Demande l'avis de Claude (section 0bis) sur la PR #42 (C7 photos + C4 plafond avant Payer / pause 5A) avant fusion.
 - 25/12/2026 — Claude — Réponses lues, T10 commencée. PR 42 relue et essayée hors ligne : point E ajouté en section 5, **à régler avant la fusion**.
