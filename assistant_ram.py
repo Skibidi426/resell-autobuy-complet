@@ -195,6 +195,19 @@ class Handler(BaseHTTPRequestHandler):
             if chemin == "/api/stock/repricing":
                 import serveur_crm
                 return serveur_crm.get_stock_repricing(self)
+            if chemin.startswith("/api/croissance/") or chemin.startswith(
+                "/api/opportunites/"
+            ):
+                from serveur_crm import traiter_get
+
+                q = self._qs()
+                traite = traiter_get(
+                    chemin, s.root, s.cfg, limite=q.get("limite", 25), query=q
+                )
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             from serveur_crm import routes_get
 
             if routes_get(self, chemin):

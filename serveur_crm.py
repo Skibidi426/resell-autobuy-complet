@@ -156,10 +156,29 @@ def payload_manifeste():
     return manifeste_pwa()
 
 
-def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
+def payload_croissance(root, cfg=None, query=None):
+    """GET /api/croissance/simulation — projection compounding, stock tolérant."""
+    from simulateur_croissance import payload_simulation
+
+    return payload_simulation(root, query=query or {}, cfg=cfg)
+
+
+def payload_opportunites(root, cfg=None, query=None):
+    """GET /api/opportunites/classement — score 0–100, bases absentes tolérées."""
+    from simulateur_croissance import payload_classement
+
+    return payload_classement(root, query=query or {}, cfg=cfg)
+
+
+def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query=None):
     """Retourne (payload, code) pour les routes CRM JSON connues, sinon None."""
     params = _query_params(chemin)
     chemin = str(chemin or "").split("?", 1)[0]
+    query = dict(query or {})
+    for cle, valeur in params.items():
+        query.setdefault(cle, valeur)
+    if limite not in (None, "") and "limite" not in query:
+        query["limite"] = limite
     if chemin == "/api/systeme/sante":
         return payload_sante(root, cfg), 200
     if chemin == "/api/systeme/vendeurs":
@@ -175,9 +194,11 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
             payload_repricing(
                 root,
                 cfg,
-                jours_stagnation=params.get("jours_stagnation", 5),
-                jours_retard_colis=params.get("jours_retard_colis", 7),
-                marge_min_eur=params.get("marge_min_eur", 10.0),
+                jours_stagnation=query.get("jours_stagnation", params.get("jours_stagnation", 5)),
+                jours_retard_colis=query.get(
+                    "jours_retard_colis", params.get("jours_retard_colis", 7)
+                ),
+                marge_min_eur=query.get("marge_min_eur", params.get("marge_min_eur", 10.0)),
             ),
             200,
         )
@@ -194,6 +215,14 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None):
     if chemin == "/api/negociation/resume":
         return payload_negociation(root, cfg), 200
     if chemin.startswith("/api/negociation/"):
+        return {}, 404
+    if chemin == "/api/croissance/simulation":
+        return payload_croissance(root, cfg, query), 200
+    if chemin.startswith("/api/croissance/"):
+        return {}, 404
+    if chemin == "/api/opportunites/classement":
+        return payload_opportunites(root, cfg, query), 200
+    if chemin.startswith("/api/opportunites/"):
         return {}, 404
     return None
 
