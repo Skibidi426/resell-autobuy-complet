@@ -84,8 +84,9 @@ class Ecrans(unittest.TestCase):
                 page.set_default_timeout(15000)
                 page.on("pageerror", lambda e: erreurs.append(str(e)))
                 page.on("dialog", lambda d: (erreurs.append("alerte " + d.message), d.dismiss()))
-                page.goto(self.httpd.origin)
-                page.get_by_text("Searcher local actif", exact=False).wait_for()
+                page.goto(self.httpd.origin, timeout=45000)
+                # La première ouverture est lente sur la CI Windows ; les écrans gardent 15 s.
+                page.get_by_text("Searcher local actif", exact=False).wait_for(timeout=45000)
                 scenario(page)
             finally:
                 nav.close()

@@ -11,7 +11,9 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
+import assistant_ram
 import crm
 from assistant_ram import Handler, Serveur
 from fichiers import preparer_schema
@@ -21,6 +23,10 @@ ANNONCE = dict(
     url="https://www.vinted.fr/items/123456789", titre="RAM DDR5 16 Go SO-DIMM",
     description="Fonctionne parfaitement, testée", prix="44", disponible=True,
 )
+
+
+# Première ouverture d'Edge et du tableau sur une machine de CI chargée.
+OUVERTURE_MS = 45000
 
 
 class Base(unittest.TestCase):
@@ -109,6 +115,33 @@ class ReponseLente(Base):
         self.addCleanup(self.httpd.shutdown)
         ingest(self.root, ANNONCE, self.httpd.cfg)
 
+    def test_edge_premiere_reponse_lente_attendue(self):
+        """Première réponse en 7 s : le tableau l'attend, il n'empile pas d'autres demandes."""
+        from playwright.sync_api import sync_playwright
+
+        # Compte les demandes reçues pendant la première : ne dépend pas de la vitesse du PC.
+        vraie, suivi = assistant_ram.history, dict(appels=0, en_cours=False, empilees=0)
+
+        def lente(*args, **kwargs):
+            suivi["appels"] += 1
+            suivi["empilees"] += suivi["en_cours"]
+            if suivi["appels"] == 1:
+                suivi["en_cours"] = True
+                time.sleep(7)
+                suivi["en_cours"] = False
+            return vraie(*args, **kwargs)
+
+        with patch.object(assistant_ram, "history", lente), sync_playwright() as pw:
+            nav = pw.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = nav.new_page()
+                page.goto(self.httpd.origin, timeout=OUVERTURE_MS)
+                page.locator("#list article").wait_for(timeout=OUVERTURE_MS)
+                self.assertEqual(suivi["empilees"], 0, "la première demande a été abandonnée puis relancée")
+                self.assertIn("Searcher local actif", page.inner_text("#status"))
+            finally:
+                nav.close()
+
     def test_edge_fenetre_conservee(self):
         from playwright.sync_api import sync_playwright
 
@@ -117,8 +150,8 @@ class ReponseLente(Base):
             try:
                 page = nav.new_page()
                 page.set_default_timeout(10000)
-                page.goto(self.httpd.origin)
-                page.click("#list article button")
+                page.goto(self.httpd.origin, timeout=OUVERTURE_MS)
+                page.click("#list article button", timeout=OUVERTURE_MS)
                 page.fill("#verify [name=titre]", "déjà saisi")
                 retard = dict(actif=True, vus=0)
 

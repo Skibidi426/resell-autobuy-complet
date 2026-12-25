@@ -262,7 +262,8 @@ async function refresh() {
   if (S.busy || S.stopped) return;
   S.busy = true;
   try {
-    const head = await api('etat/0');
+    // Première ouverture : on attend. Couper à 4,5 s et recommencer empilait les calculs sur un PC lent.
+    const head = await api('etat/0', undefined, undefined, S.last === null ? 20000 : undefined);
     if (S.stopped) return;
     if (!head.alive) throw Error('Searcher arrêté');
     S.head = head; S.dry = !!head.dry; S.lastOk = Date.now(); S.lent = false;
