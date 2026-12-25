@@ -98,7 +98,7 @@ def _texte(interaction):
 
 
 class FiscaliteCalculs(unittest.TestCase):
-    def test_urssaf_standard_12_3_et_net_net(self):
+    def test_urssaf_defaut_0_et_net_net(self):
         ops = [
             _vente(
                 prix_achat_cts=4000,
@@ -109,24 +109,38 @@ class FiscaliteCalculs(unittest.TestCase):
         ]
         out = calculer_fiscalite(operations=ops, periode="tout", maintenant=MAINTENANT)
         self.assertEqual(out["ca_encaisse_cts"], 10000)
-        self.assertEqual(out["cotisations_cts"], 1230)  # 12,3 % de 100,00 €
+        self.assertEqual(out["cotisations_cts"], 0)
         self.assertEqual(out["versement_liberatoire_cts"], 0)
-        self.assertEqual(out["total_urssaf_cts"], 1230)
-        # 100 - 40 - 15 - 5 - 12,30 = 27,70
-        self.assertEqual(out["benefice_net_net_cts"], 2770)
-        self.assertAlmostEqual(out["marge_nette_pct"], 27.70, places=2)
-        self.assertEqual(out["taux_cotisations"], TAUX_COTISATIONS)
+        self.assertEqual(out["total_urssaf_cts"], 0)
+        # 100 - 40 - 15 - 5 - 0 = 40,00
+        self.assertEqual(out["benefice_net_net_cts"], 4000)
+        self.assertAlmostEqual(out["marge_nette_pct"], 40.00, places=2)
+        self.assertEqual(out["taux_cotisations"], 0.0)
+        self.assertEqual(out["taux_urssaf"], 0.0)
+        self.assertTrue(out["taux_configurable"])
         self.assertEqual(out["par_niche"][0]["niche"], "ram_ddr5")
         self.assertEqual(out["par_niche"][0]["nb_ventes"], 1)
 
-    def test_acre_6_2(self):
+    def test_taux_configure_12_3_et_acre_6_2(self):
         ops = [_vente(prix_revente_reel_cts=10000, prix_achat_cts=0, frais_vinted_cts=0)]
-        out = calculer_fiscalite(
-            operations=ops, periode="tout", acre=1, maintenant=MAINTENANT
+        std = calculer_fiscalite(
+            operations=ops,
+            periode="tout",
+            maintenant=MAINTENANT,
+            taux_urssaf=TAUX_COTISATIONS,
         )
-        self.assertEqual(out["taux_cotisations"], TAUX_ACRE)
-        self.assertEqual(out["cotisations_cts"], 620)
-        self.assertTrue(out["acre"])
+        self.assertEqual(std["cotisations_cts"], 1230)
+        self.assertEqual(std["taux_cotisations"], TAUX_COTISATIONS)
+        acre = calculer_fiscalite(
+            operations=ops,
+            periode="tout",
+            acre=1,
+            maintenant=MAINTENANT,
+            taux_urssaf=TAUX_ACRE,
+        )
+        self.assertEqual(acre["taux_cotisations"], TAUX_ACRE)
+        self.assertEqual(acre["cotisations_cts"], 620)
+        self.assertTrue(acre["acre"])
 
     def test_versement_liberatoire_1_pct(self):
         ops = [_vente(prix_revente_reel_cts=10000, prix_achat_cts=0, frais_vinted_cts=0)]
@@ -137,9 +151,9 @@ class FiscaliteCalculs(unittest.TestCase):
             versement_liberatoire=1,
             maintenant=MAINTENANT,
         )
-        self.assertEqual(out["cotisations_cts"], 1230)
+        self.assertEqual(out["cotisations_cts"], 0)
         self.assertEqual(out["versement_liberatoire_cts"], 100)
-        self.assertEqual(out["total_urssaf_cts"], 1330)
+        self.assertEqual(out["total_urssaf_cts"], 100)
         self.assertEqual(TAUX_VERSEMENT_LIBERATOIRE, 0.010)
 
     def test_ignore_non_vendus_et_filtre_periode(self):
@@ -235,7 +249,7 @@ class FiscaliteCalculs(unittest.TestCase):
             for cellule in ligne.split(";"):
                 if cellule:
                     self.assertNotIn(cellule[:1], "=+-@")
-        self.assertIn("0.123", texte)
+        self.assertIn("0.000", texte)
         # La période demandée est validée : une formule n'entre pas dans le CSV.
         with self.assertRaises(ValueError):
             calculer_fiscalite(operations=ops, periode="=1+1", maintenant=MAINTENANT)
@@ -394,11 +408,13 @@ class RoutesHttp(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["ca_encaisse_cts"], 10000)
-        self.assertEqual(payload["cotisations_cts"], 1230)
+        self.assertEqual(payload["cotisations_cts"], 0)
+        self.assertEqual(payload["taux_urssaf"], 0.0)
         acre, _ = traiter_get(
             "/api/fiscalite/resume?periode=tout&acre=1", self.root, config()
         )
-        self.assertEqual(acre["cotisations_cts"], 620)
+        self.assertEqual(acre["cotisations_cts"], 0)
+        self.assertTrue(acre["acre"])
         code, body, ctype = self._req("GET", "/api/fiscalite/resume?periode=tout&vl=1")
         self.assertEqual(code, 200)
         self.assertIn("application/json", ctype)

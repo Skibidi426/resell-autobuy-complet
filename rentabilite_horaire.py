@@ -3,7 +3,7 @@
 Associe chaque vente CRM à une durée réelle (JSON atomique
 ``simulation/temps_lots.json``, chemin configurable) ou à un barème
 réaliste par défaut. Calcule profit net, heures, taux horaire net,
-taux horaire net-net après URSSAF 12,3 % sur le CA, profit moyen par
+taux horaire net-net après URSSAF (taux configurable, défaut 0 %) sur le CA, profit moyen par
 flip, et le classement de la niche la plus rentable à l'heure.
 Aucun secret, aucun appel réseau. SQLite toujours refermé via le CRM.
 """
@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fichiers import ecrire_json, lire_json
-from fiscalite_resell import TAUX_COTISATIONS
+from fiscalite_resell import TAUX_URSSAF_DEFAUT, resoudre_taux_urssaf
 from securite_vinted import FUSEAU
 
 FICHIER_DEFAUT = Path("simulation") / "temps_lots.json"
@@ -472,7 +472,7 @@ def _vide_agregat(nom, cle="niche"):
     }
 
 
-def _finaliser_agregat(fiche, taux=TAUX_COTISATIONS):
+def _finaliser_agregat(fiche, taux=TAUX_URSSAF_DEFAUT):
     profit = int(fiche.get("profit_net_cts") or 0)
     ca = int(fiche.get("ca_cts") or 0)
     minutes = int(fiche.get("minutes") or 0)
@@ -506,10 +506,11 @@ def calculer_rentabilite(
     chemin=None,
     cfg=None,
     maintenant=None,
-    taux_urssaf=TAUX_COTISATIONS,
+    taux_urssaf=None,
 ):
     """Agrège ventes, temps et taux horaires net / net-net."""
     maintenant = maintenant_paris(maintenant)
+    taux_urssaf = resoudre_taux_urssaf(root=root, cfg=cfg, taux=taux_urssaf)
     items = charger_inventaire(root, inventaire)
     if temps is None:
         temps = charger_temps(root, chemin, cfg)

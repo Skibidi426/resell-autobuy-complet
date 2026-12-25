@@ -529,7 +529,8 @@ class RoutesVague3(Routes):
                 self.assertIn(cle, r)
         self.assertEqual((r["periode_demandee"], r["nb_ventes"]), ("annee", 2))
         self.assertEqual(r["ca_encaisse_eur"], 480.0)
-        self.assertAlmostEqual(r["total_urssaf_eur"], 59.04, places=2)
+        self.assertAlmostEqual(r["total_urssaf_eur"], 0.0, places=2)
+        self.assertEqual(r["taux_cotisations"], 0.0)
         net = r["ca_encaisse_eur"] - r["cout_achat_eur"] - r["cout_pieces_eur"] - r["frais_port_emballage_eur"] - r["total_urssaf_eur"]
         self.assertAlmostEqual(r["benefice_net_net_eur"], net, places=2)
         for cle in ("plafond_micro_bic", "seuil_franchise_tva"):
@@ -547,9 +548,10 @@ class RoutesVague3(Routes):
         std = self._json("/api/fiscalite/resume?periode=mois&acre=0&vl=0")
         acre = self._json("/api/fiscalite/resume?periode=mois&acre=1&vl=1")
         self.assertTrue(acre["acre"] and acre["versement_liberatoire"])
-        self.assertLess(acre["taux_cotisations"], std["taux_cotisations"])
+        self.assertEqual(std["taux_cotisations"], 0.0)
+        self.assertEqual(acre["taux_cotisations"], 0.0)
         self.assertAlmostEqual(acre["versement_liberatoire_eur"], 4.80, places=2)
-        self.assertGreater(acre["benefice_net_net_eur"], std["benefice_net_net_eur"])
+        self.assertLess(acre["benefice_net_net_eur"], std["benefice_net_net_eur"])
         code, body, _ = self._req("GET", "/api/fiscalite/resume?periode=%3D1%2B1")
         self.assertEqual(code, 400)
         self.assertIn("error", json.loads(body))
@@ -653,7 +655,7 @@ class ContratVague3(unittest.TestCase):
     def test_ids_presents_et_remplis(self):
         ids = _tableau().ids
         for i in [
-            "fisc-periode", "fisc-acre", "fisc-vl", "fisc-csv", "fisc-regime", "fisc-kpis", "fisc-plafonds",
+            "fisc-periode", "fisc-taux-saisie", "fisc-taux-sauver", "fisc-acre", "fisc-vl", "fisc-csv", "fisc-regime", "fisc-kpis", "fisc-plafonds",
             "fisc-etat", "fisc-annee", "fisc-taux", "fisc-niches",
             "sc-sub", "sc-filtre", "sc-add", "sc-transporteurs", "sc-table",
             "colis-modal", "colis-form", "colis-transporteur", "colis-numero", "colis-statut", "colis-deal",
@@ -688,6 +690,9 @@ class ContratVague3(unittest.TestCase):
                 self.assertIn(appel, self.js)
         self.assertIn("periode: FISC.periode", self.js)
         self.assertIn("vl: $('fisc-vl').checked", self.js)
+        self.assertIn("api('api/fiscalite/taux'", self.js)
+        self.assertNotIn("ACRE · 6,2 %", self.html)
+        self.assertNotIn("6,2 %", self.html)
         self.assertIn("'?actifs=1'", self.js)
 
     def test_kpis_fiscaux_attendus(self):

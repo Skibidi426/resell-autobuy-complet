@@ -61,3 +61,6 @@ max_autocops_par_jour = 2
 cooldown_checkout_s = 180
 max_checkouts_par_heure = 2
 max_checkouts_par_jour = 2
+# Taux URSSAF / cotisations sur le CA encaissé. 0.0 = 0 %. Configurable de 0 à 1
+# (ou 0 à 100 si la valeur dépasse 1). Réglable aussi dans Compta & export.
+taux_urssaf = 0.0

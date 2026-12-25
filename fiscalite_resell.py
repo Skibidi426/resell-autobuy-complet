@@ -5,9 +5,9 @@ paramètre. Règle URSSAF : le chiffre d'affaires est le montant encaissé
 (CA brut), pas la marge. Aucun secret, aucun appel réseau.
 
 Taux micro-BIC vente de marchandises :
-- cotisations sociales standard 12,3 %
-- ACRE 6,2 %
+- cotisations URSSAF configurables (défaut 0 %, soit 0.0)
 - versement libératoire optionnel 1,0 %
+Les barèmes 12,3 % et ACRE 6,2 % restent des repères saisissables.
 
 Plafonds France : micro-BIC marchandises selon l'année (188 700 € jusqu'en 2025,
 203 100 € depuis 2026) et 85 000 € (franchise en base de TVA).
@@ -21,13 +21,18 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from fichiers import ecrire_json, lire_json
 from securite_vinted import FUSEAU
 
 BOM_UTF8 = b"\xef\xbb\xbf"
 
+# Défaut demandé : aucune cotisation tant que l'utilisateur n'a pas réglé le taux.
+TAUX_URSSAF_DEFAUT = 0.0
+# Repères micro-BIC (saisie libre, plus appliqués d'office).
 TAUX_COTISATIONS = 0.123
 TAUX_ACRE = 0.062
 TAUX_VERSEMENT_LIBERATOIRE = 0.010
+FICHIER_FISCALITE = Path("simulation") / "fiscalite.json"
 PLAFOND_MICRO_BIC_EUR = 203_100.0  # depuis 2026, source impots.gouv.fr
 PLAFOND_MICRO_BIC_AVANT_2026_EUR = 188_700.0
 SEUIL_FRANCHISE_TVA_EUR = 85_000.0
@@ -46,6 +51,112 @@ def _vrai(valeur):
     if valeur in (None, "", 0, "0"):
         return False
     return str(valeur).strip().lower() in ("1", "true", "oui", "yes", "vrai", "ok")
+
+
+def valider_taux_urssaf(valeur, *, pourcent=False):
+    """Normalise un taux URSSAF en fraction dans [0, 1].
+
+    ``pourcent=True`` attend 0 à 100. Sinon : fraction 0–1, ou pourcentage
+    1–100 si la valeur dépasse 1 (ex. 6.2 → 0.062). Refuse le négatif,
+    au-delà de 100 %, le non numérique, NaN et les booléens.
+    """
+    if isinstance(valeur, bool) or valeur is None:
+        raise ValueError("Taux URSSAF invalide (0 % à 100 %)")
+    if isinstance(valeur, str):
+        texte = (
+            valeur.strip()
+            .replace(",", ".")
+            .replace("%", "")
+            .replace("€", "")
+            .replace(" ", "")
+        )
+        if not texte:
+            raise ValueError("Taux URSSAF invalide (0 % à 100 %)")
+        try:
+            n = float(texte)
+        except ValueError:
+            raise ValueError("Taux URSSAF invalide (0 % à 100 %)") from None
+    else:
+        try:
+            n = float(valeur)
+        except (TypeError, ValueError):
+            raise ValueError("Taux URSSAF invalide (0 % à 100 %)") from None
+    if not math.isfinite(n):
+        raise ValueError("Taux URSSAF invalide (0 % à 100 %)")
+    if pourcent:
+        if n < 0.0 or n > 100.0:
+            raise ValueError("Taux URSSAF : entre 0 % et 100 %")
+        return round(n / 100.0, 6)
+    if n < 0.0:
+        raise ValueError("Taux URSSAF : entre 0 % et 100 %")
+    if n <= 1.0:
+        return round(n, 6)
+    if n <= 100.0:
+        return round(n / 100.0, 6)
+    raise ValueError("Taux URSSAF : entre 0 % et 100 %")
+
+
+def chemin_fiscalite(root=None, chemin=None):
+    if chemin:
+        return Path(chemin)
+    if root is None:
+        return FICHIER_FISCALITE
+    return Path(root) / FICHIER_FISCALITE
+
+
+def charger_reglages_fiscalite(root=None, chemin=None):
+    """Overlay local du taux. Fichier absent => {}. Fichier abîmé => erreur."""
+    cible = chemin_fiscalite(root, chemin)
+    try:
+        data = lire_json(cible)
+    except FileNotFoundError:
+        return {}
+    except (OSError, TypeError, ValueError):
+        raise ValueError("Réglages fiscaux illisibles") from None
+    if not isinstance(data, dict):
+        raise ValueError("Réglages fiscaux illisibles")
+    out = {}
+    if "taux_urssaf" in data:
+        out["taux_urssaf"] = valider_taux_urssaf(data.get("taux_urssaf"))
+    return out
+
+
+def enregistrer_taux_urssaf(data, root=None, chemin=None):
+    """Enregistre le taux URSSAF (fraction ou ``taux_pct``)."""
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu")
+    if "taux_pct" in data:
+        taux = valider_taux_urssaf(data.get("taux_pct"), pourcent=True)
+    elif "taux_urssaf" in data:
+        taux = valider_taux_urssaf(data.get("taux_urssaf"))
+    elif "taux" in data:
+        taux = valider_taux_urssaf(data.get("taux"))
+    else:
+        raise ValueError("Taux URSSAF manquant")
+    cible = chemin_fiscalite(root, chemin)
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    actuel = charger_reglages_fiscalite(root, chemin)
+    actuel["taux_urssaf"] = taux
+    ecrire_json(cible, actuel, indent=2)
+    return dict(
+        ok=True,
+        taux_urssaf=taux,
+        taux_urssaf_pct=round(taux * 100.0, 4),
+        configurable=True,
+    )
+
+
+def resoudre_taux_urssaf(root=None, cfg=None, taux=None):
+    """Taux effectif : argument explicite, overlay UI, config.toml, puis 0 %."""
+    if taux is not None and taux != "":
+        return valider_taux_urssaf(taux)
+    overlay = charger_reglages_fiscalite(root) if root is not None else {}
+    if "taux_urssaf" in overlay:
+        return overlay["taux_urssaf"]
+    cfg = cfg or {}
+    if cfg.get("taux_urssaf") not in (None, ""):
+        return valider_taux_urssaf(cfg.get("taux_urssaf"))
+    return TAUX_URSSAF_DEFAUT
 
 
 def _nombre(valeur, defaut=0.0):
@@ -353,9 +464,9 @@ def _ajouter(totaux, item):
     totaux["frais_cts"] += frais_port_emballage_cts(item)
 
 
-def _finaliser(totaux, acre=False, versement_liberatoire=False):
+def _finaliser(totaux, acre=False, versement_liberatoire=False, taux=TAUX_URSSAF_DEFAUT):
     ca = int(totaux.get("ca_cts") or 0)
-    taux = TAUX_ACRE if acre else TAUX_COTISATIONS
+    taux = float(taux)
     cotis = int(round(ca * taux))
     vl = int(round(ca * TAUX_VERSEMENT_LIBERATOIRE)) if versement_liberatoire else 0
     urssaf = cotis + vl
@@ -410,10 +521,13 @@ def calculer_fiscalite(
     acre=False,
     versement_liberatoire=False,
     maintenant=None,
+    taux_urssaf=None,
+    cfg=None,
 ):
     """Calcule CA encaissé, URSSAF, bénéfice net-net et plafonds."""
     acre = _vrai(acre)
     versement_liberatoire = _vrai(versement_liberatoire)
+    taux = resoudre_taux_urssaf(root=root, cfg=cfg, taux=taux_urssaf)
     debut, fin, label = resoudre_periode(periode, maintenant=maintenant)
     lignes = [
         op
@@ -431,7 +545,9 @@ def calculer_fiscalite(
         niche = niche_fiscale(op)
         _ajouter(par_niche[niche], op)
 
-    resume = _finaliser(totaux, acre=acre, versement_liberatoire=versement_liberatoire)
+    resume = _finaliser(
+        totaux, acre=acre, versement_liberatoire=versement_liberatoire, taux=taux
+    )
 
     # Plafonds : CA de l'année civile de la période (ou année en cours).
     dt = maintenant_paris(maintenant)
@@ -447,12 +563,22 @@ def calculer_fiscalite(
 
     ventilation_mois = []
     for mois in sorted(par_mois):
-        fiche = _finaliser(par_mois[mois], acre=acre, versement_liberatoire=versement_liberatoire)
+        fiche = _finaliser(
+            par_mois[mois],
+            acre=acre,
+            versement_liberatoire=versement_liberatoire,
+            taux=taux,
+        )
         fiche["mois"] = mois
         ventilation_mois.append(fiche)
     ventilation_niche = []
     for niche in NICHES:
-        fiche = _finaliser(par_niche[niche], acre=acre, versement_liberatoire=versement_liberatoire)
+        fiche = _finaliser(
+            par_niche[niche],
+            acre=acre,
+            versement_liberatoire=versement_liberatoire,
+            taux=taux,
+        )
         fiche["niche"] = niche
         ventilation_niche.append(fiche)
 
@@ -471,9 +597,13 @@ def calculer_fiscalite(
         seuil_franchise_tva=_plafond(ca_annuel_eur, SEUIL_FRANCHISE_TVA_EUR),
         par_mois=ventilation_mois,
         par_niche=ventilation_niche,
-        taux_standard=TAUX_COTISATIONS,
-        taux_acre=TAUX_ACRE,
+        taux_urssaf=taux,
+        taux_urssaf_pct=round(taux * 100.0, 4),
+        taux_configurable=True,
+        taux_standard=taux,
+        taux_acre=taux,
         taux_versement_liberatoire=TAUX_VERSEMENT_LIBERATOIRE,
+        reperes_taux=dict(standard=TAUX_COTISATIONS, acre=TAUX_ACRE),
         genere_at=maintenant_paris(maintenant).isoformat(),
         fuseau="Europe/Paris",
     )
@@ -489,6 +619,8 @@ def payload_resume(root, query=None, cfg=None, operations=None, maintenant=None)
         acre=query.get("acre", 0),
         versement_liberatoire=query.get("vl", query.get("versement_liberatoire", 0)),
         maintenant=maintenant,
+        taux_urssaf=query.get("taux", query.get("taux_urssaf")),
+        cfg=cfg,
     )
     resultat["dry_run"] = bool(cfg.get("dry_run", True))
     resultat["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
@@ -519,6 +651,8 @@ def exporter_declaration_urssaf_csv(
     acre=False,
     versement_liberatoire=False,
     maintenant=None,
+    taux_urssaf=None,
+    cfg=None,
 ):
     """CSV UTF-8 BOM, séparateur « ; », prêt pour Excel Windows."""
     resume = calculer_fiscalite(
@@ -528,6 +662,8 @@ def exporter_declaration_urssaf_csv(
         acre=acre,
         versement_liberatoire=versement_liberatoire,
         maintenant=maintenant,
+        taux_urssaf=taux_urssaf,
+        cfg=cfg,
     )
     buf = io.StringIO(newline="")
     writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
@@ -559,7 +695,9 @@ def exporter_declaration_urssaf_csv(
                 cellule_csv(cle),
                 cellule_csv(fiche.get("nb_ventes") or 0),
                 cellule_csv(fiche.get("ca_encaisse_eur") or 0.0),
-                cellule_csv(f"{float(fiche.get('taux_cotisations') or resume['taux_cotisations']):.3f}"),
+                cellule_csv(
+                    f"{float(fiche['taux_cotisations'] if fiche.get('taux_cotisations') is not None else resume['taux_cotisations']):.3f}"
+                ),
                 cellule_csv(fiche.get("cotisations_eur") or 0.0),
                 cellule_csv(fiche.get("versement_liberatoire_eur") or 0.0),
                 cellule_csv(fiche.get("total_urssaf_eur") or 0.0),
@@ -618,7 +756,9 @@ def exporter_declaration_urssaf_csv(
     return BOM_UTF8 + buf.getvalue().encode("utf-8")
 
 
-def declaration_csv_depuis_query(root, query=None, operations=None, maintenant=None):
+def declaration_csv_depuis_query(
+    root, query=None, operations=None, maintenant=None, cfg=None
+):
     query = query or {}
     periode = query.get("periode")
     if periode in (None, ""):
@@ -630,4 +770,6 @@ def declaration_csv_depuis_query(root, query=None, operations=None, maintenant=N
         acre=query.get("acre", 0),
         versement_liberatoire=query.get("vl", query.get("versement_liberatoire", 0)),
         maintenant=maintenant,
+        taux_urssaf=query.get("taux", query.get("taux_urssaf")),
+        cfg=cfg,
     )
