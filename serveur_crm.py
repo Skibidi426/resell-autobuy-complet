@@ -684,6 +684,25 @@ def _limite(brut, defaut=500):
 
 
 def routes_get(handler, chemin):
+    """Comme ``_routes_get`` ; une ValueError portant un ``code_http`` répond ce code.
+
+    Les autres ValueError remontent : le Handler les répond déjà en 400.
+    """
+    try:
+        return _routes_get(handler, chemin)
+    except ValueError as exc:
+        return _repondre_erreur(handler, exc)
+
+
+def _repondre_erreur(handler, exc):
+    code = getattr(exc, "code_http", None)
+    if code is None:
+        raise
+    handler.reply({"error": str(exc)[:120]}, code)
+    return True
+
+
+def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
     q = handler._qs()
@@ -897,6 +916,20 @@ def payload_lecture_annonce(data, cfg):
 
 
 def routes_post(handler, chemin, data):
+    """Comme ``_routes_post`` ; une ValueError portant un ``code_http`` répond ce code.
+
+    Les autres ValueError remontent : le Handler les répond déjà en 400.
+    """
+    if handler.command != "POST":
+        handler.reply({"error": "Méthode non autorisée"}, 405)
+        return True
+    try:
+        return _routes_post(handler, chemin, data)
+    except ValueError as exc:
+        return _repondre_erreur(handler, exc)
+
+
+def _routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
     if chemin == "/api/annonce/lecture":
         handler.reply(payload_lecture_annonce(data, handler.server.cfg))
