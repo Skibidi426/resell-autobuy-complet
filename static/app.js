@@ -1,0 +1,1242 @@
+/* Resell CRM · application du tableau local.
+   Tout est branché sur les routes du serveur (assistant_ram.py / serveur_crm.py).
+   Aucun innerHTML sur des données : tout passe par textContent / createElement. */
+(function () {
+'use strict';
+
+/* =====================================================================
+   Outils
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const C = window.Charts;
+const STATUTS = ['achete', 'en_transit', 'recu', 'en_reparation', 'en_vente', 'vendu', 'annule'];
+const STATUT_LABEL = { achete: 'Acheté', en_transit: 'En transit', recu: 'Reçu', en_reparation: 'En réparation', en_vente: 'En vente', vendu: 'Vendu', annule: 'Annulé' };
+const STATUT_TONE = { achete: 'info', en_transit: 'neutral', recu: 'neutral', en_reparation: 'warn', en_vente: 'accent', vendu: 'ok', annule: 'bad' };
+const ETAPES = [['achete', 'Acheté'], ['en_transit', 'En transit'], ['a_reparer', 'À réparer'], ['pret_studio', 'Prêt studio'], ['en_ligne', 'En ligne'], ['vendu', 'Vendu']];
+const DEFAUTS = [['ecran_casse', 'Écran cassé'], ['batterie_faible', 'Batterie faible'], ['dos_casse', 'Dos cassé'], ['connecteur_charge', 'Connecteur charge'], ['camera_hs', 'Caméra HS'], ['face_id_hs', 'Face ID HS'], ['micro_hp_hs', 'Micro / HP HS'], ['ecran_non_officiel', 'Écran non officiel'], ['cosmetique', 'Cosmétique'], ['pour_pieces', 'Pour pièces']];
+const PIECES = [['ecran', 'Écran'], ['batterie', 'Batterie'], ['vitre_arriere', 'Vitre arr.'], ['connecteur_charge', 'Connecteur'], ['camera', 'Caméra']];
+
+const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+const eurFmt = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const euro = n => eurFmt.format((Number(n) || 0) / 100);
+const eur = n => (n === null || n === undefined || n === '' || isNaN(Number(n))) ? '—' : eurFmt.format(Number(n));
+const signe = cts => (cts > 0 ? '+' : '') + euro(cts);
+const signeE = e => (e > 0 ? '+' : '') + eur(e);
+const pct = n => (n === null || n === undefined || isNaN(Number(n))) ? '—' : nf.format(Number(n)) + ' %';
+const ms = n => (n === null || n === undefined || isNaN(Number(n))) ? '—' : (Number(n) >= 1000 ? nf.format(Number(n) / 1000) + ' s' : Math.round(Number(n)) + ' ms');
+const num = n => (n === null || n === undefined) ? '—' : nf.format(Number(n) || 0);
+const tone = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+const sansAccent = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+function duree(s) {
+  s = Math.max(0, Math.round(Number(s) || 0));
+  if (s < 60) return s + ' s';
+  if (s < 3600) return Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0');
+  if (s < 86400) return Math.floor(s / 3600) + ' h ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0');
+  return Math.floor(s / 86400) + ' j ' + Math.floor(s % 86400 / 3600) + ' h';
+}
+function ilya(ts) {
+  if (!ts) return '—';
+  const d = Date.now() / 1000 - Number(ts);
+  if (d < 5) return "à l'instant";
+  if (d < 60) return 'il y a ' + Math.round(d) + ' s';
+  if (d < 3600) return 'il y a ' + Math.round(d / 60) + ' min';
+  if (d < 86400) return 'il y a ' + Math.round(d / 3600) + ' h';
+  return new Date(ts * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+}
+const heure = ts => new Date(Number(ts) * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const dateHeure = ts => new Date(Number(ts) * 1000).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Construit un élément : h('div', {class, text, on:{click}}, enfants…). */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  if (props) for (const k in props) {
+    const v = props[k];
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'on') for (const ev in v) e.addEventListener(ev, v[ev]);
+    else if (k === 'dataset') Object.assign(e.dataset, v);
+    else if (k === 'style') Object.assign(e.style, v);
+    else if (typeof v !== 'string' && k in e) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+}
+const el = (tag, txt) => h(tag, { text: txt });
+function icon(name) {
+  const s = document.createElementNS(NS, 'svg'); s.setAttribute('class', 'ico');
+  const u = document.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + name); s.append(u);
+  return s;
+}
+const badge = (txt, t) => h('span', { class: 'badge ' + (t || 'neutral'), text: txt });
+function tile(label, value, sub, opts) {
+  opts = opts || {};
+  const b = h('b', { class: opts.cls || '', text: value });
+  const d = h('div', { class: 'kpi' }, h('span', { text: label }), b);
+  if (opts.meter !== undefined) {
+    const m = h('div', { class: 'meter' + (opts.meter > 0.9 ? ' bad' : opts.meter > 0.7 ? ' warn' : '') }, h('i', { style: { width: Math.min(100, opts.meter * 100).toFixed(1) + '%' } }));
+    d.append(m);
+  }
+  if (sub) d.append(h('small', { text: sub }));
+  if (opts.spark) d.append(opts.spark);
+  return d;
+}
+function dl(rows) {
+  return h('div', { class: 'dl' }, rows.filter(Boolean).map(([k, v]) => h('div', {}, h('span', {}, k), v instanceof Node ? v : h('b', { text: v }))));
+}
+function empty(txt) { return h('p', { class: 'empty', text: txt }); }
+function emptyRow(tbody, cols, txt) { tbody.replaceChildren(h('tr', {}, h('td', { class: 'empty-row', colspan: String(cols), text: txt }))); }
+function urlVinted(u) { return typeof u === 'string' && /^https:\/\/(www\.)?vinted\.fr\//.test(u) ? u : ''; }
+function boutonOuvrir(url) {
+  const u = urlVinted(url);
+  if (!u || S.dry) return null;
+  return h('button', { type: 'button', class: 'btn ghost sm icon-only', title: "Ouvrir l'annonce", 'aria-label': "Ouvrir l'annonce", on: { click: () => window.open(u, '_blank', 'noopener,noreferrer') } }, icon('external'));
+}
+/** Bouton destructif en deux temps (pas de confirm() bloquant). */
+function boutonConfirm(label, action) {
+  const b = h('button', { type: 'button', class: 'btn ghost sm', title: label }, icon('trash'));
+  let arme = 0;
+  b.onclick = async () => {
+    if (!arme) {
+      b.replaceChildren(icon('trash'), 'Confirmer');
+      b.classList.add('danger-soft');
+      arme = setTimeout(() => { arme = 0; b.replaceChildren(icon('trash')); b.classList.remove('danger-soft'); }, 3000);
+      return;
+    }
+    clearTimeout(arme); arme = 0; b.disabled = true;
+    try { await action(); } catch (err) { toast(err.message); b.disabled = false; }
+  };
+  return b;
+}
+function euros(v) {
+  const t = String(v === undefined || v === null ? '' : v).trim().replace(/\s/g, '').replace(',', '.');
+  if (t === '') return null;
+  const n = Number(t);
+  return isFinite(n) ? n : NaN;
+}
+
+/* =====================================================================
+   État
+   ===================================================================== */
+const S = {
+  last: null, archive: false, before: 0, selected: null, stopped: false, busy: false,
+  state: null, signature: '', view: 'cockpit', dry: true, head: null, live: [],
+  lastOk: 0, lastToken: '', online: false, freshIds: new Set(),
+  regles: null, inventaire: [], bilanAt: 0, couts: null, defauts: new Set(['ecran_casse']),
+  loading: {}, redraw: {}
+};
+let state = null; // alias historique
+
+/* =====================================================================
+   API
+   ===================================================================== */
+async function api(path, data, method, delai) {
+  const opt = { signal: AbortSignal.timeout(delai || (path.startsWith('api/revente/photo') ? 30000 : 4500)) };
+  if (data !== undefined) { opt.method = method || 'POST'; opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(data); }
+  else if (method) { opt.method = method; }
+  else if (path === 'etat/0' && S.signature && !S.archive && S.state) { opt.headers = { 'X-Version': S.state.token }; }
+  const r = await fetch('/' + path, opt);
+  const ct = r.headers.get('Content-Type') || '';
+  const x = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw Error((x && x.error) || 'Service indisponible');
+  return x;
+}
+function values(f) { return { ...Object.fromEntries(new FormData(f)), disponible: f.elements.disponible.checked }; }
+
+let toastTimer = 0;
+function toast(msg, duree) {
+  const t = $('toast');
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { if (t.textContent === msg) t.textContent = ''; }, duree || 6000);
+}
+
+/* =====================================================================
+   Navigation
+   ===================================================================== */
+const navs = () => document.querySelectorAll('button.nav[data-view]');
+function go(view, opts) {
+  const sec = $('view-' + view);
+  if (!sec) return;
+  S.view = view;
+  navs().forEach(b => b.classList.toggle('actif', b.dataset.view === view));
+  document.querySelectorAll('section.view').forEach(s => { s.hidden = s !== sec; });
+  $('titre').textContent = sec.dataset.title;
+  document.title = sec.dataset.title + ' · Resell CRM';
+  if (!(opts && opts.silent)) { try { history.replaceState(null, '', view === 'cockpit' ? location.pathname : '#' + view); } catch (e) { /* ignore */ } }
+  loadView(true);
+}
+navs().forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-go]');
+  if (b) go(b.dataset.go);
+});
+
+const LOADERS = {
+  cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, revente: loadRevente,
+  argus: loadArgus, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
+  alertes: loadSysteme, vendeurs: loadVendeurs
+};
+const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
+async function loadView(force) {
+  const v = S.view, fn = LOADERS[v];
+  if (!fn || S.stopped || S.loading[v]) return;
+  if (!force && !LIVE_VIEWS.has(v)) return;
+  if (document.querySelector('dialog[open]') && !force) return;
+  S.loading[v] = true;
+  try { await fn(); } catch (e) { /* hors ligne : la barre d'état l'affiche déjà */ }
+  finally { S.loading[v] = false; }
+}
+
+/* =====================================================================
+   Veille live (#list) — logique historique conservée
+   ===================================================================== */
+function show() {
+  const st = S.state;
+  const rows = (st.rows || []).filter(x => S.archive || x.latest && !x.motif);
+  $('stat').textContent = S.archive ? 'Historique • ' + rows.length + ' versions' : rows.length + ' admissible(s) parmi les 100 derniers événements';
+  $('hist').replaceChildren(icon('history'), S.archive ? 'Retour à la veille' : 'Historique');
+  $('hist').classList.toggle('on', S.archive);
+  $('next').hidden = !S.archive || !st.rows || st.rows.length < 100;
+  if (!S.archive) $('nav-live').textContent = rows.length ? String(rows.length) : '';
+  const list = $('list');
+  list.replaceChildren();
+  if (!rows.length) list.append(h('div', { class: 'empty' }, S.archive ? 'Aucun événement.' : 'En attente de fiches locales. Les exclusions sont visibles dans l’historique.'));
+  for (const x of rows) list.append(ligneFlux(x, st.dry));
+}
+
+function ligneFlux(x, dry) {
+  const admissible = !x.motif && x.latest;
+  const row = h('article', { class: 'feed-row ' + (admissible ? 'is-ok' : 'is-muted') + (S.freshIds.has(x.id) ? ' fresh' : '') });
+  const iphone = x.niche === 'iphone';
+  const lead = h('span', { class: 'feed-lead' + (iphone ? ' iphone' : ''), 'aria-hidden': 'true', text: iphone ? 'iP' : 'D5' });
+  const titre = h('div', { class: 'feed-title' }, h('strong', { text: x.titre, title: x.titre }));
+  if (admissible) {
+    if (x.score_affaire) titre.append(badge(x.score_affaire, /BONNE|EXCELLENTE|PEPITE|PÉPITE/i.test(x.score_affaire) ? 'ok' : 'neutral'));
+    if (x.decision_regle === 'autobuy') titre.append(badge('Autobuy', 'accent'));
+    else if (x.decision_regle === 'alerte') titre.append(badge('Alerte', 'warn'));
+    if (x.blocage_autocop || x.paiement_hors_vinted) titre.append(badge('Vendeur à risque', 'bad'));
+  }
+  const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? x.modele : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
+  const info = h('div', { class: 'feed-info' }, titre,
+    h('small', { text: new Date(x.ts * 1000).toLocaleString('fr-FR') + ' · ' + x.ms + ' ms · ' + specs }));
+  const metrics = h('div', { class: 'feed-metrics' });
+  if (admissible) {
+    if (x.marge_nette) metrics.append(h('div', { class: 'metric' }, h('span', { text: 'Marge' }), h('b', { class: tone(x.marge_nette), text: signeE(x.marge_nette) })));
+    if (x.roi_pct) metrics.append(h('div', { class: 'metric opt' }, h('span', { text: 'ROI' }), h('b', { text: pct(x.roi_pct) })));
+    if (x.prix_par_go) metrics.append(h('div', { class: 'metric opt' }, h('span', { text: '€/Go' }), h('b', { text: nf.format(x.prix_par_go) })));
+    if (x.score_vendeur !== undefined && x.score_vendeur !== null) metrics.append(h('div', { class: 'metric opt', title: 'Vendeur ' + (x.niveau_vendeur || '') }, h('span', { text: 'Vendeur' }), h('b', { text: x.score_vendeur + '/100' })));
+  }
+  const price = h('b', { class: 'price', text: euro(x.prix) });
+  const actions = h('div', { class: 'feed-actions' });
+  if (admissible) {
+    // Le premier bouton de la ligne ouvre le contrôle avant achat.
+    actions.append(h('button', { type: 'button', class: 'btn sm', on: { click: () => ouvrirControle(x) } }, 'Contrôler'));
+    if (!dry) {
+      const a = h('a', { class: 'ext', text: 'Vinted', title: 'Voir sur Vinted', 'aria-label': 'Voir sur Vinted' });
+      a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.append(icon('external'));
+      actions.append(a);
+    }
+  }
+  row.append(lead, info, metrics, price, actions);
+  return row;
+}
+
+function ouvrirControle(x) {
+  S.selected = x.id;
+  $('verify').reset();
+  const out = $('verify').querySelector('output'); out.textContent = ''; out.className = '';
+  $('dialog-sub').textContent = x.titre + ' · ' + euro(x.prix) + ' · plafond livré ' + euro(S.head ? S.head.budget : 0);
+  $('verify-calc').textContent = '';
+  $('dialog').showModal();
+}
+
+async function refresh() {
+  if (S.busy || S.stopped) return;
+  S.busy = true;
+  try {
+    const head = await api('etat/0');
+    if (S.stopped) return;
+    if (!head.alive) throw Error('Searcher arrêté');
+    S.head = head; S.dry = !!head.dry; S.lastOk = Date.now();
+    if (!S.online) { S.online = true; document.body.classList.remove('offline'); }
+    const mode = $('mode');
+    mode.textContent = head.dry ? 'DRY_RUN · Simulation' : 'Assistance manuelle';
+    mode.className = 'mode ' + (head.dry ? 'dry' : 'live');
+    $('demo').hidden = !head.dry;
+    $('status').textContent = 'Searcher local actif · Plafond livré ' + euro(head.budget) + ' · ' + head.errors + ' fichier(s) en erreur';
+    $('statusbar').className = 'statusbar ok';
+    $('env-dot').className = 'dot ok';
+    $('env-txt').textContent = head.dry ? 'En ligne · simulation' : 'En ligne · assistance';
+    if (!head.rows) head.rows = S.state.rows;
+    const fresh = head.rows.filter(x => x.id > S.last && x.latest && !x.motif);
+    if (S.last !== null && fresh.length) {
+      const msg = fresh.length + ' nouvelle(s) fiche(s) ou modification(s) · ' + fresh[0].titre;
+      fresh.forEach(x => S.freshIds.add(x.id));
+      toast(msg, 9000);
+      if (head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
+    }
+    S.last = head.rows[0] ? head.rows[0].id : 0;
+    const key = [head.token, S.before, S.archive, head.dry].join('/');
+    if (S.signature !== key) {
+      S.state = state = S.before ? await api('etat/' + S.before) : head;
+      show();
+      S.signature = key;
+      S.freshIds.clear();
+    }
+    if (head.token !== S.lastToken) {
+      S.lastToken = head.token;
+      S.live = head.rows || [];
+      renderActivite();
+      scheduleLiveReload();
+    }
+  } catch (e) {
+    S.online = false;
+    document.body.classList.add('offline');
+    $('status').textContent = 'Service indisponible · reconnexion automatique';
+    $('statusbar').className = 'statusbar bad';
+    $('env-dot').className = 'dot bad';
+    $('env-txt').textContent = 'Hors ligne';
+    const mode = $('mode'); mode.textContent = 'Hors ligne'; mode.className = 'mode off';
+    $('list').replaceChildren();
+    S.signature = '';
+    $('dialog').close();
+  } finally { S.busy = false; }
+}
+let liveTimer = 0;
+function scheduleLiveReload() { clearTimeout(liveTimer); liveTimer = setTimeout(() => loadView(false), 350); }
+
+/* Graphique d'activité calculé depuis les 100 derniers événements de /etat/0. */
+function renderActivite() {
+  const box = $('activity-chart');
+  const rows = (S.live || []).filter(r => r.ts);
+  const series = [{ name: 'Admissibles', cls: 's1', var: 'series-1' }, { name: 'Exclues / versions', cls: 'sm', var: 'series-muted' }];
+  $('activity-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Admissibles'), h('span', {}, h('i', { class: 'lm' }), 'Exclues / versions'));
+  if (!rows.length) { C.bars(box, { buckets: [], series: series, empty: 'Aucune détection pour l’instant. Les événements apparaissent ici en direct.' }); $('activity-sub').textContent = '100 derniers événements'; return; }
+  const now = Date.now() / 1000, minTs = Math.min(...rows.map(r => r.ts));
+  const span = Math.max(60, now - minTs);
+  const pas = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find(p => span / p <= 30) || 86400;
+  const n = Math.min(30, Math.max(12, Math.ceil(span / pas) + 1));
+  const debut = Math.floor(now / pas) * pas - (n - 1) * pas;
+  const buckets = [];
+  for (let i = 0; i < n; i++) {
+    const t0 = debut + i * pas, d = new Date(t0 * 1000);
+    const lab = pas >= 86400 ? d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const fin = new Date((t0 + pas) * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    buckets.push({ label: lab, title: pas >= 86400 ? lab : lab + ' – ' + fin, values: [0, 0] });
+  }
+  for (const r of rows) {
+    const i = Math.floor((r.ts - debut) / pas);
+    if (i < 0 || i >= n) continue;
+    buckets[i].values[r.latest && !r.motif ? 0 : 1]++;
+  }
+  S.redraw.activity = () => C.bars(box, { buckets, series, height: 170, label: 'Détections par tranche horaire' });
+  S.redraw.activity();
+  const lat = rows.map(r => r.ms).filter(v => isFinite(v)).sort((a, b) => a - b);
+  const med = lat.length ? lat[Math.floor(lat.length / 2)] : 0;
+  $('activity-sub').textContent = rows.length + ' événements · médiane ' + ms(med) + ' · pas de ' + (pas >= 3600 ? pas / 3600 + ' h' : pas / 60 + ' min');
+}
+
+/* =====================================================================
+   Cockpit
+   ===================================================================== */
+async function settle(promises) {
+  const r = await Promise.allSettled(promises);
+  return r.map(x => x.status === 'fulfilled' ? x.value : null);
+}
+async function loadCockpit() {
+  const [o, sante, kan, alertes, regles] = await settle([
+    api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles')
+  ]);
+  if (regles) { S.regles = regles; majPause(regles); }
+  if (alertes) {
+    const recentes = alertes.filter(a => Date.now() / 1000 - (a.ts || 0) < 86400).length;
+    $('nav-alertes').textContent = recentes ? String(recentes) : '';
+  }
+  if (o) { renderKpis(o, sante); renderBudget(o); }
+  renderSante(o, sante, regles);
+  if (kan) renderPipeline(kan, $('pipeline'));
+  if (Date.now() - S.bilanAt > 30000) {
+    S.bilanAt = Date.now();
+    try { renderTopDeals(await api('api/rapport/bilan?heures=12')); } catch (e) { S.bilanAt = 0; }
+  }
+}
+
+function renderKpis(o, sante) {
+  const live = (S.live || []).slice().sort((a, b) => a.ts - b.ts);
+  const lat = live.map(r => r.ms);
+  const latMoy = sante && sante.latence_moyenne_detection_ms ? sante.latence_moyenne_detection_ms : o.latence_moy_ms;
+  const tri = lat.slice().sort((a, b) => a - b);
+  const p95 = tri.length ? tri[Math.min(tri.length - 1, Math.round((tri.length - 1) * 0.95))] : null;
+  const jour = o.budget_jour_cts || 0, used = o.budget_utilise_cts || 0;
+  const taux = o.scanned ? o.deals / o.scanned * 100 : 0;
+  $('kpis').replaceChildren(
+    tile('Annonces scannées', num(o.scanned), num(o.deals) + ' deal(s) · ' + pct(taux)),
+    tile('Achetés', num(o.bought), 'pièces au CRM · niches ' + ((o.niches_actives || []).join(', ') || 'ddr5')),
+    tile('Budget restant', euro(o.budget_reste_cts), euro(used) + ' / ' + euro(jour) + ' engagés', { meter: jour ? used / jour : 0 }),
+    tile('Latence détection', ms(latMoy), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
+    tile('Capital investi', euro(o.investi_cts), 'coût total du stock'),
+    tile('P&L réalisé', signe(o.pnl_realise_cts), 'pipeline ' + signe(o.pnl_latent_cts), { cls: tone(o.pnl_realise_cts) }),
+    tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) })
+  );
+}
+
+function renderBudget(o) {
+  const jour = o.budget_jour_cts || 0, used = o.budget_utilise_cts || 0, ratio = jour ? used / jour : 0;
+  $('budget-plafond').textContent = 'Plafond livré ' + euro(S.head ? S.head.budget : 0);
+  $('budget').replaceChildren(
+    h('div', { class: 'budget-big' }, h('b', { text: euro(o.budget_reste_cts) }), h('span', { text: 'restant sur ' + euro(jour) })),
+    h('div', { class: 'meter' + (ratio > 0.9 ? ' bad' : ratio > 0.7 ? ' warn' : '') }, h('i', { style: { width: Math.min(100, ratio * 100).toFixed(1) + '%' } })),
+    dl([['Engagé aujourd’hui', euro(used)], ['Deals détectés', num(o.deals)], ['Mode', o.dry_run ? 'Simulation (aucun achat)' : 'Réel · confirmation manuelle']])
+  );
+}
+
+function statutTone(s) { return s === 'ok' ? 'ok' : (s === 'stale' || s === 'pause' || s === 'inconnu') ? 'warn' : s ? 'bad' : 'neutral'; }
+function renderSante(o, sante, regles) {
+  const head = S.head || {};
+  const al = (sante && sante.alertes) || {};
+  const nbAl = (al.captcha || 0) + (al['3ds'] || 0) + (al.expiration_session || 0);
+  const hor = (sante && sante.horaire_adaptatif) || {};
+  const autocop = regles && regles.pause_urgence ? badge('Pause d’urgence', 'warn') : badge(sante && sante.autocop ? 'Autocop actif' : 'Assistance', sante && sante.autocop ? 'accent' : 'neutral');
+  $('health').replaceChildren(dl([
+    ['Searcher', badge(head.alive ? 'En ligne' : 'Arrêté', head.alive ? 'ok' : 'bad')],
+    ['Automatisation', autocop],
+    sante && ['Source des annonces', sante.source_annonces],
+    sante && ['Uptime', duree(sante.uptime_s)],
+    hor.plage && ['Cadence', hor.plage + ' · ' + nf.format(hor.intervalle_s || hor.intervalle_recherche_s || 0) + ' s'],
+    sante && ['Erreurs consécutives', badge(String(sante.erreurs_consecutives || 0), sante.erreurs_consecutives ? 'bad' : 'ok')],
+    sante && ['Captcha · 3DS · session', badge((al.captcha || 0) + ' · ' + (al['3ds'] || 0) + ' · ' + (al.expiration_session || 0), nbAl ? 'warn' : 'ok')],
+    sante && sante.session_checkout_perso && ['Session checkout', (sante.session_checkout_perso.etat || '—').replace(/_/g, ' ')]
+  ]));
+  const box = $('sante');
+  box.replaceChildren();
+  if (o) {
+    const s = o.sante || {};
+    for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord']) {
+      const it = s[nom] || { statut: 'inconnu' };
+      const p = h('span', { class: 'pill ' + (it.statut || ''), text: nom + ' · ' + (it.statut || '?') });
+      if (it.age_s !== undefined) p.title = 'Dernier signal ' + duree(it.age_s);
+      box.append(p);
+    }
+    box.append(h('span', { class: 'pill ok', text: 'niches · ' + ((o.niches_actives || []).join(', ') || 'ddr5') }));
+  }
+}
+
+const ETAPE_COULEUR = i => i === ETAPES.length - 1 ? 'var(--series-2)' : 'color-mix(in srgb, var(--series-1) ' + (35 + i * 13) + '%, var(--surface-3))';
+function renderPipeline(kan, box) {
+  const segs = ETAPES.map(([k, lab], i) => ({ value: (kan[k] || {}).capital_immobilise_cts || 0, color: ETAPE_COULEUR(i), label: lab, tip: [{ label: 'Pièces', value: num((kan[k] || {}).nombre) }, { label: 'Capital', value: euro((kan[k] || {}).capital_immobilise_cts) }] }));
+  const total = segs.reduce((a, s) => a + s.value, 0);
+  const pieces = ETAPES.reduce((a, [k]) => a + ((kan[k] || {}).nombre || 0), 0);
+  box.replaceChildren(
+    h('div', { class: 'budget-big' }, h('b', { text: euro(total) }), h('span', { text: pieces + ' pièce(s) suivie(s)' })),
+    C.stack(segs),
+    h('div', { class: 'dl' }, ETAPES.map(([k, lab], i) => h('div', {},
+      h('span', {}, h('i', { class: 'dot', style: { background: ETAPE_COULEUR(i), boxShadow: 'none' } }), lab),
+      h('b', { text: num((kan[k] || {}).nombre) + ' · ' + euro((kan[k] || {}).capital_immobilise_cts) }))))
+  );
+}
+
+function renderTopDeals(b) {
+  const box = $('top-deals');
+  const top = (b && b.meilleures_affaires) || [];
+  if (!top.length) { box.replaceChildren(empty('Aucune affaire repérée sur la fenêtre.')); return; }
+  box.replaceChildren(h('div', { class: 'mini' }, top.slice(0, 5).map(a => h('div', {},
+    h('strong', { text: a.titre, title: a.titre }),
+    h('small', { text: (a.niche || '').toUpperCase() + ' · ' + eur(a.prix_euros) + ' · argus ' + eur(a.argus_euros) + ' · ' + ms(a.detection_ms) }),
+    h('span', { class: 'num ' + tone(a.marge_estimee), text: signeE(a.marge_estimee) })
+  ))));
+}
+
+/* =====================================================================
+   Journal des décisions (/api/crm/flux)
+   ===================================================================== */
+const DECISION_TONE = { deal: 'ok', autobuy: 'accent', achete: 'ok', alerte: 'warn', rejete: 'neutral', rejet: 'neutral' };
+async function loadJournal() {
+  const q = new URLSearchParams();
+  if ($('f-niche').value) q.set('niche', $('f-niche').value);
+  if ($('f-decision').value) q.set('decision', $('f-decision').value);
+  if ($('f-q').value) q.set('q', $('f-q').value);
+  const rows = await api('api/crm/flux' + (q.toString() ? '?' + q : ''));
+  const counts = {};
+  rows.forEach(r => { counts[r.decision || '—'] = (counts[r.decision || '—'] || 0) + 1; });
+  const choisie = $('f-decision').value;
+  const filtrer = k => { const opt = [...$('f-decision').options].some(o => o.value === k); if (!opt) return; $('f-decision').value = choisie === k ? '' : k; loadView(true); };
+  $('flux-chips').replaceChildren(h('span', { class: 'chip' }, h('b', { text: String(rows.length) }), 'événements'),
+    ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('button', { type: 'button', class: 'chip' + (choisie === k ? ' on' : ''), title: 'Filtrer sur « ' + k + ' »', on: { click: () => filtrer(k) } }, h('b', { text: String(v) }), k)));
+  const tb = $('flux').querySelector('tbody');
+  if (!rows.length) return emptyRow(tb, 10, 'Aucun événement de flux pour ces filtres.');
+  tb.replaceChildren(...rows.map(x => h('tr', {},
+    h('td', { class: 'dim', text: x.ts ? heure(x.ts) : '—', title: x.ts ? new Date(x.ts * 1000).toLocaleString('fr-FR') : '' }),
+    h('td', { class: 'title', title: x.titre || '' }, x.titre || '', ' ', boutonOuvrir(x.url)),
+    h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
+    h('td', {}, badge(x.decision || '—', DECISION_TONE[x.decision] || 'neutral')),
+    h('td', { class: 'wrap', text: x.raison || '' }),
+    h('td', { class: 'num', text: euro(x.prix_cts) }),
+    h('td', { class: 'num', text: x.euro_par_go ? nf.format(x.euro_par_go) : '—' }),
+    h('td', {}, x.score ? badge(x.score, /BONNE|EXCELLENTE/i.test(x.score) ? 'ok' : 'neutral') : '—'),
+    h('td', { class: 'dim', text: x.vendeur || '—' }),
+    h('td', { class: 'num', text: ms(x.detection_ms) })
+  )));
+}
+$('f-go').onclick = () => loadView(true);
+$('f-q').addEventListener('keydown', e => { if (e.key === 'Enter') loadView(true); });
+$('f-niche').onchange = $('f-decision').onchange = () => loadView(true);
+
+/* =====================================================================
+   Bilan nocturne (/api/rapport/bilan)
+   ===================================================================== */
+let bilanHeures = 12;
+document.querySelectorAll('#bilan-heures button').forEach(b => b.onclick = () => {
+  bilanHeures = Number(b.dataset.h);
+  document.querySelectorAll('#bilan-heures button').forEach(x => x.classList.toggle('on', x === b));
+  loadView(true);
+});
+async function loadBilan() {
+  const b = await api('api/rapport/bilan?heures=' + bilanHeures);
+  const an = b.annonces || {}, bl = b.bloquees || {}, ac = b.achats || {}, wd = b.watchdog || {}, rg = b.regles_autocop || {};
+  $('bilan-fenetre').textContent = 'Du ' + dateHeure(b.depuis_ts) + ' au ' + dateHeure(b.jusqua_ts) + ' · sources : ' + ((b.sources_lues || []).join(', ') || 'aucune');
+  $('bilan-kpis').replaceChildren(
+    tile('Annonces analysées', num(an.total), 'DDR5 ' + num(an.ddr5) + ' · iPhone ' + num(an.iphone)),
+    tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms), 'moyenne sur la fenêtre'),
+    tile('Bloquées', num(bl.total), 'anti-piège ' + num(bl.anti_piege) + ' · vendeur ' + num(bl.score_vendeur)),
+    tile('Achats', num(ac.total), 'réels ' + num(ac.reels) + ' · simulés ' + num(ac.simules)),
+    tile('Watchdog', wd.statut || '—', num(wd.redemarrages) + ' redémarrage(s) · ' + num(wd.erreurs) + ' erreur(s)', { cls: wd.statut === 'ok' ? 'pos' : 'neg' }),
+    tile('Règles Autocop', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : 'actives / total')
+  );
+  const tb = $('bilan-top').querySelector('tbody');
+  const top = b.meilleures_affaires || [];
+  if (!top.length) emptyRow(tb, 8, 'Aucune affaire sur cette fenêtre.');
+  else tb.replaceChildren(...top.map(a => h('tr', {},
+    h('td', { class: 'title', text: a.titre, title: a.titre }),
+    h('td', {}, badge((a.niche || '').toUpperCase(), a.niche === 'iphone' ? 'info' : 'accent')),
+    h('td', { class: 'num', text: eur(a.prix_euros) }),
+    h('td', { class: 'num', text: eur(a.argus_euros) }),
+    h('td', { class: 'num ' + tone(a.marge_estimee), text: signeE(a.marge_estimee) }),
+    h('td', {}, a.score_affaire ? badge(a.score_affaire, 'ok') : '—'),
+    h('td', { class: 'num', text: ms(a.detection_ms) }),
+    h('td', { class: 'row-actions' }, boutonOuvrir(a.url))
+  )));
+  const al = wd.alertes || {}, ss = b.sante_session || {};
+  $('bilan-sys').replaceChildren(dl([
+    ['Statut watchdog', badge(wd.statut || '—', statutTone(wd.statut))],
+    ['Scans · erreurs', num(wd.scans) + ' · ' + num(wd.erreurs)],
+    ['Erreurs consécutives', num(wd.erreurs_consecutives)],
+    ['Dernier scan', wd.dernier_scan_iso ? new Date(wd.dernier_scan_iso).toLocaleString('fr-FR') : '—'],
+    ['Captcha · 3DS · session', num(al.captcha) + ' · ' + num(al['3ds']) + ' · ' + num(al.expiration_session)],
+    ['Uptime', duree(wd.uptime_s)],
+    ['Session checkout', (ss.etat || '—').replace(/_/g, ' ')],
+    ['Mode', b.dry_run ? 'Simulation' : 'Réel'],
+    ['Journal des achats', ac.journal_present ? 'présent' : 'absent']
+  ]));
+}
+
+/* =====================================================================
+   Stock & P&L
+   ===================================================================== */
+for (const s of STATUTS) {
+  $('s-statut').append(h('option', { value: s, text: STATUT_LABEL[s] }));
+  document.querySelector('#deal-form [name=statut]').append(h('option', { value: s, text: STATUT_LABEL[s] }));
+}
+$('s-statut').onchange = () => loadView(true);
+let dragId = null;
+async function loadStock() {
+  const [rows, o, kan] = await settle([
+    api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
+    api('api/crm/overview'), api('api/stock/kanban')
+  ]);
+  if (!rows) throw Error('Inventaire indisponible');
+  S.inventaire = rows;
+  if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
+  const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
+  if (o) $('pnl').replaceChildren(
+    tile('Investi', euro(o.investi_cts), rows.length + ' deal(s)'),
+    tile('Réalisé', signe(o.pnl_realise_cts), 'marge sur ventes', { cls: tone(o.pnl_realise_cts) }),
+    tile('Latent', signe(o.pnl_latent_cts), 'si tout part au prix estimé', { cls: tone(o.pnl_latent_cts) }),
+    tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) }),
+    tile('En cours', num(actifs), 'pièces non vendues')
+  );
+  // Kanban glisser-déposer
+  const kb = $('kanban');
+  kb.replaceChildren();
+  for (const st of STATUTS) {
+    const items = rows.filter(r => r.statut === st);
+    const somme = items.reduce((a, r) => a + (r.cout_total_cts || 0), 0);
+    const col = h('div', { class: 'kcol', dataset: { statut: st } },
+      h('div', { class: 'kcol-head' }, h('h3', {}, badge(STATUT_LABEL[st], STATUT_TONE[st]), h('small', { text: String(items.length) })), h('small', { text: euro(somme) })));
+    col.addEventListener('dragover', e => { e.preventDefault(); col.classList.add('drop'); });
+    col.addEventListener('dragleave', () => col.classList.remove('drop'));
+    col.addEventListener('drop', async e => {
+      e.preventDefault(); col.classList.remove('drop');
+      const id = dragId; dragId = null;
+      const deal = S.inventaire.find(d => String(d.id) === String(id));
+      if (!deal || deal.statut === st) return;
+      try { await api('api/crm/inventaire/' + id, { statut: st }, 'PATCH'); toast('« ' + deal.titre + ' » → ' + STATUT_LABEL[st]); }
+      catch (err) { toast(err.message); }
+      loadView(true);
+    });
+    for (const x of items) {
+      const m = x.statut === 'vendu' ? x.marge_realisee_cts : x.marge_latente_cts;
+      const card = h('button', { type: 'button', class: 'kcard', draggable: 'true', on: { click: () => ouvrirDeal(x) } },
+        h('strong', { text: x.titre }),
+        h('span', { class: 'kmeta' }, h('span', { text: (x.niche || '').toUpperCase() + ' · ' + euro(x.cout_total_cts) }), h('b', { class: tone(m), text: signe(m) })));
+      card.addEventListener('dragstart', e => { dragId = x.id; card.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(x.id)); });
+      card.addEventListener('dragend', () => card.classList.remove('dragging'));
+      col.append(card);
+    }
+    kb.append(col);
+  }
+  // Marge par deal (divergent)
+  const marges = rows.filter(r => r.statut !== 'annule').map(r => {
+    const v = r.statut === 'vendu' ? r.marge_realisee_cts : r.marge_latente_cts;
+    return { label: r.titre, value: v, display: signe(v), tip: [{ label: 'Statut', value: STATUT_LABEL[r.statut] || r.statut }, { label: 'Coût total', value: euro(r.cout_total_cts) }, { label: r.statut === 'vendu' ? 'Revente réelle' : 'Revente estimée', value: euro(r.statut === 'vendu' ? r.prix_revente_reel_cts : r.prix_revente_estime_cts) }, { label: 'Marge', value: signe(v) }] };
+  }).sort((a, b) => b.value - a.value).slice(0, 14);
+  $('marge-legend').replaceChildren(h('span', {}, h('i', { class: 'l2' }), 'Gain'), h('span', {}, h('i', { class: 'lb' }), 'Perte'));
+  S.redraw.marges = () => C.diverging($('marge-chart'), marges, { empty: 'Ajoute un deal pour suivre sa marge.', label: 'Marge par deal' });
+  if (S.view === 'stock') S.redraw.marges();
+  if (kan) {
+    const cap = ETAPES.map(([k, lab], i) => ({ label: lab, value: (kan[k] || {}).capital_immobilise_cts || 0, display: euro((kan[k] || {}).capital_immobilise_cts) + ' · ' + num((kan[k] || {}).nombre), color: ETAPE_COULEUR(i) }));
+    $('capital').replaceChildren(C.hbars(cap));
+  }
+  // Tableau
+  const tb = $('stock').querySelector('tbody');
+  if (!rows.length) return emptyRow(tb, 7, 'Aucun deal. Ajoute ton premier achat pour suivre le P&L.');
+  tb.replaceChildren(...rows.map(x => {
+    const vendu = x.statut === 'vendu';
+    const m = vendu ? x.marge_realisee_cts : x.marge_latente_cts;
+    return h('tr', {},
+      h('td', { class: 'title', text: x.titre, title: x.titre }),
+      h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
+      h('td', { class: 'num', text: euro(x.prix_achat_cts) }),
+      h('td', { class: 'num', text: euro(x.cout_total_cts) }),
+      h('td', {}, badge(STATUT_LABEL[x.statut] || x.statut, STATUT_TONE[x.statut])),
+      h('td', { class: 'num' }, h('span', { class: tone(m), text: signe(m) }), vendu ? '' : h('small', { class: 'muted', text: ' latente' })),
+      h('td', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn ghost sm', title: 'Éditer', on: { click: () => ouvrirDeal(x) } }, icon('edit'), 'Éditer'),
+        boutonConfirm('Supprimer', async () => { await api('api/crm/inventaire/' + x.id, undefined, 'DELETE'); toast('Deal supprimé'); loadView(true); }))
+    );
+  }));
+}
+
+const CTS_FIELDS = ['prix_achat_cts', 'frais_vinted_cts', 'cout_reparation_cts', 'prix_revente_estime_cts', 'prix_revente_reel_cts'];
+function ouvrirDeal(x) {
+  const f = $('deal-form'); f.reset();
+  f.querySelector('output').textContent = '';
+  $('deal-title').textContent = x ? 'Modifier le deal' : 'Nouveau deal';
+  if (x) for (const k of ['id', 'titre', 'niche', 'statut', 'url', 'vendeur', 'notes']) if (f.elements[k]) f.elements[k].value = x[k] ?? '';
+  for (const k of CTS_FIELDS) {
+    const v = x ? x[k] : (k === 'prix_revente_reel_cts' ? null : 0);
+    f.elements[k].value = v === null || v === undefined ? '' : String((v / 100).toFixed(2)).replace('.', ',');
+  }
+  apercuDeal();
+  $('deal-modal').showModal();
+  f.elements.titre.focus();
+}
+function apercuDeal() {
+  const f = $('deal-form'), v = k => euros(f.elements[k].value) || 0;
+  const cout = v('prix_achat_cts') + v('frais_vinted_cts') + v('cout_reparation_cts');
+  const reel = euros(f.elements.prix_revente_reel_cts.value);
+  const rev = reel !== null && !isNaN(reel) ? reel : v('prix_revente_estime_cts');
+  const marge = rev - cout;
+  $('deal-preview').replaceChildren('Coût total ', h('b', { text: eur(cout) }), h('br'), 'Marge ', h('b', { class: tone(marge), text: signeE(marge) }), cout ? ' · ROI ' + pct(marge / cout * 100) : '');
+}
+$('deal-form').addEventListener('input', apercuDeal);
+$('add-deal').onclick = () => ouvrirDeal(null);
+$('deal-close').onclick = $('deal-x').onclick = () => $('deal-modal').close();
+$('deal-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output');
+  const d = Object.fromEntries(new FormData(f));
+  for (const k of CTS_FIELDS) {
+    const n = euros(d[k]);
+    if (n === null) { d[k] = null; continue; }
+    if (isNaN(n) || n < 0) { out.textContent = 'Montant invalide'; out.className = 'bad'; return; }
+    d[k] = Math.round(n * 100);
+  }
+  try {
+    if (d.id) await api('api/crm/inventaire/' + d.id, d, 'PATCH'); else await api('api/crm/inventaire', d);
+    $('deal-modal').close();
+    toast(d.id ? 'Deal mis à jour' : 'Deal ajouté');
+    loadView(true);
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
+
+/* =====================================================================
+   Studio revente
+   ===================================================================== */
+async function loadRevente() {
+  const [deals, brouillons, ia] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut')]);
+  if (deals) {
+    S.inventaire = deals;
+    const sel = $('rv-deal'), garde = sel.value;
+    sel.replaceChildren(h('option', { value: '', text: 'Formulaire libre' }), ...deals.map(d => h('option', { value: String(d.id), text: (d.titre || '') + ' · ' + (STATUT_LABEL[d.statut] || d.statut || '') })));
+    if (garde) sel.value = garde;
+  }
+  if (brouillons) renderBrouillons(brouillons);
+  if (ia) $('ia-statut').textContent = 'IA · ' + (ia.mode || 'deterministe') + (ia.fournisseur ? ' · ' + ia.fournisseur : '') + (ia.ia_active ? '' : ' · désactivée');
+}
+function renderBrouillons(list) {
+  const box = $('brouillons');
+  if (!list.length) { box.replaceChildren(empty('Aucun brouillon pour l’instant.')); return; }
+  box.replaceChildren(...list.map(b => {
+    const edgeBtn = h('button', {
+      type: 'button',
+      class: 'btn sm',
+      title: 'Ouvre le formulaire Vinted et le remplit. Tu relis et tu enregistres toi-même.',
+      text: 'Remplir dans Edge',
+      on: {
+        click: async () => {
+          edgeBtn.disabled = true;
+          try {
+            await api('api/revente/brouillons/' + b.id + '/edge', { action_explicite: true }, 'POST', 10000);
+            loadView(true);
+          } catch (err) {
+            edgeBtn.disabled = false;
+            $('rv-meta').textContent = err.message;
+          }
+        },
+      },
+    });
+    return h('article', { class: 'draft' },
+      h('strong', { text: b.titre || b.id }),
+      h('span', { class: 'muted small', text: (b.categorie || '') }),
+      (b.a_confirmer || []).length ? h('p', { class: 'muted small', text: 'À confirmer : ' + b.a_confirmer.join(', ') }) : null,
+      b.edge ? h('p', { class: 'muted small', text: 'Edge · ' + (b.edge.message || '') }) : null,
+      b.edge && (b.edge.remplis || []).length ? h('p', { class: 'muted small', text: 'Rempli : ' + b.edge.remplis.join(', ') }) : null,
+      b.edge && (b.edge.a_la_main || []).length ? h('p', { class: 'muted small', text: 'À remplir à la main : ' + b.edge.a_la_main.join(' · ') }) : null,
+      h('div', { class: 'row-end' },
+        h('span', {}, h('b', { class: 'tnum', text: eur(b.prix_conseille) }), ' ', badge('brouillon local', 'neutral'), (b.photos || []).length ? badge((b.photos || []).length + ' photo(s)', 'info') : ''),
+        h('span', {},
+          edgeBtn,
+          h('button', { type: 'button', class: 'btn ghost sm', title: 'Copier titre + description', on: { click: () => copier((b.titre || '') + '\n\n' + (b.description || ''), 'Brouillon copié') } }, icon('copy')),
+          boutonConfirm('Supprimer', async () => { await api('api/revente/brouillons/' + b.id, undefined, 'DELETE'); toast('Brouillon supprimé'); loadView(true); })))
+    );
+  }));
+}
+$('rv-deal').onchange = () => {
+  const id = $('rv-deal').value; if (!id) return;
+  const d = S.inventaire.find(x => String(x.id) === String(id));
+  if (!d) return;
+  $('rv-titre').value = d.titre || ''; $('rv-niche').value = d.niche || 'ddr5'; $('rv-notes').value = d.notes || '';
+  $('rv-achat').value = d.prix_achat_cts ? String(d.prix_achat_cts / 100).replace('.', ',') : '';
+  $('rv-pieces').value = d.cout_reparation_cts ? String(d.cout_reparation_cts / 100).replace('.', ',') : '';
+};
+async function photoBase64(f) {
+  if (f.size > 5900000) throw Error(f.name + ' dépasse 5,9 Mo');
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+async function genererRevente(sauver) {
+  const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
+  const x = await api('api/revente/generer', payload, 'POST', 60000);
+  $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
+  let photos = 0; const refus = [];
+  if (sauver) for (const f of ($('rv-photo').files || [])) {
+    $('rv-meta').textContent = 'Mise au propre de ' + f.name + '…';
+    try { await api('api/revente/photo', { photo: await photoBase64(f), brouillon: x.id, ratio: $('rv-ratio').value, badge: $('rv-badge').checked }, 'POST', 30000); photos++; }
+    catch (err) { refus.push(f.name + ' (' + err.message + ')'); }
+  }
+  const infos = [x.categorie || '', 'prix conseillé ' + (x.prix_conseille || '') + ' €', sauver ? ('brouillon enregistré, ' + photos + ' photo(s)') : 'aperçu'];
+  if (x.hashtags) infos.push(Array.isArray(x.hashtags) ? x.hashtags.join(' ') : String(x.hashtags));
+  if (refus.length) infos.push('Photo refusée : ' + refus.join(', '));
+  if (x.alerte) infos.push(x.alerte);
+  if (x.ia_info) infos.push(x.ia_info);
+  if (x.prix_ia) infos.push('avis de prix IA ' + x.prix_ia + ' €');
+  if ((x.a_confirmer || []).length) infos.push('À confirmer avant de publier : ' + x.a_confirmer.join(', '));
+  $('rv-meta').textContent = infos.join(' · ');
+  courbePrix(x).catch(() => {});
+  if (sauver) { toast('Brouillon enregistré'); loadView(true); }
+}
+async function courbePrix(annonce) {
+  const achat = euros($('rv-achat').value), pieces = euros($('rv-pieces').value);
+  const c = await api('api/revente/courbe-prix', { niche: $('rv-niche').value, titre: $('rv-titre').value || annonce.titre, etat: $('rv-notes').value, prix_achat: achat || 0, cout_pieces: pieces || 0 });
+  const pts = [c.cout_total, c.prix_vente_rapide, c.prix_marche, c.prix_marge_max].map(Number);
+  const lo = Math.min(...pts) * 0.95, hi = Math.max(...pts) * 1.03, pos = v => ((v - lo) / ((hi - lo) || 1) * 100).toFixed(2) + '%';
+  const range = h('div', { class: 'range' }, h('div', { class: 'rail' }),
+    h('div', { class: 'fill', style: { left: pos(c.prix_vente_rapide), width: 'calc(' + pos(c.prix_marge_max) + ' - ' + pos(c.prix_vente_rapide) + ')' } }),
+    h('div', { class: 'tick cost', style: { left: pos(c.cout_total) }, title: 'Coût de revient ' + eur(c.cout_total) }),
+    ...[c.prix_vente_rapide, c.prix_marche, c.prix_marge_max].map(v => h('div', { class: 'tick', style: { left: pos(v) }, title: eur(v) })));
+  $('rv-courbe').replaceChildren(
+    h('div', { class: 'price-ladder' },
+      h('div', {}, h('span', { text: 'Vente rapide · ' + (c.delai_vente_rapide || '') }), h('b', { text: eur(c.prix_vente_rapide) }), h('small', { class: tone(c.marge_nette_rapide), text: signeE(c.marge_nette_rapide) + ' net' })),
+      h('div', {}, h('span', { text: 'Prix marché' }), h('b', { text: eur(c.prix_marche) }), h('small', { class: tone(c.marge_nette_marche), text: signeE(c.marge_nette_marche) + ' net · ROI ' + pct(c.roi_pct_marche) })),
+      h('div', {}, h('span', { text: 'Marge max' }), h('b', { text: eur(c.prix_marge_max) }), h('small', { class: tone(c.marge_nette_max), text: signeE(c.marge_nette_max) + ' net' }))),
+    range,
+    h('div', { class: 'range-labels' }, h('span', { text: 'Coût de revient ' + eur(c.cout_total) + ' · état ' + String(c.etat || '').replace(/_/g, ' ') }), h('span', { text: c.modele || '' }))
+  );
+}
+$('rv-generer').onclick = () => genererRevente(false).catch(err => { $('rv-meta').textContent = err.message; });
+$('rv-sauver').onclick = () => genererRevente(true).catch(err => { $('rv-meta').textContent = err.message; });
+async function copier(txt, msg) {
+  try { await navigator.clipboard.writeText(txt); toast(msg); } catch (e) { toast('Copie impossible : sélectionne le texte manuellement'); }
+}
+$('rv-copy-titre').onclick = () => { if ($('rv-out-titre').value) copier($('rv-out-titre').value, 'Titre copié'); else $('rv-out-titre').select(); };
+$('rv-copy-desc').onclick = () => { if ($('rv-out-desc').value) copier($('rv-out-desc').value, 'Description copiée'); else $('rv-out-desc').select(); };
+$('rv-studio').onclick = () => {
+  const f = $('rv-photo').files && $('rv-photo').files[0];
+  if (!f) { $('rv-meta').textContent = 'Choisis une vraie photo.'; return; }
+  if (f.size > 5.5 * 1024 * 1024) { $('rv-meta').textContent = 'Photo trop lourde (5,5 Mo max).'; return; }
+  const btn = $('rv-studio'); btn.disabled = true;
+  const lecteur = new FileReader();
+  lecteur.onload = async () => {
+    try {
+      const x = await api('api/revente/photo', { photo: lecteur.result, ratio: $('rv-ratio').value, badge: $('rv-badge').checked });
+      const img = $('studio-apercu'); img.src = x.apercu; img.hidden = false; $('studio-ph').hidden = true;
+      $('rv-meta').textContent = x.pillow ? 'Photo studio prête' : 'Photo recopiée (Pillow absent)';
+    } catch (err) { $('rv-meta').textContent = err.message; }
+    finally { btn.disabled = false; }
+  };
+  lecteur.onerror = () => { $('rv-meta').textContent = 'Lecture de la photo impossible'; btn.disabled = false; };
+  lecteur.readAsDataURL(f);
+};
+
+/* =====================================================================
+   Argus & réparation
+   ===================================================================== */
+async function loadArgus() {
+  const [argus, couts] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts')]);
+  const box = $('argus');
+  const mods = (argus && argus.modeles) || [];
+  if (!mods.length) box.replaceChildren(empty('L’argus se remplit au fil de la veille : aucune annonce enregistrée pour l’instant.'));
+  else {
+    const max = Math.max(...mods.map(m => m.mediane_cts || 0), 1);
+    box.replaceChildren(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Modèle', 'Capacité', 'Échantillon', 'P25 ventes rapides', 'Médiane', 'Prix max conseillé', 'Fourchette'].map((t, i) => h('th', { class: i >= 2 && i <= 5 ? 'num' : '', text: t })))),
+      h('tbody', {}, mods.map(m => h('tr', {},
+        h('td', { class: 'title', text: m.modele || '—' }),
+        h('td', { class: 'dim', text: m.capacite_go ? m.capacite_go + ' Go' : '—' }),
+        h('td', { class: 'num', text: num(m.echantillon) }),
+        h('td', { class: 'num', text: m.p25_vente_rapide_cts !== null ? euro(m.p25_vente_rapide_cts) : '—' }),
+        h('td', { class: 'num', text: m.mediane_cts !== null ? euro(m.mediane_cts) : '—' }),
+        h('td', { class: 'num' }, h('b', { class: 'pos', text: m.prix_max_conseille_cts !== null ? euro(m.prix_max_conseille_cts) : '—' })),
+        h('td', { style: { minWidth: '160px' } }, C.hbars([{ label: '', value: m.mediane_cts || 0, display: '', color: 'var(--series-1)' }], { max: max }))
+      ))))));
+  }
+  if (couts) { S.couts = couts; renderCouts(couts); }
+}
+function renderCouts(c) {
+  $('rep-frais').textContent = 'Frais Vinted ' + nf.format(c.frais.vinted_pct) + ' % · port ' + eur(c.frais.port);
+  const sel = $('rep-modele');
+  if (!sel.options.length) {
+    sel.append(...c.modeles.map(m => h('option', { value: m.modele, text: m.modele + ' · ' + (m.ecran_type || '').toUpperCase() })));
+    sel.value = c.modeles.some(m => m.modele === 'iPhone 13') ? 'iPhone 13' : c.modeles[0].modele;
+    $('rep-defauts').replaceChildren(...DEFAUTS.map(([k, lab]) => h('button', { type: 'button', class: 'chip' + (S.defauts.has(k) ? ' on' : ''), 'aria-pressed': S.defauts.has(k) ? 'true' : 'false', text: lab, on: { click: e => { S.defauts.has(k) ? S.defauts.delete(k) : S.defauts.add(k); e.currentTarget.classList.toggle('on'); e.currentTarget.setAttribute('aria-pressed', S.defauts.has(k)); calculMarge(); } } })));
+  }
+  const maxs = PIECES.map(([k]) => Math.max(...c.modeles.map(m => m.pieces[k] || 0), 1));
+  const t = $('rep-table');
+  t.querySelector('thead').replaceChildren(h('tr', {}, h('th', { text: 'Modèle' }), ...PIECES.map(([, lab]) => h('th', { class: 'num', text: lab }))));
+  t.querySelector('tbody').replaceChildren(...c.modeles.map(m => h('tr', {},
+    h('td', { class: 'title' }, m.modele, ' ', badge((m.ecran_type || '').toUpperCase(), m.ecran_type === 'oled' ? 'accent' : 'neutral')),
+    ...PIECES.map(([k], i) => h('td', { class: 'heat', text: eur(m.pieces[k]), style: { background: 'color-mix(in srgb, var(--series-1) ' + Math.round(4 + 22 * (m.pieces[k] || 0) / maxs[i]) + '%, transparent)' } }))
+  )));
+  calculMarge();
+}
+let margeTimer = 0;
+function calculMarge() {
+  clearTimeout(margeTimer);
+  margeTimer = setTimeout(async () => {
+    const out = $('rep-out');
+    try {
+      const r = await api('api/reparation/marge', { modele: $('rep-modele').value, defauts: [...S.defauts], prix_achat: euros($('rep-achat').value) || 0, prix_revente_estime: euros($('rep-revente').value) || 0 });
+      out.replaceChildren(h('div', { class: 'price-ladder' },
+        h('div', {}, h('span', { text: 'Marge nette' }), h('b', { class: tone(r.marge_nette), text: signeE(r.marge_nette) }), h('small', { text: 'ROI ' + pct(r.roi_pct) })),
+        h('div', {}, h('span', { text: 'Pièces' }), h('b', { text: eur(r.cout_pieces) }), h('small', { class: 'muted', text: S.defauts.size + ' défaut(s)' })),
+        h('div', {}, h('span', { text: 'Frais Vinted + port' }), h('b', { text: eur((r.frais_vinted || 0) + (r.frais_port || 0)) }), h('small', { class: 'muted', text: eur(r.frais_vinted) + ' + ' + eur(r.frais_port) }))));
+    } catch (err) { out.replaceChildren(h('p', { class: 'muted', text: err.message })); }
+  }, 180);
+}
+$('rep-modele').onchange = calculMarge;
+$('rep-achat').oninput = $('rep-revente').oninput = calculMarge;
+
+/* =====================================================================
+   Compta & export
+   ===================================================================== */
+async function loadExport() { /* vue statique, téléchargements à la demande */ }
+async function telecharger(path, nom) {
+  try {
+    const r = await fetch(path); if (!r.ok) throw Error('Export indisponible');
+    const blob = await r.blob(), url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = nom; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(nom + ' téléchargé');
+  } catch (err) { toast(err.message); }
+}
+const moisQ = () => $('compta-mois').value ? '?mois=' + encodeURIComponent($('compta-mois').value) : '';
+$('csv').onclick = () => telecharger('/api/crm/export.csv', 'export.csv');
+$('compta-csv').onclick = () => telecharger('/api/compta/export.csv' + moisQ(), 'compta' + ($('compta-mois').value ? '-' + $('compta-mois').value : '') + '.csv');
+$('compta-html').onclick = () => window.open('/api/compta/export.html' + moisQ(), '_blank', 'noopener');
+
+/* =====================================================================
+   Règles Autocop
+   ===================================================================== */
+function majPause(snap) {
+  $('nav-pause').textContent = snap.pause_urgence ? 'Pause' : '';
+  $('pause-banner').hidden = !snap.pause_urgence;
+}
+async function loadRegles() {
+  const snap = await api('api/autocop/regles');
+  S.regles = snap; majPause(snap);
+  const parId = new Map((snap.regles || []).map(r => [r.id, r]));
+  $('presets').replaceChildren(...(snap.presets || []).map(p => {
+    const r = parId.get(p.id), on = !!(r && r.actif);
+    const t = h('button', { type: 'button', class: 'toggle' + (on ? ' on' : ''), role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': (on ? 'Désactiver ' : 'Activer ') + p.nom });
+    t.onclick = async () => { try { await api('api/autocop/presets/' + p.id, { actif: !on }); toast(p.nom + (on ? ' désactivé' : ' activé')); } catch (err) { toast(err.message); } loadView(true); };
+    return h('div', { class: 'preset' },
+      h('div', { class: 'preset-top' }, h('strong', { text: p.nom }), t),
+      h('div', { class: 'chips' }, badge((p.niche || '').toUpperCase(), p.niche === 'iphone' ? 'info' : 'accent'), badge(p.mode, p.mode === 'autobuy' ? 'warn' : 'neutral'), p.actif_defaut ? badge('par défaut', 'neutral') : ''));
+  }));
+  const regles = snap.regles || [];
+  const box = $('regles-liste');
+  if (!regles.length) { box.replaceChildren(empty('Aucune règle. Active un preset pour commencer.')); return; }
+  const cols = ['', 'Règle', 'Niche', 'Mode', 'Prix max', 'Livré max', 'Revente est.', 'Marge min', 'ROI min', 'Budget / j', 'Achats / j', 'Priorité', ''];
+  box.replaceChildren(h('table', { class: 'table' },
+    h('thead', {}, h('tr', {}, cols.map((c, i) => h('th', { class: i >= 4 && i <= 11 ? 'num' : '', text: c })))),
+    h('tbody', {}, regles.slice().sort((a, b) => (b.priorite || 0) - (a.priorite || 0)).map(r => {
+      const t = h('button', { type: 'button', class: 'toggle' + (r.actif ? ' on' : ''), role: 'switch', 'aria-checked': r.actif ? 'true' : 'false', 'aria-label': (r.actif ? 'Désactiver ' : 'Activer ') + r.nom });
+      t.onclick = async () => { try { await api('api/autocop/regles', Object.assign({}, r, { actif: !r.actif })); } catch (err) { toast(err.message); } loadView(true); };
+      return h('tr', {},
+        h('td', {}, t),
+        h('td', {}, h('div', { class: 'title', style: { fontWeight: '550' }, text: r.nom }), h('small', { class: 'muted', text: r.id })),
+        h('td', {}, badge((r.niche || '').toUpperCase(), r.niche === 'iphone' ? 'info' : 'accent')),
+        h('td', {}, badge(r.mode, r.mode === 'autobuy' ? 'warn' : 'neutral')),
+        h('td', { class: 'num', text: eur(r.prix_max_article || 0) }),
+        h('td', { class: 'num', text: eur(r.prix_max_livre || 0) }),
+        h('td', { class: 'num', text: eur(r.prix_revente_estime || 0) }),
+        h('td', { class: 'num', text: eur(r.marge_min_euros || 0) }),
+        h('td', { class: 'num', text: pct(r.roi_min_pct || 0) }),
+        h('td', { class: 'num', text: eur(r.budget_jour_regle || 0) }),
+        h('td', { class: 'num', text: num(r.max_achats_jour) }),
+        h('td', { class: 'num', text: num(r.priorite) }),
+        h('td', { class: 'row-actions' }, boutonConfirm('Supprimer', async () => { await api('api/autocop/regles/' + r.id, undefined, 'DELETE'); toast('Règle supprimée'); loadView(true); })));
+    }))));
+}
+$('pause-autocop').onclick = async () => { try { await api('api/autocop/pause', { actif: true }); toast('Pause d’urgence Autocop activée'); } catch (err) { toast(err.message); } loadView(true); };
+$('reprendre-autocop').onclick = async () => { try { await api('api/autocop/pause', { actif: false }); toast('Règles Autocop reprises'); } catch (err) { toast(err.message); } loadView(true); };
+const DECISION_VERDICT = { autobuy: 'ok', autocop: 'ok', achete: 'ok', alerte: 'warn', rejet: 'bad' };
+$('sim-go').onclick = async () => {
+  const box = $('sim-out'), btn = $('sim-go');
+  btn.disabled = true; btn.textContent = 'Simulation…';
+  try {
+    const x = await api('api/autocop/simuler', { prix: $('sim-prix').value, titre: $('sim-titre').value, description: $('sim-desc').value, avis_vendeur: $('sim-avis').value, note_vendeur: $('sim-note').value });
+    const ring = h('div', { class: 'score-ring', title: 'Score de confiance', style: { '--v': String(x.score_confiance || 0) } }, h('span', { text: String(x.score_confiance ?? '—') }));
+    ring.style.setProperty('--v', String(x.score_confiance || 0));
+    box.replaceChildren(h('div', { class: 'verdict' },
+      h('div', { class: 'verdict-head' }, h('div', {}, h('strong', { text: 'Verdict · ' + (x.decision || '') }), ' ', badge(((x.regle || {}).nom) || 'aucune règle', DECISION_VERDICT[x.decision] || 'neutral')), ring),
+      h('div', { class: 'verdict-body' },
+        h('p', { text: (x.texte || '').replace(/\*\*/g, '') }),
+        dl([
+          ['Modèle détecté', [x.modele, x.stockage_go ? x.stockage_go + ' Go' : '', x.batterie_pct ? 'batterie ' + x.batterie_pct + ' %' : ''].filter(Boolean).join(' · ') || '—'],
+          ['Coût réparation', eur(x.cout_reparation || 0)],
+          ['Coût total · revente', eur(x.cout_total) + ' → ' + eur(x.prix_revente)],
+          ['Marge nette · ROI', h('b', { class: tone(x.marge_nette), text: signeE(x.marge_nette || 0) + ' · ' + pct(x.roi_pct || 0) })],
+          ['Défauts', (x.defauts || []).join(', ') || 'aucun'],
+          ['Red flags', (x.red_flags || []).length ? h('span', {}, ...(x.red_flags || []).map(f => badge(f, 'bad'))) : 'aucun'],
+          x.vague && ['Description', badge('vague', 'warn')]
+        ]),
+        x.raison_downgrade ? h('p', { class: 'small', text: x.raison_downgrade }) : '',
+        (x.explications || []).length ? h('p', { class: 'muted small', text: (x.explications || []).join(' · ') }) : '')));
+  } catch (err) { box.replaceChildren(h('p', { class: 'muted', text: err.message })); }
+  finally { btn.disabled = false; btn.textContent = 'Simuler'; }
+};
+$('bt-go').onclick = async () => {
+  const btn = $('bt-go'), out = $('bt-out');
+  btn.disabled = true;
+  out.replaceChildren(h('p', { class: 'muted small', text: 'Rejeu des règles en cours…' }));
+  try {
+    const snap = S.regles || await api('api/autocop/regles');
+    const actives = (snap.regles || []).filter(r => r.actif);
+    const r = await api('api/argus/backtest', { regles: actives, limite: Number($('bt-limite').value) });
+    const c = r.compte || {};
+    const liste = (titre, rows, extra) => rows.length ? h('div', {}, h('h3', { class: 'section-title', text: titre }), h('div', { class: 'mini' }, rows.slice(0, 5).map(f => h('div', {},
+      h('strong', { text: f.modele || f.url || '—', title: f.raison || '' }), h('small', { text: (f.capacite_go ? f.capacite_go + ' Go · ' : '') + (f.decision || '') + (extra ? ' · ' + extra(f) : '') }), h('span', { class: 'num', text: eur(f.prix_eur) }))))) : '';
+    out.replaceChildren(
+      h('div', { class: 'bt-grid' },
+        h('div', {}, h('span', { text: 'Achetées' }), h('b', { class: 'pos', text: num(c.achetees) })),
+        h('div', {}, h('span', { text: 'Bloquées anti-piège' }), h('b', { text: num(c.bloquees_anti_piege) })),
+        h('div', {}, h('span', { text: 'Ratées à 5 € près' }), h('b', { class: c.ratees_a_5_euros ? 'neg' : '', text: num(c.ratees_a_5_euros) }))),
+      h('p', { class: 'muted small', text: num(r.total) + ' annonce(s) rejouée(s) · ' + num(c.ignorees) + ' ignorée(s) · ' + actives.length + ' règle(s) active(s)' }),
+      liste('Achetées', r.achetees || []),
+      liste('Bloquées anti-piège', r.bloquees_anti_piege || [], f => (f.anti_piege || []).join(', ')),
+      liste('Ratées à 5 € près', r.ratees_a_5_euros || [], f => 'écart ' + euro(f.ecart_cts)));
+  } catch (err) { out.replaceChildren(h('p', { class: 'muted', text: err.message })); }
+  finally { btn.disabled = false; }
+};
+
+/* =====================================================================
+   Checkouts
+   ===================================================================== */
+async function loadCheckouts() {
+  const r = await api('api/checkouts/historique?limite=100');
+  const st = r.stats || {}, d = st.detection_ms || {}, co = st.checkout_ms || {};
+  $('co-kpis').replaceChildren(
+    tile('Tentatives', num(st.n), r.dry_run ? 'mode simulation' : 'mode réel'),
+    tile('Détection p50', ms(d.p50), 'p95 ' + ms(d.p95)),
+    tile('Checkout p50', ms(co.p50), 'p95 ' + ms(co.p95)),
+    tile('Sous la seconde', pct((st.taux_sous_seconde || 0) <= 1 ? (st.taux_sous_seconde || 0) * 100 : st.taux_sous_seconde), num(st.sous_seconde) + ' checkout(s)'),
+    tile('Dernier statut', st.dernier_statut || '—', 'journal_checkouts.jsonl')
+  );
+  const rows = r.checkouts || [];
+  const series = [{ name: 'Détection', cls: 's1', var: 'series-1' }, { name: 'Checkout', cls: 's2', var: 'series-2' }];
+  $('co-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Détection'), h('span', {}, h('i', { class: 'l2' }), 'Checkout'));
+  const buckets = rows.slice(0, 40).reverse().map(x => ({ label: x.horodatage ? new Date(x.horodatage * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '', title: (x.titre || x.annonce_id || 'Tentative') + ' · ' + (x.statut || ''), values: [Number(x.detection_ms) || 0, Number(x.checkout_ms) || 0] }));
+  S.redraw.checkouts = () => C.bars($('co-chart'), { buckets, series, height: 190, fmt: v => ms(v), empty: 'Aucune tentative de checkout enregistrée.', label: 'Latence par tentative' });
+  S.redraw.checkouts();
+  const tb = $('co-table').querySelector('tbody');
+  if (!rows.length) return emptyRow(tb, 7, 'Aucune tentative de checkout pour l’instant.');
+  tb.replaceChildren(...rows.map(x => h('tr', {},
+    h('td', { class: 'dim', text: x.horodatage ? dateHeure(x.horodatage) : '—' }),
+    h('td', { class: 'title', text: x.titre || x.annonce_id || '—', title: x.titre || '' }),
+    h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
+    h('td', { class: 'num', text: typeof x.prix === 'number' ? euro(x.prix) : (x.prix || '—') }),
+    h('td', { class: 'num', text: ms(x.detection_ms) }),
+    h('td', { class: 'num' }, h('span', { class: Number(x.checkout_ms) < 1000 ? 'pos' : '', text: ms(x.checkout_ms) })),
+    h('td', {}, badge(x.statut || '—', /ok|achete|succes|simul/i.test(x.statut || '') ? 'ok' : /echec|erreur|captcha|3ds|refus/i.test(x.statut || '') ? 'bad' : 'neutral'))
+  )));
+}
+
+/* =====================================================================
+   Niches
+   ===================================================================== */
+async function loadNiches() {
+  const rows = await api('api/crm/niches');
+  $('niches').replaceChildren(...rows.map(n => h('div', { class: 'card niche' },
+    h('div', { class: 'card-head' }, h('div', { class: 'card-title' }, h('h2', { text: n.nom })), badge(n.actif ? 'active' : 'inactive', n.actif ? 'ok' : 'neutral')),
+    h('p', { text: n.description || '' }),
+    h('div', {}, h('h3', { class: 'section-title', text: 'Requêtes surveillées' }), h('div', { class: 'chips', style: { marginTop: '6px' } }, (n.requetes || []).map(q => h('span', { class: 'chip', text: q })))),
+    (n.modeles || []).length ? h('div', {}, h('h3', { class: 'section-title', text: 'Modèles' }), h('div', { class: 'chips', style: { marginTop: '6px' } }, n.modeles.map(m => h('span', { class: 'chip', text: m })))) : ''
+  )));
+}
+
+/* =====================================================================
+   Santé & alertes
+   ===================================================================== */
+async function loadSysteme() {
+  const [o, s, alertes] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes')]);
+  if (s) {
+    const al = s.alertes || {}, wd = s.watchdog || {}, hor = s.horaire_adaptatif || {}, ss = s.session_checkout_perso || {};
+    $('sys-kpis').replaceChildren(
+      tile('Uptime', duree(s.uptime_s), s.dry_run ? 'simulation' : 'réel'),
+      tile('Latence détection', ms(s.latence_moyenne_detection_ms), 'moyenne glissante'),
+      tile('Erreurs consécutives', num(s.erreurs_consecutives), num(wd.erreurs) + ' erreur(s) au total', { cls: s.erreurs_consecutives ? 'neg' : '' }),
+      tile('Redémarrages', num(wd.redemarrages), 'backoff ' + nf.format(wd.dernier_backoff_s || 0) + ' s'),
+      tile('Captcha · 3DS', num(al.captcha) + ' · ' + num(al['3ds']), num(al.expiration_session) + ' expiration(s) de session'),
+      tile('Dernier scan Edge', s.dernier_scan_iso ? new Date(s.dernier_scan_iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—', s.source_annonces || '')
+    );
+    $('sys-details').replaceChildren(dl([
+      ['Plage horaire', hor.plage || '—'],
+      ['Heure locale · fuseau', (hor.heure_locale !== undefined ? Math.floor(hor.heure_locale) + ' h' + String(Math.round((hor.heure_locale % 1) * 60)).padStart(2, '0') : '—') + ' · ' + (hor.fuseau || '')],
+      ['Intervalle de scan', nf.format(hor.intervalle_s || 0) + ' s' + (hor.bornes_s ? ' (' + hor.bornes_s.join('–') + ' s)' : '')],
+      ['Intervalle recherche Edge', nf.format(hor.intervalle_recherche_s || 0) + ' s'],
+      ['Scan adaptatif', badge(hor.scan_adaptatif ? 'activé' : 'désactivé', hor.scan_adaptatif ? 'ok' : 'neutral')],
+      ['Session checkout', (ss.etat || '—').replace(/_/g, ' ') + (ss.profil ? ' · ' + ss.profil : '')],
+      ['Scans watchdog', num(wd.scans)],
+      ['Autocop', badge(s.autocop ? 'activé' : 'désactivé', s.autocop ? 'accent' : 'neutral')]
+    ]), ss.detail ? h('p', { class: 'muted small', style: { marginTop: '10px' }, text: ss.detail }) : '');
+  }
+  if (o) {
+    const comps = o.sante || {};
+    const noms = Array.from(new Set(['searcher', 'edge_recherche', 'edge_achat', 'discord', ...Object.keys(comps)]));
+    $('sys-composants').replaceChildren(h('div', { class: 'dl' }, noms.map(n => {
+      const c = comps[n] || { statut: 'inconnu' };
+      return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(c.statut) }), n.replace(/_/g, ' ')),
+        h('b', {}, badge(c.statut || 'inconnu', statutTone(c.statut)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
+    })));
+  }
+  if (alertes) {
+    const box = $('alertes');
+    if (!alertes.length) box.replaceChildren(empty('Aucune alerte enregistrée.'));
+    else box.replaceChildren(...alertes.map(a => {
+      const t = String(a.type || '').toLowerCase();
+      const ton = /crit|erreur|error|bloq|stop/.test(t) ? 'bad' : /warn|avert|captcha|3ds/.test(t) ? 'warn' : 'ok';
+      return h('div', {}, h('i', { class: 'dot ' + ton }),
+        h('div', {}, h('strong', { text: (a.type || '') + ' · ' + (a.composant || '') }), h('p', { class: 'muted small', text: a.texte || '' })),
+        h('small', { text: ilya(a.ts), title: new Date((a.ts || 0) * 1000).toLocaleString('fr-FR') }));
+    }));
+  }
+}
+
+/* =====================================================================
+   Vendeurs
+   ===================================================================== */
+const NIVEAUX = [['fiable', 'Fiable', 'var(--ok)', 'ok'], ['correct', 'Correct', 'var(--series-1)', 'accent'], ['prudent', 'Prudent', 'var(--warn)', 'warn'], ['suspect', 'Suspect', 'var(--bad)', 'bad']];
+async function loadVendeurs() {
+  const v = await api('api/systeme/vendeurs');
+  const pn = v.par_niveau || {};
+  $('vd-kpis').replaceChildren(
+    tile('Vendeurs analysés', num(v.total), 'sur les ' + num(v.limite) + ' dernières annonces'),
+    tile('Score moyen', nf.format(v.score_moyen || 0) + ' / 100', '', { meter: (v.score_moyen || 0) / 100 }),
+    tile('Bloqués Autocop', num(v.bloques_autocop), 'achat automatique refusé', { cls: v.bloques_autocop ? 'neg' : '' }),
+    tile('Paiement hors Vinted', num(v.paiement_hors_vinted), 'signal d’arnaque', { cls: v.paiement_hors_vinted ? 'neg' : '' })
+  );
+  $('vd-legend').replaceChildren(...NIVEAUX.map(([k, lab, col]) => h('span', {}, h('i', { style: { background: col } }), lab + ' · ' + num(pn[k]))));
+  $('vd-bar').replaceChildren(C.stack(NIVEAUX.map(([k, lab, col]) => ({ value: pn[k] || 0, color: col, label: lab, tip: [{ label: 'Vendeurs', value: num(pn[k]) }] }))),
+    C.hbars(NIVEAUX.map(([k, lab, col]) => ({ label: lab, value: pn[k] || 0, display: num(pn[k]), color: col })), { max: v.total || 1 }));
+  const tb = $('vd-table').querySelector('tbody');
+  const rows = v.recents || [];
+  if (!rows.length) return emptyRow(tb, 5, 'Aucun vendeur analysé pour l’instant.');
+  const niv = Object.fromEntries(NIVEAUX.map(n => [n[0], n]));
+  tb.replaceChildren(...rows.map(x => h('tr', {},
+    h('td', { class: 'dim', text: x.vendeur || '—' }),
+    h('td', { class: 'title', text: x.titre || '', title: x.titre || '' }),
+    h('td', { class: 'num' }, h('b', { text: String(x.score ?? '—') })),
+    h('td', {}, badge((niv[x.niveau] || [0, x.niveau || '—'])[1], (niv[x.niveau] || [0, 0, 0, 'neutral'])[3])),
+    h('td', {}, x.bloquer_autocop ? badge('Bloqué Autocop', 'bad') : '', ' ', x.paiement_hors_vinted ? badge('Paiement hors Vinted', 'bad') : '', x.motif ? h('small', { class: 'muted', text: ' ' + x.motif }) : '')
+  )));
+}
+
+/* =====================================================================
+   Dialogues historiques : import, contrôle, arrêt
+   ===================================================================== */
+$('hist').onclick = () => { S.archive = !S.archive; S.before = 0; refresh(); };
+$('next').onclick = () => { S.before = S.state.rows.at(-1).id; refresh(); };
+$('close').onclick = () => $('dialog').close();
+$('import-open').onclick = () => { $('in').querySelector('output').textContent = ''; $('import-dialog').showModal(); };
+$('import-close').onclick = () => $('import-dialog').close();
+$('notify').onclick = async () => { toast(window.Notification ? 'Permission Edge · ' + await Notification.requestPermission() : 'Notifications non prises en charge'); };
+$('stop').onclick = async () => {
+  try {
+    await api('stop', {});
+    S.stopped = true;
+    document.body.replaceChildren(h('div', { class: 'stopped' }, h('div', {}, icon('power'), el('h1', 'Arrêt demandé · Ferme les onglets Vinted ouverts.'), h('p', { class: 'muted', text: 'Le Searcher et le tableau local se ferment. Relance Lancer-Autobuy.bat pour redémarrer.' }))));
+  } catch (e) { toast('Lance Urgence.bat pour arrêter les modules.'); }
+};
+$('demo').onclick = () => {
+  if (S.view !== 'cockpit') go('cockpit');
+  const f = $('in');
+  f.elements.url.value = 'https://www.vinted.fr/items/123456789';
+  f.elements.titre.value = 'DDR5 2x8 Go DIMM';
+  f.elements.description.value = 'Kit testé et fonctionnel';
+  f.elements.prix.value = '44';
+  f.elements.disponible.checked = true;
+  f.requestSubmit();
+};
+$('in').onsubmit = async e => {
+  e.preventDefault();
+  const out = e.target.querySelector('output');
+  try {
+    const x = await api('ajout', values(e.target));
+    out.textContent = x.motif || 'Transmis au Searcher. Les doublons sont ignorés.';
+    out.className = x.motif ? 'bad' : 'ok';
+    if (!x.motif && $('import-dialog').open) setTimeout(() => $('import-dialog').close(), 900);
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
+function calculVerify() {
+  const f = $('verify'), p = euros(f.elements.prix.value), l = euros(f.elements.port.value), pr = euros(f.elements.protection.value);
+  const box = $('verify-calc');
+  if ([p, l, pr].some(v => v === null || isNaN(v))) { box.textContent = ''; return; }
+  const somme = p + l + pr, plafond = (S.head ? S.head.budget : 0) / 100;
+  box.replaceChildren('Somme calculée ', h('b', { text: eur(somme) }), ' · plafond livré ' + eur(plafond) + (somme > plafond ? ' · au-dessus du plafond' : ''));
+}
+$('verify').oninput = () => { const o = $('verify').querySelector('output'); o.textContent = ''; o.className = ''; calculVerify(); };
+$('verify').onsubmit = async e => {
+  e.preventDefault();
+  const out = e.target.querySelector('output'), id = S.selected, d = values(e.target);
+  try {
+    const x = await api('controle', { ...d, id });
+    if (id !== S.selected || JSON.stringify(d) !== JSON.stringify(values(e.target))) return;
+    out.textContent = euro(x.total) + ' livré · ' + (!x.ok ? 'Budget dépassé.' : S.state.dry ? 'Simulation validée. Aucun achat.' : 'Dans le budget. Vérifie et confirme toi-même sur Vinted.');
+    out.className = x.ok ? 'ok' : 'bad';
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
+// Clic sur le fond d'un dialogue = fermeture (sauf palette gérée à part).
+for (const d of document.querySelectorAll('dialog.modal')) {
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+}
+
+/* =====================================================================
+   Thème, palette de commandes, raccourcis
+   ===================================================================== */
+function basculerTheme() {
+  const n = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = n;
+  try { localStorage.setItem('crm-theme', n); } catch (e) { /* ignore */ }
+  redrawAll();
+}
+$('theme').onclick = basculerTheme;
+
+function commandes() {
+  const cmds = [];
+  navs().forEach(b => cmds.push({ groupe: 'Aller à', label: b.querySelector('span').textContent, icone: b.querySelector('use').getAttribute('href').slice(3), run: () => go(b.dataset.view), cle: b.dataset.key }));
+  cmds.push(
+    { groupe: 'Actions', label: 'Importer une annonce', icone: 'plus', run: () => { go('cockpit'); $('import-open').click(); } },
+    { groupe: 'Actions', label: 'Ajouter un deal', icone: 'box', run: () => { go('stock'); ouvrirDeal(null); } },
+    { groupe: 'Actions', label: S.archive ? 'Retour à la veille' : 'Historique de la veille', icone: 'history', run: () => { go('cockpit'); $('hist').click(); } },
+    { groupe: 'Actions', label: 'Télécharger export.csv', icone: 'download', run: () => $('csv').click() },
+    { groupe: 'Actions', label: 'Pause d’urgence Autocop', icone: 'pause', run: () => $('pause-autocop').click() },
+    { groupe: 'Actions', label: 'Reprendre les règles Autocop', icone: 'play', run: () => $('reprendre-autocop').click() },
+    { groupe: 'Actions', label: 'Basculer le thème clair / sombre', icone: 'moon', run: basculerTheme },
+    { groupe: 'Actions', label: 'Activer les notifications Edge', icone: 'bell', run: () => $('notify').click() }
+  );
+  if (S.dry && !$('demo').hidden) cmds.push({ groupe: 'Actions', label: 'Lancer un essai fictif', icone: 'play', run: () => $('demo').click() });
+  return cmds;
+}
+let palSel = 0, palItems = [];
+function renderPalette() {
+  const q = sansAccent($('palette-q').value.trim());
+  palItems = commandes().filter(c => !q || sansAccent(c.label + ' ' + c.groupe).includes(q));
+  palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
+  const list = $('palette-list');
+  list.replaceChildren();
+  let groupe = '';
+  palItems.forEach((c, i) => {
+    if (c.groupe !== groupe) { groupe = c.groupe; list.append(h('div', { class: 'palette-group', text: groupe })); }
+    list.append(h('button', { type: 'button', class: 'palette-item' + (i === palSel ? ' sel' : ''), role: 'option', 'aria-selected': i === palSel ? 'true' : 'false', on: { click: () => lancer(i), mousemove: () => { if (palSel !== i) { palSel = i; majSel(); } } } },
+      icon(c.icone), h('span', { text: c.label }), c.cle ? h('kbd', { text: c.cle }) : ''));
+  });
+  if (!palItems.length) list.append(empty('Aucun résultat.'));
+}
+function majSel() {
+  document.querySelectorAll('.palette-item').forEach((b, i) => { b.classList.toggle('sel', i === palSel); b.setAttribute('aria-selected', i === palSel); if (i === palSel) b.scrollIntoView({ block: 'nearest' }); });
+}
+function lancer(i) { const c = palItems[i]; if (!c) return; $('palette').close(); c.run(); }
+function ouvrirPalette() {
+  const p = $('palette');
+  if (p.open) { p.close(); return; }
+  $('palette-q').value = ''; palSel = 0; renderPalette(); p.showModal(); $('palette-q').focus();
+}
+$('palette-open').onclick = ouvrirPalette;
+$('palette-q').oninput = () => { palSel = 0; renderPalette(); };
+$('palette-q').onkeydown = e => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); palSel = Math.min(palItems.length - 1, palSel + 1); majSel(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); palSel = Math.max(0, palSel - 1); majSel(); }
+  else if (e.key === 'Enter') { e.preventDefault(); lancer(palSel); }
+};
+$('palette').addEventListener('click', e => { if (e.target === $('palette')) $('palette').close(); });
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ouvrirPalette(); return; }
+  const t = e.target, saisie = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  if (saisie || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (e.key === '/') { e.preventDefault(); ouvrirPalette(); return; }
+  const b = document.querySelector('button.nav[data-key="' + e.key + '"]');
+  if (b) { e.preventDefault(); go(b.dataset.view); }
+});
+
+/* =====================================================================
+   Boucles
+   ===================================================================== */
+function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (k !== 'marges' || S.view === 'stock') S.redraw[k](); } catch (e) { /* ignore */ } } }
+let resizeTimer = 0;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawAll, 150); });
+setInterval(() => {
+  const s = $('sync');
+  if (S.stopped || !s) return;
+  if (!S.lastOk) { s.textContent = ''; return; }
+  const d = (Date.now() - S.lastOk) / 1000;
+  s.textContent = d < 2 ? 'Synchro live' : 'Synchro il y a ' + Math.round(d) + ' s';
+}, 1000);
+$('env-port').textContent = location.port || '80';
+
+// Squelette KPI le temps du premier chargement.
+$('kpis').replaceChildren(...['Annonces scannées', 'Achetés', 'Budget restant', 'Latence détection', 'Capital investi', 'P&L réalisé', 'ROI'].map(k => { const t = tile(k, '—', ' '); t.classList.add('skeleton'); return t; }));
+
+const depart = (location.hash || '').slice(1);
+if (depart && $('view-' + depart)) go(depart, { silent: true }); else loadView(true);
+refresh();
+setInterval(refresh, 600);
+setInterval(() => loadView(false), 5000);
+})();
