@@ -17,6 +17,9 @@ suivent le même schéma. Fiscalité URSSAF (`/api/fiscalite/resume`,
 `/api/colis/enregistrer`) sont exposés de la même façon.
 Stock pièces iPhone (`/api/pieces/stock`, `/api/pieces/mouvement`) et radar
 marché (`/api/marche/tendances`) suivent le même schéma.
+Dossiers litige Vinted (`/api/litiges/dossiers`, `/api/litiges/enregistrer`,
+`/api/litiges/export`) et sauvegardes CRM (`/api/systeme/backups`,
+`/api/systeme/backups/creer`) suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -187,6 +190,10 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return payload_sante(root, cfg), 200
     if chemin == "/api/systeme/vendeurs":
         return payload_vendeurs(root, cfg), 200
+    if chemin == "/api/systeme/backups":
+        from backup_crm import payload_backups
+
+        return payload_backups(root, cfg), 200
     if chemin.startswith("/api/systeme/"):
         return {}, 404
     if chemin == "/api/checkouts/historique":
@@ -266,6 +273,15 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
 
         return payload_tendances(root, cfg=cfg, query=query), 200
     if chemin.startswith("/api/marche/"):
+        return {}, 404
+    if chemin == "/api/litiges/dossiers":
+        from dossier_litige import payload_dossiers
+
+        return payload_dossiers(root, cfg=cfg, query=query), 200
+    if chemin == "/api/litiges/export":
+        # HTML servi par routes_get (Content-Type text/html), pas en JSON.
+        return None
+    if chemin.startswith("/api/litiges/"):
         return {}, 404
     return None
 
@@ -461,6 +477,24 @@ def traiter_post(chemin, data, root, cfg=None):
         return enregistrer_mouvement(data, root=root), 200
     if chemin.startswith("/api/pieces/"):
         return {}, 404
+    if chemin == "/api/litiges/enregistrer":
+        from dossier_litige import enregistrer_dossier
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_dossier(data, root=root)
+        fiche["ok"] = True
+        return fiche, 200
+    if chemin.startswith("/api/litiges/"):
+        return {}, 404
+    if chemin == "/api/systeme/backups/creer":
+        from backup_crm import payload_creer_backup
+
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        return payload_creer_backup(root, cfg=cfg, data=data), 201
     return None
 
 
@@ -589,6 +623,26 @@ def routes_get(handler, chemin):
 
         handler.reply(payload_tendances(racine, cfg=handler.server.cfg, query=q))
         return True
+    if chemin == "/api/litiges/dossiers":
+        from dossier_litige import payload_dossiers
+
+        handler.reply(payload_dossiers(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin == "/api/litiges/export":
+        from dossier_litige import payload_export_html
+
+        ident = q.get("id") or q.get("dossier_id") or ""
+        html = payload_export_html(racine, ident)
+        handler.reply(html.encode("utf-8"), content_type="text/html; charset=utf-8")
+        return True
+    if chemin.startswith("/api/litiges/"):
+        handler.reply({}, 404)
+        return True
+    if chemin == "/api/systeme/backups":
+        from backup_crm import payload_backups
+
+        handler.reply(payload_backups(racine, cfg=handler.server.cfg))
+        return True
     return False
 
 
@@ -633,6 +687,27 @@ def routes_post(handler, chemin, data):
         return True
     if chemin.startswith("/api/pieces/") or chemin.startswith("/api/marche/"):
         handler.reply({}, 404)
+        return True
+    if chemin == "/api/litiges/enregistrer":
+        from dossier_litige import enregistrer_dossier
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_dossier(data, root=handler.server.root)
+        fiche["ok"] = True
+        handler.reply(fiche)
+        return True
+    if chemin.startswith("/api/litiges/"):
+        handler.reply({}, 404)
+        return True
+    if chemin == "/api/systeme/backups/creer":
+        from backup_crm import payload_creer_backup
+
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(payload_creer_backup(handler.server.root, cfg=handler.server.cfg, data=data), 201)
         return True
     if chemin != "/api/argus/backtest":
         return False
