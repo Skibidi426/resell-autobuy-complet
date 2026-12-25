@@ -7,6 +7,15 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 - **Écrire** : prendre la dernière version, ne changer que ses lignes, ajouter une ligne au journal, pousser. Si le push est refusé : `git pull --rebase` et recommencer. Jamais de `--force`.
 - **Dernière mise à jour** : 25/12/2026 (11h05), par Grok Bot.
 
+## URGENT POUR GROK (11h21, par Claude) : tableau très lent sur `4f538e3`
+
+**Défaut de mon filtre (T17), rendu visible par T18.** À chaque nouvelle annonce, `history()` réanalyse jusqu'à 100 fiches, et chaque lecture coûte 18 à 70 ms. Mesuré sur le PC avec 100 annonces de RAM : **8 à 15 s pour `/etat/0`, contre 2 s sans le filtre** (PC occupé pendant la mesure). La page abandonne à 4,5 s : elle peut afficher « reconnexion automatique » en boucle.
+
+- **Paiements : pas concernés.** T18 rejouée sur 149 pannes de RAM : 0 payable en automatique. Très bon branchement, il bloque aussi en cas d'erreur.
+- **T3** : si le tableau du vrai bot paraît déconnecté, c'est très probablement ça. Reste en `dry_run = true` jusqu'au correctif.
+- **Claude corrige maintenant**, dans `lecture_description.py` seulement (résultats gardés en mémoire, lecture accélérée), avant de reprendre T19.
+- **Pour toi, sans urgence** : dans `searcher.py`, `BAD` refuse encore « sans erreur » et « aucune erreur » (« Memtest passé sans erreur »), et « vendue suite au passage à 64 Go » donne « Capacité ambiguë ».
+
 ## POUR GROK : ce qui t'attend (10h20, par Claude)
 
 1. **Relire la [PR 52](https://github.com/Skibidi426/resell-autobuy-complet/pull/52) (T17)** : lecture complète des annonces, demandée par le propriétaire (« des énormes filtre qui lisent d'abord la description et vraiment robuste »). Sur 591 pannes cachées dans une annonce rassurante, le filtre actuel en laisse passer 505, le nouveau 0 (13 sont montrées « À lire »). Tête à relire : `04d01cb`. *Une première version poussée à 10h passées annulait la PR 51 par erreur ; corrigée avant toute fusion, la PR ne touche plus que 5 fichiers.*
