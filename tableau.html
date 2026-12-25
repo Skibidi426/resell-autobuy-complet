@@ -320,7 +320,14 @@ async function chargerCrm(){
     c.append(el('strong',b.titre||b.id), el('p',(b.prix_conseille||'')+' € · '+(b.categorie||'')+' · '+(b.photos||[]).length+' photo(s) · brouillon local'));
     if((b.a_confirmer||[]).length)c.append(el('p','À confirmer : '+b.a_confirmer.join(', ')));
     const del=el('button','Supprimer'); del.onclick=async()=>{await api('api/revente/brouillons/'+b.id,undefined,'DELETE'); chargerCrm()};
-    c.append(del); $('brouillons').append(c)
+    const edge=el('button','Remplir dans Edge'); edge.title='Ouvre le formulaire Vinted et le remplit. Tu relis et tu enregistres toi-même.';
+    edge.onclick=async()=>{edge.disabled=true;try{await api('api/revente/brouillons/'+b.id+'/edge',{action_explicite:true},'POST',10000);chargerCrm()}catch(err){edge.disabled=false;$('rv-meta').textContent=err.message}};
+    if(b.edge){
+     c.append(el('p','Edge · '+(b.edge.message||'')));
+     if((b.edge.remplis||[]).length)c.append(el('p','Rempli : '+b.edge.remplis.join(', ')));
+     if((b.edge.a_la_main||[]).length)c.append(el('p','À remplir à la main : '+b.edge.a_la_main.join(' · ')));
+    }
+    c.append(edge,del); $('brouillons').append(c)
    }
    try{const ia=await api('api/ia/statut'); $('ia-statut').textContent='IA · '+(ia.mode||'deterministe')+(ia.fournisseur?' · '+ia.fournisseur:'')+(ia.ia_active?'':' · désactivée')}catch{}
   }
@@ -386,6 +393,8 @@ async function genererRevente(sauver){
  const infos=[x.categorie||'','prix conseillé '+(x.prix_conseille||'')+' €',sauver?'brouillon enregistré, '+photos+' photo(s)':'aperçu'];
  if(refus.length)infos.push('Photo refusée : '+refus.join(', '));
  if(x.alerte)infos.push(x.alerte);
+ if(x.ia_info)infos.push(x.ia_info);
+ if(x.prix_ia)infos.push('avis de prix IA '+x.prix_ia+' €');
  if((x.a_confirmer||[]).length)infos.push('À confirmer avant de publier : '+x.a_confirmer.join(', '));
  $('rv-meta').textContent=infos.join(' · ');
  if(sauver) chargerCrm();
