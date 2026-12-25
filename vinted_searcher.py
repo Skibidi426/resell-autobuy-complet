@@ -272,18 +272,20 @@ def _resoudre(chemin):
         return Path(os.path.expandvars(str(chemin)))
 
 
-def verifier_isolation_profils():
+def verifier_isolation_profils(profil_recherche=None, profil_personnel=None):
     """Refuse de chercher si le profil catalogue n'est pas distinct du profil d'achat."""
     import edge_projet
+    from securite_vinted import verifier_profil_recherche_anonyme
 
-    recherche = _resoudre(profil_navigateur())
-    achat = _resoudre(edge_projet.PROFIL)
+    recherche = _resoudre(profil_recherche or profil_navigateur())
+    achat = _resoudre(profil_personnel or edge_projet.PROFIL)
     if recherche == achat:
         raise RuntimeError(
             "Isolation Edge rompue : Edge-Recherche et le profil d'achat sont identiques."
         )
     if recherche.name.lower() == "edge" and "recherche" not in str(recherche).lower():
         raise RuntimeError("Le profil de recherche ne doit pas être le profil Edge personnel.")
+    verifier_profil_recherche_anonyme(recherche, achat)
     return True
 
 

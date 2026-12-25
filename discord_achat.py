@@ -15,6 +15,13 @@ from achat import Achat, permitted
 from assistant_ram import serve
 from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
 from salon_reglages import brancher_alertes
+from securite_discord import (
+    REFUS_PROPRIETAIRE,
+    cfg_pour_garde,
+    est_proprietaire_discord,
+    garde_interaction,
+    journal_refus_securite,
+)
 
 LOG = logging.getLogger("achat")
 
@@ -40,13 +47,23 @@ class Ping(discord.ui.View):
         if self.simulation:
             self.buy.label = "AUTOBUY · simulation"
 
+    async def interaction_check(self, i):
+        return await garde_interaction(
+            i, self.engine.cfg, action="bouton_autobuy", owner_repli=self.engine.cfg.get("proprietaire_id")
+        )
+
     @discord.ui.button(label="AUTOBUY", style=discord.ButtonStyle.danger)
     async def buy(self, i, button):
         start = time.perf_counter()
         cfg = self.engine.cfg
+        if not est_proprietaire_discord(
+            i.user.id, cfg_pour_garde(cfg, cfg.get("proprietaire_id"))
+        ):
+            journal_refus_securite(i.user.id, "bouton_autobuy")
+            await i.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
+            return
         if (
-            i.user.id != cfg["proprietaire_id"]
-            or i.guild_id is not None
+            i.guild_id is not None
             or i.channel_id != cfg["mp_id"]
             or not i.message
             or not self.message_id

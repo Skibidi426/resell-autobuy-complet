@@ -64,6 +64,8 @@ journal_negociations.jsonl
 regles_negociation.json
 regles_negociation.json.tmp
 profils_edge/
+quota_autocop_jour.json
+quota_autocop_jour.json.tmp
 
 # OS / éditeur
 Thumbs.db

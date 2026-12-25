@@ -6,6 +6,12 @@ from pathlib import Path
 import discord
 
 from fichiers import ecrire_json, lire_json
+from securite_discord import (
+    REFUS_PROPRIETAIRE,
+    cfg_pour_garde,
+    est_proprietaire_discord,
+    journal_refus_securite,
+)
 
 EXEMPLE = "iPhone 14 Pro parfait état sous 200 ou batterie à changer sous 180"
 PRIX = re.compile(r"(.+?)\s*(?:en dessous de|moins de|sous|inferieur a|<)\s*(\d{1,6}(?:[.,]\d{1,2})?)\s*(?:€|euros?)?$")
@@ -91,7 +97,8 @@ class Saisie(discord.ui.Modal, title="Mes alertes articles"):
 
     async def on_submit(self,i):
         if not self.panel.ok(i):
-            return await i.response.send_message("Accès refusé.",ephemeral=True)
+            journal_refus_securite(getattr(i.user, "id", None), "modal_articles")
+            return await i.response.send_message(REFUS_PROPRIETAIRE,ephemeral=True)
         try:
             rules=analyser(self.texte.value)
         except ValueError as exc:
@@ -113,7 +120,11 @@ class Articles:
         self.msg=None
 
     def ok(self,i):
-        return i.user.id==self.parent.owner and i.channel_id==self.ch.id and self.prive(self.ch,self.parent.owner)
+        proprio = est_proprietaire_discord(
+            getattr(getattr(i, "user", None), "id", None),
+            cfg_pour_garde(getattr(self.parent, "cfg", None), self.parent.owner),
+        )
+        return proprio and i.channel_id==self.ch.id and self.prive(self.ch,self.parent.owner)
 
     def lire(self):
         if not self.path.exists():
@@ -122,7 +133,8 @@ class Articles:
 
     async def change(self,i,ajouts=(),retrait=None):
         if not self.ok(i):
-            return await i.response.send_message("Accès refusé.",ephemeral=True)
+            journal_refus_securite(getattr(i.user, "id", None), "articles_change")
+            return await i.response.send_message(REFUS_PROPRIETAIRE,ephemeral=True)
         async with self.parent.lock:
             rules=self.lire()
             if retrait in rules:
@@ -142,7 +154,8 @@ class Articles:
     async def ouvrir(self,i):
         if self.ok(i):
             return await i.response.send_modal(Saisie(self))
-        await i.response.send_message("Accès refusé.",ephemeral=True)
+        journal_refus_securite(getattr(i.user, "id", None), "articles_ouvrir")
+        await i.response.send_message(REFUS_PROPRIETAIRE,ephemeral=True)
 
     async def afficher(self):
         if not self.prive(self.ch,self.parent.owner):

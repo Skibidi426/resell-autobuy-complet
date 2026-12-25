@@ -183,6 +183,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 payload, code = traite
                 return self.reply(payload, code)
+            if chemin.startswith("/api/securite/"):
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(chemin, s.root, s.cfg)
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin in ("/api/compta/export.csv", "/api/compta/export.html"):
                 import serveur_crm
                 return (

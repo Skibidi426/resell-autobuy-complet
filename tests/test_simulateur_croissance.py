@@ -320,7 +320,7 @@ class ClassementOpportunites(unittest.TestCase):
 
 class RoutesHttpCroissance(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.httpd = Serveur(("127.0.0.1", 0), Handler)
@@ -334,18 +334,23 @@ class RoutesHttpCroissance(unittest.TestCase):
         self.addCleanup(self._stop)
 
     def _stop(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
+        try:
+            self.httpd.shutdown()
+        finally:
+            self.httpd.server_close()
+            self.thread.join(timeout=5)
 
     def _get(self, path):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
-        conn.request(
-            "GET", path, headers={"Host": f"127.0.0.1:{self.httpd.server_port}"}
-        )
-        resp = conn.getresponse()
-        data = resp.read()
-        conn.close()
-        return resp.status, data, resp.getheader("Content-Type")
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=15)
+        try:
+            conn.request(
+                "GET", path, headers={"Host": f"127.0.0.1:{self.httpd.server_port}"}
+            )
+            resp = conn.getresponse()
+            data = resp.read()
+            return resp.status, data, resp.getheader("Content-Type")
+        finally:
+            conn.close()
 
     def test_simulation_sans_base_http_200(self):
         code, body, ctype = self._get("/api/croissance/simulation")

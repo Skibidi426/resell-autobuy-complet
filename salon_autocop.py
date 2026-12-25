@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import time
 from pathlib import Path
 
@@ -17,6 +18,22 @@ from discord import app_commands
 
 from filtre_iphone import LIBELLES_DEFAUTS_FORMULAIRE, RAPPEL_RED_FLAGS
 import regles_autocop as R
+from securite_discord import (
+    REFUS_PROPRIETAIRE,
+    brancher_arbre,
+    cfg_pour_garde,
+    est_proprietaire_discord,
+    garde_interaction,
+    garde_message,
+    journal_refus_securite,
+)
+from securite_vinted import (
+    CONFIRMATION_LIMITE_S,
+    borner_limite_autocop,
+    definir_limite_autocop,
+    limite_autocop_jour,
+    payload_securite,
+)
 
 SILENCE = discord.AllowedMentions.none()
 NOM_SALON = "reglages-autocop"
@@ -24,6 +41,22 @@ PREFIXE = "**Réglages Autocop**"
 DELAI_SYNC_AUTOCOP = 45
 DELAI_RETRY_SYNC_AUTOCOP = 5
 COULEUR_FORMULAIRE = 0x197968
+
+
+def _cfg_salon(salon):
+    return cfg_pour_garde(getattr(salon, "cfg", None), getattr(salon, "owner", None))
+
+
+def _est_proprio_salon(salon, user_id):
+    return est_proprietaire_discord(user_id, _cfg_salon(salon))
+
+
+async def _refuser(i, action):
+    journal_refus_securite(getattr(getattr(i, "user", None), "id", None), action)
+    if not i.response.is_done():
+        await i.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
+    else:
+        await i.followup.send(REFUS_PROPRIETAIRE, ephemeral=True)
 
 
 def _couleur_formulaire():
@@ -54,10 +87,9 @@ class ConfirmationAutocop(discord.ui.View):
         self.limit = time.monotonic() + 60
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
-            return False
-        return True
+        return await garde_interaction(
+            i, getattr(self.salon, "cfg", None), action="confirmation_autocop", owner_repli=self.salon.owner
+        )
 
     @discord.ui.button(label="Confirmer", style=discord.ButtonStyle.danger)
     async def oui(self, i, button):
@@ -69,8 +101,8 @@ class ConfirmationAutocop(discord.ui.View):
 
     async def _decider(self, i, accept):
         salon = self.salon
-        if i.guild is not None:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if i.guild is not None or not _est_proprio_salon(salon, i.user.id):
+            return await _refuser(i, "confirmation_autocop_decider")
         await i.response.defer()
         async with salon.lock:
             if salon.pending is not self or time.monotonic() >= self.limit:
@@ -277,8 +309,8 @@ class ModalRegle(discord.ui.Modal, title="Créer / éditer une règle"):
         self.mode = mode if mode in R.MODES else "autobuy"
 
     async def on_submit(self, i):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         try:
             cree = enregistrer_formulaire_regle(
                 self.salon.root,
@@ -315,8 +347,8 @@ class ModalSimulateur(discord.ui.Modal, title="Tester une annonce"):
         self.salon = salon
 
     async def on_submit(self, i):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         texte, embed = simuler(
             self.salon.root,
             self.prix.value,
@@ -346,8 +378,8 @@ class ModalPrixLibre(discord.ui.Modal, title="Prix max personnalisé"):
         self.livre.default = str(int(livre) if livre == int(livre) else round(livre, 2))
 
     async def on_submit(self, i):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         try:
             self.formulaire.appliquer_prix_libre(
                 self.article.value, self.livre.value, self.marge.value, self.budget.value
@@ -383,8 +415,8 @@ class VueModeRegle(discord.ui.View):
         self.add_item(select)
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            await _refuser(i, "autocop_vue")
             return False
         return True
 
@@ -700,8 +732,8 @@ class FormulaireAutocopView(discord.ui.View):
         return R.enregistrer_regles_formulaire(self.salon.root, payload)
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            await _refuser(i, "autocop_vue")
             return False
         return True
 
@@ -799,8 +831,8 @@ class VuePresets(discord.ui.View):
         self.add_item(select)
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            await _refuser(i, "autocop_vue")
             return False
         return True
 
@@ -844,8 +876,8 @@ class PanneauAutocop(discord.ui.View):
         self.add_item(select)
 
     async def interaction_check(self, i):
-        if i.user.id != self.salon.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            await _refuser(i, "autocop_vue")
             return False
         return True
 
@@ -869,8 +901,8 @@ class PanneauAutocop(discord.ui.View):
         row=1,
     )
     async def formulaire_guide(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         vue = FormulaireAutocopView(self.salon)
         await i.response.send_message(embed=vue.embed(), view=vue, ephemeral=True)
 
@@ -881,8 +913,8 @@ class PanneauAutocop(discord.ui.View):
         row=1,
     )
     async def simulateur(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         await i.response.send_modal(ModalSimulateur(self.salon))
 
     @discord.ui.button(
@@ -892,8 +924,8 @@ class PanneauAutocop(discord.ui.View):
         row=1,
     )
     async def lister(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         await i.response.send_message(self.salon.texte_regles(), ephemeral=True)
 
     @discord.ui.button(
@@ -903,8 +935,8 @@ class PanneauAutocop(discord.ui.View):
         row=2,
     )
     async def pause(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         R.pause_urgence(self.salon.root, True)
         await i.response.send_message("Autocop en pause d'urgence. Aucun achat automatique.", ephemeral=True)
         await self.salon.actualiser()
@@ -916,8 +948,8 @@ class PanneauAutocop(discord.ui.View):
         row=2,
     )
     async def reprendre(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         R.pause_urgence(self.salon.root, False)
         await i.response.send_message("Pause d'urgence levée. Les règles restent soumises à config.autocop.", ephemeral=True)
         await self.salon.actualiser()
@@ -929,10 +961,116 @@ class PanneauAutocop(discord.ui.View):
         row=2,
     )
     async def formulaire(self, i, button):
-        if i.user.id != self.salon.owner:
-            return await i.response.send_message("Accès refusé.", ephemeral=True)
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_modal_ou_bouton")
         mode = getattr(self.salon, "mode_formulaire", "autobuy")
         await i.response.send_modal(ModalRegle(self.salon, mode=mode))
+
+    @discord.ui.button(
+        label="Limite autocop / jour (défaut : 2)",
+        style=discord.ButtonStyle.primary,
+        custom_id="autocop:limite-jour",
+        row=3,
+    )
+    async def limite_jour(self, i, button):
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "autocop_limite_jour")
+        await i.response.send_modal(ModalLimiteAutocop(self.salon))
+
+
+class ModalLimiteAutocop(discord.ui.Modal, title="Limite autocop / jour"):
+    valeur = discord.ui.TextInput(
+        label="Nouvelle limite (0 à 10, défaut 2)",
+        placeholder="2",
+        max_length=2,
+    )
+
+    def __init__(self, salon):
+        super().__init__(timeout=180)
+        self.salon = salon
+        self.valeur.default = str(limite_autocop_jour(salon.root, salon.cfg))
+
+    async def on_submit(self, i):
+        if not _est_proprio_salon(self.salon, i.user.id):
+            return await _refuser(i, "modal_limite_autocop")
+        try:
+            nouvelle = borner_limite_autocop(self.valeur.value)
+            if str(self.valeur.value).strip() != str(nouvelle) and not str(self.valeur.value).strip().isdigit():
+                raise ValueError("Limite invalide")
+            brut = int(str(self.valeur.value).strip())
+            if brut < 0 or brut > 10:
+                raise ValueError("La limite doit être entre 0 et 10.")
+            nouvelle = brut
+        except (TypeError, ValueError):
+            return await i.response.send_message(
+                "Limite invalide. Choisis un entier entre 0 et 10.", ephemeral=True
+            )
+        await self.salon.demander_limite(i, nouvelle)
+
+
+class ConfirmationLimiteAutocop(discord.ui.View):
+    """Confirmation MP obligatoire, 10 minutes, jeton à usage unique."""
+
+    def __init__(self, salon, nouvelle, jeton):
+        super().__init__(timeout=CONFIRMATION_LIMITE_S)
+        self.salon = salon
+        self.nouvelle = int(nouvelle)
+        self.jeton = str(jeton)
+        self.limit = time.monotonic() + CONFIRMATION_LIMITE_S
+        self.utilise = False
+
+    async def interaction_check(self, i):
+        return await garde_interaction(
+            i,
+            getattr(self.salon, "cfg", None),
+            action="confirmation_limite_mp",
+            owner_repli=self.salon.owner,
+        )
+
+    @discord.ui.button(label="Valider", style=discord.ButtonStyle.danger)
+    async def valider(self, i, button):
+        await self._decider(i, True)
+
+    @discord.ui.button(label="Annuler", style=discord.ButtonStyle.secondary)
+    async def annuler(self, i, button):
+        await self._decider(i, False)
+
+    async def _decider(self, i, accept):
+        salon = self.salon
+        if i.guild is not None or not _est_proprio_salon(salon, i.user.id):
+            return await _refuser(i, "confirmation_limite_decider")
+        await i.response.defer()
+        async with salon.lock:
+            pending = getattr(salon, "pending_limite", None)
+            if (
+                pending is not self
+                or self.utilise
+                or time.monotonic() >= self.limit
+                or getattr(salon, "jeton_limite", None) != self.jeton
+            ):
+                return await i.followup.send("Demande périmée.", ephemeral=True)
+            self.utilise = True
+            salon.pending_limite = None
+            salon.jeton_limite = None
+            self.stop()
+            if accept:
+                actuelle = limite_autocop_jour(salon.root, salon.cfg)
+                definir_limite_autocop(salon.root, self.nouvelle, salon.cfg)
+                if isinstance(salon.cfg, dict):
+                    salon.cfg["max_autocops_par_jour"] = self.nouvelle
+                    salon.cfg["max_checkouts_par_jour"] = self.nouvelle
+                msg = (
+                    f"Limite autocop / jour mise à jour : {actuelle} → {self.nouvelle}."
+                )
+            else:
+                msg = "Modification de la limite annulée."
+        await i.edit_original_response(content=msg, view=None)
+        await salon.actualiser()
+
+    async def on_timeout(self):
+        if getattr(self.salon, "pending_limite", None) is self:
+            self.salon.pending_limite = None
+            self.salon.jeton_limite = None
 
 
 class SalonAutocop:
@@ -945,13 +1083,15 @@ class SalonAutocop:
         self.mp = mp
         self.msg = None
         self.pending = None
+        self.pending_limite = None
+        self.jeton_limite = None
         self.lock = asyncio.Lock()
         self.mode_formulaire = "autobuy"
         self.vue = PanneauAutocop(self)
         self.tache_sync = None
 
     def proprietaire(self, i):
-        return i.user.id == self.owner
+        return _est_proprio_salon(self, getattr(getattr(i, "user", None), "id", None))
 
     def texte_regles(self):
         etat = R.charger(self.root)
@@ -971,8 +1111,55 @@ class SalonAutocop:
             PREFIXE + "\n"
             "Formulaire guidé étape par étape, presets 1-clic, simulateur, pause d'urgence.\n"
             "Les presets iPhone restent inactifs tant que tu ne les actives pas.\n"
-            "Passer une règle en **autocop** live demande une confirmation en MP.\n\n"
+            "Passer une règle en **autocop** live demande une confirmation en MP.\n"
+            "La limite autocop / jour (défaut 2) ne change qu'après validation en MP.\n\n"
+            + self.texte_quota()
+            + "\n"
             + self.texte_regles()
+        )
+
+    def texte_quota(self):
+        snap = payload_securite(self.root, self.cfg)
+        return (
+            f"Quota du jour : {snap['autocops_jour']}/{snap['max_autocops_par_jour']} "
+            f"· protection anti-ban {'en pause' if snap['pause_antiban'].get('active') else 'active'}"
+        )
+
+    async def demander_limite(self, i, nouvelle):
+        """N'applique rien tout de suite : confirmation MP obligatoire."""
+        if not self.proprietaire(i):
+            return await _refuser(i, "demander_limite")
+        actuelle = limite_autocop_jour(self.root, self.cfg)
+        if int(nouvelle) == int(actuelle):
+            return await i.response.send_message(
+                f"La limite est déjà {actuelle} autocop / jour.", ephemeral=True
+            )
+        if self.mp is None:
+            return await i.response.send_message(
+                "MP indisponible. La limite n'a pas été modifiée.", ephemeral=True
+            )
+        jeton = secrets.token_urlsafe(16)
+        vue = ConfirmationLimiteAutocop(self, nouvelle, jeton)
+        self.pending_limite = vue
+        self.jeton_limite = jeton
+        try:
+            await self.mp.send(
+                "**Confirmation privée requise sous 10 minutes.**\n"
+                f"Limite autocop / jour : {actuelle} → **{nouvelle}**.\n"
+                "Aucun changement tant que tu n'as pas cliqué Valider ici.",
+                view=vue,
+                allowed_mentions=SILENCE,
+            )
+        except discord.HTTPException:
+            self.pending_limite = None
+            self.jeton_limite = None
+            return await i.response.send_message(
+                "Message privé impossible. La limite n'a pas été modifiée.",
+                ephemeral=True,
+            )
+        await i.response.send_message(
+            "Confirme en message privé sous 10 minutes. La limite n'est pas encore appliquée.",
+            ephemeral=True,
         )
 
     def appliquer_action(self, action):
@@ -1215,6 +1402,11 @@ def enregistrer_commandes(client, salon_getter, guild=None):
     if tree is None:
         tree = app_commands.CommandTree(client)
         client.tree = tree
+    brancher_arbre(
+        tree,
+        lambda: (salon_getter().cfg if salon_getter() is not None else {}),
+        lambda: (salon_getter().owner if salon_getter() is not None else None),
+    )
 
     def salon():
         s = salon_getter()
@@ -1224,8 +1416,8 @@ def enregistrer_commandes(client, salon_getter, guild=None):
 
     async def garde(i):
         s = salon_getter()
-        if s is None or i.user.id != s.owner:
-            await i.response.send_message("Accès refusé.", ephemeral=True)
+        if s is None or not _est_proprio_salon(s, i.user.id):
+            await _refuser(i, "commande_autocop")
             return None
         return s
 
@@ -1416,11 +1608,20 @@ async def installer(client, root, owner, cfg, prive, guild, mp=None, publier=Tru
 
     @client.event
     async def on_message(message):
-        if message.author.bot or salon.ch is None:
+        if message.author.bot:
             return
-        if message.channel.id != salon.ch.id:
+        prive = getattr(message, "guild", None) is None
+        dans_salon = salon.ch is not None and message.channel.id == salon.ch.id
+        if not prive and not dans_salon:
             return
-        if message.author.id != salon.owner:
+        if not await garde_message(
+            message,
+            salon.cfg,
+            action="mp" if prive else "message_salon_autocop",
+            owner_repli=salon.owner,
+        ):
+            return
+        if not dans_salon:
             return
         texte = (message.content or "").strip()
         if not texte:

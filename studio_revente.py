@@ -877,6 +877,18 @@ def enregistrer_commandes(client, owner_getter, root_getter, guild=None):
         client.tree = tree
     if tree.get_command("revente", guild=guild) is not None:
         return tree
+    from securite_discord import (
+        REFUS_PROPRIETAIRE,
+        brancher_arbre,
+        est_proprietaire_discord,
+        journal_refus_securite,
+    )
+
+    def _cfg_garde():
+        o = owner_getter() if callable(owner_getter) else owner_getter
+        return {"proprietaire_id": int(o)} if o is not None else {}
+
+    brancher_arbre(tree, _cfg_garde)
 
     groupe = app_commands.Group(
         name="revente",
@@ -903,8 +915,9 @@ def enregistrer_commandes(client, owner_getter, root_getter, guild=None):
         notes: str = "",
     ):
         owner = await _owner()
-        if owner is None or interaction.user.id != owner:
-            await interaction.response.send_message("Accès refusé.", ephemeral=True)
+        if not est_proprietaire_discord(interaction.user.id, _cfg_garde()):
+            journal_refus_securite(interaction.user.id, "commande_revente")
+            await interaction.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
             return
         root = root_getter() if callable(root_getter) else root_getter
         article = dict(titre=titre, niche=niche or "ddr5", notes=notes)

@@ -15,6 +15,9 @@ intervalle_ms = 100
 notifications = true
 port = 47832
 proprietaire_id = 0
+# Repli Discord owner-only. 0 = non configuré (fail-closed tant que l'app Discord
+# n'a pas fourni le propriétaire). Surcharge possible : DISCORD_OWNER_ID.
+proprietaire_discord_id = 0
 autorisation_plateforme = true
 # Salon autocop : achats autonomes désactivés par défaut (armement explicite).
 autocop = false
@@ -51,3 +54,10 @@ requetes_pepites = []
 ia_active = false
 # Vide : la première clé trouvée. Sinon "openai", "anthropic" ou "ollama".
 ia_fournisseur = ""
+# Plafond quotidien d'autocops (0 à 10). Défaut strict : 2. Changement via
+# #reglages-autocop, uniquement après confirmation en MP par le propriétaire.
+max_autocops_par_jour = 2
+# Cadence humaine anti-ban sur le compte Vinted personnel.
+cooldown_checkout_s = 180
+max_checkouts_par_heure = 2
+max_checkouts_par_jour = 2

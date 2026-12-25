@@ -429,6 +429,18 @@ def enregistrer_commandes(client, owner_getter, guild=None, guild_getter=None):
         client.tree = tree
     if tree.get_command("serveur", guild=guild) is not None:
         return tree
+    from securite_discord import (
+        REFUS_PROPRIETAIRE,
+        brancher_arbre,
+        est_proprietaire_discord,
+        journal_refus_securite,
+    )
+
+    def _cfg_garde():
+        o = owner_getter() if callable(owner_getter) else owner_getter
+        return {"proprietaire_id": int(o)} if o is not None else {}
+
+    brancher_arbre(tree, _cfg_garde)
 
     groupe = app_commands.Group(
         name="serveur",
@@ -443,8 +455,9 @@ def enregistrer_commandes(client, owner_getter, guild=None, guild_getter=None):
     @groupe.command(name="styliser", description="Organiser catégories, sujets et guide (sans rien supprimer)")
     async def styliser(interaction: discord.Interaction):
         owner = await _owner()
-        if owner is None or interaction.user.id != owner:
-            await interaction.response.send_message("Accès refusé.", ephemeral=True)
+        if not est_proprietaire_discord(interaction.user.id, _cfg_garde()):
+            journal_refus_securite(interaction.user.id, "commande_serveur")
+            await interaction.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
             return
         # Discord n'attend que 3 s ; ranger cinq salons en demande souvent plus.
         await interaction.response.defer(ephemeral=True, thinking=True)

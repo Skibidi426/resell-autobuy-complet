@@ -9,6 +9,12 @@ from pathlib import Path
 import discord
 import pilote
 import reglages
+from securite_discord import (
+    REFUS_PROPRIETAIRE,
+    cfg_pour_garde,
+    est_proprietaire_discord,
+    journal_refus_securite,
+)
 
 SILENCE = discord.AllowedMentions.none()
 BUDGETS = (20, 30, 50, 70)
@@ -97,8 +103,11 @@ class Accord(discord.ui.View):
 
     async def decider(self, i, accept):
         p = self.panels
-        if i.guild is not None or i.user.id != p.owner:
-            return await repondre(i, "Accès refusé.")
+        if i.guild is not None or not est_proprietaire_discord(
+            i.user.id, cfg_pour_garde(p.cfg, p.owner)
+        ):
+            journal_refus_securite(getattr(i.user, "id", None), "accord_pilote")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         async with p.lock:
             if p.pending is not self or time.monotonic() >= self.limit or pilote.charger(p.root) != self.state:
                 return await repondre(i, "Demande périmée.")
@@ -142,7 +151,11 @@ class Panneaux:
         return self.cop is not None and prive(self.cop,self.owner) and (self.buy is None or prive(self.buy,self.owner))
 
     def permis(self, i, ch):
-        return ch is not None and i.user.id == self.owner and i.channel_id == ch.id and self.valide()
+        proprio = est_proprietaire_discord(
+            getattr(getattr(i, "user", None), "id", None),
+            cfg_pour_garde(self.cfg, self.owner),
+        )
+        return ch is not None and proprio and i.channel_id == ch.id and self.valide()
 
     def plafond_defaut(self):
         """Plafond livré de la configuration, celui que le moteur applique sans réglage du pilote."""
@@ -150,18 +163,21 @@ class Panneaux:
 
     async def limites(self,i):
         if not self.permis(i,self.cop):
-            return await repondre(i,"Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "pilote_limites")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await i.response.send_modal(Limites(self))
 
     async def formulaire(self, i):
         if not self.permis(i, self.cop):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), "pilote_formulaire")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await i.response.send_modal(Regle(self))
 
     async def proposer(self, i, action, value=None):
         ch = self.buy if action == "budget" or (action=="stop" and self.buy and i.channel_id==self.buy.id) else self.cop
         if not self.permis(i, ch):
-            return await repondre(i, "Accès refusé.")
+            journal_refus_securite(getattr(i.user, "id", None), f"pilote:{action}")
+            return await repondre(i, REFUS_PROPRIETAIRE)
         await i.response.defer(ephemeral=True, thinking=True)
         async with self.lock:
             state = pilote.charger(self.root)
