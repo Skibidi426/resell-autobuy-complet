@@ -74,6 +74,19 @@ def _annonces_recentes(root, limite=80):
     return rows
 
 
+def _composants_sante(root):
+    """Composants surveillés avec un état ok / ko connu (jamais « inconnu »)."""
+    try:
+        import crm
+
+        return crm.sante_composants(root)
+    except Exception:
+        return {
+            nom: dict(composant=nom, statut="ko", detail="santé illisible")
+            for nom in ("searcher", "edge_recherche", "edge_achat", "discord")
+        }
+
+
 def payload_sante(root, cfg=None):
     cfg = cfg or {}
     try:
@@ -99,6 +112,7 @@ def payload_sante(root, cfg=None):
         horaire_adaptatif=horaire,
         watchdog=stats,
         sante=live,
+        composants=_composants_sante(root),
     )
 
 

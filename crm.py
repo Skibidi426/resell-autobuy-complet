@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import json
 import logging
 import sqlite3
@@ -397,6 +398,107 @@ def lire_sante(root):
     return out
 
 
+COMPOSANTS_SURVEILLES = ("searcher", "edge_recherche", "edge_achat", "discord")
+# États connus qui ne sont ni « ok » ni une panne : ils restent affichés tels quels.
+_SANTE_ETATS_CONNUS = {"pause", "bloque"}
+_SANTE_ECHECS = {"ko", "erreur", "error", "down", "fail", "echec", "échec"}
+
+
+def _profil_edge_achat():
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "Resell-Autobuy" / "Edge"
+    return Path.home() / ".local" / "share" / "Resell-Autobuy" / "Edge"
+
+
+def _edge_executable_present():
+    """Vrai si le binaire Microsoft Edge est installé (aucun lancement)."""
+    import shutil
+
+    for env in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+        base = os.environ.get(env)
+        if base and (Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe").is_file():
+            return True
+    return bool(shutil.which("microsoft-edge") or shutil.which("msedge"))
+
+
+def _edge_achat_ouvert(profil):
+    """Vrai si le Edge d'achat tient son verrou de profil (navigateur ouvert).
+
+    Lecture seule : on tente d'ouvrir lockfile et on le referme aussitôt.
+    """
+    verrou = Path(profil) / "lockfile"
+    try:
+        if not verrou.is_file():
+            return False
+        fd = os.open(str(verrou), os.O_RDWR | getattr(os, "O_BINARY", 0))
+    except PermissionError:
+        return True
+    except OSError as exc:
+        return getattr(exc, "winerror", None) in (32, 33)
+    os.close(fd)
+    return False
+
+
+def verifier_edge_achat():
+    """Contrôle léger du Edge d'achat, sans rien ouvrir ni acheter.
+
+    Renvoie (statut, détail) : toujours « ok » ou « ko », jamais « inconnu ».
+    """
+    try:
+        profil = _profil_edge_achat()
+        if _edge_achat_ouvert(profil):
+            return "ok", "navigateur ouvert"
+        if not profil.is_dir():
+            return "ko", "profil Edge achat absent"
+        if not _edge_executable_present():
+            return "ko", "Microsoft Edge introuvable"
+        return "ok", "profil prêt"
+    except Exception:
+        return "ko", "non vérifié / arrêté"
+
+
+def sante_composants(root):
+    """Santé des composants surveillés : toujours un état connu, jamais « inconnu ».
+
+    - « ok » récent : conservé ;
+    - échec enregistré (ko, erreur…) : « ko » (pause / bloqué restent affichés) ;
+    - absent, « inconnu » ou sans signal : contrôle réel pour edge_achat
+      (navigateur ouvert ou profil prêt -> « ok », sinon « ko »), « ko » pour les autres.
+    """
+    try:
+        brut = lire_sante(root)
+    except Exception:
+        brut = {}
+    out = {nom: dict(item) for nom, item in brut.items() if isinstance(item, dict)}
+    for nom in COMPOSANTS_SURVEILLES:
+        item = out.get(nom)
+        statut = str((item or {}).get("statut") or "").strip().lower()
+        if statut == "ok" or statut in _SANTE_ETATS_CONNUS:
+            continue
+        if statut in _SANTE_ECHECS:
+            item["statut"] = "ko"
+            continue
+        if nom == "edge_achat":
+            nouveau, detail = verifier_edge_achat()
+            if statut == "stale" and nouveau == "ok" and detail != "navigateur ouvert":
+                # Dernier signal ancien et navigateur fermé : le Edge d'achat est arrêté.
+                nouveau, detail = "ko", "arrêté (sans signal)"
+        else:
+            nouveau = "ko"
+            detail = "sans signal" if statut == "stale" else "non vérifié / arrêté"
+        if item is None:
+            item = dict(composant=nom, heartbeat=None, erreurs=0, extra={})
+            out[nom] = item
+        item["statut"] = nouveau
+        item["detail"] = detail
+    for nom, item in out.items():
+        if str(item.get("statut") or "").strip().lower() in ("", "inconnu"):
+            item["statut"] = "ko"
+            item["detail"] = item.get("detail") or "non vérifié / arrêté"
+    return out
+
+
 def noter_telemetrie(root, url, detection_ms, checkout_ms, total_ms, niche="ddr5", statut="", raison=""):
     with database(root) as db:
         db.execute(
@@ -471,7 +573,7 @@ def overview(root, cfg=None):
     utilise = None if budget_reste is None else max(0, budget_total - budget_reste)
     from niches import lister, niches_actives
 
-    sante = lire_sante(root)
+    sante = sante_composants(root)
     return dict(
         scanned=scans or len(flux),
         deals=len(deals),

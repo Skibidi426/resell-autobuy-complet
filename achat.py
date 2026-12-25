@@ -279,6 +279,31 @@ class Achat:
         self._t_detect = None
         self._t_checkout = None
 
+    def noter_sante_edge(self, statut="ok", detail="prêt"):
+        """Note l'état du Edge d'achat (ok / ko) pour la santé système du CRM.
+
+        Appelé dès l'ouverture du navigateur d'achat, sans attendre un checkout.
+        La santé est accessoire : une erreur d'écriture n'interrompt jamais le bot.
+        """
+        try:
+            import crm
+
+            return crm.noter_sante(
+                self.root, "edge_achat", statut="ko" if str(statut) != "ok" else "ok", detail=detail
+            )
+        except Exception:
+            return False
+
+    def edge_achat_vivant(self):
+        """Vrai si le contexte Edge d'achat est ouvert avec au moins une page vivante."""
+        ctx = getattr(self, "pw_context", None)
+        if ctx is None:
+            return False
+        try:
+            return any(not q.is_closed() for q in ctx.pages)
+        except Exception:
+            return False
+
     def relais_autorises(self):
         r = self.cfg.get("point_relais")
         return [x for x in (r or []) if isinstance(x, str) and x.strip()]
