@@ -241,9 +241,12 @@ class RepricingRoutes(unittest.TestCase):
     def _stop(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        self.thread.join(timeout=5)
 
     def _get(self, path):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        # 3 s était trop juste sous Windows CI : overview ouvre ram.sqlite
+        # (timeout SQLite 5 s) et un dépassement laissait WinError 32 au teardown.
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request(
             "GET", path, headers={"Host": "127.0.0.1:" + str(self.httpd.server_port)}
         )

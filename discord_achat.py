@@ -482,6 +482,7 @@ async def main():
                 from commandes_multicompte_nego import (
                     enregistrer_commandes as enregistrer_multicompte_nego,
                 )
+                from connecter import enregistrer_commandes_fiscalite_colis
 
                 guilds = [g for g in client.guilds if g.owner_id == channel.recipient.id]
                 if len(guilds) == 1:
@@ -503,10 +504,17 @@ async def main():
                         lambda: cfg,
                         guilds[0],
                     )
+                    enregistrer_commandes_fiscalite_colis(
+                        client,
+                        channel.recipient.id,
+                        lambda: engine.root,
+                        lambda: cfg,
+                        guilds[0],
+                    )
             except Exception as exc:
                 logging.warning("Commandes revente/serveur/bilan indisponibles (%s)", type(exc).__name__)
             # Une seule synchro après /reglages /statut /autocop /revente /serveur /bilan
-            # /negociation /multicompte.
+            # /negociation /multicompte /urssaf /colis.
             # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
             try:
                 from salon_autocop import planifier_sync_commandes

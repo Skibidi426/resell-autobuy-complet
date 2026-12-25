@@ -12,7 +12,9 @@ la synthèse kanban (`/api/stock/kanban`) et le repricing stock
 les en-têtes (CSP, cache…) déjà posés par ce dernier.
 
 Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
-suivent le même schéma.
+suivent le même schéma. Fiscalité URSSAF (`/api/fiscalite/resume`,
+`/api/fiscalite/declaration.csv`) et suivi colis (`/api/colis/suivi`,
+`/api/colis/enregistrer`) sont exposés de la même façon.
 """
 from __future__ import annotations
 
@@ -236,6 +238,21 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     cockpit = traiter_get_cockpit(chemin, root, cfg, query)
     if cockpit is not None:
         return cockpit
+    if chemin == "/api/fiscalite/resume":
+        from fiscalite_resell import payload_resume
+
+        return payload_resume(root, query=query, cfg=cfg), 200
+    if chemin == "/api/fiscalite/declaration.csv":
+        # CSV servi par routes_get (Content-Type text/csv), pas en JSON.
+        return None
+    if chemin.startswith("/api/fiscalite/"):
+        return {}, 404
+    if chemin == "/api/colis/suivi":
+        from suivi_colis import payload_suivi
+
+        return payload_suivi(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/colis/"):
+        return {}, 404
     return None
 
 
@@ -375,6 +392,16 @@ def traiter_post(chemin, data, root, cfg=None):
         return {}, 404
     if chemin.startswith("/api/negociation/"):
         return {}, 404
+    if chemin == "/api/colis/enregistrer":
+        from suivi_colis import enregistrer_colis
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_colis(data, root=root)
+        fiche["ok"] = True
+        return fiche, 200
+    if chemin.startswith("/api/colis/"):
+        return {}, 404
     return None
 
 
@@ -477,6 +504,22 @@ def routes_get(handler, chemin):
 
         handler.reply(couts_reparation.couts_publics())
         return True
+    if chemin == "/api/fiscalite/resume":
+        from fiscalite_resell import payload_resume
+
+        handler.reply(payload_resume(racine, query=q, cfg=handler.server.cfg))
+        return True
+    if chemin == "/api/fiscalite/declaration.csv":
+        from fiscalite_resell import declaration_csv_depuis_query
+
+        body = declaration_csv_depuis_query(racine, query=q)
+        handler.reply(body, content_type="text/csv; charset=utf-8")
+        return True
+    if chemin == "/api/colis/suivi":
+        from suivi_colis import payload_suivi
+
+        handler.reply(payload_suivi(racine, cfg=handler.server.cfg, query=q))
+        return True
     return False
 
 
@@ -499,9 +542,18 @@ def payload_marge_reparation(data):
 
 
 def routes_post(handler, chemin, data):
-    """Traite un POST Argus / réparation ; renvoie True si la route est prise en charge."""
+    """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
     if chemin == "/api/reparation/marge":
         handler.reply(payload_marge_reparation(data))
+        return True
+    if chemin == "/api/colis/enregistrer":
+        from suivi_colis import enregistrer_colis
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        fiche = enregistrer_colis(data, root=handler.server.root)
+        fiche["ok"] = True
+        handler.reply(fiche)
         return True
     if chemin != "/api/argus/backtest":
         return False
