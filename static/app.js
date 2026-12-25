@@ -13,7 +13,7 @@ const C = window.Charts;
 const STATUTS = ['achete', 'en_transit', 'recu', 'en_reparation', 'en_vente', 'vendu', 'annule'];
 const STATUT_LABEL = { achete: 'Acheté', en_transit: 'En transit', recu: 'Reçu', en_reparation: 'En réparation', en_vente: 'En vente', vendu: 'Vendu', annule: 'Annulé' };
 const STATUT_TONE = { achete: 'info', en_transit: 'neutral', recu: 'neutral', en_reparation: 'warn', en_vente: 'accent', vendu: 'ok', annule: 'bad' };
-const ETAPES = [['achete', 'Acheté'], ['en_transit', 'En transit'], ['a_reparer', 'À réparer'], ['pret_studio', 'Prêt studio'], ['en_ligne', 'En ligne'], ['vendu', 'Vendu']];
+const ETAPES = [['achete', 'Acheté'], ['en_transit', 'En transit'], ['a_reparer', 'Reçu · à réparer'], ['pret_studio', 'Prêt studio'], ['en_ligne', 'En ligne'], ['vendu', 'Vendu']];
 const DEFAUTS = [['ecran_casse', 'Écran cassé'], ['batterie_faible', 'Batterie faible'], ['dos_casse', 'Dos cassé'], ['connecteur_charge', 'Connecteur charge'], ['camera_hs', 'Caméra HS'], ['face_id_hs', 'Face ID HS'], ['micro_hp_hs', 'Micro / HP HS'], ['ecran_non_officiel', 'Écran non officiel'], ['cosmetique', 'Cosmétique'], ['pour_pieces', 'Pour pièces']];
 const PIECES = [['ecran', 'Écran'], ['batterie', 'Batterie'], ['vitre_arriere', 'Vitre arr.'], ['connecteur_charge', 'Connecteur'], ['camera', 'Caméra']];
 
@@ -163,6 +163,9 @@ function go(view, opts) {
   if (!sec) return;
   S.view = view;
   navs().forEach(b => b.classList.toggle('actif', b.dataset.view === view));
+  // Téléphone : le menu défile de côté, l'icône active doit rester visible.
+  const actif = document.querySelector('button.nav.actif'), barre = actif && actif.closest('.sidebar');
+  if (barre) barre.scrollLeft += actif.getBoundingClientRect().left - barre.clientWidth / 2;
   document.querySelectorAll('section.view').forEach(s => { s.hidden = s !== sec; });
   $('titre').textContent = sec.dataset.title;
   document.title = sec.dataset.title + ' · Resell CRM';
@@ -382,7 +385,7 @@ function renderKpis(o, sante) {
     tile('Achetés', num(o.bought), 'pièces au CRM · niches ' + ((o.niches_actives || []).join(', ') || 'ddr5')),
     tile('Budget restant', euro(o.budget_reste_cts), euro(used) + ' / ' + euro(jour) + ' engagés', { meter: jour ? used / jour : 0 }),
     tile('Latence détection', ms(latMoy), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
-    tile('Capital investi', euro(o.investi_cts), 'coût total du stock'),
+    tile('Capital investi', euro(o.investi_cts), 'articles vendus compris'),
     tile('P&L réalisé', signe(o.pnl_realise_cts), 'pipeline ' + signe(o.pnl_latent_cts), { cls: tone(o.pnl_realise_cts) }),
     tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) })
   );
@@ -691,7 +694,7 @@ async function loadStock() {
   S.redraw.marges = () => C.diverging($('marge-chart'), marges, { empty: 'Ajoute un deal pour suivre sa marge.', label: 'Marge par deal' });
   if (S.view === 'stock') S.redraw.marges();
   if (kan) {
-    const cap = ETAPES.map(([k, lab], i) => ({ label: lab, value: (kan[k] || {}).capital_immobilise_cts || 0, display: euro((kan[k] || {}).capital_immobilise_cts) + ' · ' + num((kan[k] || {}).nombre), color: ETAPE_COULEUR(i) }));
+    const cap = ETAPES.filter(([k]) => k !== 'vendu').map(([k, lab], i) => ({ label: lab, value: (kan[k] || {}).capital_immobilise_cts || 0, display: euro((kan[k] || {}).capital_immobilise_cts) + ' · ' + num((kan[k] || {}).nombre), color: ETAPE_COULEUR(i) }));
     $('capital').replaceChildren(C.hbars(cap));
   }
   // Tableau
@@ -1091,9 +1094,13 @@ let margeTimer = 0;
 function calculMarge() {
   clearTimeout(margeTimer);
   margeTimer = setTimeout(async () => {
-    const out = $('rep-out');
+    const out = $('rep-out'), achat = euros($('rep-achat').value), revente = euros($('rep-revente').value);
+    if (!(achat >= 0 && revente > 0) || achat === null) {
+      out.replaceChildren(h('p', { class: 'muted', text: "Indique un prix d'achat et une revente en euros." }));
+      return;
+    }
     try {
-      const r = await api('api/reparation/marge', { modele: $('rep-modele').value, defauts: [...S.defauts], prix_achat: euros($('rep-achat').value) || 0, prix_revente_estime: euros($('rep-revente').value) || 0 });
+      const r = await api('api/reparation/marge', { modele: $('rep-modele').value, defauts: [...S.defauts], prix_achat: achat, prix_revente_estime: revente });
       out.replaceChildren(h('div', { class: 'price-ladder' },
         h('div', {}, h('span', { text: 'Marge nette' }), h('b', { class: tone(r.marge_nette), text: signeE(r.marge_nette) }), h('small', { text: 'ROI ' + pct(r.roi_pct) })),
         h('div', {}, h('span', { text: 'Pièces' }), h('b', { text: eur(r.cout_pieces) }), h('small', { class: 'muted', text: S.defauts.size + ' défaut(s)' })),

@@ -519,7 +519,8 @@ def _top_affaires(annonces, limite=5):
         if str(item.get("motif") or "").strip():
             continue
         fiche = _affaire_publique(item)
-        if fiche["prix_euros"] <= 0 and fiche["marge_estimee"] == 0:
+        # Sans cote connue, la marge vaut « moins le prix » : ce n'est pas une affaire.
+        if fiche["marge_estimee"] <= 0:
             continue
         candidats.append(fiche)
     candidats.sort(

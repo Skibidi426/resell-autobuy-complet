@@ -170,6 +170,34 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_calculateur_sans_prix(self):
+        def scenario(page):
+            self.vue(page, "argus")
+            page.locator("#rep-out", has_text="Marge nette").wait_for()
+            for prix in ("", "abc"):
+                page.fill("#rep-achat", prix)
+                page.locator("#rep-out", has_text="Indique un prix").wait_for()
+                self.assertNotIn("Marge nette", page.inner_text("#rep-out"))
+                page.fill("#rep-achat", "0")
+                page.locator("#rep-out", has_text="Marge nette").wait_for()
+
+        self.ouvrir(scenario)
+
+    def test_edge_telephone(self):
+        def scenario(page):
+            page.set_viewport_size(dict(width=390, height=844))
+            for nom in ("journal", "vendeurs"):
+                page.click('button.nav[data-view="%s"]' % nom)
+                page.locator("#view-" + nom).wait_for()
+                menu = page.locator(".sidebar").bounding_box()
+                self.assertLess(menu["height"], 80)  # une page courte n'étire pas le menu
+                icone = page.locator("button.nav.actif").bounding_box()
+                self.assertTrue(0 <= icone["x"] and icone["x"] + icone["width"] <= 390, icone)
+            stop = page.locator("#stop").bounding_box()
+            self.assertLessEqual(stop["x"] + stop["width"], 380)
+
+        self.ouvrir(scenario)
+
     def test_edge_objectifs_et_capital(self):
         def scenario(page):
             self.vue(page, "croissance")

@@ -96,7 +96,7 @@ def _cle_recente(row):
 
 
 def _totaux(rows):
-    achats = frais = pieces = ventes = 0
+    achats = frais = pieces = ventes = cout_vendus = 0
     for r in rows:
         achats += int(r.get("prix_achat_cts") or 0)
         frais += int(r.get("frais_vinted_cts") or 0)
@@ -106,9 +106,10 @@ def _totaux(rows):
             and r.get("prix_revente_reel_cts") not in (None, "")
         ):
             ventes += int(r["prix_revente_reel_cts"])
-    depenses = achats + frais + pieces
-    profit = ventes - depenses
-    roi = round(profit * 100 / depenses, 2) if depenses else 0.0
+            cout_vendus += int(crm.cout_total_cts(r))
+    # Un article encore en stock n'est pas une perte : seuls les vendus comptent.
+    profit = ventes - cout_vendus
+    roi = round(profit * 100 / cout_vendus, 2) if cout_vendus else 0.0
     return {
         "nb": len(rows),
         "achats": achats,
@@ -186,8 +187,8 @@ def export_html(root, mois=None):
         ("Coûts pièces", _eur(t["pieces"])),
         ("Ventes", _eur(t["ventes"])),
         ("Frais", _eur(t["frais"])),
-        ("Profit net", _eur(t["profit"])),
-        ("ROI", f"{t['roi_pct']:.2f}".replace(".", ",") + " %"),
+        ("Profit net des ventes", _eur(t["profit"])),
+        ("ROI des ventes", f"{t['roi_pct']:.2f}".replace(".", ",") + " %"),
     ]
     cartes_kpi = "".join(
         f'<div class="kpi"><span>{libelle}</span><b>{valeur}</b></div>'
