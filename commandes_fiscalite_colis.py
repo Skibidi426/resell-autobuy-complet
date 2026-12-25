@@ -30,7 +30,8 @@ def embed_urssaf(resume):
     resume = resume or {}
     acre = bool(resume.get("acre"))
     vl = bool(resume.get("versement_liberatoire"))
-    taux = float(resume.get("taux_cotisations") or 0.123) * 100.0
+    taux_brut = resume.get("taux_cotisations")
+    taux = float(0.0 if taux_brut is None else taux_brut) * 100.0
     plafond = resume.get("plafond_micro_bic") or {}
     tva = resume.get("seuil_franchise_tva") or {}
     desc = (
@@ -199,7 +200,7 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
         )
         @app_commands.describe(
             periode="mois, trimestre, annee, tout, YYYY-MM, YYYY-Tn ou YYYY",
-            acre="1 = taux ACRE 6,2 %",
+            acre="1 = indiquer le régime ACRE (le taux URSSAF reste configurable)",
             vl="1 = versement libératoire 1 %",
         )
         @app_commands.default_permissions(administrator=True)

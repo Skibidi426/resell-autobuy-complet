@@ -168,6 +168,7 @@ def _config():
     c.setdefault("cooldown_checkout_s", 180)
     c.setdefault("max_checkouts_par_heure", 2)
     c.setdefault("max_checkouts_par_jour", 2)
+    c.setdefault("taux_urssaf", 0.0)
     c.setdefault("vision_antipiege", True)
     c.setdefault("max_tentatives_autocop_jour", 6)
     mots = c.get("mots_exclus") or []
@@ -258,6 +259,12 @@ def _config():
     ):
         raise ValueError("Configuration invalide")
     if "ia_active" in c and type(c["ia_active"]) is not bool:
+        raise ValueError("Configuration invalide")
+    try:
+        from fiscalite_resell import valider_taux_urssaf
+
+        c["taux_urssaf"] = valider_taux_urssaf(c.get("taux_urssaf", 0.0))
+    except (TypeError, ValueError):
         raise ValueError("Configuration invalide")
     try:
         c["proprietaire_discord_id"] = int(c.get("proprietaire_discord_id") or 0)

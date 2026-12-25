@@ -39,7 +39,7 @@ def embed_taux_horaire(payload):
         title="Taux horaire · €/h net-net",
         description=(
             f"{int(glob.get('nb_ventes') or 0)} vente(s) · "
-            f"URSSAF {float(payload.get('taux_urssaf') or 0.123) * 100:.1f} % · "
+            f"URSSAF {float(0.0 if payload.get('taux_urssaf') is None else payload.get('taux_urssaf')) * 100:.1f} % · "
             f"fuseau {payload.get('fuseau') or 'Europe/Paris'}"
         ),
         color=couleur(statut),

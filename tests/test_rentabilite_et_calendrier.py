@@ -155,19 +155,20 @@ class RentabiliteHoraire(unittest.TestCase):
         self.assertEqual(ram["profit_net_eur"], 30.0)
         self.assertAlmostEqual(ram["heures"], 12 / 60.0, places=4)
         self.assertEqual(ram["taux_horaire_net"], 150.0)
-        urssaf_ram = round(70.0 * 0.123, 2)
+        urssaf_ram = round(70.0 * 0.0, 2)
         self.assertEqual(ram["urssaf_eur"], urssaf_ram)
         self.assertEqual(ram["profit_net_net_eur"], round(30.0 - urssaf_ram, 2))
         self.assertEqual(
             ram["taux_horaire_net_net"],
             round((30.0 - urssaf_ram) / (12 / 60.0), 2),
         )
+        self.assertEqual(payload["taux_urssaf"], 0.0)
         self.assertEqual(ram["profit_moyen_flip_eur"], 30.0)
         self.assertEqual(iphone["nb_ventes"], 2)
         self.assertEqual(payload["types_reparation"]["iphone_batterie"]["nb_ventes"], 1)
         self.assertEqual(payload["types_reparation"]["iphone_ecran"]["nb_ventes"], 1)
         self.assertEqual(glob["nb_ventes"], 3)
-        self.assertGreater(glob["taux_horaire_net"], glob["taux_horaire_net_net"])
+        self.assertEqual(glob["taux_horaire_net"], glob["taux_horaire_net_net"])
         self.assertIn(payload["niche_plus_rentable"], ("ram_ddr5", "iphone_repare"))
         self.assertEqual(payload["classement_niches"][0]["niche"], payload["niche_plus_rentable"])
         self.assertEqual(payload["ventes"][0]["source_temps"], "bareme")

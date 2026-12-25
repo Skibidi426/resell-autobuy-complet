@@ -555,6 +555,8 @@ svg .crosshair { stroke: var(--border-strong); stroke-width: 1; }
 /* ---------- Fiscalité URSSAF & suivi colis ---------- */
 .toolbar .push { margin-left: auto; }
 .toolbar .check { align-self: center; }
+.fisc-taux-champ { align-self: center; }
+.fisc-taux-champ input { width: 5.5rem; }
 .grid-fisc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; align-items: start; }
 .gauges { display: flex; flex-direction: column; gap: 20px; padding-top: 2px; }
 .gauge { display: flex; flex-direction: column; gap: 7px; }

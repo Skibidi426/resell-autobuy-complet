@@ -369,7 +369,9 @@
     <div class="segmented" id="fisc-periode" role="group" aria-label="Période fiscale">
       <button type="button" data-p="mois" class="on">Mois</button><button type="button" data-p="trimestre">Trimestre</button><button type="button" data-p="annee">Année</button><button type="button" data-p="tout">Tout</button>
     </div>
-    <label class="check"><input id="fisc-acre" type="checkbox"> ACRE · 6,2 %</label>
+    <label class="field inline fisc-taux-champ"><span>URSSAF</span><input id="fisc-taux-saisie" type="number" min="0" max="100" step="0.1" value="0" inputmode="decimal" aria-label="Taux URSSAF configurable en pourcentage"><span>%</span></label>
+    <button type="button" class="btn" id="fisc-taux-sauver">Enregistrer le taux</button>
+    <label class="check"><input id="fisc-acre" type="checkbox"> ACRE</label>
     <label class="check"><input id="fisc-vl" type="checkbox"> Versement libératoire · 1 %</label>
     <span class="muted hint" id="fisc-regime"></span>
     <button type="button" class="btn primary push" id="fisc-csv"><svg class="ico"><use href="#i-download"/></svg>CSV URSSAF</button>

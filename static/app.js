@@ -1692,11 +1692,13 @@ async function loadExport() {
 function renderFiscalite(r) {
   FISC.label = r.periode_demandee === FISC.periode ? String(r.periode || '') : '';
   const couts = (Number(r.cout_achat_eur) || 0) + (Number(r.cout_pieces_eur) || 0) + (Number(r.frais_port_emballage_eur) || 0);
-  const tauxTxt = pct((Number(r.taux_cotisations) || 0) * 100) + (r.acre ? ' ACRE' : '') + (r.versement_liberatoire ? ' + VL 1 %' : '');
+  const tauxPct = (Number(r.taux_cotisations) || 0) * 100;
+  const tauxTxt = 'URSSAF (' + pct(tauxPct) + ')' + (r.acre ? ' · ACRE' : '') + (r.versement_liberatoire ? ' + VL 1 %' : '');
+  if ($('fisc-taux-saisie') && document.activeElement !== $('fisc-taux-saisie')) $('fisc-taux-saisie').value = String(Math.round(tauxPct * 10) / 10);
   $('fisc-regime').textContent = (r.regime || 'micro-BIC') + ' · période ' + (r.periode === 'tout' ? 'complète' : r.periode);
   $('fisc-kpis').replaceChildren(
     tile('CA encaissé', eur(r.ca_encaisse_eur), num(r.nb_ventes) + ' vente(s) · montant encaissé, pas la marge'),
-    tile('Cotisations URSSAF', eur(r.total_urssaf_eur), 'taux ' + tauxTxt),
+    tile('Cotisations URSSAF', eur(r.total_urssaf_eur), tauxTxt + ' · configurable'),
     tile('Coûts & frais', eur(couts), 'achat ' + eurE(r.cout_achat_eur) + ' · pièces ' + eurE(r.cout_pieces_eur) + ' · port ' + eurE(r.frais_port_emballage_eur)),
     tile('Bénéfice net-net', signeE(r.benefice_net_net_eur), 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
   );
@@ -1741,6 +1743,16 @@ document.querySelectorAll('#fisc-periode button').forEach(b => b.onclick = () =>
   loadView(true);
 });
 $('fisc-acre').onchange = $('fisc-vl').onchange = () => loadView(true);
+$('fisc-taux-sauver').onclick = async () => {
+  const brut = String($('fisc-taux-saisie').value || '').trim().replace(',', '.');
+  const n = Number(brut);
+  if (brut === '' || !Number.isFinite(n) || n < 0 || n > 100) return toast('Taux URSSAF : entre 0 % et 100 %');
+  try {
+    await api('api/fiscalite/taux', { taux_pct: n });
+    toast('Taux URSSAF enregistré : ' + pct(n));
+    loadView(true);
+  } catch (err) { toast(err.message); }
+};
 $('fisc-csv').onclick = () => {
   const nom = 'urssaf-' + String(FISC.label || FISC.periode).replace(/[^\w-]/g, '') + '.csv';
   telecharger('/api/fiscalite/declaration.csv?' + fiscQ(), nom);

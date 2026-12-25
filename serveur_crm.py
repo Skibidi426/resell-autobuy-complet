@@ -13,7 +13,7 @@ les en-têtes (CSP, cache…) déjà posés par ce dernier.
 
 Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
 suivent le même schéma. Fiscalité URSSAF (`/api/fiscalite/resume`,
-`/api/fiscalite/declaration.csv`) et suivi colis (`/api/colis/suivi`,
+`/api/fiscalite/declaration.csv`, `/api/fiscalite/taux`) et suivi colis (`/api/colis/suivi`,
 `/api/colis/enregistrer`) sont exposés de la même façon.
 Stock pièces iPhone (`/api/pieces/stock`, `/api/pieces/mouvement`) et radar
 marché (`/api/marche/tendances`) suivent le même schéma.
@@ -269,6 +269,18 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     if chemin == "/api/fiscalite/declaration.csv":
         # CSV servi par routes_get (Content-Type text/csv), pas en JSON.
         return None
+    if chemin == "/api/fiscalite/taux":
+        from fiscalite_resell import charger_reglages_fiscalite, resoudre_taux_urssaf
+
+        taux = resoudre_taux_urssaf(root=root, cfg=cfg)
+        overlay = charger_reglages_fiscalite(root)
+        return dict(
+            ok=True,
+            taux_urssaf=taux,
+            taux_urssaf_pct=round(taux * 100.0, 4),
+            configurable=True,
+            source="overlay" if "taux_urssaf" in overlay else "config",
+        ), 200
     if chemin.startswith("/api/fiscalite/"):
         return {}, 404
     if chemin == "/api/colis/suivi":
@@ -506,6 +518,14 @@ def traiter_post(chemin, data, root, cfg=None):
         return {}, 404
     if chemin.startswith("/api/negociation/"):
         return {}, 404
+    if chemin == "/api/fiscalite/taux":
+        from fiscalite_resell import enregistrer_taux_urssaf
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        return enregistrer_taux_urssaf(data, root=root), 200
+    if chemin.startswith("/api/fiscalite/"):
+        return {}, 404
     if chemin == "/api/colis/enregistrer":
         from suivi_colis import enregistrer_colis
 
@@ -678,8 +698,23 @@ def routes_get(handler, chemin):
     if chemin == "/api/fiscalite/declaration.csv":
         from fiscalite_resell import declaration_csv_depuis_query
 
-        body = declaration_csv_depuis_query(racine, query=q)
+        body = declaration_csv_depuis_query(racine, query=q, cfg=handler.server.cfg)
         handler.reply(body, content_type="text/csv; charset=utf-8")
+        return True
+    if chemin == "/api/fiscalite/taux":
+        from fiscalite_resell import charger_reglages_fiscalite, resoudre_taux_urssaf
+
+        taux = resoudre_taux_urssaf(root=racine, cfg=handler.server.cfg)
+        overlay = charger_reglages_fiscalite(racine)
+        handler.reply(
+            dict(
+                ok=True,
+                taux_urssaf=taux,
+                taux_urssaf_pct=round(taux * 100.0, 4),
+                configurable=True,
+                source="overlay" if "taux_urssaf" in overlay else "config",
+            )
+        )
         return True
     if chemin == "/api/colis/suivi":
         from suivi_colis import payload_suivi
@@ -804,6 +839,16 @@ def routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
     if chemin == "/api/reparation/marge":
         handler.reply(payload_marge_reparation(data))
+        return True
+    if chemin == "/api/fiscalite/taux":
+        from fiscalite_resell import enregistrer_taux_urssaf
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(enregistrer_taux_urssaf(data, root=handler.server.root))
+        return True
+    if chemin.startswith("/api/fiscalite/"):
+        handler.reply({}, 404)
         return True
     if chemin == "/api/colis/enregistrer":
         from suivi_colis import enregistrer_colis
