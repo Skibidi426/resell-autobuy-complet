@@ -27,6 +27,7 @@ const pct = n => (n === null || n === undefined || isNaN(Number(n))) ? '—' : n
 const ms = n => (n === null || n === undefined || isNaN(Number(n))) ? '—' : (Number(n) >= 1000 ? nf.format(Number(n) / 1000) + ' s' : Math.round(Number(n)) + ' ms');
 const num = n => (n === null || n === undefined) ? '—' : nf.format(Number(n) || 0);
 const tone = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+const heureDecimale = v => { const m = Math.round(Number(v) * 60) % 1440; return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); };
 const sansAccent = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 function duree(s) {
@@ -46,7 +47,7 @@ function ilya(ts) {
   return new Date(ts * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
 }
 const heure = ts => new Date(Number(ts) * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const dateHeure = ts => new Date(Number(ts) * 1000).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const dateHeure = ts => isNaN(Number(ts)) ? '—' : new Date(Number(ts) * 1000).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** Construit un élément : h('div', {class, text, on:{click}}, enfants…). */
 function h(tag, props, ...kids) {
@@ -126,14 +127,25 @@ const S = {
   state: null, signature: '', view: 'cockpit', dry: true, head: null, live: [],
   lastOk: 0, lastToken: '', online: false, freshIds: new Set(),
   regles: null, inventaire: [], bilanAt: 0, couts: null, defauts: new Set(['ecran_casse']),
-  loading: {}, redraw: {}
+  loading: {}, encore: {}, prete: {}, erreur: {}, echec: {}, redraw: {}
 };
 let state = null; // alias historique
 
 /* =====================================================================
    API
    ===================================================================== */
+/* Edge n'ouvre que 6 connexions à la fois. Les lectures des écrans n'en prennent que 4 : l'état du bot,
+   les clics et l'arrêt d'urgence ne font pas la queue derrière elles. On leur laisse 20 s : coupées
+   à 4,5 s sur un PC chargé, elles laissaient l'écran vide. */
+const LECTURES = { enCours: 0, attente: [] };
 async function api(path, data, method, delai) {
+  if (data !== undefined || method || !path.startsWith('api/')) return envoyer(path, data, method, delai);
+  if (LECTURES.enCours < 4) LECTURES.enCours++;
+  else await new Promise(ok => LECTURES.attente.push(ok));
+  try { return await envoyer(path, data, method, delai || 20000); }
+  finally { const suivante = LECTURES.attente.pop(); if (suivante) suivante(); else LECTURES.enCours--; }
+}
+async function envoyer(path, data, method, delai) {
   const opt = { signal: AbortSignal.timeout(delai || (path.startsWith('api/revente/photo') ? 30000 : 4500)) };
   if (data !== undefined) { opt.method = method || 'POST'; opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(data); }
   else if (method) { opt.method = method; }
@@ -170,6 +182,7 @@ function go(view, opts) {
   $('titre').textContent = sec.dataset.title;
   document.title = sec.dataset.title + ' · Resell CRM';
   if (!(opts && opts.silent)) { try { history.replaceState(null, '', view === 'cockpit' ? location.pathname : '#' + view); } catch (e) { /* ignore */ } }
+  redrawAll(); // un graphique dessiné caché n'a pas la bonne largeur
   loadView(true);
 }
 navs().forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -184,14 +197,44 @@ const LOADERS = {
   alertes: loadSysteme, vendeurs: loadVendeurs
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
+/** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
+function etatVue(v, classe, txt) {
+  const sec = $('view-' + v), vu = sec && sec.querySelector('.etat-vue');
+  if (!sec || (vu && vu.textContent === txt)) return;
+  if (vu) vu.remove();
+  if (txt) sec.prepend(h('div', { class: classe + ' etat-vue', role: 'status', text: txt }));
+}
+function raisonEchec(e) {
+  if (e.name === 'TimeoutError') return 'le serveur met trop de temps à répondre (PC chargé)';
+  if (e.message === 'Failed to fetch') return 'le tableau ne répond plus, vérifie que Lancer-Autobuy.bat est ouvert';
+  if (e instanceof TypeError) return 'une donnée reçue est illisible';
+  return e.message;
+}
+// Après un échec, une vue non rafraîchie en continu réessaie seule, de moins en moins souvent, jamais pendant une saisie.
+function aReessayer(v) {
+  const x = S.echec[v], a = document.activeElement;
+  return x && Date.now() - x.at >= Math.min(60000, 5000 * (x.n - 1)) && !(a && a.matches('input, select, textarea') && $('view-' + v).contains(a));
+}
 async function loadView(force) {
-  const v = S.view, fn = LOADERS[v];
-  if (!fn || S.stopped || S.loading[v]) return;
-  if (!force && !LIVE_VIEWS.has(v)) return;
+  const v = S.view, fn = LOADERS[v], avant = S.echec[v];
+  if (!fn || S.stopped) return;
+  // Filtre changé pendant un chargement : on relit dès que la réponse en cours est arrivée.
+  if (S.loading[v]) { if (force) S.encore[v] = true; return; }
+  if (!force && !LIVE_VIEWS.has(v) && !aReessayer(v)) return;
   if (document.querySelector('dialog[open]') && !force) return;
-  S.loading[v] = true;
-  try { await fn(force); } catch (e) { /* hors ligne : la barre d'état l'affiche déjà */ }
-  finally { S.loading[v] = false; }
+  S.loading[v] = true; S.erreur[v] = null;
+  const attente = S.prete[v] || avant || $('view-' + v).querySelector('.skeleton') ? 0 : setTimeout(() => etatVue(v, 'empty', 'Chargement…'), 300);
+  try { await fn(force); } catch (e) { S.erreur[v] = S.erreur[v] || e; }
+  finally { S.loading[v] = false; clearTimeout(attente); }
+  if (S.stopped) return;
+  const e = S.erreur[v];
+  if (!e) { S.prete[v] = true; S.echec[v] = null; etatVue(v); }
+  else {
+    S.echec[v] = { n: (avant ? avant.n : 0) + 1, at: Date.now() };
+    // Écran déjà rempli : un seul retard en arrière-plan ne mérite pas d'alerte.
+    if (force || !S.prete[v] || avant) etatVue(v, 'banner', 'Données incomplètes ou pas à jour : ' + raisonEchec(e) + '. Nouvel essai automatique.');
+  }
+  if (S.encore[v]) { S.encore[v] = false; if (S.view === v) loadView(true); }
 }
 
 /* =====================================================================
@@ -228,22 +271,23 @@ function ligneFlux(x, dry) {
   }
   const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? [x.modele, x.cote_prudente_cts ? 'cotes ' + deuxCotes(x) : ''].filter(Boolean).join(' · ') : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
   const info = h('div', { class: 'feed-info' }, titre,
-    h('small', { text: new Date(x.ts * 1000).toLocaleString('fr-FR') + ' · ' + x.ms + ' ms · ' + specs }));
+    h('small', { text: new Date(x.ts * 1000).toLocaleString('fr-FR') + ' · ' + ms(x.ms) + ' · ' + specs }));
   const metrics = h('div', { class: 'feed-metrics' });
   if (admissible) {
     if (x.marge_nette) metrics.append(h('div', { class: 'metric' }, h('span', { text: 'Marge' }), h('b', { class: tone(x.marge_nette), text: signeE(x.marge_nette) })));
     if (x.roi_pct) metrics.append(h('div', { class: 'metric opt' }, h('span', { text: 'ROI' }), h('b', { text: pct(x.roi_pct) })));
     if (x.prix_par_go) metrics.append(h('div', { class: 'metric opt' }, h('span', { text: '€/Go' }), h('b', { text: nf.format(x.prix_par_go) })));
-    if (x.score_vendeur !== undefined && x.score_vendeur !== null) metrics.append(h('div', { class: 'metric opt', title: 'Vendeur ' + (x.niveau_vendeur || '') }, h('span', { text: 'Vendeur' }), h('b', { text: x.score_vendeur + '/100' })));
+    if (x.score_vendeur !== undefined && x.score_vendeur !== null) metrics.append(h('div', { class: 'metric opt', title: 'Vendeur ' + (x.niveau_vendeur || '') }, h('span', { text: 'Vendeur' }), h('b', { text: x.score_vendeur + ' / 100' })));
   }
   const price = h('b', { class: 'price', text: euro(x.prix) });
   const actions = h('div', { class: 'feed-actions' });
   if (admissible) {
     // Le premier bouton de la ligne ouvre le contrôle avant achat.
     actions.append(h('button', { type: 'button', class: 'btn sm', on: { click: () => ouvrirControle(x) } }, 'Contrôler'));
-    if (!dry) {
+    const u = dry ? '' : urlVinted(x.url);
+    if (u) {
       const a = h('a', { class: 'ext', text: 'Vinted', title: 'Voir sur Vinted', 'aria-label': 'Voir sur Vinted' });
-      a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
       a.append(icon('external'));
       actions.append(a);
     }
@@ -311,7 +355,7 @@ async function refresh() {
     $('env-dot').className = 'dot bad';
     $('env-txt').textContent = 'Hors ligne';
     const mode = $('mode'); mode.textContent = 'Hors ligne'; mode.className = 'mode off';
-    $('list').replaceChildren();
+    $('list').replaceChildren(empty('Hors ligne : la liste revient dès que le tableau répond.'));
     S.signature = '';
     // La fenêtre de contrôle reste ouverte : la saisie est gardée, et le serveur revérifie tout à l'envoi.
   } finally { S.busy = false; }
@@ -325,7 +369,8 @@ function renderActivite() {
   const rows = (S.live || []).filter(r => r.ts);
   const series = [{ name: 'Admissibles', cls: 's1', var: 'series-1' }, { name: 'Exclues / versions', cls: 'sm', var: 'series-muted' }];
   $('activity-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Admissibles'), h('span', {}, h('i', { class: 'lm' }), 'Exclues / versions'));
-  if (!rows.length) { C.bars(box, { buckets: [], series: series, empty: 'Aucune détection pour l’instant. Les événements apparaissent ici en direct.' }); $('activity-sub').textContent = '100 derniers événements'; return; }
+  const dessiner = opts => { S.redraw.activity = () => C.bars(box, opts); if (S.view === 'cockpit') S.redraw.activity(); };
+  if (!rows.length) { dessiner({ buckets: [], series, empty: 'Aucune détection pour l’instant. Les événements apparaissent ici en direct.' }); $('activity-sub').textContent = '100 derniers événements'; return; }
   const now = Date.now() / 1000, minTs = Math.min(...rows.map(r => r.ts));
   const span = Math.max(60, now - minTs);
   const pas = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find(p => span / p <= 30) || 86400;
@@ -343,8 +388,7 @@ function renderActivite() {
     if (i < 0 || i >= n) continue;
     buckets[i].values[r.latest && !r.motif ? 0 : 1]++;
   }
-  S.redraw.activity = () => C.bars(box, { buckets, series, height: 170, label: 'Détections par tranche horaire' });
-  S.redraw.activity();
+  dessiner({ buckets, series, height: 170, label: 'Détections par tranche horaire' });
   const lat = rows.map(r => r.ms).filter(v => isFinite(v)).sort((a, b) => a - b);
   const med = lat.length ? lat[Math.floor(lat.length / 2)] : 0;
   $('activity-sub').textContent = rows.length + ' événements · médiane ' + ms(med) + ' · pas de ' + (pas >= 3600 ? pas / 3600 + ' h' : pas / 60 + ' min');
@@ -353,14 +397,15 @@ function renderActivite() {
 /* =====================================================================
    Cockpit
    ===================================================================== */
-async function settle(promises) {
-  const r = await Promise.allSettled(promises);
+async function settle(promises, vue) {
+  const r = await Promise.allSettled(promises), rate = r.find(x => x.status === 'rejected');
+  if (rate && vue) S.erreur[vue] = S.erreur[vue] || rate.reason;
   return r.map(x => x.status === 'fulfilled' ? x.value : null);
 }
 async function loadCockpit() {
   const [o, sante, kan, alertes, regles, sec] = await settle([
     api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles'), api('api/securite/vinted')
-  ]);
+  ], 'cockpit');
   renderSecuriteCockpit(sec);
   if (regles) { S.regles = regles; majPause(regles); }
   if (alertes) {
@@ -372,7 +417,8 @@ async function loadCockpit() {
   if (kan) renderPipeline(kan, $('pipeline'));
   if (Date.now() - S.bilanAt > 30000) {
     S.bilanAt = Date.now();
-    try { renderTopDeals(await api('api/rapport/bilan?heures=12')); } catch (e) { S.bilanAt = 0; }
+    const [bilan] = await settle([api('api/rapport/bilan?heures=12')], 'cockpit');
+    if (bilan) renderTopDeals(bilan); else S.bilanAt = 0;
   }
 }
 
@@ -388,7 +434,7 @@ function renderKpis(o, sante) {
     tile('Annonces scannées', num(o.scanned), num(o.deals) + ' deal(s) · ' + pct(taux)),
     tile('Achetés', num(o.bought), 'pièces au CRM · niches ' + ((o.niches_actives || []).join(', ') || 'ddr5')),
     tile('Budget restant', euro(o.budget_reste_cts), euro(used) + ' / ' + euro(jour) + ' engagés', { meter: jour ? used / jour : 0 }),
-    tile('Latence détection', ms(latMoy), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
+    tile('Latence détection', ms(latMoy || null), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
     tile('Capital investi', euro(o.investi_cts), 'articles vendus compris'),
     tile('P&L réalisé', signe(o.pnl_realise_cts), 'pipeline ' + signe(o.pnl_latent_cts), { cls: tone(o.pnl_realise_cts) }),
     tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) })
@@ -397,7 +443,7 @@ function renderKpis(o, sante) {
 
 function renderBudget(o) {
   const jour = o.budget_jour_cts || 0, used = o.budget_utilise_cts || 0, ratio = jour ? used / jour : 0;
-  $('budget-plafond').textContent = 'Plafond livré ' + euro(S.head ? S.head.budget : 0);
+  $('budget-plafond').textContent = S.head ? 'Plafond livré ' + euro(S.head.budget) : '';
   $('budget').replaceChildren(
     h('div', { class: 'budget-big' }, h('b', { text: euro(o.budget_reste_cts) }), h('span', { text: 'restant sur ' + euro(jour) })),
     h('div', { class: 'meter' + (ratio > 0.9 ? ' bad' : ratio > 0.7 ? ' warn' : '') }, h('i', { style: { width: Math.min(100, ratio * 100).toFixed(1) + '%' } })),
@@ -405,22 +451,25 @@ function renderBudget(o) {
   );
 }
 
+// Un même état s'écrit et se colore pareil sur tous les écrans.
+const ETATS = { stale: 'sans signal', pause: 'en pause', bloque: 'bloqué', profil_present: 'profil présent' };
+const motEtat = s => ETATS[s] || String(s || '—').replace(/_/g, ' ');
+const PILL_TONE = { ok: 'ok', warn: 'pause', bad: 'ko' };
 function statutTone(s) { return s === 'ok' ? 'ok' : (s === 'stale' || s === 'pause' || s === 'inconnu') ? 'warn' : s ? 'bad' : 'neutral'; }
 function renderSante(o, sante, regles) {
-  const head = S.head || {};
   const al = (sante && sante.alertes) || {};
   const nbAl = (al.captcha || 0) + (al['3ds'] || 0) + (al.expiration_session || 0);
   const hor = (sante && sante.horaire_adaptatif) || {};
-  const autocop = regles && regles.pause_urgence ? badge('Pause d’urgence', 'warn') : badge(sante && sante.autocop ? 'Autocop actif' : 'Assistance', sante && sante.autocop ? 'accent' : 'neutral');
+  const autocop = regles && regles.pause_urgence ? badge('Pause d’urgence', 'warn') : !sante ? '—' : badge(sante.autocop ? 'Autocop actif' : 'Assistance', sante.autocop ? 'accent' : 'neutral');
   $('health').replaceChildren(dl([
-    ['Searcher', badge(head.alive ? 'En ligne' : 'Arrêté', head.alive ? 'ok' : 'bad')],
+    ['Searcher', S.online ? badge('En ligne', 'ok') : S.head ? badge('Hors ligne', 'bad') : badge('Connexion…')],
     ['Automatisation', autocop],
     sante && ['Source des annonces', sante.source_annonces],
     sante && ['Uptime', duree(sante.uptime_s)],
     hor.plage && ['Cadence', hor.plage + ' · ' + nf.format(hor.intervalle_s || hor.intervalle_recherche_s || 0) + ' s'],
     sante && ['Erreurs consécutives', badge(String(sante.erreurs_consecutives || 0), sante.erreurs_consecutives ? 'bad' : 'ok')],
     sante && ['Captcha · 3DS · session', badge((al.captcha || 0) + ' · ' + (al['3ds'] || 0) + ' · ' + (al.expiration_session || 0), nbAl ? 'warn' : 'ok')],
-    sante && sante.session_checkout_perso && ['Session checkout', (sante.session_checkout_perso.etat || '—').replace(/_/g, ' ')]
+    sante && sante.session_checkout_perso && ['Session checkout', motEtat(sante.session_checkout_perso.etat)]
   ]));
   const box = $('sante');
   box.replaceChildren();
@@ -428,7 +477,7 @@ function renderSante(o, sante, regles) {
     const s = o.sante || {};
     for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord']) {
       const it = s[nom] || { statut: 'inconnu' };
-      const p = h('span', { class: 'pill ' + (it.statut || ''), text: nom + ' · ' + (it.statut || '?') });
+      const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(it.statut)] || ''), text: nom.replace(/_/g, ' ') + ' · ' + motEtat(it.statut) });
       if (it.age_s !== undefined) p.title = 'Dernier signal ' + duree(it.age_s);
       box.append(p);
     }
@@ -515,7 +564,7 @@ function renderSecuriteSysteme(sec) {
   $('sec-banner-txt').textContent = pause.active
     ? 'Pause anti-ban active · ' + (pause.motif || 'signal anti-bot') + ' · reprise dans ' + duree(pause.reste_s)
     : (sec.alerte_quota || 'Quota quotidien atteint');
-  $('sys-sec-jour').textContent = (sec.jour || '') + ' · ' + (sec.fuseau || 'Europe/Paris');
+  $('sys-sec-jour').textContent = (sec.jour ? new Date(sec.jour + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '') + ' · ' + (sec.fuseau || 'Europe/Paris');
   const hist = (sec.historique_autocops || []).slice(-3).reverse();
   $('sys-securite').replaceChildren(...[
     h('div', { class: 'budget-big' }, h('b', { text: num(sec.autocops_jour) + ' / ' + num(sec.max_autocops_par_jour) }), h('span', { text: 'autocops aujourd’hui' })),
@@ -562,7 +611,7 @@ async function loadJournal() {
   $('flux-chips').replaceChildren(h('span', { class: 'chip' }, h('b', { text: String(rows.length) }), 'événements'),
     ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('button', { type: 'button', class: 'chip' + (choisie === k ? ' on' : ''), title: 'Filtrer sur « ' + k + ' »', on: { click: () => filtrer(k) } }, h('b', { text: String(v) }), k)));
   const tb = $('flux').querySelector('tbody');
-  if (!rows.length) return emptyRow(tb, 10, 'Aucun événement de flux pour ces filtres.');
+  if (!rows.length) return emptyRow(tb, 10, q.toString() || ($('f-reparer') && $('f-reparer').checked) ? 'Aucun événement pour ces filtres.' : 'Aucun événement pour l’instant : le journal se remplit avec la veille.');
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'dim', text: x.ts ? heure(x.ts) : '—', title: x.ts ? new Date(x.ts * 1000).toLocaleString('fr-FR') : '' }),
     h('td', { class: 'title', title: x.titre || '' }, x.titre || '', ' ', boutonOuvrir(x.url)),
@@ -596,10 +645,10 @@ async function loadBilan() {
   $('bilan-fenetre').textContent = 'Du ' + dateHeure(b.depuis_ts) + ' au ' + dateHeure(b.jusqua_ts) + ' · sources : ' + ((b.sources_lues || []).join(', ') || 'aucune');
   $('bilan-kpis').replaceChildren(
     tile('Annonces analysées', num(an.total), 'DDR5 ' + num(an.ddr5) + ' · iPhone ' + num(an.iphone)),
-    tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms), 'moyenne sur la fenêtre'),
+    tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms || null), 'moyenne sur la fenêtre'),
     tile('Bloquées', num(bl.total), 'anti-piège ' + num(bl.anti_piege) + ' · vendeur ' + num(bl.score_vendeur)),
     tile('Achats', num(ac.total), 'réels ' + num(ac.reels) + ' · simulés ' + num(ac.simules)),
-    tile('Watchdog', wd.statut || '—', num(wd.redemarrages) + ' redémarrage(s) · ' + num(wd.erreurs) + ' erreur(s)', { cls: wd.statut === 'ok' ? 'pos' : 'neg' }),
+    tile('Watchdog', motEtat(wd.statut), num(wd.redemarrages) + ' redémarrage(s) · ' + num(wd.erreurs) + ' erreur(s)', { cls: { ok: 'pos', bad: 'neg' }[statutTone(wd.statut)] }),
     tile('Règles Autocop', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : 'actives / total')
   );
   const tb = $('bilan-top').querySelector('tbody');
@@ -617,13 +666,13 @@ async function loadBilan() {
   )));
   const al = wd.alertes || {}, ss = b.sante_session || {};
   $('bilan-sys').replaceChildren(dl([
-    ['Statut watchdog', badge(wd.statut || '—', statutTone(wd.statut))],
+    ['Statut watchdog', badge(motEtat(wd.statut), statutTone(wd.statut))],
     ['Scans · erreurs', num(wd.scans) + ' · ' + num(wd.erreurs)],
     ['Erreurs consécutives', num(wd.erreurs_consecutives)],
     ['Dernier scan', wd.dernier_scan_iso ? new Date(wd.dernier_scan_iso).toLocaleString('fr-FR') : '—'],
     ['Captcha · 3DS · session', num(al.captcha) + ' · ' + num(al['3ds']) + ' · ' + num(al.expiration_session)],
     ['Uptime', duree(wd.uptime_s)],
-    ['Session checkout', (ss.etat || '—').replace(/_/g, ' ')],
+    ['Session checkout', motEtat(ss.etat)],
     ['Mode', b.dry_run ? 'Simulation' : 'Réel'],
     ['Journal des achats', ac.journal_present ? 'présent' : 'absent']
   ]));
@@ -644,7 +693,7 @@ async function loadStock() {
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
     api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
     api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire')
-  ]);
+  ], 'stock');
   renderRentabilite(rh);
   const veille = renderVeilleStock(rp);
   renderSuiviColis(sc, rows || S.inventaire);
@@ -652,7 +701,7 @@ async function loadStock() {
   S.inventaire = rows;
   const filtreReparer = $('s-reparer') && $('s-reparer').checked;
   if (filtreReparer) rows = rows.filter(estTelephoneAReparer);
-  if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
+  if (!$('s-statut').value) $('nav-stock').textContent = S.inventaire.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
   const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
   const investi = filtreReparer ? rows.reduce((a, r) => a + (r.cout_total_cts || 0), 0) : (o && o.investi_cts);
   const realise = filtreReparer ? rows.reduce((a, r) => a + (r.marge_realisee_cts || 0), 0) : (o && o.pnl_realise_cts);
@@ -932,7 +981,7 @@ $('deal-form').onsubmit = async e => {
    Studio revente
    ===================================================================== */
 async function loadRevente() {
-  const [deals, brouillons, ia, cal] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut'), api('api/revente/calendrier')]);
+  const [deals, brouillons, ia, cal] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut'), api('api/revente/calendrier')], 'revente');
   renderCalendrier(cal);
   if (deals) {
     S.inventaire = deals;
@@ -1048,12 +1097,12 @@ async function genererRevente(sauver) {
     try { await api('api/revente/photo', { photo: await photoBase64(f), brouillon: x.id, ratio: $('rv-ratio').value, badge: $('rv-badge').checked }, 'POST', 30000); photos++; }
     catch (err) { refus.push(f.name + ' (' + err.message + ')'); }
   }
-  const infos = [x.categorie || '', 'prix conseillé ' + (x.prix_conseille || '') + ' €', sauver ? ('brouillon enregistré, ' + photos + ' photo(s)') : 'aperçu'];
+  const infos = [x.categorie || '', 'prix conseillé ' + eur(x.prix_conseille), sauver ? ('brouillon enregistré, ' + photos + ' photo(s)') : 'aperçu'];
   if (x.hashtags) infos.push(Array.isArray(x.hashtags) ? x.hashtags.join(' ') : String(x.hashtags));
   if (refus.length) infos.push('Photo refusée : ' + refus.join(', '));
   if (x.alerte) infos.push(x.alerte);
   if (x.ia_info) infos.push(x.ia_info);
-  if (x.prix_ia) infos.push('avis de prix IA ' + x.prix_ia + ' €');
+  if (x.prix_ia) infos.push('avis de prix IA ' + eur(x.prix_ia));
   if ((x.a_confirmer || []).length) infos.push('À confirmer avant de publier : ' + x.a_confirmer.join(', '));
   $('rv-meta').textContent = infos.join(' · ');
   courbePrix(x).catch(() => {});
@@ -1134,8 +1183,11 @@ function queryReparation() {
   q.set('source', RP.source);
   if ($('rp-modele').value) q.set('modele', $('rp-modele').value);
   if ($('rp-risque').value) q.set('risque_max', $('rp-risque').value);
-  if ($('rp-benefice').value.trim()) q.set('benefice_net_min', String(euros($('rp-benefice').value)));
-  if ($('rp-temps').value.trim()) q.set('temps_max', $('rp-temps').value.trim());
+  for (const [id, k] of [['rp-benefice', 'benefice_net_min'], ['rp-temps', 'temps_max']]) {
+    const v = euros($(id).value), faux = v !== null && (isNaN(v) || (k === 'temps_max' && v < 0));
+    $(id).setAttribute('aria-invalid', faux ? 'true' : 'false');
+    if (v !== null && !faux) q.set(k, String(v));
+  }
   q.set('tri', $('rp-tri').value || 'benefice_net');
   if ($('rp-hist').checked) q.set('historique', '1');
   return q.toString();
@@ -1155,7 +1207,7 @@ function renderReparation(p) {
   $('rp-kpis').replaceChildren(
     tile('À réparer', num(k.nb_telephones), 'téléphones uniquement'),
     tile('Budget nécessaire', eur(k.budget_total_eur), 'achat + pièces + frais'),
-    tile('Temps estimé', k.temps_total_minutes ? (k.temps_total_heures + ' h') : '—', num(k.temps_total_minutes) + ' min au total'),
+    tile('Temps estimé', k.temps_total_minutes ? (num(k.temps_total_heures) + ' h') : '—', num(k.temps_total_minutes) + ' min au total'),
     tile('Bénéfice net possible', signeE(k.benefice_net_cumule_eur), 'URSSAF ' + pct((p.taux_urssaf || 0) * 100), { cls: tone(k.benefice_net_cumule_eur) }),
     tile('Risque faible', num(risque.faible), 'score < 35'),
     tile('Risque moyen', num(risque.moyen), 'score 35–64'),
@@ -1251,12 +1303,13 @@ if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
    Argus & réparation
    ===================================================================== */
 async function loadArgus() {
-  const [argus, couts, pieces, diag] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8'), api('api/reparation/diagnostics')]);
+  const [argus, couts, pieces, diag] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8'), api('api/reparation/diagnostics')], 'argus');
   renderDiagnostics(diag);
   if (pieces) { PC.data = pieces; renderPieces(pieces); }
   const box = $('argus');
   const mods = (argus && argus.modeles) || [];
-  if (!mods.length) box.replaceChildren(empty('L’argus se remplit au fil de la veille : aucune annonce enregistrée pour l’instant.'));
+  if (!argus) box.replaceChildren(empty('Argus illisible pour le moment.'));
+  else if (!mods.length) box.replaceChildren(empty('L’argus se remplit au fil de la veille : aucune annonce enregistrée pour l’instant.'));
   else {
     const max = Math.max(...mods.map(m => m.mediane_cts || 0), 1);
     box.replaceChildren(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
@@ -1270,7 +1323,7 @@ async function loadArgus() {
         h('td', { class: 'num' }, h('b', { class: 'pos', text: m.prix_max_conseille_cts !== null ? euro(m.prix_max_conseille_cts) : '—' })),
         h('td', { class: 'num', title: COTES_AIDE, text: m.cote_prudente_cts ? euro(m.cote_prudente_cts) : '—' }),
         h('td', { class: 'num dim', title: COTES_AIDE, text: m.cote_marche_cts ? euro(m.cote_marche_cts) : '—' }),
-        h('td', { style: { minWidth: '160px' } }, C.hbars([{ label: '', value: m.mediane_cts || 0, display: '', color: 'var(--series-1)' }], { max: max }))
+        h('td', { style: { minWidth: '160px' } }, h('div', { class: 'score-bar', title: 'Médiane comparée au modèle le plus cher', style: { gridTemplateColumns: '1fr' } }, h('span', { class: 'track' }, h('i', { style: { width: (100 * (m.mediane_cts || 0) / max).toFixed(1) + '%' } }))))
       ))))));
   }
   if (couts) { S.couts = couts; renderCouts(couts); }
@@ -1477,9 +1530,9 @@ async function loadCroissance() {
   }
   // Le radar relit l'historique CRM : inutile de le recalculer à chaque frappe des paramètres.
   const radarFrais = Date.now() - RADAR.at > 30000;
-  const [sim, op, radar, ob] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')]);
+  const [sim, op, radar, ob] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')], 'croissance');
   renderObjectifs(ob);
-  await chargerCapital().catch(() => renderCapital(null));
+  await chargerCapital().catch(e => { S.erreur.croissance = S.erreur.croissance || e; renderCapital(null); });
   if (sim) renderCroissance(sim);
   if (op) renderOpportunites(op);
   if (radar) { RADAR.at = Date.now(); renderRadar(radar); }
@@ -2088,17 +2141,17 @@ async function loadCheckouts() {
   const st = r.stats || {}, d = st.detection_ms || {}, co = st.checkout_ms || {};
   $('co-kpis').replaceChildren(
     tile('Tentatives', num(st.n), r.dry_run ? 'mode simulation' : 'mode réel'),
-    tile('Détection p50', ms(d.p50), 'p95 ' + ms(d.p95)),
-    tile('Checkout p50', ms(co.p50), 'p95 ' + ms(co.p95)),
-    tile('Sous la seconde', pct((st.taux_sous_seconde || 0) <= 1 ? (st.taux_sous_seconde || 0) * 100 : st.taux_sous_seconde), num(st.sous_seconde) + ' checkout(s)'),
+    tile('Détection p50', ms(d.p50 || null), 'p95 ' + ms(d.p95 || null)),
+    tile('Checkout p50', ms(co.p50 || null), 'p95 ' + ms(co.p95 || null)),
+    tile('Sous la seconde', !st.n ? '—' : pct((st.taux_sous_seconde || 0) <= 1 ? (st.taux_sous_seconde || 0) * 100 : st.taux_sous_seconde), num(st.sous_seconde) + ' checkout(s)'),
     tile('Dernier statut', st.dernier_statut || '—', 'journal_checkouts.jsonl')
   );
   const rows = r.checkouts || [];
   const series = [{ name: 'Détection', cls: 's1', var: 'series-1' }, { name: 'Checkout', cls: 's2', var: 'series-2' }];
   $('co-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Détection'), h('span', {}, h('i', { class: 'l2' }), 'Checkout'));
-  const buckets = rows.slice(0, 40).reverse().map(x => ({ label: x.horodatage ? new Date(x.horodatage * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '', title: (x.titre || x.annonce_id || 'Tentative') + ' · ' + (x.statut || ''), values: [Number(x.detection_ms) || 0, Number(x.checkout_ms) || 0] }));
+  const buckets = rows.slice(0, 40).reverse().map(x => ({ label: x.horodatage > 0 ? new Date(x.horodatage * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '', title: (x.titre || x.annonce_id || 'Tentative') + ' · ' + (x.statut || ''), values: [Number(x.detection_ms) || 0, Number(x.checkout_ms) || 0] }));
   S.redraw.checkouts = () => C.bars($('co-chart'), { buckets, series, height: 190, fmt: v => ms(v), empty: 'Aucune tentative de checkout enregistrée.', label: 'Latence par tentative' });
-  S.redraw.checkouts();
+  if (S.view === 'checkouts') S.redraw.checkouts();
   const tb = $('co-table').querySelector('tbody');
   if (!rows.length) return emptyRow(tb, 7, 'Aucune tentative de checkout pour l’instant.');
   tb.replaceChildren(...rows.map(x => h('tr', {},
@@ -2106,8 +2159,8 @@ async function loadCheckouts() {
     h('td', { class: 'title', text: x.titre || x.annonce_id || '—', title: x.titre || '' }),
     h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
     h('td', { class: 'num', text: typeof x.prix === 'number' ? euro(x.prix) : (x.prix || '—') }),
-    h('td', { class: 'num', text: ms(x.detection_ms) }),
-    h('td', { class: 'num' }, h('span', { class: Number(x.checkout_ms) < 1000 ? 'pos' : '', text: ms(x.checkout_ms) })),
+    h('td', { class: 'num', text: ms(x.detection_ms || null) }),
+    h('td', { class: 'num' }, h('span', { class: x.checkout_ms > 0 && x.checkout_ms < 1000 ? 'pos' : '', text: ms(x.checkout_ms || null) })),
     h('td', {}, badge(x.statut || '—', /ok|achete|succes|simul/i.test(x.statut || '') ? 'ok' : /echec|erreur|captcha|3ds|refus/i.test(x.statut || '') ? 'bad' : 'neutral'))
   )));
 }
@@ -2129,7 +2182,7 @@ async function loadNiches() {
    Santé & alertes
    ===================================================================== */
 async function loadSysteme(force) {
-  const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')]);
+  const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')], 'alertes');
   renderSecuriteSysteme(sec);
   // Vue live (5 s) : la liste des backups recalcule chaque SHA-256, on la relit au plus toutes les 60 s.
   if (force || Date.now() - GARDE.at > 60000) chargerGarde().catch(() => {});
@@ -2137,7 +2190,7 @@ async function loadSysteme(force) {
     const al = s.alertes || {}, wd = s.watchdog || {}, hor = s.horaire_adaptatif || {}, ss = s.session_checkout_perso || {};
     $('sys-kpis').replaceChildren(
       tile('Uptime', duree(s.uptime_s), s.dry_run ? 'simulation' : 'réel'),
-      tile('Latence détection', ms(s.latence_moyenne_detection_ms), 'moyenne glissante'),
+      tile('Latence détection', ms(s.latence_moyenne_detection_ms || null), 'moyenne glissante'),
       tile('Erreurs consécutives', num(s.erreurs_consecutives), num(wd.erreurs) + ' erreur(s) au total', { cls: s.erreurs_consecutives ? 'neg' : '' }),
       tile('Redémarrages', num(wd.redemarrages), 'backoff ' + nf.format(wd.dernier_backoff_s || 0) + ' s'),
       tile('Captcha · 3DS', num(al.captcha) + ' · ' + num(al['3ds']), num(al.expiration_session) + ' expiration(s) de session'),
@@ -2145,11 +2198,11 @@ async function loadSysteme(force) {
     );
     $('sys-details').replaceChildren(dl([
       ['Plage horaire', hor.plage || '—'],
-      ['Heure locale · fuseau', (hor.heure_locale !== undefined ? Math.floor(hor.heure_locale) + ' h' + String(Math.round((hor.heure_locale % 1) * 60)).padStart(2, '0') : '—') + ' · ' + (hor.fuseau || '')],
+      ['Heure locale · fuseau', (hor.heure_locale !== undefined ? heureDecimale(hor.heure_locale) : '—') + ' · ' + (hor.fuseau || '')],
       ['Intervalle de scan', nf.format(hor.intervalle_s || 0) + ' s' + (hor.bornes_s ? ' (' + hor.bornes_s.join('–') + ' s)' : '')],
       ['Intervalle recherche Edge', nf.format(hor.intervalle_recherche_s || 0) + ' s'],
       ['Scan adaptatif', badge(hor.scan_adaptatif ? 'activé' : 'désactivé', hor.scan_adaptatif ? 'ok' : 'neutral')],
-      ['Session checkout', (ss.etat || '—').replace(/_/g, ' ') + (ss.profil ? ' · ' + ss.profil : '')],
+      ['Session checkout', motEtat(ss.etat) + (ss.profil ? ' · ' + ss.profil : '')],
       ['Scans watchdog', num(wd.scans)],
       ['Tests GitHub de master', h('span', {}, badge(...CI[(S.ci || {}).etat || 'inconnu']), S.ci && S.ci.verifie_a ? h('small', { class: 'muted', text: ' ' + ilya(S.ci.verifie_a) }) : '')],
       ['Autocop', badge(s.autocop ? 'activé' : 'désactivé', s.autocop ? 'accent' : 'neutral')]
@@ -2161,7 +2214,7 @@ async function loadSysteme(force) {
     $('sys-composants').replaceChildren(h('div', { class: 'dl' }, noms.map(n => {
       const c = comps[n] || { statut: 'inconnu' };
       return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(c.statut) }), n.replace(/_/g, ' ')),
-        h('b', {}, badge(c.statut || 'inconnu', statutTone(c.statut)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
+        h('b', {}, badge(motEtat(c.statut), statutTone(c.statut)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
     })));
   }
   if (alertes) {
@@ -2278,6 +2331,7 @@ function renderBackups(p) {
 async function chargerGarde() {
   // Noté avant l'appel : la vue se recharge toutes les 5 s, sans relancer une vérification déjà en cours.
   GARDE.at = Date.now();
+  for (const [id, n] of [['lt-table', 7], ['bk-table', 6]]) { const tb = $(id).querySelector('tbody'); if (!tb.children.length) emptyRow(tb, n, 'Chargement…'); }
   const [lt, bk] = await settle([api('api/litiges/dossiers'), api('api/systeme/backups', undefined, undefined, 15000)]);
   renderLitiges(lt);
   renderBackups(bk);
@@ -2532,8 +2586,8 @@ async function chargerCi() {
 /* =====================================================================
    Boucles
    ===================================================================== */
-const REDRAW_VUE = { marges: 'stock', croissance: 'croissance' };
-function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (!REDRAW_VUE[k] || S.view === REDRAW_VUE[k]) S.redraw[k](); } catch (e) { /* ignore */ } } }
+const REDRAW_VUE = { activity: 'cockpit', marges: 'stock', croissance: 'croissance', checkouts: 'checkouts' };
+function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (S.view === REDRAW_VUE[k]) S.redraw[k](); } catch (e) { /* ignore */ } } }
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawAll, 150); });
 setInterval(() => {

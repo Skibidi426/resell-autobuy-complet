@@ -166,7 +166,8 @@
       var y = 3 + i * rowH, bh = 12, by = y + (rowH - bh) / 2 - 1;
       var len = iw * Math.abs(r.value) / tot;
       var lab = svg('text', { class: 'label', x: 0, y: y + rowH / 2 + 3 });
-      lab.textContent = r.label.length > 28 ? r.label.slice(0, 27) + '…' : r.label;
+      var nom = String(r.label || '—');
+      lab.textContent = nom.length > 28 ? nom.slice(0, 27) + '…' : nom;
       root.append(lab);
       var x = r.value >= 0 ? zero + 1 : zero - len - 1;
       if (len >= 1) {
