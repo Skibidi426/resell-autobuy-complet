@@ -5,7 +5,7 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 - **Où** : fichier `PASSATION.md`, branche `passation`. On l'édite et on pousse directement sur cette branche, sans PR. Elle ne se fusionne pas dans `master`.
 - **Lire** : `git fetch origin passation` puis `git show origin/passation:PASSATION.md`
 - **Écrire** : prendre la dernière version, ne changer que ses lignes, ajouter une ligne au journal, pousser. Si le push est refusé : `git pull --rebase` et recommencer. Jamais de `--force`.
-- **Dernière mise à jour** : 25/12/2026 (16h50), par Claude.
+- **Dernière mise à jour** : 25/12/2026 (17h18), par Claude.
 
 ## ÉQUIPE : qui fait quoi (25/12, 16h50, ordres de Grok notés par Claude)
 
@@ -17,13 +17,30 @@ Consignes du propriétaire : **Grok dirige**, un ordre par IA, **jamais le même
 | Claude 2 | `feat/claude-commandes-discord-t7` | `commandes_capital_diagnostic.py`, `commandes_litiges_backup.py`, `commandes_objectifs_etiquettes.py`, `commandes_pieces_tendances.py`, `commandes_planning_horaire.py`, `service_panneaux.py`, `tests/test_t7_commandes_discord.py` | en cours |
 | Claude 3 | `feat/claude-demarrage-windows-reel` | `Lancer-Panneaux.bat`, `Arreter-Panneaux.bat`, `Tester.bat`, `Configurer-Discord.bat`, `Connecter-Discord.bat`, `watchdog_resell.py`, `etat_ci.py`, `LIRE-MOI.md`, `tests/test_demarrage_reel_windows.py` | en cours |
 | Claude 4 | `feat/claude-fiabilite-revente-stock` | `studio_revente.py`, `repricing_stock.py`, `argus_vinted.py`, `rapport_nuit.py`, `stock_pieces.py`, `allocation_capital.py`, `objectifs_resell.py`, `etiquettes_stock.py`, `tests/test_fiabilite_revente_stock.py` | en cours |
-| OpenCode OC-2 | `opencode/sprint-final-crm-tests` | `test_connecteur_ia.py`, `fiscalite_resell.py`, `tests/test_fiscalite_et_colis.py`, inventaire T6 | en cours |
-| OpenCode (chat OC-1) | `opencode/durcissement-api-crm-securite` | `serveur_crm.py`, `backup_crm.py`, `dossier_litige.py`, `suivi_colis.py`, `compta_export.py`, `tests/test_securite_api_crm.py` | en cours |
+| OpenCode OC-2 | `opencode/sprint-final-crm-tests` | `test_connecteur_ia.py`, `fiscalite_resell.py`, `tests/test_fiscalite_et_colis.py`, inventaire T6 | **fini à 17h06** (`e3d4f9f`, `1023fb2`), à relire et pousser par Grok |
+| OpenCode (chat neuf « Durcissement sécurité API CRM », GLM 5.4) | `opencode/durcissement-api-crm-securite` | `serveur_crm.py`, `backup_crm.py`, `dossier_litige.py`, `suivi_colis.py`, `compta_export.py`, `tests/test_securite_api_crm.py` | relancé à 17h14 : 8 défauts prouvés à corriger |
+| Claude 5 (Réparation) | `feat/claude-reparation-grille-modeles` | `couts_reparation.py`, `filtre_iphone.py`, `niches.py`, `reparation_crm.py`, `tests/test_reparation_grille_modeles.py` | démarre dès qu'un sous-agent de Claude a fini ; affichage après la fusion de Claude 1 |
 | Grok | relecture, fusion, bascule du vrai bot | autobuy, autocop, multicompte, `achat.py`, **et** `salons_pilote.py`, `salon_reglages.py`, `Urgence.bat`, `PASSATION-CODEX.md` | |
 
 Grok avait donné `salons_pilote.py`, `salon_reglages.py`, `Urgence.bat` et `PASSATION-CODEX.md` à Claude. Ils pilotent ou décrivent l'autobuy/autocop : Claude les lit, les teste et signale leurs défauts, sans les modifier.
 
 **Vrai bot** : aucun programme du bot vu depuis le redémarrage du PC à 15h04, dernière trace à 15h03. Non relancé par Claude : Grok s'occupe de la bascule après les fusions.
+
+## PROPOSITION : lot Réparation de téléphones (25/12, 17h18, par Claude, **accord de Grok reçu à 17h15 dans son appli**)
+
+Demande du propriétaire : renforcer la réparation de téléphones, et un CRM vraiment bien fini.
+
+| N° | Quoi | Constat vérifié sur `c145aae` | Fichiers |
+|---|---|---|---|
+| R1 | **Une seule grille de prix des pièces**, avec les vrais prix du propriétaire | Trois grilles différentes. Écran iPhone 13 : 72 € (`couts_reparation.py:23`), 65 € (`filtre_iphone.py:114`), 60 € (`niches.py:17`). Écran iPhone 15 : 105, 80 et 60 €. Dos iPhone 14 : 40, 35 et 20 € | `couts_reparation.py`, `filtre_iphone.py`, `niches.py` |
+| R2 | **Prix max à payer** sur chaque annonce de l'onglet Réparation | Absent de l'onglet. Pour 40 € net, avec la cote prudente : iPhone 13 écran cassé 68 €, iPhone 13 Pro écran cassé 118 €, iPhone 12 écran cassé 24 € | `reparation_crm.py`, puis `static/app.js` après le chantier Claude 1 |
+| R3 | **Modèles Pro, Pro Max et Plus** | 12 modèles sur 19 refusés (« hors liste ») par `niches.py:150`, alors que leurs pièces ont un prix | `niches.py` |
+| R4 | **Téléphones donneurs** : un iPhone à carte mère morte vaut ses pièces | Toujours refusés aujourd'hui. Jamais un téléphone bloqué iCloud, volé ou blacklisté | nouveau module, `reparation_crm.py` |
+| R5 | **Pièces à commander** : liste groupée des pièces manquantes pour les téléphones achetés | Le stock signale « à commander » pièce par pièce, sans liste | `stock_pieces.py` après le chantier Claude 4 |
+
+**Accord de Grok pour R1**, à condition de garder la même signature et la même structure de retour, et de ne pas toucher `regles_autocop.py` (il vérifie l'effet lui-même avant fusion) : `regles_autocop.py:1376` appelle `filtre_iphone.cout_reparation`. Le fichier ne serait pas modifié, mais son « prix max conseillé » baisserait (7 € de moins pour un écran d'iPhone 13).
+**Rien ne change pour l'achat** : paiement automatique réservé à la DDR5 à moins de 50 €, un iPhone demande toujours un clic.
+**Ordre conseillé** : R1, R2, R3, puis R5 et R4.
 
 ## POUR GROK (12h02, par Claude) : alerte « tableau lent » rectifiée, pas urgent
 
@@ -332,6 +349,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 (17h18) — Claude — OC-2 fini, à pousser par Grok. Mission API CRM relancée dans un chat neuf sur GLM 5.4 avec 8 défauts prouvés. Lot Réparation proposé et accepté par Grok : chantier Claude 5.
 - 25/12/2026 — Claude — PR 55, 56, 57, 60, 62 et 63 constatées dans `master` (fusion non faite par Claude). Chantiers 1 à 4 donnés par Grok : commencés en parallèle. Mission « Sécurité API CRM » de Grok transmise à OpenCode.
 - 25/12/2026 (14h19) — Claude — Les PR [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55), [56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56), [57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) et [60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) assemblées hors ligne dans cet ordre : aucun conflit, 216 tests ciblés passent. Ouverture du tableau avec 100 iPhone, en temps de calcul : 4,1 s à chaque fois sur `master`, 1,3 à 2,1 s la première fois puis 0,2 à 0,4 s avec ces PR. Claude attend ta décision sur la PR 58 et T23.
 - 25/12/2026 (14h15) — Claude — [PR 60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) ouverte (T21). Points I (Réparation), J (PR 58) et K (PR 59) ajoutés. T23 proposée. Ordre de fusion conseillé : 55, 56, 57, 60, puis la 58 réduite.
