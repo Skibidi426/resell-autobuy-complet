@@ -484,6 +484,7 @@ async def main():
                 )
                 from connecter import (
                     enregistrer_commandes_fiscalite_colis,
+                    enregistrer_commandes_litiges_backup,
                     enregistrer_commandes_pieces_tendances,
                 )
 
@@ -521,10 +522,18 @@ async def main():
                         lambda: cfg,
                         guilds[0],
                     )
+                    enregistrer_commandes_litiges_backup(
+                        client,
+                        channel.recipient.id,
+                        lambda: engine.root,
+                        lambda: cfg,
+                        guilds[0],
+                    )
             except Exception as exc:
                 logging.warning("Commandes revente/serveur/bilan indisponibles (%s)", type(exc).__name__)
             # Une seule synchro après /reglages /statut /autocop /revente /serveur /bilan
-            # /negociation /multicompte /urssaf /colis /pieces /tendances.
+            # /negociation /multicompte /urssaf /colis /pieces /tendances
+            # /litige /backup.
             # En arrière-plan : 45 s + 1 retry, jamais bloquant pour le démarrage.
             try:
                 from salon_autocop import planifier_sync_commandes
