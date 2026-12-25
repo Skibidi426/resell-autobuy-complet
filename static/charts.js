@@ -290,5 +290,41 @@
     container.append(root);
   }
 
-  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, projection: projection, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
+  /* ---------- Jauge de plafond (HTML) ----------
+     opts : { label, value (en %), display, marks [70, 90], tone, badge (nœud), foot [gauche, droite], tip [lignes] }.
+     Remplissage borné à 100 %, repères de seuil, rôle ARIA meter, état aussi porté par le texte (jamais la couleur seule). */
+  function gauge(opts) {
+    var v = Math.max(0, Number(opts.value) || 0), marks = opts.marks || [70, 90];
+    var niveau = opts.tone !== undefined ? opts.tone : (v >= marks[marks.length - 1] ? 'bad' : v >= marks[0] ? 'warn' : '');
+    var root = h('div', 'gauge' + (niveau ? ' ' + niveau : ''));
+    var head = h('div', 'gauge-head');
+    head.append(h('span', 'gauge-label', opts.label));
+    if (opts.badge) head.append(opts.badge);
+    head.append(h('b', '', opts.display || (v.toFixed(1) + ' %')));
+    var track = h('div', 'gauge-track');
+    track.setAttribute('role', 'meter');
+    track.setAttribute('aria-label', opts.label);
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', String(Math.min(100, Math.round(v * 10) / 10)));
+    track.setAttribute('aria-valuetext', opts.display || (v.toFixed(1) + ' %'));
+    var fill = h('i', '');
+    fill.style.width = Math.min(100, v).toFixed(2) + '%';
+    track.append(fill);
+    marks.forEach(function (m) { var t = h('span', 'gauge-mark'); t.style.left = m + '%'; track.append(t); });
+    root.append(head, track);
+    if (opts.foot) {
+      var f = h('div', 'gauge-foot');
+      opts.foot.forEach(function (txt) { f.append(h('span', '', txt)); });
+      root.append(f);
+    }
+    if (opts.tip) {
+      track.addEventListener('mouseenter', function (e) { showTip(e, opts.label, opts.tip); });
+      track.addEventListener('mousemove', moveTip);
+      track.addEventListener('mouseleave', hideTip);
+    }
+    return root;
+  }
+
+  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, projection: projection, gauge: gauge, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
 })();

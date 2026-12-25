@@ -188,6 +188,17 @@
     <div class="card" id="reprice-card" hidden><div class="card-head"><div class="card-title"><h2>Baisses de prix conseillées</h2><span class="muted" id="reprice-sub"></span></div><span class="badge neutral">jamais appliquées seules</span></div><div id="reprice"></div></div>
   </div>
   <div class="kanban" id="kanban"></div>
+  <div class="card flush" id="suivi-colis">
+    <div class="card-head pad">
+      <div class="card-title"><h2>Suivi colis</h2><span class="muted" id="sc-sub">multi-transporteurs</span></div>
+      <div class="card-tools">
+        <div class="segmented" id="sc-filtre" role="group" aria-label="Filtre des colis"><button type="button" data-f="actifs" class="on">Actifs</button><button type="button" data-f="tous">Tous</button></div>
+        <button type="button" class="btn primary sm" id="sc-add"><svg class="ico"><use href="#i-plus"/></svg>Enregistrer un colis</button>
+      </div>
+    </div>
+    <div class="chips sc-chips" id="sc-transporteurs"></div>
+    <div class="table-wrap"><table class="table" id="sc-table"><thead><tr><th>Transporteur</th><th>N° de suivi</th><th>Article</th><th>Sens</th><th>Statut</th><th class="num">Au statut</th><th>Alertes</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Marge par deal</h2><span class="muted">réalisée ou latente</span></div><div class="legend" id="marge-legend"></div></div><div id="marge-chart"></div></div>
     <div class="card"><div class="card-head"><div class="card-title"><h2>Capital immobilisé par étape</h2></div></div><div id="capital"></div></div>
@@ -283,6 +294,22 @@
 
 <!-- ============ EXPORT ============ -->
 <section class="view" id="view-export" data-title="Compta &amp; export" hidden>
+  <h3 class="section-title">Fiscalité URSSAF · micro-BIC achat-revente</h3>
+  <div class="toolbar">
+    <div class="segmented" id="fisc-periode" role="group" aria-label="Période fiscale">
+      <button type="button" data-p="mois" class="on">Mois</button><button type="button" data-p="trimestre">Trimestre</button><button type="button" data-p="annee">Année</button><button type="button" data-p="tout">Tout</button>
+    </div>
+    <label class="check"><input id="fisc-acre" type="checkbox"> ACRE · 6,2 %</label>
+    <label class="check"><input id="fisc-vl" type="checkbox"> Versement libératoire · 1 %</label>
+    <span class="muted hint" id="fisc-regime"></span>
+    <button type="button" class="btn primary push" id="fisc-csv"><svg class="ico"><use href="#i-download"/></svg>CSV URSSAF</button>
+  </div>
+  <div class="kpis" id="fisc-kpis"></div>
+  <div class="grid-fisc">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Plafonds micro-BIC &amp; TVA</h2><span class="muted" id="fisc-annee"></span></div><span class="badge" id="fisc-etat"></span></div><div id="fisc-plafonds" class="gauges"></div></div>
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Ventilation par niche</h2><span class="muted" id="fisc-taux"></span></div></div><div class="table-wrap"><table class="table" id="fisc-niches"><thead><tr><th>Niche</th><th class="num">Ventes</th><th class="num">CA encaissé</th><th class="num">URSSAF</th><th class="num">Coûts</th><th class="num">Net-net</th><th class="num">Marge</th></tr></thead><tbody></tbody></table></div></div>
+  </div>
+  <h3 class="section-title">Exports comptables</h3>
   <div class="grid-3">
     <div class="card export-card">
       <svg class="ico lg"><use href="#i-download"/></svg>
@@ -434,6 +461,24 @@
       <label class="field"><span>Notes</span><textarea name="notes" maxlength="2000" rows="2"></textarea></label>
     </div>
     <div class="modal-foot"><button class="btn primary">Enregistrer</button><button type="button" class="btn" id="deal-close">Fermer</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="colis-modal" class="modal">
+  <form id="colis-form" autocomplete="off">
+    <div class="modal-head"><div><h2>Enregistrer un colis</h2><p class="muted">Format du numéro vérifié en local selon le transporteur. Aucun appel réseau.</p></div><button type="button" class="btn ghost icon-only" id="colis-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <label class="field"><span>Transporteur</span><select name="transporteur" id="colis-transporteur"></select></label>
+        <label class="field"><span>Numéro de suivi</span><input name="numero" id="colis-numero" class="mono" required maxlength="40" spellcheck="false" autocapitalize="characters"></label>
+        <label class="field"><span>Sens</span><select name="sens"><option value="entrant">Entrant · achat à recevoir</option><option value="sortant">Sortant · vente expédiée</option></select></label>
+        <label class="field"><span>Statut</span><select name="statut" id="colis-statut"></select></label>
+        <label class="field span-2"><span>Deal lié</span><select name="deal_id" id="colis-deal"><option value="">Aucun</option></select></label>
+        <label class="field"><span>Libellé</span><input name="titre" maxlength="180" placeholder="Repris du deal si vide"></label>
+        <label class="field"><span>Point relais</span><input name="point_relais" maxlength="180" placeholder="Optionnel"></label>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn primary">Enregistrer le colis</button><button type="button" class="btn" id="colis-close">Annuler</button><output></output></div>
   </form>
 </dialog>
 
