@@ -183,6 +183,7 @@ RED_FLAGS = (
     "oxyde",
     "court_circuit",
     "clone",
+    "description",
 )
 
 # Plus long d'abord pour Pro Max / Plus / mini.
@@ -516,6 +517,20 @@ def score_confiance(analyse):
     return max(0, min(100, int(score)))
 
 
+def _completer_par_lecture(titre, description, flags, defauts):
+    """Ajoute ce que la lecture complète a trouvé en plus. N'enlève jamais rien."""
+    from lecture_description import lire
+
+    lecture = lire(titre, description, "iphone")
+    trouves = [d for d in lecture["defauts"] if d in DEFAUTS and d not in defauts]
+    # Panne sans pièce connue, eau, compte, arnaque… : rien ne permet de chiffrer, on refuse.
+    if lecture["verdict"] == "refus" and (
+        lecture["graves"] or "autre_panne" in lecture["defauts"] or not (trouves or defauts)
+    ):
+        flags = flags + ["description"]
+    return lecture, flags, [] if flags else defauts + trouves
+
+
 def analyser_iphone(titre, description="", prix=0, port=0, protection=0):
     """Analyse complète d'une annonce iPhone. `prix` en euros."""
     brut = f"{titre or ''} {description or ''}"
@@ -524,6 +539,7 @@ def analyser_iphone(titre, description="", prix=0, port=0, protection=0):
     batterie = detecter_batterie(brut)
     flags = red_flags(brut)
     defauts = [] if flags else defauts_reparables(brut, batterie)
+    lecture, flags, defauts = _completer_par_lecture(titre, description, flags, defauts)
     vague = description_vague(titre, description)
     cout, detail = cout_reparation(modele, defauts) if modele else (0.0, [])
     revente = prix_revente(modele, stockage) if modele else 0.0
@@ -546,6 +562,7 @@ def analyser_iphone(titre, description="", prix=0, port=0, protection=0):
         roi_pct=roi,
         pour_pieces="pour_pieces" in defauts,
         niche="iphone",
+        lecture=lecture,
     )
     fiche["score_confiance"] = score_confiance(fiche)
     return fiche
