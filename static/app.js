@@ -262,7 +262,7 @@ async function refresh() {
     const head = await api('etat/0');
     if (S.stopped) return;
     if (!head.alive) throw Error('Searcher arrêté');
-    S.head = head; S.dry = !!head.dry; S.lastOk = Date.now();
+    S.head = head; S.dry = !!head.dry; S.lastOk = Date.now(); S.lent = false;
     if (!S.online) { S.online = true; document.body.classList.remove('offline'); }
     const mode = $('mode');
     mode.textContent = head.dry ? 'DRY_RUN · Simulation' : 'Assistance manuelle';
@@ -295,6 +295,8 @@ async function refresh() {
       scheduleLiveReload();
     }
   } catch (e) {
+    // PC chargé ou base occupée : une réponse en retard isolée n'est pas une panne.
+    if (e && e.name === 'TimeoutError' && S.online && !S.lent) { S.lent = true; return; }
     S.online = false;
     document.body.classList.add('offline');
     $('status').textContent = 'Service indisponible · reconnexion automatique';
@@ -304,7 +306,7 @@ async function refresh() {
     const mode = $('mode'); mode.textContent = 'Hors ligne'; mode.className = 'mode off';
     $('list').replaceChildren();
     S.signature = '';
-    $('dialog').close();
+    // La fenêtre de contrôle reste ouverte : la saisie est gardée, et le serveur revérifie tout à l'envoi.
   } finally { S.busy = false; }
 }
 let liveTimer = 0;

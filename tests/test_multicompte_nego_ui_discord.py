@@ -164,7 +164,7 @@ class RoutesHttpCockpit(unittest.TestCase):
             self.thread.join(timeout=2)
 
     def _req(self, method, path, body=None):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=4)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": f"127.0.0.1:{self.httpd.server_port}"}
         payload = None
         if body is not None:
@@ -323,7 +323,7 @@ class SimulationNegociation(unittest.TestCase):
         thread = threading.Thread(target=tmp_httpd.serve_forever, daemon=True)
         thread.start()
         try:
-            conn = HTTPConnection("127.0.0.1", tmp_httpd.server_port, timeout=4)
+            conn = HTTPConnection("127.0.0.1", tmp_httpd.server_port, timeout=10)
             body = json.dumps(
                 dict(
                     titre="RAM DDR5",

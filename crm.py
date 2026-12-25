@@ -12,6 +12,8 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from fichiers import preparer_schema
+
 STATUTS = (
     "achete",
     "en_transit",
@@ -28,46 +30,41 @@ def _maintenant():
     return time.time()
 
 
+SCHEMA = {
+    "inventaire": """CREATE TABLE IF NOT EXISTS inventaire(
+        id INTEGER PRIMARY KEY,
+        niche TEXT, titre TEXT, url TEXT, vendeur TEXT,
+        prix_achat_cts INTEGER, frais_vinted_cts INTEGER,
+        cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
+        prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
+        created_at REAL, updated_at REAL)""",
+    "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
+        id INTEGER PRIMARY KEY,
+        niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
+        euro_par_go REAL, score TEXT, vendeur TEXT, decision TEXT,
+        raison TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
+        url TEXT, ts REAL)""",
+    "alertes_crm": """CREATE TABLE IF NOT EXISTS alertes_crm(
+        id INTEGER PRIMARY KEY,
+        type TEXT, texte TEXT, composant TEXT, ts REAL)""",
+    "sante": """CREATE TABLE IF NOT EXISTS sante(
+        composant TEXT PRIMARY KEY,
+        statut TEXT, detail TEXT, heartbeat REAL,
+        erreurs INTEGER, extra TEXT)""",
+    "telemetrie": """CREATE TABLE IF NOT EXISTS telemetrie(
+        id INTEGER PRIMARY KEY,
+        url TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
+        niche TEXT, statut TEXT, raison TEXT, ts REAL)""",
+}
+
+
 @contextmanager
 def database(root):
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
     with closing(sqlite3.connect(root / "crm.sqlite", timeout=5)) as db, db:
         db.row_factory = sqlite3.Row
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS inventaire(
-                id INTEGER PRIMARY KEY,
-                niche TEXT, titre TEXT, url TEXT, vendeur TEXT,
-                prix_achat_cts INTEGER, frais_vinted_cts INTEGER,
-                cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
-                prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
-                created_at REAL, updated_at REAL)"""
-        )
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS flux_annonces(
-                id INTEGER PRIMARY KEY,
-                niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
-                euro_par_go REAL, score TEXT, vendeur TEXT, decision TEXT,
-                raison TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
-                url TEXT, ts REAL)"""
-        )
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS alertes_crm(
-                id INTEGER PRIMARY KEY,
-                type TEXT, texte TEXT, composant TEXT, ts REAL)"""
-        )
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS sante(
-                composant TEXT PRIMARY KEY,
-                statut TEXT, detail TEXT, heartbeat REAL,
-                erreurs INTEGER, extra TEXT)"""
-        )
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS telemetrie(
-                id INTEGER PRIMARY KEY,
-                url TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
-                niche TEXT, statut TEXT, raison TEXT, ts REAL)"""
-        )
+        preparer_schema(db, SCHEMA)
         yield db
 
 

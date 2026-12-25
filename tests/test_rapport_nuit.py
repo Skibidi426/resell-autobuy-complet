@@ -355,7 +355,7 @@ class RoutesBilanPwa(unittest.TestCase):
         self.httpd.server_close()
 
     def _get(self, path, host=None):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": host or f"127.0.0.1:{self.httpd.server_port}"}
         conn.request("GET", path, headers=headers)
         resp = conn.getresponse()

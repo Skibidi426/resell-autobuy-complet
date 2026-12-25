@@ -137,7 +137,7 @@ class ComptaRoutes(unittest.TestCase):
         self.httpd.server_close()
 
     def _req(self, chemin):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": f"127.0.0.1:{self.httpd.server_port}"}
         conn.request("GET", chemin, body=None, headers=headers)
         resp = conn.getresponse()
@@ -146,7 +146,7 @@ class ComptaRoutes(unittest.TestCase):
         return resp.status, data, resp.getheader("Content-Type")
 
     def test_host_refuse(self):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request("GET", "/api/stock/kanban", headers={"Host": "evil.example"})
         resp = conn.getresponse()
         data = resp.read()

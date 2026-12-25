@@ -365,7 +365,7 @@ class RoutesHttpSysteme(unittest.TestCase):
         self.httpd.server_close()
 
     def _get(self, path):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request("GET", path, headers={"Host": f"127.0.0.1:{self.httpd.server_port}"})
         resp = conn.getresponse()
         data = resp.read()

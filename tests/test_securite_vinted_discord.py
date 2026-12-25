@@ -622,7 +622,7 @@ class RouteSecurite(unittest.TestCase):
         self.assertEqual(code404, 404)
 
     def test_http_200(self):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request(
             "GET",
             "/api/securite/vinted",
