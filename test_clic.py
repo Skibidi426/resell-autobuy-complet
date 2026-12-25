@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 from playwright.async_api import async_playwright
 
-from achat import Achat, latest, permitted
+from achat import url_checkout_directe, Achat, latest, permitted
 import discord
 from discord_achat import fresh, notify, watch, private_channel
 from assistant_ram import enqueue
@@ -182,7 +182,9 @@ class Clic(unittest.IsolatedAsyncioTestCase):
             html = ARTICLE.replace("40,00", "41,00")
             await b.callback(self.i)
             self.assertIn("diffère", self.i.followup.send.call_args.args[0])
-            self.assertEqual(len(paths), 1)
+            # Le checkout direct est tenté d'abord (URL directe), puis repli sur la fiche.
+            self.assertEqual(paths[0], url_checkout_directe(D["url"]))
+            self.assertEqual([u for u in paths if "/items/" in u], [D["url"]])
             html = ARTICLE
             for cart in (paiement("50,01", "7,51"), paiement(ident=41)):
                 await page.goto("about:blank")

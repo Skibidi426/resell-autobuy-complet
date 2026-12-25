@@ -155,6 +155,97 @@ ALERTE_CAPTCHA = r"""() => {
 }"""
 
 
+
+# --- Checkout direct -------------------------------------------------------
+# Vinted construit le checkout côté client : le bouton « Acheter » appelle
+# POST /purchases/checkout/build puis navigue vers
+# /checkout?purchase_id=<id généré>&order_id=<...>&order_type=<...>.
+# Le purchase_id n'est donc pas l'identifiant de l'annonce. On tente malgré tout
+# une URL directe construite depuis l'ID (gain si Vinted l'accepte un jour) et,
+# si elle n'aboutit pas au récapitulatif, on repasse aussitôt par la fiche.
+HOTES_VINTED = frozenset(
+    "www.vinted." + tld
+    for tld in ("fr", "be", "es", "it", "de", "nl", "lu", "at", "pt", "pl", "cz", "lt", "sk", "hu", "ro", "se", "dk", "fi", "gr", "hr", "co.uk", "com")
+)
+MOTIF_ID_ANNONCE = re.compile(r"^/items/(\d{1,20})(?:-[^/]*)?/?$")
+DELAI_CHECKOUT_DIRECT_S = 3.5
+TYPES_RESSOURCES_BLOQUEES = frozenset({"image", "media", "font"})
+DOMAINES_TRACEURS = (
+    "google-analytics.com",
+    "googletagmanager.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+    "facebook.net",
+    "facebook.com/tr",
+    "analytics.tiktok.com",
+    "hotjar.com",
+    "criteo.com",
+    "criteo.net",
+    "bat.bing.com",
+    "snapchat.com",
+    "pinterest.com/ct",
+    "branch.io",
+    "adsrvr.org",
+    "amazon-adsystem.com",
+)
+
+
+def id_annonce_vinted(url_annonce):
+    """Identifiant numérique d'une annonce Vinted, ou None si l'URL n'en est pas une."""
+    try:
+        u = urlsplit(str(url_annonce or "").strip())
+    except ValueError:
+        return None
+    if u.scheme != "https" or (u.hostname or "").lower() not in HOTES_VINTED:
+        return None
+    m = MOTIF_ID_ANNONCE.match(u.path)
+    return m.group(1) if m else None
+
+
+def url_checkout_directe(url_annonce):
+    """URL de checkout directe construite depuis l'ID d'annonce, ou None."""
+    ident = id_annonce_vinted(url_annonce)
+    if not ident:
+        return None
+    hote = urlsplit(str(url_annonce).strip()).hostname.lower()
+    return f"https://{hote}/checkout?purchase_items={ident}"
+
+
+def ressource_a_bloquer(type_ressource, url):
+    """Images, médias, polices et traceurs connus : inutiles au récapitulatif."""
+    if str(type_ressource or "").lower() in TYPES_RESSOURCES_BLOQUEES:
+        return True
+    bas = str(url or "").lower()
+    return any(d in bas for d in DOMAINES_TRACEURS)
+
+
+async def _bloquer_ressource(route):
+    try:
+        req = route.request
+        if ressource_a_bloquer(req.resource_type, req.url):
+            await route.abort()
+        else:
+            # fallback et non continue : laisse passer les autres gestionnaires
+            # de routes (contexte) avant le réseau.
+            await route.fallback()
+    except Exception:
+        try:
+            await route.fallback()
+        except Exception:
+            pass
+
+
+
+# Bouton Payer visible et actif : lecture seule, aucun clic.
+BOUTON_PAYER_PRET = r"""() => {
+ const visible=e=>e&&e.getClientRects().length&&e.checkVisibility({opacityProperty:true,visibilityProperty:true});
+ const bs=[...document.querySelectorAll('button[data-testid="checkout-submit-button"],button[data-testid="checkout-pay-button"],button[data-testid="payment-submit-button"],button[data-testid="pay-button"],button[data-testid="single-checkout-order-summary-purchase-button"]')].filter(visible);
+ if(bs.length!==1)return false;
+ const b=bs[0];
+ if(b.matches(':disabled,[aria-disabled="true"]')||b.closest('[inert]'))return false;
+ return /^(?:Payer(?: maintenant)?|Acheter(?: maintenant)?|Confirmer et payer|Valider et payer)/i.test((b.innerText||'').trim());
+}"""
+
 def normaliser_relais(s):
     import unicodedata
 
@@ -278,6 +369,9 @@ class Achat:
         self._t_exec = None
         self._t_detect = None
         self._t_checkout = None
+        self.arret_avant_payer = False
+        self.chrono_checkout = None
+        self._blocage_checkout_pose = False
 
     def noter_sante_edge(self, statut="ok", detail="prêt"):
         """Note l'état du Edge d'achat (ok / ko) pour la santé système du CRM.
@@ -943,6 +1037,84 @@ class Achat:
                     self.pending = False
                     await self.rechauffer_page()
 
+
+    async def alleger_onglet_checkout(self, p):
+        """Bloque images, médias, polices et traceurs sur l'onglet d'achat (une fois)."""
+        if self._blocage_checkout_pose or p is None or not hasattr(p, "route"):
+            return
+        try:
+            await p.route("**/*", _bloquer_ressource)
+            self._blocage_checkout_pose = True
+        except Exception:
+            pass
+
+    def _chrono(self, debut, mode, t_nav=None, t_pret=None):
+        now = time.perf_counter()
+        self.chrono_checkout = dict(
+            mode=mode,
+            t_nav_ms=round((t_nav - debut) * 1000, 1) if t_nav else None,
+            t_checkout_pret_ms=round((t_pret - debut) * 1000, 1) if t_pret else None,
+            t_total_ms=round((now - debut) * 1000, 1),
+        )
+        return self.chrono_checkout
+
+    async def tenter_checkout_direct(self, p, x, ident, cap_livre):
+        """Ouvre directement l'URL de checkout. Renvoie la page si le récapitulatif
+        de CETTE annonce est vérifiable, sinon None (repli sur la fiche).
+
+        Un CAPTCHA ou un 403/429 n'est jamais contourné : on renvoie "defi".
+        """
+        url = url_checkout_directe(x.get("url"))
+        if not url or p is None:
+            return None
+        await self.alleger_onglet_checkout(p)
+        try:
+            response = await p.goto(url, wait_until="domcontentloaded", timeout=7000)
+        except Exception:
+            return None
+        statut = getattr(response, "status", None) if response else None
+        if statut in (403, 429):
+            return "defi"
+        if not response or statut != 200:
+            return None
+        if not CHECKOUT.match(p.url or ""):
+            return None
+        defi = await self.defi_visible(p)
+        if defi:
+            return "defi:" + defi
+        args = dict(id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=x.get("titre"))
+        fin = time.monotonic() + DELAI_CHECKOUT_DIRECT_S
+        while time.monotonic() < fin:
+            if not CHECKOUT.match(getattr(p, "url", "") or ""):
+                return None
+            try:
+                if await p.evaluate(CONTROLE, args):
+                    return p
+            except Exception:
+                pass
+            await asyncio.sleep(0.05)
+        return None
+
+    async def simuler_jusqu_au_paiement(self, x):
+        """Benchmark dry-run strict : parcours réel jusqu'au bouton Payer prêt.
+
+        Ne clique JAMAIS sur Payer, n'enregistre aucun ordre, quel que soit dry_run.
+        """
+        page = await self.assurer_page()
+        if page is None:
+            return "Fenêtre Edge d'achat indisponible."
+        self.page = page
+        self._paiement_engage = False
+        self._t_exec = time.perf_counter()
+        precedent = self.arret_avant_payer
+        self.arret_avant_payer = True
+        try:
+            async with asyncio.timeout(TIMEOUT_PARCOURS_S):
+                return await self.checkout(x)
+        finally:
+            self.arret_avant_payer = precedent
+            self.pending = False
+
     async def checkout(self, x):
         p = self.page
         self._paiement_engage = False
@@ -971,6 +1143,49 @@ class Achat:
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
         from securite_vinted import detecter_signal_antibot, pause_humaine, signaler_pause_antibot
+
+        mode = "repli"
+        direct = None
+        if (
+            self.cfg.get("checkout_direct", True)
+            and hasattr(p, "route")
+            and url_checkout_directe(x.get("url"))
+            and isinstance(x.get("prix"), int)
+            and x["prix"] <= cap_article
+        ):
+            direct = await self.tenter_checkout_direct(p, x, ident, cap_livre)
+        t_nav = time.perf_counter()
+        if isinstance(direct, str) and direct.startswith("defi"):
+            from securite_vinted import signaler_pause_antibot as _pause
+
+            motif = direct.split(":", 1)[1] if ":" in direct else "vérification"
+            _pause(self.root, f"Pause anti-ban : {motif} au checkout direct", self.cfg)
+            await self.alerter_urgence(
+                f"URGENT · {motif.upper()} détecté au checkout direct. Validation manuelle requise. Aucun contournement."
+            )
+            self._chrono(t_detect, "direct", t_nav)
+            return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
+        if direct is not None:
+            mode = "direct"
+            p = direct
+            ok_vision, motif_vision = await self.verifier_vision_iphone(x)
+            if not ok_vision:
+                self._chrono(t_detect, mode, t_nav)
+                return motif_vision
+            if not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto) or not self.valid(x, checkout=True):
+                self._chrono(t_detect, mode, t_nav)
+                return "Alerte révoquée."
+            self._detection_ms = (time.perf_counter() - t_detect) * 1000
+            self.pending = True
+            self._t_checkout = time.perf_counter()
+            return await self._checkout_recapitulatif(x, p, ident, None, cap_livre, t_detect, t_nav, mode)
+
+        # Repli : fiche classique puis clic « Acheter ».
+        if urlsplit(p.url).path.startswith(("/checkout", "/payment")):
+            try:
+                await p.goto("https://www.vinted.fr/", wait_until="domcontentloaded", timeout=7000)
+            except Exception:
+                return "Vérifie la fenêtre Edge avant tout achat."
 
         await pause_humaine("ui")
         response = await p.goto(x["url"], wait_until="domcontentloaded", timeout=7000)
@@ -1060,16 +1275,21 @@ class Achat:
                 f"URGENT · {defi.upper()} détecté au récapitulatif. Validation manuelle requise. Aucun contournement."
             )
             return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
+        return await self._checkout_recapitulatif(x, p, ident, f, cap_livre, t_detect, t_nav, mode)
+
+    async def _checkout_recapitulatif(self, x, p, ident, f, cap_livre, t_detect, t_nav, mode):
         # Empreinte d'identité : posée APRÈS vérification de la fiche, sur la page de
         # checkout (sessionStorage survit à la navigation dans le même onglet).
         # Best-effort : certains documents refusent sessionStorage ; l'identité reste
         # alors assurée par le lien /items/ visible du checkout.
-        try:
-            await p.evaluate("id=>sessionStorage.setItem('__autobuyIdentity', String(id))", ident)
-        except Exception:
-            pass
+        # Jamais en mode direct : l'empreinte ne vaut que si la fiche a été vérifiée.
+        if mode != "direct":
+            try:
+                await p.evaluate("id=>sessionStorage.setItem('__autobuyIdentity', String(id))", ident)
+            except Exception:
+                pass
         args = dict(
-            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=f["titre"]
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=(f["titre"] if f else x.get("titre"))
         )
         # Total stable : lectures rapprochées (0,08 s) bornées à 20 s de rendu.
         # Limite en temps réel : sur un PC chargé, une lecture prend plus de 0,1 s.
@@ -1166,6 +1386,20 @@ class Achat:
         motif_pause = self.motif_pause_urgence_autocop()
         if motif_pause:
             return motif_pause
+        # Benchmark / simulation stricte : bouton Payer prêt, on s'arrête AVANT tout clic.
+        if self.arret_avant_payer or self.cfg.get("dry_run", True):
+            pret = False
+            try:
+                pret = bool(await p.evaluate(BOUTON_PAYER_PRET))
+            except Exception:
+                pret = False
+            self._chrono(t_detect, mode, t_nav, time.perf_counter())
+            if not pret:
+                return "Simulation : récapitulatif lu mais bouton Payer non prêt. Aucun clic Payer."
+            return (
+                f"Simulation : bouton Payer prêt ({total / 100:.2f} € livré). "
+                "Arrêt avant paiement, aucun clic Payer."
+            )
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
         ) or not self.valid(x, checkout=True):
@@ -1177,6 +1411,7 @@ class Achat:
             crm.noter_flux(self.root, x, decision="achete", raison="ordre réservé")
         except Exception:
             pass
+        self._chrono(t_detect, mode, t_nav, time.perf_counter())
         # Engagé AVANT le clic : si la page navigue aussitôt, la réponse se perd
         # alors que le paiement est parti. Seul un refus explicite libère le moteur.
         self._paiement_engage = True
