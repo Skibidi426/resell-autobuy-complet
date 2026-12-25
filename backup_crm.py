@@ -47,6 +47,14 @@ RELATIFS_JSON_METIER = (
     Path("local") / "suivi_colis.json",
     Path("local") / "stock_pieces.json",
     Path("local") / "dossiers_litige.json",
+    Path("simulation") / "fiscalite.json",
+    Path("simulation") / "objectifs_resell.json",
+    Path("simulation") / "diagnostics_iphone.json",
+    Path("simulation") / "temps_lots.json",
+    Path("local") / "fiscalite.json",
+    Path("local") / "objectifs_resell.json",
+    Path("local") / "diagnostics_iphone.json",
+    Path("local") / "temps_lots.json",
 )
 
 INTERDITS_NOMS = frozenset(
@@ -113,6 +121,30 @@ def sha256_fichier(chemin, blocs=1024 * 1024):
                 break
             digest.update(bloc)
     return digest.hexdigest()
+
+
+def _entier(valeur, defaut=0):
+    """int() tolérant : tout ce qui ne se convertit pas vaut ``defaut``."""
+    try:
+        return int(valeur)
+    except (TypeError, ValueError, OverflowError):
+        return defaut
+
+
+def _garder_valide(valeur, defaut=GARDER_DEFAUT):
+    """Nombre de snapshots à conserver : un entier de 1 à 100, jamais un booléen."""
+    if valeur is None:
+        return defaut
+    message = "garder doit être un entier entre 1 et 100"
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, str)):
+        raise ValueError(message)
+    try:
+        n = int(str(valeur).strip())
+    except ValueError:
+        raise ValueError(message) from None
+    if not 1 <= n <= 100:
+        raise ValueError(message)
+    return n
 
 
 def _nom_interdit(nom):
@@ -289,7 +321,15 @@ def rotation_snapshots(dossier, garder=GARDER_DEFAUT):
     snaps = _lister_snapshots(dossier)
     trop = snaps[:-garder] if len(snaps) > garder else []
     for ancien in trop:
-        shutil.rmtree(ancien, ignore_errors=True)
+        # Renommé d'abord : un listeur ne voit jamais un dossier à moitié effacé,
+        # et Windows refuse le renommage si un fichier y est encore ouvert.
+        poubelle = ancien.with_name(".suppr-" + ancien.name)
+        shutil.rmtree(poubelle, ignore_errors=True)
+        try:
+            os.replace(ancien, poubelle)
+        except OSError:
+            continue
+        shutil.rmtree(poubelle, ignore_errors=True)
     return _lister_snapshots(dossier)
 
 
@@ -308,8 +348,14 @@ def verifier_snapshot(chemin):
         manifeste = json.loads(manifeste_path.read_text(encoding="utf-8"))
     except (OSError, ValueError, json.JSONDecodeError):
         return dict(ok=False, erreurs=["manifeste illisible"], fichiers=[], sqlite="absent")
+    # Manifeste vide, liste absente ou d'un autre type : rien à vérifier.
+    if not isinstance(manifeste, dict) or (
+        "fichiers" in manifeste and not isinstance(manifeste["fichiers"], list)
+    ):
+        return dict(ok=False, erreurs=["manifeste invalide"], fichiers=[], sqlite="absent")
+    entrees = manifeste.get("fichiers") or []
     sqlite_statut = "absent"
-    for entree in manifeste.get("fichiers") or []:
+    for entree in entrees:
         if not isinstance(entree, dict):
             erreurs.append("entrée manifeste invalide")
             continue
@@ -323,7 +369,7 @@ def verifier_snapshot(chemin):
             continue
         taille = int(cible.stat().st_size)
         digest = sha256_fichier(cible)
-        ok_taille = taille == int(entree.get("taille") or -1)
+        ok_taille = taille == _entier(entree.get("taille"), -1)
         ok_hash = digest == str(entree.get("sha256") or "")
         if not ok_taille:
             erreurs.append(f"taille divergente : {nom}")
@@ -344,7 +390,14 @@ def verifier_snapshot(chemin):
                 _fermer_sqlite(db)
             if str(sqlite_statut).lower() != "ok":
                 erreurs.append(f"PRAGMA integrity_check : {sqlite_statut}")
-    # Aucun secret ne doit apparaître dans le snapshot.
+    # Un manifeste doit décrire quelque chose, et décrire exactement le dossier.
+    if not fichiers:
+        erreurs.append("manifeste sans fichiers")
+    if _entier(manifeste.get("nb_fichiers"), -1) != len(fichiers):
+        erreurs.append("nb_fichiers divergent du nombre de fichiers décrits")
+    listes = {f["nom"] for f in fichiers}
+    # Aucun secret ne doit apparaître dans le snapshot, aucun fichier ne doit
+    # s'y glisser hors manifeste (annexes SQLite de session exceptées).
     for interdit in base.rglob("*"):
         if not interdit.is_file():
             continue
@@ -352,6 +405,10 @@ def verifier_snapshot(chemin):
             continue
         if _nom_interdit(interdit.name) or _dossier_interdit(interdit):
             erreurs.append(f"fichier sensible présent : {interdit.name}")
+            continue
+        relatif = interdit.relative_to(base).as_posix()
+        if not interdit.name.lower().endswith(("-wal", "-shm", "-journal")) and relatif not in listes:
+            erreurs.append(f"fichier hors manifeste : {relatif}")
     ok = not erreurs
     return dict(
         ok=ok,
@@ -360,7 +417,7 @@ def verifier_snapshot(chemin):
         sqlite=sqlite_statut,
         horodatage=manifeste.get("horodatage") or "",
         fuseau=manifeste.get("fuseau") or "Europe/Paris",
-        taille_totale=int(manifeste.get("taille_totale") or 0),
+        taille_totale=_entier(manifeste.get("taille_totale")),
         dossier=str(base),
         manifeste=manifeste,
     )
@@ -375,6 +432,7 @@ def creer_snapshot(
 ):
     """Crée un snapshot vérifié, puis applique la rotation."""
     root = Path(root)
+    garder = _garder_valide(garder)
     dest_dir = dossier_sauvegardes(root, dest)
     dest_dir.mkdir(parents=True, exist_ok=True)
     quand = maintenant_paris(maintenant)
@@ -416,6 +474,8 @@ def creer_snapshot(
             else:
                 _copier_fichier(source, cible)
             copies.append((cible, relatif))
+        if not copies:
+            raise ValueError("Rien à sauvegarder : aucun fichier métier trouvé")
         entrees = [_entree_manifeste(chemin, relatif) for chemin, relatif in copies]
         taille_totale = sum(int(e["taille"]) for e in entrees)
         manifeste = dict(
@@ -487,9 +547,11 @@ def lister_backups(root=None, dest=None, verifier=True):
             manifeste = json.loads(manifeste_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, json.JSONDecodeError):
             manifeste = {}
+        if not isinstance(manifeste, dict):
+            manifeste = {}
         fiche["horodatage"] = manifeste.get("horodatage") or ""
-        fiche["taille_totale"] = int(manifeste.get("taille_totale") or 0)
-        fiche["nb_fichiers"] = int(manifeste.get("nb_fichiers") or 0)
+        fiche["taille_totale"] = _entier(manifeste.get("taille_totale"))
+        fiche["nb_fichiers"] = _entier(manifeste.get("nb_fichiers"))
         fiche["fuseau"] = manifeste.get("fuseau") or "Europe/Paris"
         fiche["empreinte_sha256"] = empreinte_manifeste(chemin)
         if verifier:
@@ -509,7 +571,8 @@ def lister_backups(root=None, dest=None, verifier=True):
 
 def payload_backups(root, cfg=None, dest=None):
     cfg = cfg or {}
-    payload = lister_backups(root, dest=dest, verifier=True)
+    with _VERROU:
+        payload = lister_backups(root, dest=dest, verifier=True)
     if root is not None:
         from lecture_checkouts import resume_journal
 
@@ -524,14 +587,8 @@ def payload_backups(root, cfg=None, dest=None):
 def payload_creer_backup(root, cfg=None, dest=None, garder=GARDER_DEFAUT, data=None):
     cfg = cfg or {}
     data = data if isinstance(data, dict) else {}
-    n = data.get("garder", garder)
-    try:
-        n = int(n)
-    except (TypeError, ValueError):
-        n = GARDER_DEFAUT
-    n = max(1, min(n, 100))
     with _VERROU:
-        snap = creer_snapshot(root, dest=dest, garder=n)
+        snap = creer_snapshot(root, dest=dest, garder=_garder_valide(data.get("garder", garder)))
     snap["dry_run"] = bool(cfg.get("dry_run", True))
     snap["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
     snap["autocop"] = bool(cfg.get("autocop", False))
