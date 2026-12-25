@@ -754,5 +754,318 @@ class ContratVague3(unittest.TestCase):
                 self.assertNotIn(texte, self.html)
 
 
+# ---------------------------------------------------------------------------
+# Vague 4 : pièces détachées iPhone, radar tendances, bouclier litiges, backups.
+# ---------------------------------------------------------------------------
+IMEI_OK = "490154203237518"  # IMEI d'exemple valide (formule de Luhn)
+
+
+class RoutesVague4(Routes):
+    """Routes pièces / tendances / litiges / backups consommées par le tableau."""
+
+    def _json(self, chemin, attendu=200):
+        code, body, h = self._req("GET", chemin)
+        self.assertEqual(code, attendu, chemin)
+        self.assertIn("application/json", h["Content-Type"])
+        return json.loads(body)
+
+    def _post(self, chemin, corps, attendu=200):
+        code, body, _ = self._req("POST", chemin, corps)
+        self.assertEqual(code, attendu, (chemin, corps, body[:200]))
+        return json.loads(body)
+
+    def test_stock_pieces_schema_pmp_alertes_et_capacite(self):
+        vide = self._json("/api/pieces/stock")
+        for cle in ("articles", "nb_articles", "valeur_immobilisee_eur", "alertes", "nb_alertes",
+                    "capacite_reparation", "mouvements", "modeles", "types_pieces", "fuseau"):
+            with self.subTest(cle=cle):
+                self.assertIn(cle, vide)
+        self.assertEqual((vide["nb_articles"], vide["valeur_immobilisee_eur"]), (0, 0.0))
+        self.assertEqual(len(vide["capacite_reparation"]), len(vide["modeles"]))
+        # PMP : 2 × 10 € puis 2 × 20 € → 15 €.
+        self._post("/api/pieces/mouvement", dict(type="entree", modele="iPhone 13", piece="batterie", quantite=2, prix_unitaire=10))
+        r = self._post("/api/pieces/mouvement", dict(type="entree", modele="iPhone 13", piece="batterie", quantite="2", prix_unitaire=20))
+        self.assertEqual(r["article"]["pmp_eur"], 15.0)
+        self.assertEqual((r["mouvement"]["quantite_avant"], r["mouvement"]["quantite_apres"]), (2, 4))
+        self.assertIn("stock", r)  # le tableau se redessine sans second appel
+        for piece in ("ecran_oled", "vitre_arriere", "connecteur_charge", "camera", "kit_joints"):
+            self._post("/api/pieces/mouvement", dict(type="entree", modele="iPhone 13", piece=piece, quantite=1, prix_unitaire=5))
+        p = self._json("/api/pieces/stock")
+        cap = {c["modele"]: c for c in p["capacite_reparation"]}
+        self.assertEqual(cap["iPhone 13"]["capacite"], 1)
+        self.assertEqual(cap["iPhone 13"]["ecran"], "ecran_oled")
+        self.assertEqual(cap["iPhone 11"]["ecran"], "ecran_lcd")
+        self.assertEqual(set(cap["iPhone 13"]["pieces"]), {"ecran_oled", "batterie", "vitre_arriere", "connecteur_charge", "camera", "kit_joints"})
+        bas = {(a["piece"], a["niveau"]) for a in p["alertes"]}
+        self.assertIn(("camera", "stock_bas"), bas)
+        self.assertAlmostEqual(p["valeur_immobilisee_eur"], 60 + 5 * 5, places=2)
+        # Sortie de réparation puis inventaire (ajustement absolu).
+        self._post("/api/pieces/mouvement", dict(type="sortie_reparation", modele="iPhone 13", piece="camera", quantite=1))
+        r = self._post("/api/pieces/mouvement", dict(type="ajustement", modele="iPhone 13", piece="batterie", quantite=3))
+        self.assertEqual(r["article"]["quantite"], 3)
+        p = self._json("/api/pieces/stock?limite=2")
+        self.assertEqual(len(p["mouvements"]), 2)
+        self.assertEqual(p["mouvements"][0]["type"], "ajustement")  # plus récent d'abord
+        self.assertIn(("camera", "rupture"), {(a["piece"], a["niveau"]) for a in p["alertes"]})
+
+    def test_mouvement_pieces_refuse_les_entrees_invalides(self):
+        for corps in [
+            dict(type="sortie_reparation", modele="iPhone 13", piece="batterie", quantite=1),  # stock vide
+            dict(type="entree", modele="iPhone 13", piece="batterie", quantite=1),  # prix manquant
+            dict(type="entree", modele="Nokia 3310", piece="batterie", quantite=1, prix_unitaire=4),
+            dict(type="entree", modele="iPhone 13", piece="antenne", quantite=1, prix_unitaire=4),
+            dict(type="vol", modele="iPhone 13", piece="batterie", quantite=1),
+            dict(type="entree", modele="iPhone 13", piece="batterie", quantite=-2, prix_unitaire=4),
+        ]:
+            with self.subTest(corps=corps):
+                code, body, _ = self._req("POST", "/api/pieces/mouvement", corps)
+                self.assertEqual(code, 400)
+                self.assertIn("error", json.loads(body))
+        self.assertEqual(self._json("/api/pieces/stock")["nb_articles"], 0)
+        self.assertEqual(self._req("GET", "/api/pieces/inconnu")[0], 404)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        conn.request("POST", "/api/pieces/mouvement", body=b'{"type":"entree"}',
+                     headers={"Host": f"127.0.0.1:{self.httpd.server_port}", "Content-Type": "application/json"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+
+    def test_tendances_schema_heures_dor_et_sous_cotes(self):
+        import sqlite3
+        import time
+        from contextlib import closing
+
+        import crm
+        from radar_tendances import NICHES, SEUIL_SOUS_COTE
+
+        vide = self._json("/api/marche/tendances")
+        for cle in ("tendances", "heures_dor", "arbitrage", "nb_observations", "seuil_sous_cote_pct", "genere_le", "fuseau"):
+            self.assertIn(cle, vide)
+        self.assertEqual([t["niche"] for t in vide["tendances"]], list(NICHES))
+        self.assertEqual(len(vide["heures_dor"]["repartition"]), 24)
+        maintenant = time.time()
+        for i, prix in enumerate([300, 310, 320, 330, 340, 150, 160]):
+            crm.noter_flux(self.httpd.root, dict(titre="iPhone 13 128 Go", prix=prix * 100, niche="iphone", vendeur="v%d" % i))
+        with closing(sqlite3.connect(Path(self.httpd.root) / "crm.sqlite")) as db, db:
+            db.execute("UPDATE flux_annonces SET ts=? WHERE prix_cts < 20000", (maintenant - 3600,))
+        r = self._json("/api/marche/tendances")
+        self.assertEqual(r["nb_observations"], 7)
+        t13 = {t["niche"]: t for t in r["tendances"]}["iPhone 13"]
+        for cle in ("mediane_7j", "mediane_30j", "p25_7j", "p75_7j", "variation_7j_vs_30j_pct", "echantillon_7j", "echantillon_30j"):
+            self.assertIn(cle, t13)
+        self.assertEqual(t13["echantillon_7j"], 7)
+        hd = r["heures_dor"]
+        self.assertEqual([x["heure"] for x in hd["repartition"]], list(range(24)))
+        self.assertEqual(sum(x["nb_pepites"] for x in hd["repartition"]), hd["nb_pepites"])
+        self.assertEqual(hd["nb_pepites"], 2)
+        self.assertTrue(all(x["fuseau"] == "Europe/Paris" and "–" in x["creneau"] for x in hd["heures"]))
+        sc = r["arbitrage"]["sous_cotes"]
+        self.assertEqual(len(sc), 2)
+        self.assertTrue(all(x["decote_pct"] > SEUIL_SOUS_COTE * 100 for x in sc))
+        for cle in ("titre", "niche", "prix_unitaire_eur", "mediane_eur", "decote_pct", "lot", "quantite_lot", "heure", "url"):
+            self.assertIn(cle, sc[0])
+        self.assertEqual(self._req("GET", "/api/marche/inconnu")[0], 404)
+
+    def test_bouclier_litiges_enregistrement_et_export_html(self):
+        vide = self._json("/api/litiges/dossiers")
+        for cle in ("dossiers", "nb", "nb_incomplets", "nb_litiges_ouverts", "compteurs"):
+            self.assertIn(cle, vide)
+        self.assertEqual(vide["nb"], 0)
+        d = self._post("/api/litiges/enregistrer", dict(
+            titre="<script>alert(1)</script> iPhone 13", categorie="iphone", identifiant_materiel=IMEI_OK,
+            poids_grammes="320", transporteur="Mondial Relay", numero_suivi="12345678", statut="pret_expedition",
+            checklist=dict(photo_identifiant=True, photo_test_fonctionnel=True, photo_emballage_etiquette=False, video_fermeture=True)))
+        self.assertTrue(d["ok"])
+        self.assertEqual((d["score_completude"], d["type_identifiant"]), (85, "imei"))
+        self.assertTrue(d["checklist"]["photo_identifiant"]["horodatage"])
+        self.assertFalse(d["checklist"]["photo_emballage_etiquette"]["present"])
+        # Mise à jour par id : la preuve manquante est ajoutée, le dossier devient complet.
+        maj = self._post("/api/litiges/enregistrer", dict(id=d["id"], checklist=dict(photo_emballage_etiquette=True)))
+        self.assertEqual((maj["id"], maj["score_completude"], maj["complet"]), (d["id"], 100, True))
+        liste = self._json("/api/litiges/dossiers")
+        self.assertEqual(liste["nb"], 1)
+        self.assertIn("texte_vinted", liste["dossiers"][0])
+        code, body, h = self._req("GET", "/api/litiges/export?id=" + d["id"])
+        self.assertEqual(code, 200)
+        self.assertIn("text/html", h["Content-Type"])
+        html = body.decode("utf-8")
+        self.assertIn("Dossier de preuves Vinted", html)
+        self.assertIn(IMEI_OK, html)
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
+        for corps in [
+            dict(titre="iPhone", categorie="iphone", identifiant_materiel="490154203237519"),  # Luhn faux
+            dict(titre="iPhone", categorie="iphone", identifiant_materiel="1234"),
+            dict(titre="", categorie="iphone", identifiant_materiel=IMEI_OK),
+            dict(titre="RAM", categorie="ram_ddr5", identifiant_materiel="<img src=x>"),
+            dict(titre="RAM", categorie="ram_ddr5", identifiant_materiel="ABC123", poids_grammes="-4"),
+        ]:
+            with self.subTest(corps=corps):
+                code, body, _ = self._req("POST", "/api/litiges/enregistrer", corps)
+                self.assertEqual(code, 400)
+        self.assertEqual(self._req("GET", "/api/litiges/export?id=inconnu")[0], 400)
+        self.assertEqual(self._req("GET", "/api/litiges/inconnu")[0], 404)
+
+    def test_backups_sha256_verifies_sans_secret(self):
+        import hashlib
+
+        import crm
+
+        root = Path(self.httpd.root)
+        crm.ajouter_inventaire(root, dict(titre="DDR5 16 Go", niche="ddr5", statut="achete", prix_achat_cts=4000))
+        (root / "config.toml").write_text('discord_token = "secret"\n', encoding="utf-8")
+        self.assertEqual(self._json("/api/systeme/backups")["nb"], 0)
+        snap = self._post("/api/systeme/backups/creer", {}, attendu=201)
+        self.assertTrue(snap["ok"])
+        self.assertRegex(snap["empreinte_sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(snap["integrite"]["ok"])
+        noms = [f["nom"] for f in snap["fichiers"]]
+        self.assertIn("crm.sqlite", noms)
+        self.assertNotIn("config.toml", noms)
+        liste = self._json("/api/systeme/backups")
+        self.assertEqual(liste["nb"], 1)
+        s0 = liste["snapshots"][0]
+        for cle in ("nom", "horodatage", "taille_totale", "nb_fichiers", "empreinte_sha256", "integrite_ok", "sqlite", "erreurs"):
+            self.assertIn(cle, s0)
+        self.assertTrue(s0["integrite_ok"])
+        self.assertEqual(s0["sqlite"], "ok")
+        manifeste = Path(s0["dossier"]) / "manifest.json"
+        self.assertEqual(s0["empreinte_sha256"], hashlib.sha256(manifeste.read_bytes()).hexdigest())
+        self.assertEqual(s0["empreinte_sha256"], snap["empreinte_sha256"])
+        # Altération détectée : l'empreinte du fichier ne concorde plus.
+        (Path(s0["dossier"]) / "crm.sqlite").write_bytes(b"corrompu")
+        s0 = self._json("/api/systeme/backups")["snapshots"][0]
+        self.assertFalse(s0["integrite_ok"])
+        self.assertTrue(any("SHA-256" in e for e in s0["erreurs"]))
+
+
+class ContratVague4(unittest.TestCase):
+    """Contrat DOM / JS / CSS des blocs pièces, radar, litiges et backups."""
+
+    def setUp(self):
+        self.html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        self.js = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.charts = (STATIC / "charts.js").read_text(encoding="utf-8")
+        self.css = (STATIC / "stripe.css").read_text(encoding="utf-8")
+
+    def _objet_js(self, nom):
+        corps = self.js.split("const " + nom + " = {", 1)[1].split("};", 1)[0]
+        return re.findall(r"^\s*([a-z0-9_]+):", corps, flags=re.M)
+
+    def _vue(self, nom):
+        return self.html.split('id="view-' + nom + '"', 1)[1].split("</section>", 1)[0]
+
+    def test_ids_presents_et_branches(self):
+        ids = _tableau().ids
+        for i in [
+            "pc-kpis", "pc-capacite", "pc-cap-sub", "pc-filtre", "pc-table", "pc-valeur", "pc-form", "pc-type",
+            "pc-type-hint", "pc-modele", "pc-piece", "pc-quantite", "pc-qte-label", "pc-prix", "pc-prix-field",
+            "pc-go", "pc-out", "pc-alertes", "pc-alertes-count", "pc-mouvements",
+            "mt-kpis", "mt-sub", "mt-tendances", "mt-heures", "mt-heures-sub", "mt-legend", "mt-sous-cotes", "mt-sc-sub", "radar",
+            "lt-sub", "lt-add", "lt-chips", "lt-table", "lt-modal", "lt-form", "lt-categorie", "lt-ident", "lt-ident-label",
+            "lt-transporteur", "lt-statut", "lt-preuves", "lt-score", "lt-x", "lt-close",
+            "bk-sub", "bk-creer", "bk-chips", "bk-table",
+        ]:
+            with self.subTest(id=i):
+                self.assertIn(i, ids)
+                self.assertRegex(self.js, r"['#]" + re.escape(i) + r"\b", "élément jamais branché par app.js")
+
+    def test_blocs_dans_les_bonnes_vues(self):
+        argus, croissance, alertes = self._vue("argus"), self._vue("croissance"), self._vue("alertes")
+        for i in ("pc-capacite", "pc-table", "pc-form", "pc-alertes"):
+            self.assertIn('id="' + i + '"', argus)
+        self.assertIn('id="argus"', argus)  # argus historique conservé
+        for i in ("mt-tendances", "mt-heures", "mt-sous-cotes"):
+            self.assertIn('id="' + i + '"', croissance)
+        self.assertIn('id="op-table"', croissance)
+        for i in ("lt-table", "bk-table", "bk-creer", "alertes"):
+            self.assertIn('id="' + i + '"', alertes)
+
+    def test_routes_branchees(self):
+        for appel in [
+            "api('api/pieces/stock?limite=8')", "api('api/pieces/mouvement', corps)", "api('api/marche/tendances')",
+            "api('api/litiges/dossiers')", "api('api/litiges/enregistrer', corps)", "api('api/systeme/backups'",
+            "api('api/systeme/backups/creer', {}, 'POST'",
+            "telecharger('/api/litiges/export?id=' + encodeURIComponent(d.id), nom)",
+        ]:
+            with self.subTest(appel=appel):
+                self.assertIn(appel, self.js)
+
+    def test_constantes_alignees_sur_le_backend(self):
+        import dossier_litige
+        import stock_pieces
+
+        self.assertEqual(self._objet_js("PIECES_STOCK"), list(stock_pieces.TYPES_PIECES))
+        self.assertEqual(self._objet_js("PIECES_MOUVEMENTS"), list(stock_pieces.TYPES_MOUVEMENT))
+        self.assertEqual(re.findall(r'data-t="([a-z_]+)"', self.html), list(stock_pieces.TYPES_MOUVEMENT))
+        self.assertEqual(self._objet_js("LITIGE_STATUTS"), list(dossier_litige.STATUTS))
+        self.assertEqual(self._objet_js("LITIGE_PREUVES"), list(dossier_litige.CHECKLIST_CLES))
+        self.assertEqual(self._objet_js("LITIGE_CATEGORIES"), list(dossier_litige.CATEGORIES))
+        modale = self.html.split('id="lt-categorie"', 1)[1].split("</select>", 1)[0]
+        self.assertEqual(re.findall(r'value="([a-z_0-9]+)"', modale), list(dossier_litige.CATEGORIES))
+        poids = dict(re.findall(r"(\w+): (\d+)", re.search(r"const LITIGE_POIDS = \{([^}]*)\}", self.js).group(1)))
+        ref = dossier_litige._POIDS_SCORE
+        self.assertEqual(int(poids["identifiant"]), ref["identifiant"])
+        self.assertEqual(int(poids["poids"]), ref["poids"])
+        self.assertEqual(int(poids["suivi"]), ref["suivi"])
+        self.assertEqual(int(poids["transporteur"]), ref["transporteur"])
+        self.assertTrue(all(ref[k] == int(poids["preuve"]) for k in dossier_litige.CHECKLIST_CLES))
+        # Libellés de preuve demandés : IMEI / S/N, photos, vidéo colis.
+        for libelle in ("IMEI / S/N", "Vidéo de fermeture du colis", "Photo emballage"):
+            self.assertIn(libelle, self.js)
+
+    def test_controle_luhn_client_et_score_serveur(self):
+        corps = self.js.split("function luhn(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("t % 10 === 0", corps)
+        self.assertIn("setCustomValidity(cat === 'iphone'", self.js)
+        self.assertIn("luhn(ch)", self.js)
+
+    def test_export_et_backup_par_boutons_sans_lien_http(self):
+        self.assertRegex(self.html, r'<button type="button" class="btn primary sm" id="bk-creer">.*Créer un backup vérifié SHA-256</button>')
+        self.assertNotIn("<a ", self.html)
+        self.assertEqual(_tableau().liens_http, [])
+        bloc = self.js.split("const LITIGE_STATUTS", 1)[1].split("Vendeurs", 1)[0]
+        self.assertIn("h('button', { type: 'button'", bloc)
+        self.assertNotIn("h('a'", bloc)
+        self.assertNotIn("window.open", bloc)
+        self.assertIn("'Export HTML'", bloc)
+        self.assertIn("hash.slice(0, 12)", bloc)  # empreinte tronquée, complète au survol / copie
+
+    def test_liste_backups_relue_avec_parcimonie(self):
+        # La vue Santé se recharge toutes les 5 s : la liste (qui rehash chaque snapshot) au plus toutes les 60 s.
+        self.assertIn("if (force || Date.now() - GARDE.at > 60000) chargerGarde()", self.js)
+        self.assertIn("async function loadSysteme(force)", self.js)
+        self.assertIn("await fn(force)", self.js)
+        self.assertIn("Date.now() - RADAR.at > 30000", self.js)
+
+    def test_heatmap_heures_dor_accessible(self):
+        self.assertIn("heatmap: heatmap", self.charts)
+        corps = self.charts.split("function heatmap", 1)[1].split("\n  }\n", 1)[0]
+        for attendu in ("'role', 'list'", "'role', 'listitem'", "aria-label", "showTip", "hideTip", "var(--series-1)", "var(--surface-3)"):
+            with self.subTest(attendu=attendu):
+                self.assertIn(attendu, corps)
+        self.assertIn("C.heatmap(cells, { cols: 12", self.js)
+        self.assertIn("hd.repartition", self.js)
+
+    def test_styles_par_jetons_et_responsive(self):
+        bloc = self.css.split("/* ---------- Pièces, radar tendances, litiges & backups ---------- */", 1)[1].split("/* ---------- Dialogues", 1)[0]
+        for sel in (".grid-pieces", ".grid-radar", ".cap-table", ".heatmap", ".heat-cell", ".gold-list", ".proof-dots", ".proofs", ".hash", ".score-bar.decote"):
+            with self.subTest(sel=sel):
+                self.assertIn(sel, bloc)
+        self.assertEqual(re.findall(r"#[0-9A-Fa-f]{3,8}\b", bloc), [])
+        self.assertIn(".grid-pieces, .grid-radar { grid-template-columns: minmax(0, 1fr); }", self.css)
+        self.assertIn(".heatmap { --cols: 6 !important; }", self.css)
+        self.assertIn(".heat-cell i, .ramp { forced-color-adjust: none; }", self.css)
+
+    def test_aucun_texte_reserve_aux_parcours_playwright(self):
+        nouveau = self.js.split("/* Pièces détachées iPhone", 1)[1].split("/* =====", 1)[0]
+        nouveau += self.js.split("/* Radar tendances marché", 1)[1].split("/* =====", 1)[0]
+        nouveau += self.js.split("/* Bouclier Litiges Vinted", 1)[1].split("/* =====", 1)[0]
+        for texte in ["ndisponible", "nouvelle", "Searcher local actif", "reconnexion automatique", "Simulation validée",
+                      "Dans le budget", "Remplir dans Edge", "Ouverture d'Edge"]:
+            with self.subTest(texte=texte):
+                self.assertNotIn(texte.lower(), nouveau.lower())
+                self.assertNotIn(texte.lower(), self.html.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

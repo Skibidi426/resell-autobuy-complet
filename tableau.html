@@ -268,6 +268,37 @@
     </div>
     <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Coûts pièces</h2><span class="muted" id="rep-frais"></span></div></div><div class="table-wrap"><table class="table" id="rep-table"><thead></thead><tbody></tbody></table></div></div>
   </div>
+  <h3 class="section-title" id="pieces">Pièces détachées iPhone · capacité de réparation</h3>
+  <div class="kpis" id="pc-kpis"></div>
+  <div class="card flush">
+    <div class="card-head pad">
+      <div class="card-title"><h2>Capacité de réparation immédiate</h2><span class="muted" id="pc-cap-sub">téléphones réparables sans recommander, par défaut</span></div>
+      <div class="segmented" id="pc-filtre" role="group" aria-label="Modèles affichés"><button type="button" data-f="stock" class="on">En stock</button><button type="button" data-f="tous">Tous les modèles</button></div>
+    </div>
+    <div class="table-wrap"><table class="table cap-table" id="pc-capacite"><thead></thead><tbody></tbody></table></div>
+  </div>
+  <div class="grid-pieces">
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Stock &amp; PMP</h2><span class="muted" id="pc-valeur">prix moyen pondéré recalculé à chaque entrée</span></div></div><div class="table-wrap"><table class="table" id="pc-table"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Qté</th><th class="num">Seuil</th><th class="num">PMP</th><th class="num">Valeur</th><th>État</th></tr></thead><tbody></tbody></table></div></div>
+    <div class="col">
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Entrée / sortie de pièce</h2></div><span class="badge neutral" id="pc-type-hint"></span></div>
+        <form id="pc-form" autocomplete="off">
+          <div class="segmented seg-full" id="pc-type" role="group" aria-label="Type de mouvement"><button type="button" data-t="entree" class="on">Entrée</button><button type="button" data-t="sortie_reparation">Sortie réparation</button><button type="button" data-t="ajustement">Inventaire</button></div>
+          <div class="form-grid">
+            <label class="field span-2"><span>Modèle</span><select name="modele" id="pc-modele"></select></label>
+            <label class="field"><span>Pièce</span><select name="piece" id="pc-piece"></select></label>
+            <label class="field"><span id="pc-qte-label">Quantité</span><input name="quantite" id="pc-quantite" inputmode="numeric" required placeholder="1"></label>
+            <label class="field" id="pc-prix-field"><span>Prix unitaire (€)</span><input name="prix_unitaire" id="pc-prix" inputmode="decimal" placeholder="38,50"></label>
+            <label class="field"><span>Article CRM</span><input name="article_crm_id" inputmode="numeric" placeholder="Optionnel"></label>
+            <label class="field span-2"><span>Note</span><input name="note" maxlength="240" placeholder="Fournisseur, lot, réparation…"></label>
+          </div>
+          <div class="actions"><button class="btn primary" id="pc-go"><svg class="ico"><use href="#i-check"/></svg>Enregistrer le mouvement</button><output id="pc-out"></output></div>
+        </form>
+      </div>
+      <div class="card"><div class="card-head"><div class="card-title"><svg class="ico warn-ico"><use href="#i-alert"/></svg><h2>Alertes stock bas</h2></div><span class="badge" id="pc-alertes-count"></span></div><div id="pc-alertes"></div></div>
+      <div class="card"><div class="card-head"><div class="card-title"><h2>Derniers mouvements</h2></div></div><div id="pc-mouvements"></div></div>
+    </div>
+  </div>
 </section>
 
 <!-- ============ CROISSANCE ============ -->
@@ -290,6 +321,16 @@
   </div>
   <div class="kpis" id="op-kpis"></div>
   <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top opportunités</h2><span class="muted">score 0–100 · marge 40 %, vendeur 25 %, rapidité 20 %, risque 15 %</span></div></div><div class="table-wrap"><table class="table" id="op-table"><thead><tr><th class="num">#</th><th>Annonce</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Marge est.</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody></tbody></table></div></div>
+  <h3 class="section-title" id="radar">Radar tendances marché</h3>
+  <div class="kpis" id="mt-kpis"></div>
+  <div class="grid-radar">
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Médianes 7 j / 30 j</h2><span class="muted" id="mt-sub">prix unitaire, lots ramenés à la pièce</span></div></div><div class="table-wrap"><table class="table" id="mt-tendances"><thead><tr><th>Niche</th><th class="num">Médiane 7 j</th><th class="num">30 j</th><th class="num">Écart</th><th>P25–P75 · 7 j</th><th class="num">Annonces</th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Heures d'or</h2><span class="muted" id="mt-heures-sub">Europe/Paris</span></div><div class="legend" id="mt-legend"></div></div>
+      <div id="mt-heures"></div>
+    </div>
+  </div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top sous-cotes</h2><span class="muted" id="mt-sc-sub">plus de 25 % sous la médiane récente</span></div></div><div class="table-wrap"><table class="table" id="mt-sous-cotes"><thead><tr><th>Annonce</th><th>Niche</th><th class="num">Prix unitaire</th><th class="num">Médiane</th><th>Décote</th><th>Lot</th><th class="num">Vue à</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
 <!-- ============ EXPORT ============ -->
@@ -387,6 +428,23 @@
     <div class="card"><div class="card-head"><div class="card-title"><h2>Composants</h2></div></div><div id="sys-composants"></div></div>
     <div class="card"><div class="card-head"><div class="card-title"><h2>Cadence & session</h2></div></div><div id="sys-details"></div></div>
   </div>
+  <h3 class="section-title">Bouclier litiges &amp; sauvegardes</h3>
+  <div class="card flush" id="litiges">
+    <div class="card-head pad">
+      <div class="card-title"><svg class="ico shield-ico"><use href="#i-shield"/></svg><h2>Bouclier Litiges Vinted</h2><span class="muted" id="lt-sub">preuves avant expédition</span></div>
+      <div class="card-tools"><button type="button" class="btn primary sm" id="lt-add"><svg class="ico"><use href="#i-plus"/></svg>Enregistrer un dossier</button></div>
+    </div>
+    <div class="chips sc-chips" id="lt-chips"></div>
+    <div class="table-wrap"><table class="table" id="lt-table"><thead><tr><th>Article</th><th>Identifiant</th><th>Expédition</th><th>Preuves</th><th>Complétude</th><th>Statut</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card flush" id="backups">
+    <div class="card-head pad">
+      <div class="card-title"><h2>Backups CRM SHA-256</h2><span class="muted" id="bk-sub">copie à chaud vérifiée, sans secret</span></div>
+      <div class="card-tools"><button type="button" class="btn primary sm" id="bk-creer"><svg class="ico"><use href="#i-shield"/></svg>Créer un backup vérifié SHA-256</button></div>
+    </div>
+    <div class="chips sc-chips" id="bk-chips"></div>
+    <div class="table-wrap"><table class="table" id="bk-table"><thead><tr><th>Date</th><th class="num">Taille</th><th class="num">Fichiers</th><th>Empreinte SHA-256</th><th>SQLite</th><th>Intégrité</th></tr></thead><tbody></tbody></table></div>
+  </div>
   <div class="card"><div class="card-head"><div class="card-title"><h2>Journal d'alertes</h2></div></div><div id="alertes" class="timeline"></div></div>
 </section>
 
@@ -479,6 +537,28 @@
       </div>
     </div>
     <div class="modal-foot"><button class="btn primary">Enregistrer le colis</button><button type="button" class="btn" id="colis-close">Annuler</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="lt-modal" class="modal">
+  <form id="lt-form" autocomplete="off">
+    <div class="modal-head"><div><h2>Dossier de preuves Vinted</h2><p class="muted">IMEI contrôlé par la formule de Luhn. Horodatage Europe/Paris, stockage local.</p></div><button type="button" class="btn ghost icon-only" id="lt-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <label class="field span-2"><span>Article</span><input name="titre" required maxlength="160" placeholder="iPhone 13 128 Go bleu"></label>
+        <label class="field"><span>Catégorie</span><select name="categorie" id="lt-categorie"><option value="iphone">iPhone</option><option value="ram_ddr5">RAM DDR5</option><option value="autre">Autre</option></select></label>
+        <label class="field"><span id="lt-ident-label">IMEI</span><input name="identifiant_materiel" id="lt-ident" class="mono" required maxlength="64" spellcheck="false" inputmode="numeric"></label>
+        <label class="field"><span>Poids emballé (g)</span><input name="poids_grammes" inputmode="numeric" placeholder="320"></label>
+        <label class="field"><span>Transporteur</span><select name="transporteur" id="lt-transporteur"></select></label>
+        <label class="field"><span>N° de suivi</span><input name="numero_suivi" class="mono" maxlength="40" spellcheck="false" autocapitalize="characters"></label>
+        <label class="field"><span>N° de commande</span><input name="numero_commande" maxlength="64"></label>
+        <label class="field"><span>Référence lot CRM</span><input name="reference_lot" maxlength="64" placeholder="Optionnel"></label>
+        <label class="field"><span>Statut</span><select name="statut" id="lt-statut"></select></label>
+      </div>
+      <fieldset class="proofs" id="lt-preuves"><legend>Checklist des preuves</legend></fieldset>
+      <div class="calc-line" id="lt-score"></div>
+    </div>
+    <div class="modal-foot"><button class="btn primary">Enregistrer le dossier</button><button type="button" class="btn" id="lt-close">Annuler</button><output></output></div>
   </form>
 </dialog>
 

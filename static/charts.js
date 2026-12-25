@@ -326,5 +326,33 @@
     return root;
   }
 
-  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, projection: projection, gauge: gauge, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
+  /* ---------- Heatmap séquentielle (une teinte, clair → foncé) ----------
+     cells : [{ label, value, title, rows }] ; opts : { cols, label, unit }.
+     Intensité = mélange de --series-1 dans --surface-3 ; la valeur reste lisible
+     au survol (infobulle) et pour les lecteurs d'écran (aria-label par cellule). */
+  function heatmap(cells, opts) {
+    opts = opts || {};
+    var max = Math.max.apply(null, cells.map(function (c) { return Number(c.value) || 0; }).concat([0]));
+    var root = h('div', 'heatmap');
+    root.setAttribute('role', 'list');
+    if (opts.label) root.setAttribute('aria-label', opts.label);
+    root.style.setProperty('--cols', String(opts.cols || cells.length || 1));
+    cells.forEach(function (c) {
+      var v = Number(c.value) || 0, ratio = max ? v / max : 0;
+      var cell = h('div', 'heat-cell' + (v ? '' : ' zero') + (max && v === max ? ' peak' : ''));
+      cell.setAttribute('role', 'listitem');
+      cell.setAttribute('aria-label', (c.title || c.label) + ' : ' + v + (opts.unit ? ' ' + opts.unit : ''));
+      var sw = h('i', '');
+      // 12 % minimum pour qu'une cellule non nulle se distingue d'une cellule vide.
+      if (v) sw.style.background = 'color-mix(in srgb, var(--series-1) ' + Math.round(12 + 88 * ratio) + '%, var(--surface-3))';
+      cell.append(sw, h('span', '', c.label));
+      cell.addEventListener('mouseenter', function (e) { showTip(e, c.title || c.label, c.rows || [{ label: opts.unit || 'Valeur', value: String(v) }]); });
+      cell.addEventListener('mousemove', moveTip);
+      cell.addEventListener('mouseleave', hideTip);
+      root.append(cell);
+    });
+    return root;
+  }
+
+  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, projection: projection, gauge: gauge, heatmap: heatmap, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
 })();
