@@ -76,7 +76,7 @@ def embed_urssaf(resume):
         inline=True,
     )
     carte.add_field(
-        name="Plafond micro-BIC 188 700 €",
+        name="Plafond micro-BIC " + f"{float(plafond.get('plafond_eur') or 0):,.0f} €".replace(",", " "),
         value=(
             f"{_euros(resume.get('ca_annuel_eur'))} · "
             f"{float(plafond.get('progression_pct') or 0):.1f} % · "

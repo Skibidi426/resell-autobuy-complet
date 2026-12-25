@@ -34,15 +34,17 @@ RAM = dict(
     prix="40.00",
 )
 LECTEUR = """
-import sys, time
+import sys, threading
 sys.path.insert(0, sys.argv[1])
 import reglages
+fini = threading.Event()
+threading.Thread(target=lambda: (sys.stdin.read(), fini.set()), daemon=True).start()
 print("pret", flush=True)
-perdus = 0
-fin = time.time() + 2.5
-while time.time() < fin:
+lus = perdus = 0
+while not fini.is_set():
+    lus += 1
     perdus += not reglages.lire_overlay(sys.argv[2])
-print(perdus)
+print(lus > 0, perdus)
 """
 
 
@@ -125,16 +127,15 @@ class Reglages(Base):
         reglages.enregistrer({"plafond_euros": "20", "plafond_livre_euros": "25"})
         lecteur = subprocess.Popen(
             [sys.executable, "-c", LECTEUR, str(ICI), str(self.fichier)],
-            stdout=subprocess.PIPE, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
+        self.addCleanup(lecteur.kill)
         self.assertEqual(lecteur.stdout.readline().strip(), "pret")
-        n = 0
-        while lecteur.poll() is None:
-            n += 1
+        # Un nombre d'écritures fixe, pas une durée : un PC lent en fait autant.
+        for n in range(150):
             reglages.enregistrer({"plafond_euros": str(20 + n % 5)})
             time.sleep(0.005)
-        self.assertEqual(lecteur.communicate()[0].strip(), "0")
-        self.assertGreater(n, 20)
+        self.assertEqual(lecteur.communicate(timeout=60)[0].split(), ["True", "0"])
 
     def test_ecriture_abandonnee_proprement(self):
         i = interaction()
@@ -396,6 +397,17 @@ class Fichiers(Base):
         ecrire_json(f, {"é": 1})
         self.assertEqual(lire_json(f), {"é": 1})
         self.assertEqual([p.name for p in self.root.iterdir()], ["a.json"])
+
+
+class NettoyageDesTests(unittest.TestCase):
+    def test_base_encore_lue_a_la_fin_d_un_test(self):
+        d = tempfile.TemporaryDirectory()
+        f = open(Path(d.name) / "ram.sqlite", "w")
+        minuteur = threading.Timer(0.7, f.close)
+        minuteur.start()
+        self.addCleanup(minuteur.join)
+        d.cleanup()
+        self.assertFalse(Path(d.name).exists())
 
 
 if __name__ == "__main__":

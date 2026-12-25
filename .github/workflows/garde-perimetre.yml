@@ -1,0 +1,43 @@
+name: garde-perimetre
+
+# Bloque toute PR Claude (feat/claude-*, fix/claude-*) qui touche un fichier
+# réservé à Grok Bot (autobuy / autocop / multicompte, achat.py).
+# Les PR de Grok Bot passent : le script ne contrôle que les branches Claude.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  perimetre-claude:
+    runs-on: ubuntu-latest
+    steps:
+      # Le script est pris sur la base (master) : une PR ne peut pas l'affaiblir.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Première installation du script
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ ! -f .github/scripts/garde_perimetre.py ]; then
+            echo "Script absent de la base : version de la PR (installation initiale)."
+            git fetch --depth=1 origin "$HEAD_SHA"
+            mkdir -p .github/scripts
+            git show "$HEAD_SHA:.github/scripts/garde_perimetre.py" > .github/scripts/garde_perimetre.py
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Liste des fichiers de la PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" > "$RUNNER_TEMP/fichiers.json"
+      - name: Contrôle du périmètre
+        env:
+          BRANCHE: ${{ github.head_ref }}
+        run: python .github/scripts/garde_perimetre.py --branche "$BRANCHE" --fichiers "$RUNNER_TEMP/fichiers.json"

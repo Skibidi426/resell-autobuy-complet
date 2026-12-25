@@ -27,6 +27,9 @@ ROTATION_MAX = 90.0
 FLIPS_DEFAUT = 8
 FLIPS_MIN = 1
 FLIPS_MAX = 40
+# En dessous, une moyenne de ventes relève du hasard : rien n'est projeté.
+VENTES_MIN_PROJECTION = 10
+PERIODE_MIN_RYTHME_J = 30.0
 LIMITE_OPPORTUNITES_DEFAUT = 25
 LIMITE_OPPORTUNITES_MAX = 200
 TICKET_DDR5_EUR = 45.0
@@ -201,8 +204,8 @@ def _est_vente_terminee(article):
     statut = _statut(article)
     if statut in ("annule", "annulee", "ecarte"):
         return False
-    if statut in _STATUTS_VENDU:
-        return True
+    if statut:
+        return statut in _STATUTS_VENDU  # un prix saisi d'avance ne fait pas une vente
     if article.get("prix_revente_reel_cts") not in (None, "", 0, "0"):
         return True
     if article.get("prix_revente_reel") not in (None, "") or article.get("vente") not in (
@@ -291,22 +294,20 @@ def _ts(valeur):
     return n if n > 0 else None
 
 
+def _dates_vente(article):
+    """(achat, vente) en secondes ; ``None`` pour une date absente."""
+    achat = (_ts(article.get(c)) for c in ("date_achat", "achete_at", "created_at"))
+    vente = (_ts(article.get(c)) for c in ("date_vente", "vendu_at", "updated_at"))
+    return next((t for t in achat if t is not None), None), next((t for t in vente if t is not None), None)
+
+
 def _rotation_vente_jours(article):
     article = article or {}
     for cle in ("rotation_jours", "jours_rotation", "duree_flip_jours", "jours_en_stock"):
         n = _nombre(article.get(cle), None)
         if n is not None and n > 0:
             return float(n)
-    debut = None
-    fin = None
-    for cle in ("date_achat", "achete_at", "created_at"):
-        debut = _ts(article.get(cle))
-        if debut is not None:
-            break
-    for cle in ("date_vente", "vendu_at", "updated_at"):
-        fin = _ts(article.get(cle))
-        if fin is not None:
-            break
+    debut, fin = _dates_vente(article)
     if debut is None or fin is None or fin < debut:
         return None
     jours = (fin - debut) / 86400.0
@@ -328,11 +329,7 @@ def _normaliser_historique(historique):
     return [x for x in historique if isinstance(x, dict)]
 
 
-def calibrer_depuis_historique(historique_stock):
-    """Estime marge nette moyenne, rotation et ticket à partir des ventes terminées.
-
-    Retourne ``None`` si moins de 2 ventes exploitables.
-    """
+def _ventes_exploitables(historique_stock):
     ventes = []
     for article in _normaliser_historique(historique_stock):
         if not _est_vente_terminee(article):
@@ -345,9 +342,33 @@ def calibrer_depuis_historique(historique_stock):
                 marge=marge,
                 rotation=_rotation_vente_jours(article),
                 ticket=_cout_achat_eur(article),
+                dates=_dates_vente(article),
             )
         )
-    if len(ventes) < 2:
+    return ventes
+
+
+def _flips_simultanes_reels(ventes, rotation):
+    """Achats en cours en même temps, d'après le rythme de vente constaté.
+
+    Sans cela, la projection supposait 8 achats toujours en cours : dix ventes en
+    deux mois devenaient 143 ventes en trois mois.
+    """
+    fins = [v["dates"][1] for v in ventes if v["dates"][1]]
+    if not fins:
+        return FLIPS_MIN
+    debut = min([v["dates"][0] for v in ventes if v["dates"][0]] + fins)
+    periode = max(PERIODE_MIN_RYTHME_J, (max(fins) - debut) / 86400.0)
+    return max(FLIPS_MIN, min(FLIPS_MAX, int(round(len(ventes) / periode * rotation))))
+
+
+def calibrer_depuis_historique(historique_stock):
+    """Estime marge nette, rotation, ticket et rythme à partir des ventes terminées.
+
+    Retourne ``None`` sous ``VENTES_MIN_PROJECTION`` ventes exploitables.
+    """
+    ventes = _ventes_exploitables(historique_stock)
+    if len(ventes) < VENTES_MIN_PROJECTION:
         return None
     marges = [v["marge"] for v in ventes]
     rotations = [v["rotation"] for v in ventes if v["rotation"]]
@@ -355,13 +376,15 @@ def calibrer_depuis_historique(historique_stock):
     rotation = (
         _arrondi(sum(rotations) / len(rotations), 2) if rotations else ROTATION_DEFAUT
     )
+    rotation = max(ROTATION_MIN, min(ROTATION_MAX, rotation))
     ticket = _arrondi(sum(tickets) / len(tickets), 2) if tickets else None
     return dict(
         active=True,
         nb_ventes=len(ventes),
         marge_nette_moyenne_eur=_arrondi(sum(marges) / len(marges), 2),
-        rotation_jours=max(ROTATION_MIN, min(ROTATION_MAX, rotation)),
+        rotation_jours=rotation,
         ticket_moyen_eur=ticket,
+        flips_simultanes=_flips_simultanes_reels(ventes, rotation),
     )
 
 
@@ -515,40 +538,35 @@ def _scenario(nom, capital, horizon, marge, rotation, flips, reinvestir, ticket,
 def simuler_croissance_capital(
     capital_depart: float = 300.0,
     horizon_jours: int = 90,
-    marge_nette_moyenne_eur: float = 28.0,
-    rotation_jours: float = 5.0,
-    flips_simultanes_max: int = 8,
+    marge_nette_moyenne_eur: float | None = None,
+    rotation_jours: float | None = None,
+    flips_simultanes_max: int | None = None,
     reinvestir: bool = True,
     historique_stock: list[dict] | None = None,
 ) -> dict:
     """Projette la croissance du capital flip par flip, jour par jour.
 
-    Si ``historique_stock`` contient au moins 2 ventes terminées, une
-    ``calibration_reelle`` est calculée. Les paramètres encore égaux aux
-    défauts (28 € / 5 j) sont alors remplacés par cette estimation ; toute
-    valeur explicitement différente des défauts est conservée.
+    Un paramètre laissé vide vient des ventes réelles (``calibration_reelle``,
+    à partir de ``VENTES_MIN_PROJECTION`` ventes), sinon des valeurs par défaut.
+    Un paramètre donné est toujours conservé.
     """
     capital = _borner(capital_depart, CAPITAL_MIN, CAPITAL_MAX, CAPITAL_DEFAUT)
     horizon = _borner_int(horizon_jours, HORIZON_MIN, HORIZON_MAX, HORIZON_DEFAUT)
-    marge_in = _borner(marge_nette_moyenne_eur, MARGE_MIN, MARGE_MAX, MARGE_DEFAUT)
-    rotation_in = _borner(rotation_jours, ROTATION_MIN, ROTATION_MAX, ROTATION_DEFAUT)
-    flips = _borner_int(flips_simultanes_max, FLIPS_MIN, FLIPS_MAX, FLIPS_DEFAUT)
     reinvestir = _vrai(reinvestir, True)
 
     calibration = calibrer_depuis_historique(historique_stock)
-    marge_explicite = abs(float(marge_in) - MARGE_DEFAUT) > 1e-9
-    rotation_explicite = abs(float(rotation_in) - ROTATION_DEFAUT) > 1e-9
-    marge = marge_in
-    rotation = rotation_in
+    marge_explicite = marge_nette_moyenne_eur is not None
+    rotation_explicite = rotation_jours is not None
     if calibration:
         if not marge_explicite:
-            marge = _borner(
-                calibration["marge_nette_moyenne_eur"], MARGE_MIN, MARGE_MAX, MARGE_DEFAUT
-            )
+            marge_nette_moyenne_eur = calibration["marge_nette_moyenne_eur"]
         if not rotation_explicite:
-            rotation = _borner(
-                calibration["rotation_jours"], ROTATION_MIN, ROTATION_MAX, ROTATION_DEFAUT
-            )
+            rotation_jours = calibration["rotation_jours"]
+        if flips_simultanes_max is None:
+            flips_simultanes_max = calibration["flips_simultanes"]
+    marge = _borner(marge_nette_moyenne_eur, MARGE_MIN, MARGE_MAX, MARGE_DEFAUT)
+    rotation = _borner(rotation_jours, ROTATION_MIN, ROTATION_MAX, ROTATION_DEFAUT)
+    flips = _borner_int(flips_simultanes_max, FLIPS_MIN, FLIPS_MAX, FLIPS_DEFAUT)
 
     ticket = _ticket_moyen(calibration, historique_stock)
     principal = _simuler_courbe(
@@ -1044,6 +1062,17 @@ def classer_opportunites(annonces: list[dict], *, limite: int = 25) -> dict:
     )
 
 
+_RESULTATS_PROJETES = (
+    "profit_mensuel_estime_eur",
+    "multiplicateur",
+    "jours_pour_doubler",
+    "capital_final_eur",
+    "profit_cumule_eur",
+    "flips_cumules",
+    "roi_pct",
+)
+
+
 def payload_simulation(root, query=None, cfg=None) -> dict:
     """Payload GET /api/croissance/simulation, bornes sûres, stock tolérant."""
     query = query or {}
@@ -1081,6 +1110,15 @@ def payload_simulation(root, query=None, cfg=None) -> dict:
         resultat = simuler_croissance_capital(**kwargs)
     except Exception:
         resultat = simuler_croissance_capital()
+    # Sans assez de ventes, seule une hypothèse écrite par l'utilisateur est calculée.
+    hypothese = all(_nombre(query.get(cle)) is not None for cle in ("marge", "rotation"))
+    disponible = bool(resultat["calibration_reelle"]) or hypothese
+    if not disponible:
+        resultat.update({cle: None for cle in _RESULTATS_PROJETES}, courbe=[], scenarios={})
+    resultat["projection_disponible"] = disponible
+    resultat["hypothese"] = hypothese
+    resultat["nb_ventes_reelles"] = len(_ventes_exploitables(historique))
+    resultat["ventes_min_projection"] = VENTES_MIN_PROJECTION
     resultat["ok"] = True
     resultat["source_stock"] = source
     resultat["nb_articles_stock"] = len(historique)

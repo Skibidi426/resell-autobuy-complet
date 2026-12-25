@@ -22,6 +22,7 @@ DOSSIER_DEFAUT = "sauvegardes"
 GARDER_DEFAUT = 10
 MANIFESTE = "manifest.json"
 SQLITE_NOM = "crm.sqlite"
+JOURNAL_CHECKOUTS = "journal_checkouts.jsonl"
 
 # Fichiers métier autorisés (liste blanche). Tout le reste est ignoré.
 FICHIERS_JSON_METIER = (
@@ -406,6 +407,12 @@ def creer_snapshot(
             cible = tmp / relatif
             if source.name == SQLITE_NOM or source.suffix.lower() == ".sqlite":
                 sqlite_statut = copier_sqlite_atomique(source, cible)
+            elif source.name == JOURNAL_CHECKOUTS:
+                # Le moteur peut ajouter une ligne pendant la copie : on ne garde
+                # que les lignes complètes, la source n'est jamais modifiée.
+                from lecture_checkouts import copier_lignes_completes
+
+                copier_lignes_completes(source, cible)
             else:
                 _copier_fichier(source, cible)
             copies.append((cible, relatif))
@@ -503,6 +510,11 @@ def lister_backups(root=None, dest=None, verifier=True):
 def payload_backups(root, cfg=None, dest=None):
     cfg = cfg or {}
     payload = lister_backups(root, dest=dest, verifier=True)
+    if root is not None:
+        from lecture_checkouts import resume_journal
+
+        # État du journal à sauvegarder, lu sans rien créer.
+        payload["journal_checkouts"] = resume_journal(root)
     payload["dry_run"] = bool(cfg.get("dry_run", True))
     payload["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
     payload["autocop"] = bool(cfg.get("autocop", False))

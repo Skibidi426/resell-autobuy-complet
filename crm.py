@@ -37,7 +37,7 @@ SCHEMA = {
         prix_achat_cts INTEGER, frais_vinted_cts INTEGER,
         cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
         prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
-        created_at REAL, updated_at REAL)""",
+        created_at REAL, updated_at REAL, vendu_at REAL)""",
     "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
         id INTEGER PRIMARY KEY,
         niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
@@ -64,7 +64,7 @@ def database(root):
     root.mkdir(exist_ok=True, parents=True)
     with closing(sqlite3.connect(root / "crm.sqlite", timeout=5)) as db, db:
         db.row_factory = sqlite3.Row
-        preparer_schema(db, SCHEMA)
+        preparer_schema(db, SCHEMA, dict(inventaire=dict(vendu_at="REAL")))
         yield db
 
 
@@ -153,8 +153,8 @@ def ajouter_inventaire(root, data):
             """INSERT INTO inventaire(
                 niche,titre,url,vendeur,prix_achat_cts,frais_vinted_cts,
                 cout_reparation_cts,prix_revente_estime_cts,prix_revente_reel_cts,
-                statut,notes,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                statut,notes,created_at,updated_at,vendu_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 propre["niche"],
                 propre["titre"],
@@ -169,6 +169,7 @@ def ajouter_inventaire(root, data):
                 propre.get("notes") or "",
                 maintenant,
                 maintenant,
+                maintenant if propre.get("statut") == "vendu" else None,
             ),
         )
         ident = cur.lastrowid
@@ -189,8 +190,15 @@ def modifier_inventaire(root, ident, data):
         for cle, valeur in propre.items():
             champs.append(f"{cle}=?")
             valeurs.append(valeur)
-        champs.append("updated_at=?")
-        valeurs.append(_maintenant())
+        maintenant = _maintenant()
+        # Date de la vente, à part : corriger une note plus tard ne doit pas
+        # déplacer la vente dans un autre mois de déclaration.
+        vendu_at = None
+        if propre.get("statut", actuel["statut"]) == "vendu":
+            deja = actuel["statut"] == "vendu"
+            vendu_at = (actuel["vendu_at"] or actuel["updated_at"]) if deja else maintenant
+        champs += ["vendu_at=?", "updated_at=?"]
+        valeurs += [vendu_at, maintenant]
         valeurs.append(int(ident))
         db.execute(f"UPDATE inventaire SET {', '.join(champs)} WHERE id=?", valeurs)
         row = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
