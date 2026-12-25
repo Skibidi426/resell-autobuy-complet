@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -17,7 +19,13 @@ import regles_autocop as R
 from achat import Achat
 from salon_autocop import traiter_commande
 from searcher import config, extraire_photos_annonce
-from vinted_searcher import extraire_photos_html, fiche_vers_json, lire_fiche_html
+from vinted_searcher import (
+    EXTRAIRE_CATALOGUE,
+    LIRE_FICHE,
+    extraire_photos_html,
+    fiche_vers_json,
+    lire_fiche_html,
+)
 from vision_antipiege import (
     _USER_AGENT_PHOTO,
     _RedirectAllowlistVinted,
@@ -180,6 +188,85 @@ class PhotosC7FiltrageEtAutobuy(unittest.IsolatedAsyncioTestCase):
         sain = dict(niche="iphone", photos=[_png_bytes(ecran_normal())])
         ok, motif = await engine.verifier_vision_iphone(sain)
         self.assertTrue(ok)
+
+    async def test_mode_auto_fail_closed_si_photo_illisible_ou_filtree(self):
+        engine = Achat(self.root, self.cfg, None)
+        engine.mode_auto = True
+        illisible = dict(niche="iphone", photos=["https://images1.vinted.net/t/coupe.jpg"])
+        with patch(
+            "vision_antipiege.telecharger_photo_url",
+            side_effect=urllib.error.URLError("reseau"),
+        ):
+            ok, motif = await engine.verifier_vision_iphone(illisible)
+        self.assertFalse(ok)
+        self.assertTrue(motif)
+
+        filtrees = dict(
+            niche="iphone",
+            photos=[
+                "https://www.vinted.fr/assets/logo.svg",
+                "https://127.0.0.1/secret.jpg",
+            ],
+        )
+        ok, motif = await engine.verifier_vision_iphone(filtrees)
+        self.assertFalse(ok)
+        self.assertIn("filtrage", motif)
+
+        engine.mode_auto = False
+        with patch(
+            "vision_antipiege.telecharger_photo_url",
+            side_effect=urllib.error.URLError("reseau"),
+        ):
+            ok, motif = await engine.verifier_vision_iphone(illisible)
+        self.assertTrue(ok)
+        ok, motif = await engine.verifier_vision_iphone(filtrees)
+        self.assertTrue(ok)
+
+        piege = dict(niche="iphone", photos=[_png_bytes(ecran_bande_verte())])
+        engine.mode_auto = True
+        ok, motif = await engine.verifier_vision_iphone(piege)
+        self.assertFalse(ok)
+        self.assertIn("Piège photo détecté", motif)
+
+
+class RegexJsVintedSearcher(unittest.TestCase):
+    def test_chaines_js_sans_double_echappement(self):
+        self.assertIn("/^https:\\/\\//i", EXTRAIRE_CATALOGUE)
+        self.assertIn("/^https:\\/\\//i", LIRE_FICHE)
+        self.assertNotIn("/^https:\\\\/\\\\//i", EXTRAIRE_CATALOGUE)
+        self.assertNotIn("/^https:\\\\/\\\\//i", LIRE_FICHE)
+        self.assertIn("\\.svg", EXTRAIRE_CATALOGUE)
+        self.assertIn("/\\.svg(?:\\?|$)/", LIRE_FICHE)
+        self.assertNotIn("/\\\\.svg", EXTRAIRE_CATALOGUE)
+        self.assertNotIn("/\\\\.svg", LIRE_FICHE)
+
+    def test_scripts_js_compilent_et_excluent_svg(self):
+        node = shutil.which("node")
+        self.assertTrue(node, "node est requis pour valider les regex JS")
+        script = r"""
+const extraire = %s;
+const lire = %s;
+new Function('return (' + extraire + ')')();
+new Function('return (' + lire + ')')();
+const httpsCatalogue = /^https:\/\//i;
+const svgCatalogue = /logo|avatar|sprite|icon|favicon|\.svg/i;
+const svgFiche = /\.svg(?:\?|$)/;
+const httpsFiche = /^https:\/\//i;
+if (!httpsCatalogue.test('https://images1.vinted.net/t/x.jpg')) process.exit(2);
+if (!httpsFiche.test('https://images1.vinted.net/t/x.jpg')) process.exit(3);
+if (!svgCatalogue.test('https://images1.vinted.net/t/logo.svg')) process.exit(4);
+if (!svgFiche.test('https://images1.vinted.net/t/photo.svg')) process.exit(5);
+if (!svgFiche.test('https://images1.vinted.net/t/photo.svg?w=100')) process.exit(6);
+if (svgFiche.test('https://images1.vinted.net/t/photo.jpg')) process.exit(7);
+if (svgFiche.test('https://images1.vinted.net/t/photo\\svg')) process.exit(8);
+""" % (json.dumps(EXTRAIRE_CATALOGUE), json.dumps(LIRE_FICHE))
+        proc = subprocess.run(
+            [node, "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
 class SsrfEtUserAgentPhotos(unittest.TestCase):

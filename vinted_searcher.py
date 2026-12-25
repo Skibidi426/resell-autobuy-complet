@@ -118,7 +118,7 @@ EXTRAIRE_CATALOGUE = r"""() => {
     const img = (carte && carte.querySelector('img')) || a.querySelector('img');
     let photo = attr(img, 'src') || attr(img, 'data-src') || '';
     if (photo.startsWith('//')) photo = 'https:' + photo;
-    if (!/^https:\\/\\//i.test(photo) || /logo|avatar|sprite|icon|favicon|\\.svg/i.test(photo)
+    if (!/^https:\/\//i.test(photo) || /logo|avatar|sprite|icon|favicon|\.svg/i.test(photo)
         || /^(data|blob):/i.test(photo)) photo = '';
     else {
       try {
@@ -266,7 +266,7 @@ LIRE_FICHE = r"""() => {
       || hote === 'vinted.com' || hote.endsWith('.vinted.com');
     if (!okHote) return '';
     const bas = u.toLowerCase();
-    if (/\\.svg(?:\\?|$)/.test(bas) || /logo|avatar|sprite|icon|favicon/.test(bas)) return '';
+    if (/\.svg(?:\?|$)/.test(bas) || /logo|avatar|sprite|icon|favicon/.test(bas)) return '';
     if (hote.includes('assets.vinted.') || hote.startsWith('static-assets.')
         || hote.startsWith('marketplace-web-assets.')) return '';
     return u;
