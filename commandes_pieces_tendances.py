@@ -5,6 +5,9 @@ Chaque commande vérifie ``securite_discord.est_proprietaire_discord``
 """
 from __future__ import annotations
 
+import math
+
+from commandes_capital_diagnostic import repondre_en_prive
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     brancher_arbre,
@@ -19,6 +22,8 @@ def _euros(valeur):
         n = float(valeur or 0.0)
     except (TypeError, ValueError):
         n = 0.0
+    if not math.isfinite(n):
+        return "—"
     return f"{n:,.2f} €".replace(",", " ").replace(".", ",")
 
 
@@ -139,7 +144,7 @@ def embed_tendances(radar):
     details = []
     for fiche in sous[:3]:
         details.append(
-            f"{fiche.get('titre') or fiche.get('niche')} · "
+            f"{discord.utils.escape_markdown(str(fiche.get('titre') or fiche.get('niche')))} · "
             f"{_euros(fiche.get('prix_eur'))} · −{fiche.get('decote_pct')} %"
         )
     for fiche in lots[:2]:
@@ -205,20 +210,24 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_pieces")
                 return
-            from stock_pieces import payload_stock
 
-            try:
+            def calcul():
+                from stock_pieces import normaliser_modele, payload_stock
+
                 query = {}
-                if modele:
-                    query["modele"] = modele
-                stock = payload_stock(_root(), cfg=_cfg_garde(), query=query)
-                carte = embed_pieces(stock)
-            except Exception:
-                await interaction.response.send_message(
-                    "Stock pièces indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+                if modele.strip():
+                    try:
+                        query["modele"] = normaliser_modele(modele)
+                    except ValueError:
+                        return (
+                            "Modèle iPhone inconnu. Exemple : iPhone 13 Pro. "
+                            "Laisse vide pour tout voir."
+                        )
+                return embed_pieces(payload_stock(_root(), cfg=_cfg_garde(), query=query))
+
+            await repondre_en_prive(
+                interaction, calcul, "Stock pièces indisponible pour le moment."
+            )
 
     if not deja_tendances:
 
@@ -232,16 +241,14 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
             if not _autorise(interaction):
                 await _refuser(interaction, "commande_tendances")
                 return
-            from radar_tendances import payload_tendances
 
-            try:
-                radar = payload_tendances(_root(), cfg=_cfg_garde())
-                carte = embed_tendances(radar)
-            except Exception:
-                await interaction.response.send_message(
-                    "Radar tendances indisponible pour le moment.", ephemeral=True
-                )
-                return
-            await interaction.response.send_message(embed=carte, ephemeral=True)
+            def calcul():
+                from radar_tendances import payload_tendances
+
+                return embed_tendances(payload_tendances(_root(), cfg=_cfg_garde()))
+
+            await repondre_en_prive(
+                interaction, calcul, "Radar tendances indisponible pour le moment."
+            )
 
     return tree
