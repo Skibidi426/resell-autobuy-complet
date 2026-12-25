@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 MODELES = (
     "iPhone 11",
@@ -294,7 +295,13 @@ _ETAT_UTILE = re.compile(
 
 
 def normaliser(texte):
-    s = unicodedata.normalize("NFKD", str(texte or ""))
+    return _normaliser(str(texte or ""))
+
+
+@lru_cache(maxsize=512)
+def _normaliser(texte):
+    """Chaque détecteur repart du même texte : il n'est nettoyé qu'une fois."""
+    s = unicodedata.normalize("NFKD", texte)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     return s.replace("\u00a0", " ").replace("\u202f", " ").replace("'", " ").strip()
 
