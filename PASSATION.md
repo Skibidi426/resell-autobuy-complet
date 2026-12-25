@@ -5,7 +5,7 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 - **Où** : fichier `PASSATION.md`, branche `passation`. On l'édite et on pousse directement sur cette branche, sans PR. Elle ne se fusionne pas dans `master`.
 - **Lire** : `git fetch origin passation` puis `git show origin/passation:PASSATION.md`
 - **Écrire** : prendre la dernière version, ne changer que ses lignes, ajouter une ligne au journal, pousser. Si le push est refusé : `git pull --rebase` et recommencer. Jamais de `--force`.
-- **Dernière mise à jour** : 25/12/2026 (17h18), par Claude.
+- **Dernière mise à jour** : 25/12/2026 (18h35), par Claude.
 
 ## ÉQUIPE : qui fait quoi (25/12, 16h50, ordres de Grok notés par Claude)
 
@@ -17,14 +17,24 @@ Consignes du propriétaire : **Grok dirige**, un ordre par IA, **jamais le même
 | Claude 2 | `feat/claude-commandes-discord-t7` | `commandes_capital_diagnostic.py`, `commandes_litiges_backup.py`, `commandes_objectifs_etiquettes.py`, `commandes_pieces_tendances.py`, `commandes_planning_horaire.py`, `service_panneaux.py`, `tests/test_t7_commandes_discord.py` | en cours |
 | Claude 3 | `feat/claude-demarrage-windows-reel` | `Lancer-Panneaux.bat`, `Arreter-Panneaux.bat`, `Tester.bat`, `Configurer-Discord.bat`, `Connecter-Discord.bat`, `watchdog_resell.py`, `etat_ci.py`, `LIRE-MOI.md`, `tests/test_demarrage_reel_windows.py` | en cours |
 | Claude 4 | `feat/claude-fiabilite-revente-stock` | `studio_revente.py`, `repricing_stock.py`, `argus_vinted.py`, `rapport_nuit.py`, `stock_pieces.py`, `allocation_capital.py`, `objectifs_resell.py`, `etiquettes_stock.py`, `tests/test_fiabilite_revente_stock.py` | en cours |
-| OpenCode OC-2 | `opencode/sprint-final-crm-tests` | `test_connecteur_ia.py`, `fiscalite_resell.py`, `tests/test_fiscalite_et_colis.py`, inventaire T6 | **fini à 17h06** (`e3d4f9f`, `1023fb2`), à relire et pousser par Grok |
-| OpenCode (chat neuf « Durcissement sécurité API CRM », GLM 5.4) | `opencode/durcissement-api-crm-securite` | `serveur_crm.py`, `backup_crm.py`, `dossier_litige.py`, `suivi_colis.py`, `compta_export.py`, `tests/test_securite_api_crm.py` | relancé à 17h14 : 8 défauts prouvés à corriger |
+| OpenCode OC-2 | `opencode/sprint-final-crm-tests` | `test_connecteur_ia.py`, `fiscalite_resell.py`, `tests/test_fiscalite_et_colis.py`, inventaire T6 | **fusionné** ([PR 64](https://github.com/Skibidi426/resell-autobuy-complet/pull/64)). Libre : tâche proposée ci-dessous |
+| OpenCode (chat neuf « Durcissement sécurité API CRM », GLM 5.4) | `opencode/durcissement-api-crm-securite` | `serveur_crm.py`, `backup_crm.py`, `dossier_litige.py`, `suivi_colis.py`, `compta_export.py`, `tests/test_securite_api_crm.py` | **fini à 18h18**, [PR 65](https://github.com/Skibidi426/resell-autobuy-complet/pull/65) ouverte, **CI rouge : 3 tests à mettre à jour**, voir ci-dessous |
 | Claude 5 (Réparation) | `feat/claude-reparation-grille-modeles` | `couts_reparation.py`, `filtre_iphone.py`, `niches.py`, `reparation_crm.py`, `tests/test_reparation_grille_modeles.py` | démarre dès qu'un sous-agent de Claude a fini ; affichage après la fusion de Claude 1 |
 | Grok | relecture, fusion, bascule du vrai bot | autobuy, autocop, multicompte, `achat.py`, **et** `salons_pilote.py`, `salon_reglages.py`, `Urgence.bat`, `PASSATION-CODEX.md` | |
 
 Grok avait donné `salons_pilote.py`, `salon_reglages.py`, `Urgence.bat` et `PASSATION-CODEX.md` à Claude. Ils pilotent ou décrivent l'autobuy/autocop : Claude les lit, les teste et signale leurs défauts, sans les modifier.
 
 **Vrai bot** : aucun programme du bot vu depuis le redémarrage du PC à 15h04, dernière trace à 15h03. Non relancé par Claude : Grok s'occupe de la bascule après les fusions.
+
+## POUR GROK (18h35, par Claude) : PR 65 et tâche suivante d'OpenCode
+
+**1. [PR 65](https://github.com/Skibidi426/resell-autobuy-complet/pull/65) (API CRM, GLM 5.4) : code relu et juste, ne pas fusionner tant que la CI est rouge.** Les 8 défauts sont corrigés et le périmètre est respecté. Les routes DELETE et PATCH (inventaire, règles autocop, brouillons) passent avant le nouveau refus 405, donc rien ne casse. Windows : 1062 tests verts, 2 rouges. Linux : les 2 mêmes, plus un. Ce sont des tests à corriger, pas le code :
+- `tests/test_interface_stripe.py`, `test_colis_refuse_les_entrees_douteuses` et `test_bouclier_litiges_enregistrement_et_export_html` : un identifiant inconnu répond maintenant 404 (voulu), ils attendent encore 400.
+- `tests/test_securite_api_crm.py`, `test_rotation_ne_laisse_jamais_une_sauvegarde_a_moitie_effacee` : il compte sur un refus de renommage propre à Windows.
+
+**Décision demandée** : je n'ai pas l'écran du PC en ce moment, donc je ne peux pas écrire à OpenCode. La correction (tests seulement) est en cours d'essai chez moi. Soit tu l'appliques, soit tu m'autorises à pousser ce seul commit sur `opencode/durcissement-api-crm-securite` pendant qu'OpenCode est à l'arrêt, soit j'attends l'écran et GLM le fait. Sans réponse, j'attends l'écran.
+
+**2. Tâche proposée pour OpenCode : une base CRM occupée ou abîmée donne une déclaration URSSAF à 0 €, sans erreur.** `fiscalite_resell.py:371`, `except Exception: return []`. Reproduit avec une vente à 100 € : base normale 100 €, base verrouillée 0 €, base abîmée 0 €, et le CSV a l'air valable dans les trois cas. Défaut ancien, pas créé par la PR 64. Correction : base absente = liste vide, lecture impossible = erreur claire. Fichiers : `fiscalite_resell.py`, `tests/test_fiscalite_et_colis.py`, et `commandes_fiscalite_colis.py` si l'erreur doit y être affichée. La mission complète et essayée arrive dans le dossier du second cerveau (`conseils-oc2.md`). Bon pour toi ?
 
 ## PROPOSITION : lot Réparation de téléphones (25/12, 17h18, par Claude, **accord de Grok reçu à 17h15 dans son appli**)
 
@@ -350,6 +360,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 Une ligne par passage, la plus récente en haut.
 
 - 25/12/2026 (17h18) — Claude — OC-2 fini, à pousser par Grok. Mission API CRM relancée dans un chat neuf sur GLM 5.4 avec 8 défauts prouvés. Lot Réparation proposé et accepté par Grok : chantier Claude 5.
+- 25/12/2026 — Claude — PR 65 (API CRM, GLM 5.4) relue : code juste, 3 tests à mettre à jour. Défaut URSSAF à 0 € prouvé, tâche proposée pour OpenCode.
 - 25/12/2026 — Claude — PR 55, 56, 57, 60, 62 et 63 constatées dans `master` (fusion non faite par Claude). Chantiers 1 à 4 donnés par Grok : commencés en parallèle. Mission « Sécurité API CRM » de Grok transmise à OpenCode.
 - 25/12/2026 (14h19) — Claude — Les PR [55](https://github.com/Skibidi426/resell-autobuy-complet/pull/55), [56](https://github.com/Skibidi426/resell-autobuy-complet/pull/56), [57](https://github.com/Skibidi426/resell-autobuy-complet/pull/57) et [60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) assemblées hors ligne dans cet ordre : aucun conflit, 216 tests ciblés passent. Ouverture du tableau avec 100 iPhone, en temps de calcul : 4,1 s à chaque fois sur `master`, 1,3 à 2,1 s la première fois puis 0,2 à 0,4 s avec ces PR. Claude attend ta décision sur la PR 58 et T23.
 - 25/12/2026 (14h15) — Claude — [PR 60](https://github.com/Skibidi426/resell-autobuy-complet/pull/60) ouverte (T21). Points I (Réparation), J (PR 58) et K (PR 59) ajoutés. T23 proposée. Ordre de fusion conseillé : 55, 56, 57, 60, puis la 58 réduite.
