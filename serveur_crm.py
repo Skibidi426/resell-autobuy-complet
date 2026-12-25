@@ -35,7 +35,7 @@ import json
 from pathlib import Path
 
 from horaires_scan import planning_actif
-from journal_checkout import lister_checkouts, stats_latence
+import lecture_checkouts
 from score_vendeur import stats_vendeurs
 from watchdog_resell import demarrer, snapshot
 
@@ -114,15 +114,18 @@ def payload_historique(root, cfg=None, limite=50):
         n = int(limite)
     except (TypeError, ValueError):
         n = 50
-    rows = lister_checkouts(limite=n, root=root)
+    # Lecture seule : le CRM ne crée ni dossier ni journal (seul le moteur d'achat écrit).
+    toutes = lecture_checkouts.lire_checkouts(root)
     return dict(
         ok=True,
         dry_run=bool(cfg.get("dry_run", True)),
         source_annonces=str(cfg.get("source_annonces", "dossier")),
         autocop=bool(cfg.get("autocop", False)),
         limite=n,
-        checkouts=rows,
-        stats=stats_latence(root=root),
+        lecture_seule=True,
+        journal=lecture_checkouts.resume_journal(root),
+        checkouts=lecture_checkouts.lister(limite=n, rows=toutes),
+        stats=lecture_checkouts.stats(rows=toutes),
     )
 
 
