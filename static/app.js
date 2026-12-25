@@ -1146,6 +1146,8 @@ async function loadReparation() {
   if (!RP.pret) preparerSimulateur(data);
   simulerReparation();
 }
+// Le bénéfice part de la revente retenue ; la cote marché est là pour comparer.
+const coteReparation = x => 'revente ' + eur(x.prix_revente_eur) + (x.cote_marche_eur ? ' · marché ' + eur(x.cote_marche_eur) : '');
 function renderReparation(p) {
   p = p || {};
   const k = p.kpis || {}, risque = k.risque || {};
@@ -1174,7 +1176,7 @@ function renderReparation(p) {
     h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
-    h('td', { class: 'num ' + tone(x.benefice_net_eur), text: x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur) }),
+    h('td', { class: 'num ' + tone(x.benefice_net_eur), title: coteReparation(x) }, x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur), h('div', {}, h('small', { class: 'muted', text: coteReparation(x) }))),
     h('td', { class: 'num', text: eur(x.euro_par_heure) })
   )));
   $('rp-risque-aide').replaceChildren(
@@ -1225,7 +1227,7 @@ function simulerReparation() {
           h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') })),
           h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
           h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
-          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: 'marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
+          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
         )
       ];
       if (r.a_eviter) blocs.push(h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }));

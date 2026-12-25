@@ -184,11 +184,19 @@ def _texte_item(item):
     return " ".join(str(x) for x in morceaux if x)
 
 
+# « Coque iPhone 13 » n'est pas un téléphone ; « iPhone 13 cassé + coque » en est un.
+_ACCESSOIRE_TITRE = re.compile(
+    r"^(?:(?!iphone).)*\b(?:coque|etui|verre trempe|protection ecran|film protection|chargeur|cable)\b.*iphone"
+)
+
+
 def est_ddr5(item):
     niche = str((item or {}).get("niche") or "").strip().lower()
-    if niche in ("ddr5", "ram", "ram_ddr5"):
-        return True
     texte = filtre_iphone.normaliser(_texte_item(item))
+    if niche in ("ddr5", "ram", "ram_ddr5"):
+        # Anciennes lignes : un iPhone refusé était noté niche=ddr5 par défaut.
+        # Sans mention DDR5 et avec un modèle iPhone lu, c'est un téléphone.
+        return bool(_DDR5.search(texte)) or not filtre_iphone.detecter_modele(texte)
     if filtre_iphone.detecter_modele(texte):
         return False
     return bool(_DDR5.search(texte))
@@ -208,6 +216,8 @@ def detecter_modele_item(item):
 
 def est_telephone(item):
     if est_ddr5(item):
+        return False
+    if _ACCESSOIRE_TITRE.search(filtre_iphone.normaliser((item or {}).get("titre") or "")):
         return False
     niche = str((item or {}).get("niche") or "").strip().lower()
     if niche == "iphone":
@@ -455,9 +465,11 @@ def calculer_fiche(
     achat = None if achat_inconnu else _nombre(prix_achat, None)
     if not achat_inconnu and (achat is None or achat < 0):
         raise ValueError("Prix d'achat invalide")
+    stockage = int(stockage_go or 0) or filtre_iphone.detecter_stockage(texte or titre)
+    cote_marche = _arrondi(filtre_iphone.prix_revente_conseille(nom, stockage))
     if prix_revente in (None, ""):
-        stockage = int(stockage_go or 0) or filtre_iphone.detecter_stockage(texte or titre)
-        revente = filtre_iphone.prix_revente_conseille(nom, stockage)
+        # Décision sur la cote prudente ; la cote marché n'est qu'affichée.
+        revente = filtre_iphone.prix_revente(nom, stockage)
     else:
         revente = _nombre(prix_revente, None)
         if revente is None or revente < 0:
@@ -538,6 +550,7 @@ def calculer_fiche(
         temps_minutes=minutes,
         temps_heures=_arrondi(heures, 2),
         prix_revente_eur=_arrondi(revente),
+        cote_marche_eur=cote_marche,
         taux_urssaf=float(taux),
         urssaf_eur=urssaf,
         benefice_net_eur=benefice,
@@ -816,6 +829,31 @@ def _charger_diagnostics(root):
         return []
 
 
+def _diagnostics_pour_item(item, diagnostics, modele=""):
+    """Diagnostics de CE téléphone, récent d'abord : référence lot = id CRM, ou IMEI / n° cité.
+
+    Un contrôle échoué ne s'applique jamais aux autres téléphones du même modèle.
+    """
+    item = item or {}
+    ident = str(item.get("id") or "").strip()
+    texte = _texte_item(item).lower()
+    trouves = []
+    for diag in diagnostics or []:
+        if not isinstance(diag, dict):
+            continue
+        modele_diag = str(diag.get("modele") or "")
+        if modele and modele_diag and modele_diag != modele:
+            continue
+        ref = str(diag.get("reference_lot") or "").strip().lstrip("#")
+        if ident and ref and ref == ident:
+            trouves.append(diag)
+            continue
+        numero = str(diag.get("identifiant") or "").strip().lower()
+        if len(numero) >= 8 and re.search(r"(?<![0-9a-z])" + re.escape(numero) + r"(?![0-9a-z])", texte):
+            trouves.append(diag)
+    return trouves
+
+
 def _cle_dedup(item, source, ident):
     url = str((item or {}).get("url") or "").strip()
     if url:
@@ -1018,11 +1056,7 @@ def collecter_opportunites(root, cfg=None, query=None):
     taux = resoudre_taux_urssaf(root=root, cfg=cfg, taux=filtres["taux_urssaf"])
     stock_index = _stock_pieces_index(root)
     diagnostics = _charger_diagnostics(root)
-    diag_par_modele = {}
-    for diag in diagnostics:
-        modele = str(diag.get("modele") or "")
-        if modele:
-            diag_par_modele.setdefault(modele, diag)
+    diags_rattaches = set()
 
     fiches = []
     vus = set()
@@ -1050,7 +1084,9 @@ def collecter_opportunites(root, cfg=None, query=None):
             if _url_deja_retenue(item):
                 continue
             modele = detecter_modele_item(item)
-            diag = diag_par_modele.get(modele) if modele else None
+            siens = _diagnostics_pour_item(item, diagnostics, modele or "")
+            diags_rattaches.update(str(d.get("id") or "") for d in siens)
+            diag = siens[0] if siens else None
             _ajouter(
                 _fiche_depuis_item(
                     item,
@@ -1063,6 +1099,8 @@ def collecter_opportunites(root, cfg=None, query=None):
             )
         if filtres["historique"] or True:
             for diag in diagnostics:
+                if str(diag.get("id") or "") in diags_rattaches:
+                    continue
                 if diag.get("statut") != "a_reprendre" and not filtres["historique"]:
                     continue
                 if diag.get("statut") == "pret_revente" and not filtres["historique"]:
