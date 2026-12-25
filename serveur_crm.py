@@ -15,6 +15,8 @@ Le bilan nocturne (`/api/rapport/bilan`) et le manifeste PWA (`/manifest.json`)
 suivent le même schéma. Fiscalité URSSAF (`/api/fiscalite/resume`,
 `/api/fiscalite/declaration.csv`) et suivi colis (`/api/colis/suivi`,
 `/api/colis/enregistrer`) sont exposés de la même façon.
+Stock pièces iPhone (`/api/pieces/stock`, `/api/pieces/mouvement`) et radar
+marché (`/api/marche/tendances`) suivent le même schéma.
 """
 from __future__ import annotations
 
@@ -253,6 +255,18 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return payload_suivi(root, cfg=cfg, query=query), 200
     if chemin.startswith("/api/colis/"):
         return {}, 404
+    if chemin == "/api/pieces/stock":
+        from stock_pieces import payload_stock
+
+        return payload_stock(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/pieces/"):
+        return {}, 404
+    if chemin == "/api/marche/tendances":
+        from radar_tendances import payload_tendances
+
+        return payload_tendances(root, cfg=cfg, query=query), 200
+    if chemin.startswith("/api/marche/"):
+        return {}, 404
     return None
 
 
@@ -402,6 +416,14 @@ def traiter_post(chemin, data, root, cfg=None):
         return fiche, 200
     if chemin.startswith("/api/colis/"):
         return {}, 404
+    if chemin == "/api/pieces/mouvement":
+        from stock_pieces import enregistrer_mouvement
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        return enregistrer_mouvement(data, root=root), 200
+    if chemin.startswith("/api/pieces/"):
+        return {}, 404
     return None
 
 
@@ -520,6 +542,16 @@ def routes_get(handler, chemin):
 
         handler.reply(payload_suivi(racine, cfg=handler.server.cfg, query=q))
         return True
+    if chemin == "/api/pieces/stock":
+        from stock_pieces import payload_stock
+
+        handler.reply(payload_stock(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin == "/api/marche/tendances":
+        from radar_tendances import payload_tendances
+
+        handler.reply(payload_tendances(racine, cfg=handler.server.cfg, query=q))
+        return True
     return False
 
 
@@ -554,6 +586,16 @@ def routes_post(handler, chemin, data):
         fiche = enregistrer_colis(data, root=handler.server.root)
         fiche["ok"] = True
         handler.reply(fiche)
+        return True
+    if chemin == "/api/pieces/mouvement":
+        from stock_pieces import enregistrer_mouvement
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(enregistrer_mouvement(data, root=handler.server.root))
+        return True
+    if chemin.startswith("/api/pieces/") or chemin.startswith("/api/marche/"):
+        handler.reply({}, 404)
         return True
     if chemin != "/api/argus/backtest":
         return False
