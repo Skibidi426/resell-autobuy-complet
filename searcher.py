@@ -410,6 +410,16 @@ def extraire_photos_annonce(d):
         texte = str(item or "").strip()
         if not texte or texte in vus:
             continue
+        if texte.startswith(("http://", "https://", "//", "data:", "blob:")):
+            try:
+                from vision_antipiege import est_photo_produit_vinted, _url_photo_normalisee
+
+                if not est_photo_produit_vinted(texte):
+                    continue
+                texte = _url_photo_normalisee(texte)
+            except Exception:
+                if not texte.startswith("https://") and not texte.startswith("//"):
+                    continue
         vus.add(texte)
         propres.append(texte)
         if len(propres) >= 8:

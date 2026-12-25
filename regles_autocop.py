@@ -508,40 +508,50 @@ def lire_pause_urgence_securite(root):
         return True, MOTIF_PAUSE_ILLISIBLE
 
 
-def charger(root, amorcer=True):
-    p = _chemin(root)
+def _etat_depuis_dict(etat):
+    if not isinstance(etat, dict):
+        raise ValueError("etat invalide")
+    etat = dict(etat)
+    etat.setdefault("pause_urgence", False)
+    etat.setdefault("regles", [])
+    etat.setdefault("initialise", True)
+    etat.setdefault("corrompu", False)
+    return etat
+
+
+def _lire_etat_json(chemin):
+    etat = lire_json(chemin)
+    return _etat_depuis_dict(etat)
+
+
+def _texte_json_etat_valide(texte):
     try:
-        etat = lire_json(p)
-        if not isinstance(etat, dict):
-            raise ValueError
-        etat.setdefault("pause_urgence", False)
-        etat.setdefault("regles", [])
-        etat.setdefault("initialise", True)
-        etat.setdefault("corrompu", False)
-        return etat
-    except FileNotFoundError:
-        etat = dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
-        if amorcer:
-            sauvegarder(root, etat)
-        return etat
-    except (OSError, ValueError, json.JSONDecodeError):
-        # Fichier présent mais corrompu : ne jamais relâcher la pause côté sécurité.
-        return _etat_corrompu()
+        data = json.loads(texte)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict)
 
 
-def sauvegarder(root, etat):
+def _chemin_bak(root):
+    p = _chemin(root)
+    return p.with_name(p.name + ".bak")
+
+
+def _charger_bak_valide(root):
+    bak = _chemin_bak(root)
+    try:
+        if not bak.is_file():
+            return None
+        return _lire_etat_json(bak)
+    except (OSError, ValueError, json.JSONDecodeError, FileNotFoundError):
+        return None
+
+
+def _ecrire_etat_principal(root, etat):
+    """Écrit regles_autocop.json sans toucher au .bak."""
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
     p = _chemin(root)
-    if p.exists():
-        try:
-            actuel = p.read_text(encoding="utf-8")
-            bak = p.with_name(p.name + ".bak")
-            tmp_bak = bak.with_name(bak.name + "." + uuid.uuid4().hex + ".tmp")
-            tmp_bak.write_text(actuel, encoding="utf-8")
-            tmp_bak.replace(bak)
-        except OSError:
-            pass
     propre = dict(
         pause_urgence=bool(etat.get("pause_urgence")),
         initialise=True,
@@ -551,6 +561,65 @@ def sauvegarder(root, etat):
     tmp.write_text(json.dumps(propre, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)
     return propre
+
+
+def charger(root, amorcer=True):
+    p = _chemin(root)
+    try:
+        return _lire_etat_json(p)
+    except FileNotFoundError:
+        etat = dict(pause_urgence=False, initialise=True, regles=_regles_defaut())
+        if amorcer:
+            sauvegarder(root, etat)
+        return etat
+    except (OSError, ValueError, json.JSONDecodeError):
+        # Fichier présent mais corrompu : pause forcée. Restaurer le .bak s'il est valide.
+        bak_etat = _charger_bak_valide(root)
+        if bak_etat is not None:
+            restaure = dict(bak_etat)
+            restaure["pause_urgence"] = True
+            restaure["initialise"] = True
+            restaure.setdefault("regles", [])
+            try:
+                _ecrire_etat_principal(root, restaure)
+            except OSError:
+                pass
+            restaure["corrompu"] = True
+            restaure["restaure_bak"] = True
+            restaure["motif"] = MOTIF_PAUSE_ILLISIBLE
+            return restaure
+        return _etat_corrompu()
+
+
+def sauvegarder(root, etat):
+    root = Path(root)
+    root.mkdir(exist_ok=True, parents=True)
+    p = _chemin(root)
+    actuel_valide = False
+    if p.exists():
+        try:
+            actuel = p.read_text(encoding="utf-8")
+            actuel_valide = _texte_json_etat_valide(actuel)
+            # Ne jamais recopier un fichier corrompu (ni un contenu vide de secours) dans le .bak.
+            if actuel_valide:
+                bak = p.with_name(p.name + ".bak")
+                tmp_bak = bak.with_name(bak.name + "." + uuid.uuid4().hex + ".tmp")
+                tmp_bak.write_text(actuel, encoding="utf-8")
+                tmp_bak.replace(bak)
+        except OSError:
+            pass
+        if not actuel_valide:
+            bak_etat = _charger_bak_valide(root)
+            # Corruption sans .bak valide : ne rien écraser, rester fail-closed.
+            if bak_etat is None:
+                return dict(
+                    pause_urgence=True,
+                    initialise=True,
+                    regles=[],
+                    corrompu=True,
+                    motif=MOTIF_PAUSE_ILLISIBLE,
+                )
+    return _ecrire_etat_principal(root, etat)
 
 
 def lister_regles(root):
@@ -576,7 +645,8 @@ def upsert(root, data):
             fusion.update(propre)
             fusion = valider_regle(fusion)
             motif = motif_refus_autocop_regle(fusion)
-            if motif:
+            # Une règle iPhone autocop héritée peut être désactivée, jamais réactivée.
+            if motif and fusion.get("actif"):
                 raise ValueError(motif)
             regs.append(fusion)
             remplace = True
@@ -626,9 +696,19 @@ def activer_preset(root, ident, actif=True, mode=None):
 
 def pause_urgence(root, actif=True):
     etat = charger(root)
+    # Corruption sans .bak valide : lever la pause ne doit rien réécrire.
+    if (
+        not actif
+        and etat.get("corrompu")
+        and not etat.get("restaure_bak")
+        and not (etat.get("regles") or [])
+    ):
+        return True
     etat["pause_urgence"] = bool(actif)
     sauvegarder(root, etat)
-    return etat["pause_urgence"]
+    if not actif and etat.get("corrompu") and not etat.get("restaure_bak"):
+        return True
+    return bool(actif)
 
 
 def _jour():

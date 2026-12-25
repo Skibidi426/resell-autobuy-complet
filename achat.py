@@ -769,14 +769,27 @@ class Achat:
         except Exception:
             LOG.warning("Journal checkout indisponible")
 
-    def _photos_annonce(self, x):
+    def _photos_annonce_brutes(self, x):
         if not isinstance(x, dict):
             return []
         for cle in ("photos", "photo_urls", "images", "photo", "image"):
             val = x.get(cle)
             if val:
-                return val
+                if isinstance(val, (list, tuple)):
+                    return list(val)
+                return [val]
         return []
+
+    def _photos_annonce(self, x):
+        bruts = self._photos_annonce_brutes(x)
+        if not bruts:
+            return []
+        try:
+            from vision_antipiege import filtrer_sources_photos
+
+            return filtrer_sources_photos(bruts)
+        except Exception:
+            return bruts
 
     async def verifier_vision_iphone(self, x):
         """Anti-piège photo. Désactivable, sans clé API. Piège détecté = arrêt."""
@@ -784,18 +797,49 @@ class Achat:
             return True, ""
         if not self.cfg.get("vision_antipiege", True):
             return True, ""
+        bruts = self._photos_annonce_brutes(x)
         photos = self._photos_annonce(x)
         if not photos:
+            # Aucune photo sur la fiche : repli historique. Photos présentes mais
+            # toutes filtrées / hors produit : AUTOBUY manuel OK, auto fail-closed.
+            if bruts and self.mode_auto:
+                return False, "Vision anti-piège : photos absentes après filtrage. Aucun paiement auto."
             return True, ""
         try:
-            from vision_antipiege import analyser_photos_iphone, fusionner_verdict_iphone
+            from vision_antipiege import (
+                _SIGNAUX_PHOTO_NON_ANALYSABLE,
+                analyser_photos_iphone,
+                fusionner_verdict_iphone,
+            )
 
-            photo = analyser_photos_iphone(photos, cfg=self.cfg)
+            # Téléchargements HTTP synchrones : hors boucle asyncio pour ne pas geler le bot.
+            photo = await asyncio.to_thread(analyser_photos_iphone, photos, cfg=self.cfg)
             fusion = fusionner_verdict_iphone(x, photo)
         except Exception:
-            # Timeout / réseau : jamais de crash checkout. DDR5 n'arrive pas ici.
+            # Timeout / réseau : jamais de crash checkout. Un clic AUTOBUY manuel
+            # ne doit pas être bloqué par une photo illisible.
+            if not self.mode_auto:
+                return True, ""
             return False, "Vision anti-piège indisponible. Validation manuelle. Aucun paiement."
-        if fusion.get("blocage_autocop") or fusion.get("risque") == "eleve" or not fusion.get("ok", True):
+        photo_v = fusion.get("verdict_photo") if isinstance(fusion.get("verdict_photo"), dict) else {}
+        signaux = list(fusion.get("signaux") or []) + list(photo_v.get("signaux") or [])
+        piege_reel = bool(
+            fusion.get("blocage_autocop")
+            or fusion.get("risque") == "eleve"
+            or photo_v.get("risque") == "eleve"
+        )
+        if piege_reel:
+            return False, "Piège photo détecté. Validation manuelle. Aucun paiement."
+        non_analysable = any(s in _SIGNAUX_PHOTO_NON_ANALYSABLE or s == "aucune_photo_produit" for s in signaux)
+        if non_analysable and not piege_reel:
+            # Photo illisible, téléchargement raté ou hors produit : pas un piège.
+            # AUTOBUY manuel reste possible ; le mode auto reste fail-closed.
+            if not self.mode_auto:
+                return True, ""
+            return False, "Vision anti-piège : photos illisibles ou rejetées. Aucun paiement auto."
+        if not fusion.get("ok", True):
+            if not self.mode_auto:
+                return True, ""
             return False, "Piège photo détecté. Validation manuelle. Aucun paiement."
         if fusion.get("action") == "validation_manuelle" and self.mode_auto:
             return False, "Vision prudente : validation manuelle. Aucun paiement auto."
