@@ -455,7 +455,9 @@ function renderBudget(o) {
 const ETATS = { stale: 'sans signal', pause: 'en pause', bloque: 'bloqué', profil_present: 'profil présent' };
 const motEtat = s => ETATS[s] || String(s || '—').replace(/_/g, ' ');
 const PILL_TONE = { ok: 'ok', warn: 'pause', bad: 'ko' };
-function statutTone(s) { return s === 'ok' ? 'ok' : (s === 'stale' || s === 'pause' || s === 'inconnu') ? 'warn' : s ? 'bad' : 'neutral'; }
+// Santé système : ok = vert, pause = orange, tout le reste (ko, erreur, sans signal, valeur absente) = ko rouge. Jamais « inconnu ».
+function statutTone(s) { return s === 'ok' ? 'ok' : s === 'pause' ? 'warn' : 'bad'; }
+function etatConnu(s) { const v = String(s || '').trim().toLowerCase(); return !v || v === 'inconnu' || v === 'stale' ? 'ko' : v; }
 function renderSante(o, sante, regles) {
   const al = (sante && sante.alertes) || {};
   const nbAl = (al.captcha || 0) + (al['3ds'] || 0) + (al.expiration_session || 0);
@@ -476,8 +478,9 @@ function renderSante(o, sante, regles) {
   if (o) {
     const s = o.sante || {};
     for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord']) {
-      const it = s[nom] || { statut: 'inconnu' };
-      const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(it.statut)] || ''), text: nom.replace(/_/g, ' ') + ' · ' + motEtat(it.statut) });
+      const it = s[nom] || { statut: 'ko' };
+      const etat = etatConnu(it.statut);
+      const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(etat)] || ''), text: nom.replace(/_/g, ' ') + ' · ' + motEtat(etat) });
       if (it.age_s !== undefined) p.title = 'Dernier signal ' + duree(it.age_s);
       box.append(p);
     }
@@ -2281,9 +2284,10 @@ async function loadSysteme(force) {
     const comps = o.sante || {};
     const noms = Array.from(new Set(['searcher', 'edge_recherche', 'edge_achat', 'discord', ...Object.keys(comps)]));
     $('sys-composants').replaceChildren(h('div', { class: 'dl' }, noms.map(n => {
-      const c = comps[n] || { statut: 'inconnu' };
-      return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(c.statut) }), n.replace(/_/g, ' ')),
-        h('b', {}, badge(motEtat(c.statut), statutTone(c.statut)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
+      const c = comps[n] || { statut: 'ko' };
+      const etat = etatConnu(c.statut);
+      return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(etat) }), n.replace(/_/g, ' ')),
+        h('b', {}, badge(motEtat(etat), statutTone(etat)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
     })));
   }
   if (alertes) {

@@ -424,6 +424,12 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
                 )
             except Exception:
                 pass
+            if getattr(engine, "edge_ctx", None):
+                # Battement régulier : un Edge d'achat fermé passe en ko, sinon il reste ok.
+                if engine.edge_achat_vivant():
+                    engine.noter_sante_edge("ok", "prêt")
+                else:
+                    engine.noter_sante_edge("ko", "navigateur fermé")
         # Boucle ~50 ms : réaction quasi instantanée à l'import.
         reste = 0.05 - (time.perf_counter() - t)
         if reste > 0:
@@ -482,7 +488,12 @@ async def main():
         if permitted(cfg):
             import edge_projet
 
-            pw_stop, ctx, page = await edge_projet.ouvrir()
+            try:
+                pw_stop, ctx, page = await edge_projet.ouvrir()
+            except Exception as exc:
+                # Edge d'achat non ouvert : la santé le dit tout de suite (ko), jamais « inconnu ».
+                engine.noter_sante_edge("ko", f"ouverture Edge impossible : {type(exc).__name__}")
+                raise
             await asyncio.to_thread(
                 input,
                 "Connecte-toi à Vinted dans la fenêtre Edge du projet (une seule fois, la session reste) puis Entrée. ",
@@ -490,6 +501,8 @@ async def main():
             engine.edge_ctx = (pw_stop, ctx)
             engine.pw_context = ctx
             engine.page = page
+            # Edge d'achat prêt dès le démarrage, sans attendre un premier checkout.
+            engine.noter_sante_edge("ok", "prêt")
         ready = mp.Event()
         autobuy_queue = mp.Queue()
         dashboard = mp.Process(
@@ -703,6 +716,7 @@ async def main():
                 import edge_projet
 
                 await edge_projet.fermer(*engine.edge_ctx)
+                engine.noter_sante_edge("ko", "arrêté")
 
 
 if __name__ == "__main__":
