@@ -1,425 +1,411 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr" data-theme="light">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0A2540">
 <title>Resell CRM · Autobuy</title>
-<style>
-:root{--bg:#0f1419;--panel:#171e27;--line:#2a3644;--txt:#e8eef4;--muted:#93a4b5;--acc:#3dd6c6;--acc2:#1f8f84;--bad:#e35d6a;--warn:#e0b15a;--ok:#6fd39a;--side:240px}
-html[data-theme=light]{--bg:#f3f6f8;--panel:#fff;--line:#d5e0df;--txt:#192f37;--muted:#53646b;--acc:#006e63;--acc2:#185450;--bad:#a32b34;--warn:#9e3b16;--ok:#075147}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",sans-serif;min-height:100vh}
-.app{display:grid;grid-template-columns:var(--side) 1fr;min-height:100vh}
-aside{background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:8px}
-aside h1{font-size:18px;margin:0 0 8px;letter-spacing:-.4px}
-aside button.nav{background:transparent;color:var(--txt);border:0;text-align:left;padding:10px 12px;border-radius:10px;cursor:pointer;font:inherit}
-aside button.nav.actif,aside button.nav:hover{background:#243140}html[data-theme=light] aside button.nav.actif,html[data-theme=light] aside button.nav:hover{background:#e7f3f1}
-main{padding:20px 22px 40px}
-header.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
-header.top h2{margin:0 auto 0 0;font-size:22px}
-button,a.btn{font:inherit;font-weight:650;cursor:pointer;background:var(--acc2);border:0;color:#fff;border-radius:9px;padding:8px 13px;text-decoration:none}
-button.alt,a.alt{background:transparent;color:var(--txt);border:1px solid var(--line)}
-#stop{background:var(--bad)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.kpi,section,article,.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
-.kpi b{display:block;font-size:22px;color:var(--acc);margin-top:4px}
-.muted,small,p{color:var(--muted)}
-.sante{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.pill{border-radius:999px;padding:4px 10px;border:1px solid var(--line);font-size:13px}
-.pill.ok{color:var(--ok)}.pill.stale,.pill.pause{color:var(--warn)}.pill.bloque,.pill.ko{color:var(--bad)}
-table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-input,select,textarea{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--txt);padding:8px;border-radius:8px;font:inherit}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row label{flex:1;min-width:140px}
-.kanban{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
-.kanban h3{margin:0 0 8px;font-size:14px}
-dialog{border:1px solid var(--line);background:var(--panel);color:var(--txt);border-radius:14px;padding:18px;width:min(560px,96%)}
-dialog::backdrop{background:#0008}
-#toast{background:#1d3b36;color:#baf3e6;border-radius:8px;padding:8px}html[data-theme=light] #toast{background:#dff3ea;color:#075147}
-#toast:empty{display:none}#mode{background:#1d3b36;color:#baf3e6;border-radius:8px;padding:6px 10px}
-.hidden{display:none !important}#list article{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0}
-#list article div{flex:1;min-width:215px}.price{font-size:20px;color:var(--acc)}
-.legacy{margin-top:18px}
-#studio-apercu{max-width:280px;border-radius:12px;border:1px solid var(--line);display:block;margin-top:8px}
-#brouillons article{margin:10px 0}
-@media(max-width:860px){.app{grid-template-columns:1fr}aside{flex-direction:row;flex-wrap:wrap}}
-</style>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23635BFF'/%3E%3Cpath d='M9 21.5 14 11l4 7 2.5-4L24 21.5' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/stripe.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-cockpit" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-journal" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-argus" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6M9 16h3"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
+  <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.5 12h11L21 7H6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M20.8 11A8.5 8.5 0 0 0 12 4.5 8.5 8.5 0 0 0 3.2 11"/><path d="M2 14h5l2-4 3 7 2-3h8"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.5a6.5 6.5 0 0 1 3 5.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2Z"/><path d="M10 21h4"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M4 4h16"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5-12-7.5Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M14 4v3M19 9h-3M18 5l-2 2M9 4l.8 1.8L12 6.5l-2.2.8L9 9l-.8-1.7L6 6.5l2.2-.7L9 4Z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 20v-5h-5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 9h6v6H9z"/><path d="M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9Zm6 0V6.5A2.5 2.5 0 1 1 17.5 9H15Zm0 6v2.5a2.5 2.5 0 1 0 2.5-2.5H15Zm-6 0v2.5A2.5 2.5 0 1 1 6.5 15H9Z"/></symbol>
+</svg>
+
 <div class="app">
-<aside>
-  <h1>Resell CRM</h1>
-  <button class="nav" data-tab="overview">Vue d'ensemble</button>
-  <button class="nav actif" data-tab="flux">Flux Live & Scores</button>
-  <button class="nav" data-tab="stock">Inventaire & P&L</button>
-  <button class="nav" data-tab="niches">Niches</button>
-  <button class="nav" data-tab="regles">Règles Autocop & Presets</button>
-  <button class="nav" data-tab="revente">Studio Revente & Brouillons</button>
-  <button class="nav" data-tab="alertes">Alertes & Sécurité</button>
-  <button class="nav" data-tab="export">Export CSV</button>
-  <div style="margin-top:auto" class="muted">Local · 127.0.0.1</div>
+<aside class="sidebar" aria-label="Navigation">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M9 21.5 14 11l4 7 2.5-4L24 21.5"/></svg></span>
+    <span class="brand-text"><strong>Resell CRM</strong><small>Autobuy · local</small></span>
+  </div>
+  <button type="button" class="search-trigger" id="palette-open"><svg class="ico"><use href="#i-search"/></svg><span>Rechercher, agir…</span><kbd>Ctrl K</kbd></button>
+  <nav class="nav-groups">
+    <p class="nav-label">Pilotage</p>
+    <button type="button" class="nav actif" data-view="cockpit" data-key="1"><svg class="ico"><use href="#i-cockpit"/></svg><span>Cockpit live</span><em class="nav-count" id="nav-live"></em></button>
+    <button type="button" class="nav" data-view="journal" data-key="2"><svg class="ico"><use href="#i-journal"/></svg><span>Journal des décisions</span></button>
+    <button type="button" class="nav" data-view="bilan" data-key="3"><svg class="ico"><use href="#i-moon"/></svg><span>Bilan nocturne</span></button>
+    <p class="nav-label">Commerce</p>
+    <button type="button" class="nav" data-view="stock" data-key="4"><svg class="ico"><use href="#i-box"/></svg><span>Stock &amp; P&amp;L</span><em class="nav-count" id="nav-stock"></em></button>
+    <button type="button" class="nav" data-view="revente" data-tab="revente" data-key="5"><svg class="ico"><use href="#i-studio"/></svg><span>Studio Revente</span></button>
+    <button type="button" class="nav" data-view="argus" data-key="6"><svg class="ico"><use href="#i-argus"/></svg><span>Argus &amp; réparation</span></button>
+    <button type="button" class="nav" data-view="export" data-key="7"><svg class="ico"><use href="#i-receipt"/></svg><span>Compta &amp; export</span></button>
+    <p class="nav-label">Automatisation</p>
+    <button type="button" class="nav" data-view="regles" data-key="8"><svg class="ico"><use href="#i-bolt"/></svg><span>Règles Autocop</span><em class="nav-count warn" id="nav-pause"></em></button>
+    <button type="button" class="nav" data-view="checkouts" data-key="9"><svg class="ico"><use href="#i-cart"/></svg><span>Checkouts</span></button>
+    <button type="button" class="nav" data-view="niches"><svg class="ico"><use href="#i-layers"/></svg><span>Niches</span></button>
+    <p class="nav-label">Système</p>
+    <button type="button" class="nav" data-view="alertes"><svg class="ico"><use href="#i-pulse"/></svg><span>Santé &amp; alertes</span><em class="nav-count bad" id="nav-alertes"></em></button>
+    <button type="button" class="nav" data-view="vendeurs"><svg class="ico"><use href="#i-users"/></svg><span>Vendeurs</span></button>
+  </nav>
+  <div class="side-foot">
+    <div class="env" id="env"><span class="dot" id="env-dot"></span><span id="env-txt">Connexion…</span></div>
+    <small class="muted">127.0.0.1 · <span id="env-port"></span></small>
+  </div>
 </aside>
-<main>
-<header class="top">
-  <h2 id="titre">Flux Live & Scores</h2>
-  <strong id="mode">Connexion…</strong>
-  <button class="alt" id="theme">Thème</button>
-  <button class="alt" id="notify">Notifications Edge</button>
-  <button id="stop">Arrêt d'urgence</button>
+
+<main class="main">
+<header class="topbar">
+  <div class="crumbs"><span class="muted">Resell CRM</span><span class="sep">/</span><h1 id="titre">Cockpit live</h1></div>
+  <div class="top-actions">
+    <strong id="mode" class="mode">Connexion…</strong>
+    <span class="sync" id="sync" title="Dernière synchronisation"></span>
+    <button type="button" class="btn ghost icon-only" id="theme" title="Basculer le thème" aria-label="Basculer le thème"><svg class="ico theme-sun"><use href="#i-sun"/></svg><svg class="ico theme-moon"><use href="#i-moon"/></svg></button>
+    <button type="button" class="btn ghost icon-only" id="notify" title="Notifications Edge" aria-label="Notifications Edge"><svg class="ico"><use href="#i-bell"/></svg></button>
+    <button type="button" class="btn danger" id="stop"><svg class="ico"><use href="#i-power"/></svg>Arrêt d'urgence</button>
+  </div>
 </header>
-<p id="status">Recherche du service local…</p>
-<div id="toast" role="status"></div>
+<div class="statusbar" id="statusbar"><span class="pulse" aria-hidden="true"></span><p id="status">Recherche du service local…</p></div>
 
-<section id="tab-overview" class="hidden">
+<div class="content">
+
+<!-- ============ COCKPIT ============ -->
+<section class="view" id="view-cockpit" data-title="Cockpit live">
   <div class="kpis" id="kpis"></div>
-  <div class="sante" id="sante"></div>
+  <div class="grid-cockpit">
+    <div class="col">
+      <div class="card feed-card">
+        <div class="card-head">
+          <div class="card-title"><h2>Veille live</h2><span class="live-dot" aria-hidden="true"></span><strong id="stat" class="muted"></strong></div>
+          <div class="card-tools" id="feed-tools">
+            <button type="button" class="btn ghost sm" id="hist"><svg class="ico"><use href="#i-history"/></svg>Historique</button>
+            <button type="button" class="btn ghost sm" id="import-open"><svg class="ico"><use href="#i-plus"/></svg>Importer</button>
+            <button type="button" class="btn primary sm" id="demo" hidden><svg class="ico"><use href="#i-play"/></svg>Essai fictif</button>
+          </div>
+        </div>
+        <div id="list" class="feed" aria-live="polite"></div>
+        <div class="card-foot"><button type="button" class="btn ghost sm" id="next" hidden>Plus anciennes</button></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title"><h2>Activité de détection</h2><span class="muted" id="activity-sub">100 derniers événements</span></div>
+          <div class="legend" id="activity-legend"></div>
+        </div>
+        <div class="chart" id="activity-chart"></div>
+      </div>
+    </div>
+    <div class="col side">
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Budget du jour</h2></div><span class="badge neutral" id="budget-plafond"></span></div>
+        <div id="budget"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Santé système</h2></div><button type="button" class="btn ghost sm" data-go="alertes">Détails</button></div>
+        <div id="health"></div>
+        <div class="sante" id="sante"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Pipeline stock</h2></div><button type="button" class="btn ghost sm" data-go="stock">Ouvrir</button></div>
+        <div id="pipeline"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Meilleures affaires · 12 h</h2></div><button type="button" class="btn ghost sm" data-go="bilan">Bilan</button></div>
+        <div id="top-deals"></div>
+      </div>
+    </div>
+  </div>
 </section>
 
-<section id="tab-flux">
-  <div class="row">
-    <label>Niche<select id="f-niche"><option value="">Toutes</option><option>ddr5</option><option>iphone</option></select></label>
-    <label>Décision<select id="f-decision"><option value="">Toutes</option><option>deal</option><option>rejete</option><option>alerte</option><option>achete</option></select></label>
-    <label>Recherche<input id="f-q" placeholder="titre, vendeur…"></label>
-    <button class="alt" id="f-go">Filtrer</button>
+<!-- ============ JOURNAL ============ -->
+<section class="view" id="view-journal" data-title="Journal des décisions" hidden>
+  <div class="toolbar">
+    <label class="field inline"><span>Niche</span><select id="f-niche"><option value="">Toutes</option><option value="ddr5">DDR5</option><option value="iphone">iPhone</option></select></label>
+    <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option>deal</option><option>autobuy</option><option>alerte</option><option>achete</option><option>rejete</option></select></label>
+    <label class="field inline grow"><span>Recherche</span><input id="f-q" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
+    <button type="button" class="btn" id="f-go"><svg class="ico"><use href="#i-filter"/></svg>Filtrer</button>
   </div>
-  <div id="flux"></div>
-  <div class="legacy">
-    <details id="add"><summary>Importer une annonce</summary>
-    <form id="in"><label>Adresse de la fiche Vinted France<input required name="url" type="url" placeholder="https://www.vinted.fr/items/…"></label><div id="fields"></div><button>Analyser</button><output></output></form></details>
-    <nav class="row"><strong id="stat"></strong><button id="demo" hidden>Essai fictif</button><button class="alt" id="hist">Historique</button></nav>
-    <div id="list"></div><button id="next" hidden>Plus anciennes</button>
+  <div class="chips" id="flux-chips"></div>
+  <div class="card flush"><div class="table-wrap"><table class="table" id="flux"><thead><tr><th>Heure</th><th>Annonce</th><th>Niche</th><th>Décision</th><th>Raison</th><th class="num">Prix</th><th class="num">€/Go</th><th>Score</th><th>Vendeur</th><th class="num">Détection</th></tr></thead><tbody></tbody></table></div></div>
+</section>
+
+<!-- ============ BILAN ============ -->
+<section class="view" id="view-bilan" data-title="Bilan nocturne" hidden>
+  <div class="toolbar">
+    <div class="segmented" id="bilan-heures" role="group" aria-label="Fenêtre">
+      <button type="button" data-h="6">6 h</button><button type="button" data-h="12" class="on">12 h</button><button type="button" data-h="24">24 h</button><button type="button" data-h="48">48 h</button>
+    </div>
+    <span class="muted" id="bilan-fenetre"></span>
+  </div>
+  <div class="kpis" id="bilan-kpis"></div>
+  <div class="grid-bilan">
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Meilleures affaires</h2></div></div><div class="table-wrap"><table class="table" id="bilan-top"><thead><tr><th>Annonce</th><th>Niche</th><th class="num">Prix</th><th class="num">Argus</th><th class="num">Marge est.</th><th>Score</th><th class="num">Détection</th><th></th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Surveillance</h2></div></div><div id="bilan-sys"></div></div>
   </div>
 </section>
 
-<section id="tab-stock" class="hidden">
-  <div class="row">
-    <button id="add-deal">Ajouter un deal</button>
-    <label>Statut<select id="s-statut"><option value="">Tous</option></select></label>
+<!-- ============ STOCK ============ -->
+<section class="view" id="view-stock" data-title="Stock &amp; P&amp;L" hidden>
+  <div class="toolbar">
+    <button type="button" class="btn primary" id="add-deal"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un deal</button>
+    <label class="field inline"><span>Statut</span><select id="s-statut"><option value="">Tous</option></select></label>
+    <span class="muted hint">Glisse une carte d'une colonne à l'autre pour changer son statut.</span>
   </div>
   <div class="kpis" id="pnl"></div>
   <div class="kanban" id="kanban"></div>
-  <div style="overflow:auto;margin-top:12px"><table id="stock"><thead><tr><th>Titre</th><th>Niche</th><th>Achat</th><th>Coût</th><th>Statut</th><th>Marge</th><th></th></tr></thead><tbody></tbody></table></div>
+  <div class="grid-2">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Marge par deal</h2><span class="muted">réalisée ou latente</span></div><div class="legend" id="marge-legend"></div></div><div id="marge-chart"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Capital immobilisé par étape</h2></div></div><div id="capital"></div></div>
+  </div>
+  <div class="card flush"><div class="table-wrap"><table class="table" id="stock"><thead><tr><th>Titre</th><th>Niche</th><th class="num">Achat</th><th class="num">Coût total</th><th>Statut</th><th class="num">Marge</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
-<section id="tab-niches" class="hidden"><div id="niches"></div></section>
-<section id="tab-regles" class="hidden">
-  <div class="row">
-    <button id="pause-autocop">Pause d'urgence Autocop</button>
-    <button class="alt" id="reprendre-autocop">Reprendre les règles</button>
-  </div>
-  <p class="muted">Les presets iPhone restent inactifs tant que tu ne les actives pas. DDR5 est en autobuy par défaut. Synchronisé avec <code>regles_autocop.json</code> et Discord.</p>
-  <h3>Presets 1-clic</h3>
-  <div class="row" id="presets"></div>
-  <h3>Règles actives</h3>
-  <div id="regles-liste"></div>
-  <h3>Simulateur Anti-Pièges</h3>
-  <div class="card">
-    <div class="row">
-      <label>Prix (€)<input id="sim-prix" inputmode="decimal" placeholder="90"></label>
-      <label>Avis vendeur<input id="sim-avis" inputmode="numeric" placeholder="12"></label>
-      <label>Note vendeur<input id="sim-note" inputmode="decimal" placeholder="4.8"></label>
+<!-- ============ STUDIO ============ -->
+<section class="view" id="view-revente" data-title="Studio Revente" hidden>
+  <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</span><span class="badge neutral" id="ia-statut"></span></div>
+  <div class="grid-studio">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Article</h2></div></div>
+      <div class="form-grid">
+        <label class="field span-2"><span>Article CRM</span><select id="rv-deal"><option value="">Formulaire libre</option></select></label>
+        <label class="field"><span>Niche</span><select id="rv-niche"><option>ddr5</option><option>iphone</option></select></label>
+        <label class="field"><span>État</span><select id="rv-etat"><option value="">À préciser</option><option>Neuf</option><option>Très bon état</option><option>Bon état</option><option>Satisfaisant</option><option>Pour pièces</option></select></label>
+        <label class="field"><span>Ratio photo</span><select id="rv-ratio"><option value="4:5">4:5 · portrait</option><option value="1:1">1:1 · carré</option></select></label>
+        <label class="field span-2"><span>Titre / modèle</span><input id="rv-titre" maxlength="250" placeholder="DDR5 16 Go DIMM ou iPhone 13 128Go"></label>
+        <label class="field span-2"><span>Notes / état</span><textarea id="rv-notes" maxlength="2000" rows="3" placeholder="Testé, batterie neuve, envoi soigné"></textarea></label>
+        <label class="field"><span>Prix d'achat (€)</span><input id="rv-achat" inputmode="decimal" placeholder="60"></label>
+        <label class="field"><span>Coût pièces (€)</span><input id="rv-pieces" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="rv-generer"><svg class="ico"><use href="#i-wand"/></svg>Générer l'annonce</button>
+        <button type="button" class="btn" id="rv-sauver">Sauver le brouillon</button>
+      </div>
+      <div class="divider"></div>
+      <div class="form-grid">
+        <label class="field span-2"><span>Photo réelle</span><input id="rv-photo" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <label class="check"><input id="rv-badge" type="checkbox"> Badge « Testé &amp; vérifié »</label>
+        <button type="button" class="btn" id="rv-studio"><svg class="ico"><use href="#i-studio"/></svg>Préparer la photo studio</button>
+      </div>
     </div>
-    <label>Titre<input id="sim-titre" maxlength="250" placeholder="iPhone 13 128Go"></label>
-    <label>Description<textarea id="sim-desc" maxlength="5000" placeholder="Batterie 91%, Face ID OK, aucun défaut, écran intact"></textarea></label>
-    <button id="sim-go">Simuler</button>
-    <div id="sim-out" class="card" style="margin-top:10px"></div>
+    <div class="col">
+      <div class="card listing">
+        <div class="card-head"><div class="card-title"><h2>Aperçu de l'annonce</h2></div>
+          <div class="card-tools"><button type="button" class="btn ghost sm" id="rv-copy-titre"><svg class="ico"><use href="#i-copy"/></svg>Titre</button><button type="button" class="btn ghost sm" id="rv-copy-desc"><svg class="ico"><use href="#i-copy"/></svg>Description</button></div></div>
+        <div class="listing-body">
+          <div class="listing-photo"><img id="studio-apercu" alt="Photo studio" hidden><span class="listing-ph" id="studio-ph">Photo studio</span></div>
+          <div class="listing-text">
+            <label class="field"><span>Titre Vinted</span><input id="rv-out-titre" maxlength="80" readonly></label>
+            <label class="field"><span>Description</span><textarea id="rv-out-desc" rows="9" readonly></textarea></label>
+            <p id="rv-meta" class="muted"></p>
+          </div>
+        </div>
+      </div>
+      <div class="card"><div class="card-head"><div class="card-title"><h2>Courbe de prix</h2><span class="muted">vente rapide → marge max</span></div></div><div id="rv-courbe"><p class="empty">Génère une annonce pour estimer le prix de revente.</p></div></div>
+    </div>
+  </div>
+  <div class="card"><div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2></div></div><div id="brouillons" class="draft-grid"></div></div>
+</section>
+
+<!-- ============ ARGUS ============ -->
+<section class="view" id="view-argus" data-title="Argus &amp; réparation" hidden>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Argus Vinted dynamique</h2><span class="muted">médiane, ventes rapides (p25) et prix max conseillé</span></div></div><div id="argus"></div></div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Calculateur de flip iPhone</h2></div></div>
+      <div class="form-grid">
+        <label class="field span-2"><span>Modèle</span><select id="rep-modele"></select></label>
+        <label class="field"><span>Prix d'achat (€)</span><input id="rep-achat" inputmode="decimal" value="180"></label>
+        <label class="field"><span>Revente estimée (€)</span><input id="rep-revente" inputmode="decimal" value="320"></label>
+      </div>
+      <div class="chips selectable" id="rep-defauts"></div>
+      <div id="rep-out" class="calc-out"></div>
+    </div>
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Coûts pièces</h2><span class="muted" id="rep-frais"></span></div></div><div class="table-wrap"><table class="table" id="rep-table"><thead></thead><tbody></tbody></table></div></div>
   </div>
 </section>
-<section id="tab-revente" class="hidden">
-  <p class="muted">Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</p>
-  <div class="row">
-    <label>Article CRM<select id="rv-deal"><option value="">Formulaire libre</option></select></label>
-    <label>Niche<select id="rv-niche"><option>ddr5</option><option>iphone</option></select></label>
-    <label>État<select id="rv-etat"><option value="">À préciser</option><option>Neuf</option><option>Très bon état</option><option>Bon état</option><option>Satisfaisant</option><option>Pour pièces</option></select></label>
-    <label>Ratio<select id="rv-ratio"><option value="4:5">4:5</option><option value="1:1">1:1</option></select></label>
+
+<!-- ============ EXPORT ============ -->
+<section class="view" id="view-export" data-title="Compta &amp; export" hidden>
+  <div class="grid-3">
+    <div class="card export-card">
+      <svg class="ico lg"><use href="#i-download"/></svg>
+      <h2>Inventaire P&amp;L</h2>
+      <p class="muted">Export comptable de l'inventaire P&amp;L, sans secret.</p>
+      <button class="btn" id="csv">Télécharger export.csv</button>
+    </div>
+    <div class="card export-card">
+      <svg class="ico lg"><use href="#i-receipt"/></svg>
+      <h2>Journal comptable</h2>
+      <p class="muted">CSV UTF-8 « ; » prêt pour tableur, filtrable par mois.</p>
+      <div class="actions"><input type="month" id="compta-mois" aria-label="Mois"><button type="button" class="btn" id="compta-csv">CSV comptable</button></div>
+    </div>
+    <div class="card export-card">
+      <svg class="ico lg"><use href="#i-argus"/></svg>
+      <h2>Synthèse imprimable</h2>
+      <p class="muted">Rapport HTML style facture : profit net, ROI, détail par mois.</p>
+      <button type="button" class="btn" id="compta-html"><svg class="ico"><use href="#i-external"/></svg>Ouvrir la synthèse</button>
+    </div>
   </div>
-  <label>Titre / modèle<input id="rv-titre" maxlength="250" placeholder="DDR5 16 Go DIMM ou iPhone 13 128Go"></label>
-  <label>Notes / état<textarea id="rv-notes" maxlength="2000" placeholder="Exemple : testé et fonctionnel, batterie changée (compatible), rayure sur le côté droit"></textarea></label>
-  <div class="row">
-    <button id="rv-generer">Générer l'annonce</button>
-    <button class="alt" id="rv-sauver">Sauver le brouillon</button>
-    <button class="alt" id="rv-copy-titre">Copier le titre</button>
-    <button class="alt" id="rv-copy-desc">Copier la description</button>
-  </div>
-  <label>Titre Vinted<input id="rv-out-titre" maxlength="80" readonly></label>
-  <label>Description<textarea id="rv-out-desc" readonly></textarea></label>
-  <p id="rv-meta" class="muted"></p>
-  <div class="row">
-    <label>Tes vraies photos<input id="rv-photo" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
-    <label><input id="rv-badge" type="checkbox"> Badge « Testé & vérifié »</label>
-    <button class="alt" id="rv-studio">Voir la première photo mise au propre</button>
-  </div>
-  <p class="muted">Les photos choisies sont mises au propre et jointes quand tu sauves le brouillon. Tes originaux ne sont pas modifiés.</p>
-  <img id="studio-apercu" alt="" hidden>
-  <h3>Brouillons enregistrés</h3>
-  <div id="brouillons"></div>
-  <p id="ia-statut" class="muted"></p>
 </section>
-<section id="tab-alertes" class="hidden"><div id="alertes"></div></section>
-<section id="tab-export" class="hidden">
-  <p>Export comptable de l'inventaire P&L, sans secret.</p>
-  <button class="btn" id="csv">Télécharger export.csv</button>
+
+<!-- ============ REGLES ============ -->
+<section class="view" id="view-regles" data-title="Règles Autocop" hidden>
+  <div class="banner" id="pause-banner" hidden><svg class="ico"><use href="#i-pause"/></svg><span>Pause d’urgence active : aucun achat automatique.</span></div>
+  <div class="toolbar">
+    <button type="button" class="btn danger-soft" id="pause-autocop"><svg class="ico"><use href="#i-pause"/></svg>Pause d'urgence Autocop</button>
+    <button type="button" class="btn" id="reprendre-autocop"><svg class="ico"><use href="#i-play"/></svg>Reprendre les règles</button>
+    <span class="muted hint">Les presets iPhone restent inactifs tant que tu ne les actives pas. DDR5 est en autobuy par défaut. Synchronisé avec <code>regles_autocop.json</code> et Discord.</span>
+  </div>
+  <h3 class="section-title">Presets 1-clic</h3>
+  <div class="preset-grid" id="presets"></div>
+  <h3 class="section-title">Règles actives</h3>
+  <div class="card flush"><div class="table-wrap" id="regles-liste"></div></div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Simulateur anti-pièges</h2></div></div>
+      <div class="form-grid three">
+        <label class="field"><span>Prix (€)</span><input id="sim-prix" inputmode="decimal" placeholder="90"></label>
+        <label class="field"><span>Avis vendeur</span><input id="sim-avis" inputmode="numeric" placeholder="12"></label>
+        <label class="field"><span>Note vendeur</span><input id="sim-note" inputmode="decimal" placeholder="4.8"></label>
+        <label class="field span-3"><span>Titre</span><input id="sim-titre" maxlength="250" placeholder="iPhone 13 128Go"></label>
+        <label class="field span-3"><span>Description</span><textarea id="sim-desc" maxlength="5000" rows="3" placeholder="Batterie 91%, Face ID OK, aucun défaut, écran intact"></textarea></label>
+      </div>
+      <div class="actions"><button type="button" class="btn primary" id="sim-go">Simuler</button></div>
+      <div id="sim-out" class="sim-out"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Backtest</h2><span class="muted">rejoue les règles actives sur les annonces vues</span></div></div>
+      <div class="actions"><button type="button" class="btn" id="bt-go"><svg class="ico"><use href="#i-refresh"/></svg>Lancer le backtest</button><label class="field inline"><span>Annonces</span><select id="bt-limite"><option>100</option><option selected>500</option><option>2000</option></select></label></div>
+      <div id="bt-out"></div>
+    </div>
+  </div>
 </section>
+
+<!-- ============ CHECKOUTS ============ -->
+<section class="view" id="view-checkouts" data-title="Checkouts" hidden>
+  <div class="kpis" id="co-kpis"></div>
+  <div class="card"><div class="card-head"><div class="card-title"><h2>Latence par tentative</h2><span class="muted">détection + checkout, ms</span></div><div class="legend" id="co-legend"></div></div><div class="chart" id="co-chart"></div></div>
+  <div class="card flush"><div class="table-wrap"><table class="table" id="co-table"><thead><tr><th>Horodatage</th><th>Annonce</th><th>Niche</th><th class="num">Prix</th><th class="num">Détection</th><th class="num">Checkout</th><th>Statut</th></tr></thead><tbody></tbody></table></div></div>
+</section>
+
+<!-- ============ NICHES ============ -->
+<section class="view" id="view-niches" data-title="Niches" hidden><div class="niche-grid" id="niches"></div></section>
+
+<!-- ============ ALERTES ============ -->
+<section class="view" id="view-alertes" data-title="Santé &amp; alertes" hidden>
+  <div class="kpis" id="sys-kpis"></div>
+  <div class="grid-2">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Composants</h2></div></div><div id="sys-composants"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Cadence & session</h2></div></div><div id="sys-details"></div></div>
+  </div>
+  <div class="card"><div class="card-head"><div class="card-title"><h2>Journal d'alertes</h2></div></div><div id="alertes" class="timeline"></div></div>
+</section>
+
+<!-- ============ VENDEURS ============ -->
+<section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>
+  <div class="kpis" id="vd-kpis"></div>
+  <div class="card"><div class="card-head"><div class="card-title"><h2>Répartition par niveau de confiance</h2></div><div class="legend" id="vd-legend"></div></div><div id="vd-bar"></div></div>
+  <div class="card flush"><div class="table-wrap"><table class="table" id="vd-table"><thead><tr><th>Vendeur</th><th>Annonce</th><th class="num">Score</th><th>Niveau</th><th>Signaux</th></tr></thead><tbody></tbody></table></div></div>
+</section>
+
+</div>
 </main>
 </div>
-<dialog id="dialog"><div class="row"><h1>Contrôle avant achat</h1><button class="alt" id="close">Fermer</button></div>
-<p>Recopie les données actuelles de la fiche et du récapitulatif. Aucune lecture automatique de Vinted.</p>
-<form id="verify"><div id="again"></div><div class="row"><label>Livraison (€)<input required name="port" inputmode="decimal"></label><label>Protection (€)<input required name="protection" inputmode="decimal"></label></div>
-<label>Total affiché par Vinted (€)<input required name="total" inputmode="decimal"></label>
-<button>Vérifier le total</button><output></output></form></dialog>
-<dialog id="deal-modal">
-  <form id="deal-form">
-    <h2 id="deal-title">Deal</h2>
-    <input type="hidden" name="id">
-    <label>Titre<input name="titre" required maxlength="250"></label>
-    <div class="row"><label>Niche<select name="niche"><option>ddr5</option><option>iphone</option></select></label>
-    <label>Statut<select name="statut"></select></label></div>
-    <label>URL<input name="url"></label>
-    <label>Vendeur<input name="vendeur"></label>
-    <div class="row">
-      <label>Achat (cts)<input name="prix_achat_cts" type="number" min="0" value="0"></label>
-      <label>Frais (cts)<input name="frais_vinted_cts" type="number" min="0" value="0"></label>
-      <label>Réparation (cts)<input name="cout_reparation_cts" type="number" min="0" value="0"></label>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
+<dialog id="dialog" class="modal">
+  <div class="modal-head"><div><h2>Contrôle avant achat</h2><p class="muted" id="dialog-sub"></p></div><button type="button" class="btn ghost icon-only" id="close" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+  <p class="muted small">Recopie les données actuelles de la fiche et du récapitulatif. Aucune lecture automatique de Vinted.</p>
+  <form id="verify" class="modal-body" autocomplete="off">
+    <div id="again" class="form-grid">
+      <label class="field span-2"><span>Titre</span><input name="titre" maxlength="250" required></label>
+      <label class="field span-2"><span>Description et caractéristiques</span><textarea name="description" maxlength="5000" rows="3" required></textarea></label>
+      <label class="field"><span>Prix de l’article (€)</span><input required name="prix" inputmode="decimal"></label>
+      <label class="check"><input type="checkbox" name="disponible"> Disponible à la vérification</label>
     </div>
-    <div class="row">
-      <label>Revente estimée (cts)<input name="prix_revente_estime_cts" type="number" min="0" value="0"></label>
-      <label>Revente réelle (cts)<input name="prix_revente_reel_cts" type="number" min="0"></label>
+    <div class="form-grid three">
+      <label class="field"><span>Livraison (€)</span><input required name="port" inputmode="decimal"></label>
+      <label class="field"><span>Protection (€)</span><input required name="protection" inputmode="decimal"></label>
+      <label class="field"><span>Total affiché par Vinted (€)</span><input required name="total" inputmode="decimal"></label>
     </div>
-    <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
-    <div class="row"><button>Enregistrer</button><button type="button" class="alt" id="deal-close">Fermer</button></div>
-    <output></output>
+    <div class="calc-line" id="verify-calc"></div>
+    <div class="modal-foot"><button class="btn primary">Vérifier le total</button><output></output></div>
   </form>
 </dialog>
-<script>
-const $=id=>document.getElementById(id), euro=n=>((n||0)/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const STATUTS=['achete','en_transit','recu','en_reparation','en_vente','vendu','annule'];
-for(const id of ['fields','again']) $(id).innerHTML='<label>Titre<input name="titre" maxlength="250" required></label><label>Description et caractéristiques<textarea name="description" maxlength="5000" required></textarea></label><label>Prix de l’article (€)<input required name="prix" inputmode="decimal"></label><label><input type="checkbox" name="disponible"> Disponible à la vérification</label>';
-for(const s of STATUTS){ $('s-statut').insertAdjacentHTML('beforeend',`<option>${s}</option>`); document.querySelector('#deal-form [name=statut]').insertAdjacentHTML('beforeend',`<option>${s}</option>`)}
-let last=null, archive=false, before=0, selected, stopped=false, busy=false, state, signature='', tab='flux';
-const themeSauve=localStorage.getItem('crm-theme')||'dark'; document.documentElement.dataset.theme=themeSauve;
-$('theme').onclick=()=>{const n=document.documentElement.dataset.theme==='light'?'dark':'light';document.documentElement.dataset.theme=n;localStorage.setItem('crm-theme',n)};
-document.querySelectorAll('aside button.nav').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('aside button.nav').forEach(x=>x.classList.toggle('actif',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));$('tab-'+tab).classList.remove('hidden');$('titre').textContent=b.textContent;chargerCrm()});
-async function api(path,data,method,delai=3500){
- const opt={signal:AbortSignal.timeout(delai)};
- if(data!==undefined){opt.method=method||'POST';opt.headers={'Content-Type':'application/json'};opt.body=JSON.stringify(data)}
- else if(method){opt.method=method}
- else if(path==='etat/0'&&signature&&!archive&&state){opt.headers={'X-Version':state.token}}
- const r=await fetch('/'+path,opt);
- const ct=r.headers.get('Content-Type')||'';
- const x=ct.includes('json')?await r.json():await r.text();
- if(!r.ok)throw Error((x&&x.error)||'Service indisponible');
- return x
-}
-function values(f){return {...Object.fromEntries(new FormData(f)),disponible:f.elements.disponible.checked}}
-function el(tag,txt){let e=document.createElement(tag);e.textContent=txt;return e}
-function show(){
- const rows=(state.rows||[]).filter(x=>archive||x.latest&&!x.motif);
- $('stat').textContent=archive?'Historique • '+rows.length+' versions':rows.length+' admissible(s) parmi les 100 derniers événements';
- $('hist').textContent=archive?'Retour à la veille':'Historique';
- $('next').hidden=!archive||!state.rows||state.rows.length<100;
- $('list').replaceChildren();
- if(!rows.length)$('list').append(el('section',archive?'Aucun événement.':'En attente de fiches locales. Les exclusions sont visibles dans l’historique.'));
- for(const x of rows){
-  let row=el('article',''),info=el('div','');
-  info.append(el('strong',x.titre),el('br',''),el('small',new Date(x.ts*1000).toLocaleString('fr-FR')+' · '+x.ms+' ms · '+(!x.latest?'Version précédente':x.motif||((x.niche==='iphone'?x.modele:x.go+' Go / '+x.format)))));
-  let price=el('b',euro(x.prix));price.className='price';row.append(info,price);
-  if(!x.motif&&x.latest){
-   if(!state.dry){let a=el('a','Voir sur Vinted');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
-   let b=el('button','Contrôler');b.onclick=()=>{selected=x.id;$('verify').reset();$('verify').querySelector('output').textContent='';$('dialog').showModal()};row.append(b)}
-  $('list').append(row)
- }}
-async function refresh(){
- if(busy||stopped)return;busy=true;
- try{
-  const head=await api('etat/0');if(stopped)return;
-  if(!head.alive)throw Error('Searcher arrêté');
-  $('mode').textContent=head.dry?'DRY_RUN · Simulation':'Assistance manuelle';
-  $('demo').hidden=!head.dry;
-  $('status').textContent='Searcher local actif · Plafond livré '+euro(head.budget)+' · '+head.errors+' fichier(s) en erreur';
-  if(!head.rows)head.rows=state.rows;
-  const fresh=head.rows.filter(x=>x.id>last&&x.latest&&!x.motif);
-  if(last!==null&&fresh.length){
-   let msg=fresh.length+' nouvelle(s) fiche(s) ou modification(s) · '+fresh[0].titre;
-   $('toast').textContent=msg;
-   if(head.notify&&window.Notification&&Notification.permission==='granted'){try{new Notification('Veille DDR5',{body:msg})}catch{}}
-  }
-  last=head.rows[0]?.id||0;
-  let key=[head.token,before,archive,head.dry].join('/');
-  if(signature!==key){state=before?await api('etat/'+before):head;show();signature=key}
-  if(tab==='overview'||tab==='flux'||tab==='stock'||tab==='regles'||tab==='revente') chargerCrm();
- }catch(e){$('status').textContent='Service indisponible · reconnexion automatique';$('list').replaceChildren();signature='';$('dialog').close()}
- finally{busy=false}
-}
-async function chargerCrm(){
- try{
-  if(tab==='overview'){
-   const o=await api('api/crm/overview');
-   const cells=[['Scannées',o.scanned],['Deals',o.deals],['Achetés',o.bought],['Budget restant',euro(o.budget_reste_cts)],['Latence moy.',(o.latence_moy_ms||0)+' ms'],['Investi',euro(o.investi_cts)],['P&L réalisé',euro(o.pnl_realise_cts)],['Pipeline',euro(o.pnl_latent_cts)],['ROI',(o.roi_pct||0)+' %']];
-   $('kpis').replaceChildren(...cells.map(([k,v])=>{const d=el('div','');d.className='kpi';d.append(el('span',k),el('b',String(v??'—')));return d}));
-   $('sante').replaceChildren();
-   const s=o.sante||{};
-   for(const nom of ['searcher','edge_recherche','edge_achat','discord']){
-    const it=s[nom]||{statut:'inconnu'};
-    const p=el('span',nom+' · '+(it.statut||'?'));p.className='pill '+(it.statut||'');$('sante').append(p)
-   }
-   const n=el('span','niches · '+((o.niches_actives||[]).join(', ')||'ddr5'));n.className='pill ok';$('sante').append(n)
-  }
-  if(tab==='flux'){
-   const q=new URLSearchParams(); if($('f-niche').value)q.set('niche',$('f-niche').value); if($('f-decision').value)q.set('decision',$('f-decision').value); if($('f-q').value)q.set('q',$('f-q').value);
-   const rows=await api('api/crm/flux'+(q.toString()?'?'+q:''));
-   $('flux').replaceChildren();
-   if(!rows.length)$('flux').append(el('p','Aucun événement de flux pour ces filtres.'));
-   for(const x of rows){const c=el('article','');c.className='card';c.append(el('strong',x.titre||''),el('div',(x.decision||'')+' · '+(x.raison||'')+' · '+euro(x.prix_cts)+' · '+(x.score||'')+' · '+(x.vendeur||'')));$('flux').append(c)}
-  }
-  if(tab==='regles'){
-   const snap=await api('api/autocop/regles');
-   $('presets').replaceChildren();
-   for(const p of snap.presets||[]){
-    const b=el('button',p.nom);b.className='alt';
-    b.onclick=async()=>{await api('api/autocop/presets/'+p.id,{actif:true});chargerCrm()};
-    $('presets').append(b)
-   }
-   $('regles-liste').replaceChildren();
-   if(snap.pause_urgence)$('regles-liste').append(el('p','Pause d’urgence active.'));
-   for(const r of snap.regles||[]){
-    const c=el('article','');c.className='card';
-    c.append(el('strong',r.nom+' · '+r.id),el('div',(r.actif?'active':'inactive')+' · '+r.mode+' · '+r.niche+' · max '+(r.prix_max_article||0)+' € · marge min '+(r.marge_min_euros||0)+' €'));
-    const off=el('button',r.actif?'Désactiver':'Activer');off.className='alt';
-    off.onclick=async()=>{await api('api/autocop/regles',Object.assign({},r,{actif:!r.actif}));chargerCrm()};
-    const del=el('button','Supprimer');
-    del.onclick=async()=>{await api('api/autocop/regles/'+r.id,undefined,'DELETE');chargerCrm()};
-    c.append(off,del);$('regles-liste').append(c)
-   }
-  }
-  if(tab==='stock'){
-   const rows=await api('api/crm/inventaire'+($('s-statut').value?'?statut='+$('s-statut').value:''));
-   const o=await api('api/crm/overview');
-   $('pnl').replaceChildren(...[['Investi',euro(o.investi_cts)],['Réalisé',euro(o.pnl_realise_cts)],['Latent',euro(o.pnl_latent_cts)],['ROI',(o.roi_pct||0)+' %']].map(([k,v])=>{const d=el('div','');d.className='kpi';d.append(el('span',k),el('b',v));return d}));
-   $('kanban').replaceChildren();
-   for(const st of STATUTS){const col=el('div','');col.className='card';col.append(el('h3',st));for(const x of rows.filter(r=>r.statut===st)){const b=el('button',x.titre);b.className='alt';b.onclick=()=>ouvrirDeal(x);col.append(b)} $('kanban').append(col)}
-   const tb=$('stock').querySelector('tbody');tb.replaceChildren();
-   for(const x of rows){const tr=document.createElement('tr');tr.innerHTML='';
-    for(const v of [x.titre,x.niche,euro(x.prix_achat_cts),euro(x.cout_total_cts),x.statut,euro(x.statut==='vendu'?x.marge_realisee_cts:x.marge_latente_cts)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}
-    const td=document.createElement('td');const e=el('button','Éditer');e.className='alt';e.onclick=()=>ouvrirDeal(x);const d=el('button','Suppr.');d.onclick=async()=>{await api('api/crm/inventaire/'+x.id,undefined,'DELETE');chargerCrm()};td.append(e,d);tr.append(td);tb.append(tr)}
-  }
-  if(tab==='niches'){
-   const rows=await api('api/crm/niches');$('niches').replaceChildren();
-   for(const n of rows){const c=el('article','');c.className='card';c.append(el('strong',n.nom+(n.actif?' · active':' · inactive')),el('p',n.description),el('small',(n.requetes||[]).join(' · ')));$('niches').append(c)}
-  }
-  if(tab==='alertes'){
-   const rows=await api('api/crm/alertes');$('alertes').replaceChildren();
-   if(!rows.length)$('alertes').append(el('p','Aucune alerte enregistrée.'));
-   for(const a of rows){const c=el('article','');c.className='card';c.append(el('strong',(a.type||'')+' · '+(a.composant||'')),el('p',a.texte||''),el('small',new Date((a.ts||0)*1000).toLocaleString('fr-FR')));$('alertes').append(c)}
-  }
-  if(tab==='revente'){
-   const deals=await api('api/crm/inventaire');
-   const sel=$('rv-deal'); const garde=sel.value;
-   sel.replaceChildren(); const vide=document.createElement('option'); vide.value=''; vide.textContent='Formulaire libre'; sel.append(vide);
-   for(const d of deals){const o=document.createElement('option'); o.value=d.id; o.textContent=(d.titre||'')+' · '+(d.statut||''); sel.append(o)}
-   if(garde) sel.value=garde;
-   const brouillons=await api('api/revente/brouillons');
-   $('brouillons').replaceChildren();
-   if(!brouillons.length)$('brouillons').append(el('p','Aucun brouillon pour l’instant.'));
-   for(const b of brouillons){
-    const c=el('article',''); c.className='card';
-    c.append(el('strong',b.titre||b.id), el('p',(b.prix_conseille||'')+' € · '+(b.categorie||'')+' · '+(b.photos||[]).length+' photo(s) · brouillon local'));
-    if((b.a_confirmer||[]).length)c.append(el('p','À confirmer : '+b.a_confirmer.join(', ')));
-    const del=el('button','Supprimer'); del.onclick=async()=>{await api('api/revente/brouillons/'+b.id,undefined,'DELETE'); chargerCrm()};
-    const edge=el('button','Remplir dans Edge'); edge.title='Ouvre le formulaire Vinted et le remplit. Tu relis et tu enregistres toi-même.';
-    edge.onclick=async()=>{edge.disabled=true;try{await api('api/revente/brouillons/'+b.id+'/edge',{action_explicite:true},'POST',10000);chargerCrm()}catch(err){edge.disabled=false;$('rv-meta').textContent=err.message}};
-    if(b.edge){
-     c.append(el('p','Edge · '+(b.edge.message||'')));
-     if((b.edge.remplis||[]).length)c.append(el('p','Rempli : '+b.edge.remplis.join(', ')));
-     if((b.edge.a_la_main||[]).length)c.append(el('p','À remplir à la main : '+b.edge.a_la_main.join(' · ')));
-    }
-    c.append(edge,del); $('brouillons').append(c)
-   }
-   try{const ia=await api('api/ia/statut'); $('ia-statut').textContent='IA · '+(ia.mode||'deterministe')+(ia.fournisseur?' · '+ia.fournisseur:'')+(ia.ia_active?'':' · désactivée')}catch{}
-  }
- }catch(e){}
-}
-function ouvrirDeal(x){
- const f=$('deal-form');f.reset();$('deal-title').textContent=x?'Modifier le deal':'Nouveau deal';
- if(x){for(const k of ['id','titre','niche','statut','url','vendeur','prix_achat_cts','frais_vinted_cts','cout_reparation_cts','prix_revente_estime_cts','prix_revente_reel_cts','notes']) if(f.elements[k]) f.elements[k].value=x[k]??''}
- $('deal-modal').showModal()
-}
-$('add-deal').onclick=()=>ouvrirDeal(null);
-$('deal-close').onclick=()=>$('deal-modal').close();
-$('deal-form').onsubmit=async e=>{
- e.preventDefault();const f=e.target, out=f.querySelector('output');
- const d=Object.fromEntries(new FormData(f));
- for(const k of ['prix_achat_cts','frais_vinted_cts','cout_reparation_cts','prix_revente_estime_cts','prix_revente_reel_cts']) if(d[k]==='') d[k]=null; else d[k]=Number(d[k]);
- try{
-  if(d.id) await api('api/crm/inventaire/'+d.id,d,'PATCH'); else await api('api/crm/inventaire',d);
-  $('deal-modal').close();chargerCrm()
- }catch(err){out.textContent=err.message}
-};
-$('f-go').onclick=()=>chargerCrm();
-$('pause-autocop').onclick=async()=>{await api('api/autocop/pause',{actif:true});chargerCrm()};
-$('reprendre-autocop').onclick=async()=>{await api('api/autocop/pause',{actif:false});chargerCrm()};
-$('sim-go').onclick=async()=>{
- try{
-  const x=await api('api/autocop/simuler',{prix:$('sim-prix').value,titre:$('sim-titre').value,description:$('sim-desc').value,avis_vendeur:$('sim-avis').value,note_vendeur:$('sim-note').value});
-  const box=$('sim-out');box.replaceChildren();
-  box.append(el('strong','Verdict · '+(x.decision||'')),el('p',(x.texte||'')+' · règle '+(((x.regle||{}).nom)||'aucune')),el('p','Défauts : '+((x.defauts||[]).join(', ')||'aucun')+' · Red flags : '+((x.red_flags||[]).join(', ')||'aucun')),el('p','Score '+x.score_confiance+'/100 · réparation '+(x.cout_reparation||0)+' € · marge '+(x.marge_nette||0)+' € · ROI '+(x.roi_pct||0)+' %'));
-  if(x.raison_downgrade)box.append(el('p',x.raison_downgrade));
- }catch(err){$('sim-out').textContent=err.message}
-};
-$('s-statut').onchange=()=>chargerCrm();
-$('csv').onclick=async()=>{
- try{
-  const r=await fetch('/api/crm/export.csv'); if(!r.ok) throw Error('Export indisponible');
-  const blob=await r.blob(); const url=URL.createObjectURL(blob);
-  const a=document.createElement('a'); a.href=url; a.download='export.csv'; a.click(); URL.revokeObjectURL(url);
- }catch(err){$('toast').textContent=err.message}
-};
-$('rv-deal').onchange=async()=>{
- const id=$('rv-deal').value; if(!id)return;
- const deals=await api('api/crm/inventaire'); const d=deals.find(x=>String(x.id)===String(id));
- if(!d)return; $('rv-titre').value=d.titre||''; $('rv-niche').value=d.niche||'ddr5'; $('rv-notes').value=d.notes||'';
-};
-async function photo64(f){
- if(f.size>5900000)throw Error(f.name+' dépasse 5,9 Mo');
- const bytes=new Uint8Array(await f.arrayBuffer()); let bin=''; for(const b of bytes) bin+=String.fromCharCode(b);
- return btoa(bin)
-}
-async function envoyerPhoto(f,brouillon){
- return api('api/revente/photo',{photo:await photo64(f),brouillon,ratio:$('rv-ratio').value,badge:$('rv-badge').checked},'POST',30000)
-}
-async function genererRevente(sauver){
- const payload={inventaire_id:$('rv-deal').value||undefined,titre:$('rv-titre').value,niche:$('rv-niche').value,etat:$('rv-etat').value,notes:$('rv-notes').value,sauver:!!sauver,ratio:$('rv-ratio').value,badge:$('rv-badge').checked};
- const x=await api('api/revente/generer',payload,'POST',60000);
- $('rv-out-titre').value=x.titre||''; $('rv-out-desc').value=x.description||'';
- let photos=0; const refus=[];
- if(sauver)for(const f of $('rv-photo').files||[]){
-  $('rv-meta').textContent='Mise au propre de '+f.name+'…';
-  try{await envoyerPhoto(f,x.id);photos++}catch(err){refus.push(f.name+' ('+err.message+')')}
- }
- const infos=[x.categorie||'','prix conseillé '+(x.prix_conseille||'')+' €',sauver?'brouillon enregistré, '+photos+' photo(s)':'aperçu'];
- if(refus.length)infos.push('Photo refusée : '+refus.join(', '));
- if(x.alerte)infos.push(x.alerte);
- if(x.ia_info)infos.push(x.ia_info);
- if(x.prix_ia)infos.push('avis de prix IA '+x.prix_ia+' €');
- if((x.a_confirmer||[]).length)infos.push('À confirmer avant de publier : '+x.a_confirmer.join(', '));
- $('rv-meta').textContent=infos.join(' · ');
- if(sauver) chargerCrm();
-}
-$('rv-generer').onclick=()=>genererRevente(false).catch(err=>{$('rv-meta').textContent=err.message});
-$('rv-sauver').onclick=()=>genererRevente(true).catch(err=>{$('rv-meta').textContent=err.message});
-$('rv-copy-titre').onclick=async()=>{try{await navigator.clipboard.writeText($('rv-out-titre').value);$('toast').textContent='Titre copié'}catch{$('rv-out-titre').select()}};
-$('rv-copy-desc').onclick=async()=>{try{await navigator.clipboard.writeText($('rv-out-desc').value);$('toast').textContent='Description copiée'}catch{$('rv-out-desc').select()}};
-$('rv-studio').onclick=async()=>{
- const f=$('rv-photo').files&&$('rv-photo').files[0]; if(!f){$('rv-meta').textContent='Choisis une vraie photo.'; return}
- try{
-  const x=await envoyerPhoto(f);
-  const img=$('studio-apercu'); img.src=x.apercu; img.hidden=false;
-  $('rv-meta').textContent=x.pillow?'Photo studio prête':'Photo recopiée (Pillow absent)';
- }catch(err){$('rv-meta').textContent=err.message}
-};
-$('hist').onclick=()=>{archive=!archive;before=0;refresh()};
-$('next').onclick=()=>{before=state.rows.at(-1).id;refresh()};
-$('close').onclick=()=>$('dialog').close();
-$('notify').onclick=async()=>{$('toast').textContent=window.Notification?'Permission Edge · '+await Notification.requestPermission():'Notifications indisponibles'};
-$('stop').onclick=async()=>{try{await api('stop',{});stopped=true;document.body.replaceChildren(el('h1','Arrêt demandé · Ferme les onglets Vinted ouverts.'))}catch{$('toast').textContent='Lance Urgence.bat pour arrêter les modules.'}};
-$('demo').onclick=()=>{tab='flux';document.querySelector('[data-tab=flux]').click();let f=$('in');$('add').open=true;Object.assign(f.elements.url,{value:'https://www.vinted.fr/items/123456789'});f.elements.titre.value='DDR5 2x8 Go DIMM';f.elements.description.value='Kit testé et fonctionnel';f.elements.prix.value='44';f.elements.disponible.checked=true;f.requestSubmit()};
-$('in').onsubmit=async e=>{e.preventDefault();let out=e.target.querySelector('output');try{let x=await api('ajout',values(e.target));out.textContent=x.motif||'Transmis au Searcher. Les doublons sont ignorés.'}catch(err){out.textContent=err.message}};
-$('verify').oninput=()=>$('verify').querySelector('output').textContent='';
-$('verify').onsubmit=async e=>{e.preventDefault();let out=e.target.querySelector('output'),id=selected,d=values(e.target);try{const x=await api('controle',{...d,id});if(id!==selected||JSON.stringify(d)!==JSON.stringify(values(e.target)))return;out.textContent=euro(x.total)+' livré · '+(!x.ok?'Budget dépassé.':state.dry?'Simulation validée. Aucun achat.':'Dans le budget. Vérifie et confirme toi-même sur Vinted.')}catch(err){out.textContent=err.message}};
-refresh();setInterval(refresh,600);
-</script>
+
+<dialog id="import-dialog" class="modal">
+  <div class="modal-head"><div><h2>Importer une annonce</h2><p class="muted">Transmise au Searcher local. Les doublons sont ignorés.</p></div><button type="button" class="btn ghost icon-only" id="import-close" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+  <form id="in" class="modal-body" autocomplete="off">
+    <label class="field"><span>Adresse de la fiche Vinted France</span><input required name="url" type="url" placeholder="https://www.vinted.fr/items/…"></label>
+    <div id="fields" class="form-grid">
+      <label class="field span-2"><span>Titre</span><input name="titre" maxlength="250" required></label>
+      <label class="field span-2"><span>Description et caractéristiques</span><textarea name="description" maxlength="5000" rows="3" required></textarea></label>
+      <label class="field"><span>Prix de l’article (€)</span><input required name="prix" inputmode="decimal"></label>
+      <label class="check"><input type="checkbox" name="disponible"> Disponible à la vérification</label>
+    </div>
+    <div class="modal-foot"><button class="btn primary">Analyser</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="deal-modal" class="modal">
+  <form id="deal-form" autocomplete="off">
+    <div class="modal-head"><h2 id="deal-title">Deal</h2><button type="button" class="btn ghost icon-only" id="deal-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="field span-2"><span>Titre</span><input name="titre" required maxlength="250"></label>
+        <label class="field"><span>Niche</span><select name="niche"><option>ddr5</option><option>iphone</option></select></label>
+        <label class="field"><span>Statut</span><select name="statut"></select></label>
+        <label class="field"><span>URL de la fiche</span><input name="url" maxlength="200"></label>
+        <label class="field"><span>Vendeur</span><input name="vendeur" maxlength="80"></label>
+      </div>
+      <div class="form-grid three">
+        <label class="field"><span>Achat (€)</span><input name="prix_achat_cts" inputmode="decimal" data-euros value="0"></label>
+        <label class="field"><span>Frais Vinted (€)</span><input name="frais_vinted_cts" inputmode="decimal" data-euros value="0"></label>
+        <label class="field"><span>Réparation (€)</span><input name="cout_reparation_cts" inputmode="decimal" data-euros value="0"></label>
+        <label class="field"><span>Revente estimée (€)</span><input name="prix_revente_estime_cts" inputmode="decimal" data-euros value="0"></label>
+        <label class="field"><span>Revente réelle (€)</span><input name="prix_revente_reel_cts" inputmode="decimal" data-euros></label>
+        <div class="deal-preview" id="deal-preview"></div>
+      </div>
+      <label class="field"><span>Notes</span><textarea name="notes" maxlength="2000" rows="2"></textarea></label>
+    </div>
+    <div class="modal-foot"><button class="btn primary">Enregistrer</button><button type="button" class="btn" id="deal-close">Fermer</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="palette" class="palette" aria-label="Palette de commandes">
+  <div class="palette-search"><svg class="ico"><use href="#i-search"/></svg><input id="palette-q" placeholder="Aller à une vue ou lancer une action…" autocomplete="off" spellcheck="false"><kbd>Échap</kbd></div>
+  <div id="palette-list" class="palette-list" role="listbox"></div>
+</dialog>
+
+<script src="/static/charts.js" defer></script>
+<script src="/static/app.js" defer></script>
+</body>
 </html>

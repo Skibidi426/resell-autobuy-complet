@@ -23,6 +23,45 @@ from searcher import (
 )
 
 
+STATIC = ROOT / "static"
+STATIC_MIME = {
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+_NOM_STATIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[a-z0-9]{2,5}")
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
+    "manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+)
+
+
+def fichier_statique(chemin, base=None):
+    """Résout ``/static/<nom>`` dans ``static/`` ; ``None`` si refusé ou absent.
+
+    Un seul niveau, nom strict (pas de ``..``, de ``%``, de barre ni d'antislash),
+    extension en liste blanche et contrôle final après résolution.
+    """
+    nom = str(chemin or "")[len("/static/"):]
+    if not _NOM_STATIC.fullmatch(nom):
+        return None
+    mime = STATIC_MIME.get(Path(nom).suffix.lower())
+    if mime is None:
+        return None
+    dossier = Path(base or STATIC).resolve()
+    try:
+        cible = (dossier / nom).resolve()
+    except OSError:
+        return None
+    if cible.parent != dossier or not cible.is_file():
+        return None
+    return cible, mime
+
+
 def reevaluate(data, cfg):
     item = json.loads(data)
     if not cfg:
@@ -108,10 +147,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'",
-        )
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 
@@ -131,6 +169,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 payload, code = traite
                 return self.reply(payload, code)
+            if chemin.startswith("/static/"):
+                trouve = fichier_statique(chemin)
+                if trouve is None:
+                    return self.reply({}, 404)
+                cible, mime = trouve
+                return self.reply(cible.read_bytes(), content_type=mime)
             if chemin.startswith("/api/crm/"):
                 return self._crm_get(chemin)
             if chemin.startswith("/api/autocop/"):

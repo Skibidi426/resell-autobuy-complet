@@ -480,8 +480,29 @@ def routes_get(handler, chemin):
     return False
 
 
+def payload_marge_reparation(data):
+    """Marge nette d'un flip iPhone (pièces + frais Vinted/port), en euros."""
+    import couts_reparation
+
+    data = data or {}
+    defauts = data.get("defauts") or []
+    if not isinstance(defauts, list):
+        raise ValueError("defauts doit être une liste")
+    out = couts_reparation.calculer_marge_reparation(
+        data.get("modele"),
+        [str(d)[:40] for d in defauts[:20]],
+        data.get("prix_achat"),
+        data.get("prix_revente_estime"),
+    )
+    out["modele"] = couts_reparation.normaliser_modele(data.get("modele"))
+    return out
+
+
 def routes_post(handler, chemin, data):
-    """Traite un POST Argus ; renvoie True si la route est prise en charge."""
+    """Traite un POST Argus / réparation ; renvoie True si la route est prise en charge."""
+    if chemin == "/api/reparation/marge":
+        handler.reply(payload_marge_reparation(data))
+        return True
     if chemin != "/api/argus/backtest":
         return False
     import argus_vinted

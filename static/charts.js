@@ -1,0 +1,209 @@
+/* Resell CRM · graphiques SVG/HTML sans dépendance.
+   Règles : marques fines, extrémités arrondies 4 px ancrées à la ligne de base,
+   2 px d'espace entre segments empilés, grille discrète, survol avec infobulle,
+   texte toujours dans les encres de texte (jamais la couleur de série). */
+(function () {
+  'use strict';
+  var NS = 'http://www.w3.org/2000/svg';
+
+  function svg(tag, attrs) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs || {}) if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  /* ---------- Infobulle partagée ---------- */
+  var tipEl = null;
+  function tip() { return tipEl || (tipEl = document.getElementById('tip')); }
+  function showTip(evt, title, rows) {
+    var t = tip(); if (!t) return;
+    t.replaceChildren();
+    if (title) t.append(h('b', '', title));
+    (rows || []).forEach(function (r) {
+      var line = h('div', 'row'), k = h('span', '');
+      if (r.cls) { var sw = h('i', ''); sw.style.background = 'var(--' + r.cls + ')'; k.append(sw); }
+      k.append(document.createTextNode(r.label));
+      line.append(k, h('span', '', r.value));
+      t.append(line);
+    });
+    t.hidden = false;
+    moveTip(evt);
+  }
+  function moveTip(evt) {
+    var t = tip(); if (!t || t.hidden) return;
+    var pad = 14, w = t.offsetWidth, hh = t.offsetHeight;
+    var x = evt.clientX + pad, y = evt.clientY + pad;
+    if (x + w > window.innerWidth - 8) x = evt.clientX - w - pad;
+    if (y + hh > window.innerHeight - 8) y = evt.clientY - hh - pad;
+    t.style.left = Math.max(8, x) + 'px';
+    t.style.top = Math.max(8, y) + 'px';
+  }
+  function hideTip() { var t = tip(); if (t) t.hidden = true; }
+
+  /* Rectangle à coins supérieurs arrondis (extrémité de donnée), base droite. */
+  function topRounded(x, y, w, hgt, r) {
+    r = Math.max(0, Math.min(r, w / 2, hgt));
+    return 'M' + x + ',' + (y + hgt) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y +
+      'H' + (x + w - r) + 'Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + 'V' + (y + hgt) + 'Z';
+  }
+
+  function niceMax(v) {
+    if (!(v > 0)) return 1;
+    var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    var s = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+    return s * p;
+  }
+
+  /* ---------- Barres verticales empilées ----------
+     opts: { buckets:[{label, title, values:[...] }], series:[{name, cls}], height, fmt, axisEvery } */
+  function bars(container, opts) {
+    container.replaceChildren();
+    var buckets = opts.buckets || [], series = opts.series || [];
+    var W = Math.max(280, container.clientWidth || 600), H = opts.height || 180;
+    var m = { t: 8, r: 4, b: 22, l: 34 };
+    var iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var max = niceMax(Math.max.apply(null, buckets.map(function (b) { return b.values.reduce(function (a, c) { return a + c; }, 0); }).concat([0])));
+    var fmt = opts.fmt || function (v) { return String(Math.round(v)); };
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': opts.label || 'Graphique' });
+    var axis = svg('g', { class: 'axis' });
+    var nt = [4, 5, 2, 1].find(function (t) { return Number.isInteger(+(max / t).toFixed(6)); }) || 1;
+    for (var i = 0; i <= nt; i++) {
+      var v = max * i / nt, y = m.t + ih - ih * i / nt;
+      root.append(svg('line', { class: i ? 'gridline' : 'baseline', x1: m.l, x2: W - m.r, y1: y, y2: y }));
+      var tx = svg('text', { x: m.l - 8, y: y + 3.5, 'text-anchor': 'end' }); tx.textContent = fmt(v); axis.append(tx);
+    }
+    var n = Math.max(1, buckets.length), slot = iw / n, bw = Math.max(2, Math.min(28, slot * 0.62));
+    var every = opts.axisEvery || Math.ceil(n / Math.max(1, Math.floor(iw / 64)));
+    buckets.forEach(function (b, bi) {
+      var x0 = m.l + bi * slot, cx = x0 + slot / 2, x = cx - bw / 2;
+      var g = svg('g', {});
+      var hit = svg('rect', { class: 'hit', x: x0, y: m.t, width: slot, height: ih });
+      var band = svg('rect', { class: 'hover-band', x: x0 + 1, y: m.t, width: Math.max(0, slot - 2), height: ih, rx: 4 });
+      g.append(band);
+      var base = m.t + ih, total = 0;
+      var visibles = b.values.map(function (val, si) { return { val: val, si: si }; }).filter(function (s) { return s.val > 0; });
+      visibles.forEach(function (s, k) {
+        var hh = ih * s.val / max, top = base - hh;
+        var gap = k < visibles.length - 1 ? 0 : 0;
+        var last = k === visibles.length - 1;
+        var hDraw = Math.max(1, hh - (k > 0 ? 2 : 0));
+        var p = last ? topRounded(x, top, bw, hDraw, 4) : 'M' + x + ',' + top + 'h' + bw + 'v' + hDraw + 'h' + (-bw) + 'Z';
+        g.append(svg('path', { d: p, class: series[s.si] ? series[s.si].cls : 's1' }));
+        base = top - gap; total += s.val;
+      });
+      g.append(hit);
+      hit.addEventListener('mouseenter', function (e) {
+        band.classList.add('on');
+        showTip(e, b.title || b.label, series.map(function (s, si) { return { label: s.name, value: fmt(b.values[si] || 0), cls: s.var }; }));
+      });
+      hit.addEventListener('mousemove', moveTip);
+      hit.addEventListener('mouseleave', function () { band.classList.remove('on'); hideTip(); });
+      root.append(g);
+      if (bi % every === 0) {
+        var t = svg('text', { x: cx, y: H - 6, 'text-anchor': 'middle' }); t.textContent = b.label; axis.append(t);
+      }
+    });
+    root.append(axis);
+    container.append(root);
+    if (!buckets.length) container.append(h('p', 'empty', opts.empty || 'Pas encore de données.'));
+  }
+
+  /* ---------- Sparkline ---------- */
+  function spark(values, w, hgt) {
+    w = w || 72; hgt = hgt || 26;
+    var el = svg('svg', { class: 'spark', viewBox: '0 0 ' + w + ' ' + hgt, 'aria-hidden': 'true', preserveAspectRatio: 'none' });
+    var vals = (values || []).filter(function (v) { return isFinite(v); });
+    if (vals.length < 2) return el;
+    var max = Math.max.apply(null, vals), min = Math.min.apply(null, vals), span = (max - min) || 1;
+    var pts = vals.map(function (v, i) { return [(i / (vals.length - 1)) * w, hgt - 2 - ((v - min) / span) * (hgt - 4)]; });
+    var d = pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join('');
+    el.append(svg('path', { class: 'spark-area', d: d + 'L' + w + ',' + hgt + 'L0,' + hgt + 'Z' }), svg('path', { class: 'spark-line', d: d }));
+    return el;
+  }
+
+  /* ---------- Barres horizontales (HTML) ---------- */
+  function hbars(rows, opts) {
+    opts = opts || {};
+    var wrap = h('div', 'hbars');
+    var max = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.value) || 0; }).concat([opts.max || 0, 1e-9]));
+    rows.forEach(function (r) {
+      var row = h('div', 'hbar'), track = h('span', 'track'), fill = h('i', '');
+      fill.style.width = (100 * Math.abs(r.value || 0) / max).toFixed(2) + '%';
+      if (r.color) fill.style.background = r.color;
+      track.append(fill);
+      var lab = h('span', '', r.label); lab.title = r.label;
+      row.append(lab, track, h('b', '', r.display !== undefined ? r.display : String(r.value)));
+      if (r.tip) {
+        row.addEventListener('mouseenter', function (e) { showTip(e, r.label, r.tip); });
+        row.addEventListener('mousemove', moveTip);
+        row.addEventListener('mouseleave', hideTip);
+      }
+      wrap.append(row);
+    });
+    return wrap;
+  }
+
+  /* ---------- Barres divergentes (marges +/-) en SVG ---------- */
+  function diverging(container, rows, opts) {
+    opts = opts || {};
+    container.replaceChildren();
+    if (!rows.length) { container.append(h('p', 'empty', opts.empty || 'Aucune donnée.')); return; }
+    var W = Math.max(280, container.clientWidth || 520), rowH = 24, labelW = Math.min(180, W * 0.36), valW = 72;
+    var H = rows.length * rowH + 6;
+    var iw = W - labelW - valW - 8;
+    var maxPos = Math.max(0, Math.max.apply(null, rows.map(function (r) { return r.value; })));
+    var maxNeg = Math.max(0, -Math.min.apply(null, rows.map(function (r) { return r.value; })));
+    var tot = (maxPos + maxNeg) || 1, zero = labelW + iw * (maxNeg / tot);
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': opts.label || 'Marges' });
+    root.append(svg('line', { class: 'baseline', x1: zero, x2: zero, y1: 0, y2: H }));
+    rows.forEach(function (r, i) {
+      var y = 3 + i * rowH, bh = 12, by = y + (rowH - bh) / 2 - 1;
+      var len = iw * Math.abs(r.value) / tot;
+      var lab = svg('text', { class: 'label', x: 0, y: y + rowH / 2 + 3 });
+      lab.textContent = r.label.length > 28 ? r.label.slice(0, 27) + '…' : r.label;
+      root.append(lab);
+      var x = r.value >= 0 ? zero + 1 : zero - len - 1;
+      if (len >= 1) {
+        // Extrémité arrondie côté donnée, base plate contre l'axe zéro.
+        var rr = Math.min(4, len / 2, bh / 2), d;
+        if (r.value >= 0) d = 'M' + x + ',' + by + 'H' + (x + len - rr) + 'Q' + (x + len) + ',' + by + ' ' + (x + len) + ',' + (by + rr) + 'V' + (by + bh - rr) + 'Q' + (x + len) + ',' + (by + bh) + ' ' + (x + len - rr) + ',' + (by + bh) + 'H' + x + 'Z';
+        else d = 'M' + (x + len) + ',' + by + 'H' + (x + rr) + 'Q' + x + ',' + by + ' ' + x + ',' + (by + rr) + 'V' + (by + bh - rr) + 'Q' + x + ',' + (by + bh) + ' ' + (x + rr) + ',' + (by + bh) + 'H' + (x + len) + 'Z';
+        root.append(svg('path', { d: d, class: r.value >= 0 ? 'pos-bar' : 'neg-bar' }));
+      }
+      var val = svg('text', { class: 'label strong', x: W, y: y + rowH / 2 + 3, 'text-anchor': 'end' });
+      val.textContent = r.display; root.append(val);
+      var hit = svg('rect', { class: 'hit', x: 0, y: y, width: W, height: rowH });
+      hit.addEventListener('mouseenter', function (e) { showTip(e, r.label, r.tip || [{ label: 'Marge', value: r.display }]); });
+      hit.addEventListener('mousemove', moveTip);
+      hit.addEventListener('mouseleave', hideTip);
+      root.append(hit);
+    });
+    container.append(root);
+  }
+
+  /* ---------- Barre segmentée (part d'un tout) ---------- */
+  function stack(segments) {
+    var wrap = h('div', 'stack');
+    var tot = segments.reduce(function (a, s) { return a + Math.max(0, s.value || 0); }, 0);
+    if (!tot) return wrap;
+    segments.forEach(function (s) {
+      if (!(s.value > 0)) return;
+      var seg = h('i', '');
+      seg.style.width = (100 * s.value / tot).toFixed(2) + '%';
+      seg.style.background = s.color;
+      seg.addEventListener('mouseenter', function (e) { showTip(e, s.label, s.tip || []); });
+      seg.addEventListener('mousemove', moveTip);
+      seg.addEventListener('mouseleave', hideTip);
+      wrap.append(seg);
+    });
+    return wrap;
+  }
+
+  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
+})();
