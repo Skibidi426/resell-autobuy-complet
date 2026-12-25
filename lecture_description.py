@@ -387,8 +387,12 @@ def _inquiete(passage):
     return any(_premier(_RX_MAUVAIS, m) or _premier(_RX_ETAT_ORGANE, m) for m, _ in _morceaux(_nettoyer(passage)))
 
 
-def lire(titre, description="", niche="iphone"):
-    """Verdict sur l'annonce entière, avec les passages qui l'expliquent."""
+def lire(titre, description="", niche="iphone", filet=True):
+    """Verdict sur l'annonce entière, avec les passages qui l'expliquent.
+
+    ``filet=False`` saute les notes « À lire » du gros filtre : le verdict
+    refus / les défauts restent ceux du diagnostic, seuls les doutes baissent.
+    """
     niche = "ddr5" if str(niche or "").strip().lower() == "ddr5" else "iphone"
     brut = re.sub(r"\s*\n\s*", "\n", re.sub(r"([^\w\s])\1{3,}", r"\1\1\1", f"{titre or ''}\n{description or ''}"[:TEXTE_MAX]))
     texte = _nettoyer(brut)
@@ -443,7 +447,11 @@ def lire(titre, description="", niche="iphone"):
     if niche == "iphone":
         gros = _gros_filtre()
         if gros is not None:
-            d = gros.diagnostiquer(_NEUTRE_BRUT.sub(" ", brut), seuil_batterie=SEUIL_BATTERIE)
+            d = gros.diagnostiquer(
+                _NEUTRE_BRUT.sub(" ", brut),
+                seuil_batterie=SEUIL_BATTERIE,
+                filet=bool(filet),
+            )
             for cle, libelle in d.reparations:
                 noter(refus, libelle, libelle, [_CLES_GROS_FILTRE.get(cle, "autre_panne")])
             for libelle in list(d.risques) + list(d.arnaques):

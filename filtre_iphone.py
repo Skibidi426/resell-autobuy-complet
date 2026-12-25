@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 MODELES = (
     "iPhone 11",
@@ -293,10 +294,15 @@ _ETAT_UTILE = re.compile(
 )
 
 
-def normaliser(texte):
-    s = unicodedata.normalize("NFKD", str(texte or ""))
+@lru_cache(maxsize=4096)
+def _normaliser_cached(texte):
+    s = unicodedata.normalize("NFKD", texte)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     return s.replace("\u00a0", " ").replace("\u202f", " ").replace("'", " ").strip()
+
+
+def normaliser(texte):
+    return _normaliser_cached(str(texte or ""))
 
 
 def _nie(texte, debut, fin):

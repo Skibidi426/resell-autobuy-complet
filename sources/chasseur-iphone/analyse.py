@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 # ---------------------------------------------------------------------------
 # Modèle et stockage
@@ -612,12 +613,17 @@ FAUTES = [(re.compile(motif), mot) for motif, mot in (
 )]
 
 
-def normaliser(texte: str) -> str:
-    texte = (texte or "").replace("’", "'").replace("`", "'")
+@lru_cache(maxsize=4096)
+def _normaliser_cached(texte: str) -> str:
+    texte = texte.replace("’", "'").replace("`", "'")
     texte = re.sub(r"[ \t\u00a0\u202f]+", " ", texte).lower()
     for motif, mot in FAUTES:
         texte = motif.sub(mot, texte)
     return re.sub(r"\bà (chang|remplac|r[ée]par)[ée]e?s?\b", r"à \1er", texte)  # « batterie à changé » = à changer
+
+
+def normaliser(texte: str) -> str:
+    return _normaliser_cached(texte or "")
 
 
 # Le prix affiché n'est pas le vrai : « prezzo indicativo, non comprare », « ne pas acheter, faire offre »

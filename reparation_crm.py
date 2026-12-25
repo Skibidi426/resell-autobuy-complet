@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import couts_reparation
 import filtre_iphone
 from fiscalite_resell import TAUX_URSSAF_DEFAUT, resoudre_taux_urssaf, valider_taux_urssaf
+
+_CACHE_ANALYSE = {}
+_CACHE_ANALYSE_MAX = 4096
 
 SOURCES = ("tout", "annonces", "stock")
 NIVEAUX_RISQUE = ("faible", "moyen", "eleve")
@@ -281,14 +286,19 @@ def _stock_pieces_index(root):
     return index
 
 
+@lru_cache(maxsize=32)
+def _type_ecran(modele):
+    try:
+        from stock_pieces import type_ecran
+
+        return type_ecran(modele)
+    except Exception:
+        return "ecran_lcd" if modele == "iPhone 11" else "ecran_oled"
+
+
 def _piece_pour_panne(modele, panne):
     if panne == "ecran_casse":
-        try:
-            from stock_pieces import type_ecran
-
-            return type_ecran(modele)
-        except Exception:
-            return "ecran_lcd" if modele == "iPhone 11" else "ecran_oled"
+        return _type_ecran(modele)
     return {
         "batterie_faible": "batterie",
         "dos_casse": "vitre_arriere",
@@ -579,13 +589,113 @@ def _revente_stock(item):
     return val if val > 0 else None
 
 
-def _pannes_item(item, diagnostic=None):
-    texte = _texte_item(item)
-    analyse = filtre_iphone.analyser_iphone(
+def vider_cache_analyse():
+    """Vide le cache d'analyse iPhone (tests / invalidation)."""
+    _CACHE_ANALYSE.clear()
+    _type_ecran.cache_clear()
+
+
+def _texte_analyse(item):
+    item = item or {}
+    return (
         item.get("titre") or "",
         item.get("description") or item.get("notes") or item.get("raison") or "",
-        prix=_prix_achat_item(item, "annonces") or 0,
+        _prix_achat_item(item, "annonces") or 0,
     )
+
+
+def _flags_comme_filtre(titre, description):
+    """Red flags de ``analyser_iphone``, y compris le complément lecture.
+
+    Le filet « À lire » ne change pas le verdict refus ni les flags CRM.
+    """
+    brut = f"{titre or ''} {description or ''}"
+    flags = list(filtre_iphone.red_flags(brut))
+    batterie = filtre_iphone.detecter_batterie(brut)
+    defauts = [] if flags else list(filtre_iphone.defauts_reparables(brut, batterie) or [])
+    from lecture_description import lire
+
+    lecture = lire(titre, description, "iphone", filet=False)
+    trouves = [
+        d
+        for d in lecture.get("defauts") or []
+        if d in filtre_iphone.DEFAUTS and d not in defauts
+    ]
+    if lecture.get("verdict") == "refus" and (
+        lecture.get("graves")
+        or "autre_panne" in (lecture.get("defauts") or [])
+        or not (trouves or defauts)
+    ):
+        flags = flags + ["description"]
+    return flags, batterie, filtre_iphone.detecter_modele(brut), filtre_iphone.detecter_stockage(brut)
+
+
+def _analyse_crm(item):
+    """Même signaux que ``analyser_iphone``, sans recalculer le superflu.
+
+    Les events déjà ingérés portent ``red_flags`` issus du même filtre.
+    Batterie, modèle et stockage restent recalculés comme ``analyser_iphone``.
+    """
+    titre, description, prix = _texte_analyse(item)
+    brut = f"{titre} {description}"
+    stockes = item.get("red_flags") if isinstance(item, dict) else None
+    if isinstance(stockes, list):
+        return dict(
+            red_flags=list(stockes),
+            batterie_pct=filtre_iphone.detecter_batterie(brut),
+            modele=filtre_iphone.detecter_modele(brut),
+            stockage_go=filtre_iphone.detecter_stockage(brut),
+        )
+    cle = (titre, description, float(prix or 0))
+    cached = _CACHE_ANALYSE.get(cle)
+    if cached is not None:
+        return dict(cached)
+    flags, batterie, modele, stockage = _flags_comme_filtre(titre, description)
+    slim = dict(
+        red_flags=flags,
+        batterie_pct=batterie,
+        modele=modele or "",
+        stockage_go=stockage or 0,
+    )
+    if len(_CACHE_ANALYSE) >= _CACHE_ANALYSE_MAX:
+        _CACHE_ANALYSE.clear()
+    _CACHE_ANALYSE[cle] = slim
+    return dict(slim)
+
+
+def _prechauffer_analyses(items):
+    """Analyse en parallèle les annonces sans ``red_flags`` déjà stockés."""
+    candidats = []
+    vus = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("red_flags"), list):
+            continue
+        titre, description, prix = _texte_analyse(item)
+        cle = (titre, description, float(prix or 0))
+        if cle in _CACHE_ANALYSE or cle in vus:
+            continue
+        vus.add(cle)
+        candidats.append(item)
+    workers = min(4, max(1, os.cpu_count() or 1))
+    if len(candidats) < 32 or workers < 2:
+        return
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            resultats = list(pool.map(_analyse_crm, candidats, chunksize=8))
+        for item, slim in zip(candidats, resultats):
+            titre, description, prix = _texte_analyse(item)
+            _CACHE_ANALYSE[(titre, description, float(prix or 0))] = slim
+    except Exception:
+        return
+
+
+def _pannes_item(item, diagnostic=None):
+    texte = _texte_item(item)
+    analyse = _analyse_crm(item)
     flags = list(analyse.get("red_flags") or [])
     pannes = list(
         filtre_iphone.defauts_reparables(
@@ -709,6 +819,11 @@ def _fiche_depuis_item(
     historique=False,
 ):
     if not isinstance(item, dict):
+        return None
+    statut_brut = str(item.get("statut") or "").strip().lower()
+    if statut_brut in STATUTS_HISTORIQUE and not historique:
+        return None
+    if diagnostic is None and not est_telephone(item):
         return None
     pannes, flags, analyse, texte = _pannes_item(item, diagnostic)
     if not _est_a_reparer(item, pannes, flags, historique=historique):
@@ -906,8 +1021,19 @@ def collecter_opportunites(root, cfg=None, query=None):
         vus.add(cle)
         fiches.append(fiche)
 
+    def _url_deja_retenue(item):
+        url = str((item or {}).get("url") or "").strip()
+        return bool(url) and ("url", url) in vus
+
+    inventaire = _charger_inventaire(root) if filtres["source"] in ("tout", "stock") else []
+    events = _charger_events(root) if filtres["source"] in ("tout", "annonces") else []
+    flux = _charger_flux(root) if filtres["source"] in ("tout", "annonces") else []
+    _prechauffer_analyses(list(inventaire) + list(events) + list(flux))
+
     if filtres["source"] in ("tout", "stock"):
-        for item in _charger_inventaire(root):
+        for item in inventaire:
+            if _url_deja_retenue(item):
+                continue
             modele = detecter_modele_item(item)
             diag = diag_par_modele.get(modele) if modele else None
             _ajouter(
@@ -950,7 +1076,9 @@ def collecter_opportunites(root, cfg=None, query=None):
                 )
 
     if filtres["source"] in ("tout", "annonces"):
-        for item in _charger_events(root):
+        for item in events:
+            if _url_deja_retenue(item):
+                continue
             _ajouter(
                 _fiche_depuis_item(
                     item,
@@ -960,7 +1088,9 @@ def collecter_opportunites(root, cfg=None, query=None):
                     historique=filtres["historique"],
                 )
             )
-        for item in _charger_flux(root):
+        for item in flux:
+            if _url_deja_retenue(item):
+                continue
             _ajouter(
                 _fiche_depuis_item(
                     item,
