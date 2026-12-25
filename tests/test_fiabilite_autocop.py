@@ -289,7 +289,7 @@ class FiabiliteAutocop(unittest.IsolatedAsyncioTestCase):
 
     def test_c6_preset_propre_score(self):
         R.charger(self.root)
-        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autocop")
+        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autobuy")
         for r in R.lister_regles(self.root):
             if r["id"] != "iphone13-propre":
                 r["actif"] = False

@@ -34,6 +34,42 @@ ETATS_STANDARD = (
     "neuf sans étiquette",
 )
 
+MOTIF_AUTOCOP_DDR5_SEUL = (
+    "Autocop refusé : paiement automatique autorisé uniquement "
+    "pour la niche DDR5 (RAM à moins de 50 €). "
+    "Les iPhone restent disponibles en AUTOBUY manuel. Aucun clic Payer."
+)
+MOTIF_AUTOCOP_DDR5_PRIX = (
+    "Autocop refusé : RAM DDR5 uniquement à moins de 50 €. Aucun clic Payer."
+)
+
+
+def niche_annonce_autocop(x):
+    """Niche effective d'une fiche. Un titre iPhone n'est jamais traité comme DDR5."""
+    if not isinstance(x, dict):
+        return ""
+    niche = str(x.get("niche") or "").strip().lower()
+    texte = f"{x.get('titre') or ''} {x.get('description') or ''}".lower()
+    if "iphone" in texte:
+        return "iphone"
+    return niche or "ddr5"
+
+
+def motif_verrou_autocop_ddr5(x, regle=None):
+    """Verrou 5B : autocop = DDR5 < 50 € uniquement. iPhone = AUTOBUY manuel."""
+    if niche_annonce_autocop(x) != "ddr5":
+        return MOTIF_AUTOCOP_DDR5_SEUL
+    if isinstance(regle, dict):
+        niche_regle = str(regle.get("niche") or "").strip().lower()
+        if niche_regle and niche_regle != "ddr5":
+            return MOTIF_AUTOCOP_DDR5_SEUL
+        if str(regle.get("mode") or "").strip().lower() == "autocop" and niche_regle and niche_regle != "ddr5":
+            return MOTIF_AUTOCOP_DDR5_SEUL
+    prix = (x or {}).get("prix") if isinstance(x, dict) else None
+    if isinstance(prix, int) and prix > 5000:
+        return MOTIF_AUTOCOP_DDR5_PRIX
+    return ""
+
 
 def seuil_autocop_centimes(cfg):
     """0 = désactivé, repli sur le plafond livré (comportement historique)."""
@@ -551,9 +587,15 @@ class Achat:
         programmable = bool(isinstance(regle, dict) and regle.get("programmable"))
         if programmable:
             if not P.regle_programmable_ok(x, regle, P.budget_centimes(etat)):
-                return None
+                motif = motif_verrou_autocop_ddr5(x, regle)
+                return motif or None
         elif not regle or not P.correspond(x, regle, P.budget_centimes(etat)):
-            return None
+            motif = motif_verrou_autocop_ddr5(x, regle)
+            return motif or None
+        motif_niche = motif_verrou_autocop_ddr5(x, regle)
+        if motif_niche:
+            LOG.info("Autocop abort : %s", motif_niche)
+            return motif_niche
         dispo = self.budget_autocop_disponible()
         if dispo is None or dispo <= 0:
             return None
@@ -707,7 +749,7 @@ class Achat:
     def _photos_annonce(self, x):
         if not isinstance(x, dict):
             return []
-        for cle in ("photos", "images", "photo", "image"):
+        for cle in ("photos", "photo_urls", "images", "photo", "image"):
             val = x.get(cle)
             if val:
                 return val
@@ -728,6 +770,7 @@ class Achat:
             photo = analyser_photos_iphone(photos, cfg=self.cfg)
             fusion = fusionner_verdict_iphone(x, photo)
         except Exception:
+            # Timeout / réseau : jamais de crash checkout. DDR5 n'arrive pas ici.
             return False, "Vision anti-piège indisponible. Validation manuelle. Aucun paiement."
         if fusion.get("blocage_autocop") or fusion.get("risque") == "eleve" or not fusion.get("ok", True):
             return False, "Piège photo détecté. Validation manuelle. Aucun paiement."
@@ -945,6 +988,9 @@ class Achat:
         if self.mode_auto:
             import pilote as P
 
+            motif_niche = motif_verrou_autocop_ddr5(x, getattr(self, "regle_auto", None))
+            if motif_niche:
+                return motif_niche
             etat = P.charger(self.root)
             if not (etat.get("arme") and etat.get("confirme")):
                 return "Pilote désarmé en cours de parcours. Aucun paiement."

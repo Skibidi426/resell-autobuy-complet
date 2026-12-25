@@ -380,6 +380,54 @@ def score_affaire(prix_go):
     return "CORRECTE"
 
 
+def extraire_photos_annonce(d):
+    """URLs ou sources photo déjà présentes sur une fiche / un JSON d'entrée."""
+    if not isinstance(d, dict):
+        return []
+    bruts = []
+    for cle in ("photos", "photo_urls", "images", "photo", "image"):
+        val = d.get(cle)
+        if not val:
+            continue
+        if isinstance(val, (str, bytes, bytearray)):
+            bruts.append(val)
+        elif isinstance(val, (list, tuple)):
+            bruts.extend(val)
+        else:
+            bruts.append(val)
+    propres = []
+    vus = set()
+    for item in bruts:
+        if isinstance(item, dict):
+            item = item.get("url") or item.get("src") or item.get("full_size_url") or ""
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            marque = bytes(item)
+            if marque in vus:
+                continue
+            vus.add(marque)
+            propres.append(bytes(item))
+            continue
+        texte = str(item or "").strip()
+        if not texte or texte in vus:
+            continue
+        vus.add(texte)
+        propres.append(texte)
+        if len(propres) >= 8:
+            break
+    return propres
+
+
+def attacher_photos(item, source):
+    """Recopie photos / photo_urls sur la fiche analysée, sans bloquer l'ingest."""
+    if not isinstance(item, dict):
+        return item
+    photos = extraire_photos_annonce(source if isinstance(source, dict) else item)
+    if photos:
+        item["photos"] = photos
+        item["photo_urls"] = [p for p in photos if isinstance(p, str)]
+    return item
+
+
 def _meta_vendeur(d):
     vendeur = (
         d.get("vendeur")
@@ -512,6 +560,7 @@ def analyse_ddr5(d, cfg):
     if note is not None and note != "":
         item["note_vendeur"] = note
     item["niche"] = "ddr5"
+    attacher_photos(item, d)
     try:
         from score_vendeur import attacher_evaluation
 

@@ -104,6 +104,20 @@ PROFILS_RESERVES = (
     "resell-autobuy\\edge",
 )
 
+# Verrou anti-ban 5C : aucune publication Vinted réelle multi-comptes.
+# Le compte principal d'achat ne doit jamais être exposé à un rythme de
+# publication automatique. Mode simulation uniquement, jusqu'à nouveau feu vert.
+PUBLICATION_MULTI_REELLE_AUTORISEE = False
+MOTIF_PUBLICATION_SIMULATION = (
+    "Publication réelle multi-comptes bloquée : mode simulation uniquement "
+    "(anti-ban du compte principal)."
+)
+
+
+def publication_reelle_autorisee():
+    """Toujours False tant que le verrou anti-ban multicompte est en place."""
+    return bool(PUBLICATION_MULTI_REELLE_AUTORISEE)
+
 
 def _racine(root: Any = None) -> Path:
     if root is not None:
@@ -770,7 +784,11 @@ def executer_file_publication(
     """
     if dry_run is None:
         dry_run = True
+    demande_reelle = dry_run is False
     dry_run = bool(dry_run)
+    # Verrou dur : même si l'appelant demande dry_run=False, on reste en simulation.
+    if not publication_reelle_autorisee():
+        dry_run = True
     base = _assurer_racine(root)
     ts = _maintenant(maintenant)
     signaux = signaux or {}
@@ -830,10 +848,11 @@ def executer_file_publication(
             execute_ts=ts,
             execute_iso=datetime.fromtimestamp(ts).isoformat(timespec="seconds"),
             consigne=(
-                "Simulation : aucune annonce n'a été postée."
-                if dry_run
-                else "Mode réel demandé : publie toi-même dans le profil Edge isolé. Aucun clic automatique."
+                MOTIF_PUBLICATION_SIMULATION
+                if demande_reelle
+                else "Simulation : aucune annonce n'a été postée."
             ),
+            verrou_simulation=True,
         )
         file = _charger_file(base)
         for pub in file["publications"]:
@@ -864,6 +883,8 @@ def executer_file_publication(
                 publication_auto=False,
                 statut=statut,
                 horodatage=ts,
+                verrou_simulation=True,
+                motif=MOTIF_PUBLICATION_SIMULATION if demande_reelle else "",
             ),
         )
         traitees.append(resultat)
@@ -876,6 +897,8 @@ def executer_file_publication(
         pauses=pauses,
         poste=False,
         publication_auto=False,
+        verrou_simulation=True,
+        motif=MOTIF_PUBLICATION_SIMULATION if demande_reelle else "",
     )
 
 

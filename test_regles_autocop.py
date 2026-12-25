@@ -284,7 +284,7 @@ class MoteurRegles(unittest.TestCase):
         self.assertTrue(R.trouver(self.root, "iphone13-ecran")["actif"])
 
     def test_red_flag_jamais_autocop(self):
-        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autocop")
+        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autobuy")
         dec = R.evaluer_annonce_regles(
             iphone(description="iCloud bloqué, 128Go"),
             R.lister_regles(self.root),
@@ -300,7 +300,10 @@ class MoteurRegles(unittest.TestCase):
         self.assertIsNotNone(dec.regle)
 
     def test_downgrade_description_vague(self):
-        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autocop")
+        with self.assertRaises(ValueError) as ctx:
+            R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autocop")
+        self.assertIn("DDR5", str(ctx.exception))
+        R.activer_preset(self.root, "iphone13-propre", actif=True, mode="autobuy")
         # Désactive DDR5 pour isoler la règle iPhone.
         for r in R.lister_regles(self.root):
             if r["niche"] == "ddr5":
@@ -311,8 +314,8 @@ class MoteurRegles(unittest.TestCase):
             R.lister_regles(self.root),
         )
         self.assertEqual(dec.decision, "autobuy")
-        self.assertIn("vague", dec.raison_downgrade.lower())
-        self.assertIn("validation manuelle", dec.raison_downgrade)
+        self.assertTrue(dec.vague)
+        self.assertNotEqual(dec.decision, "autocop")
 
     def test_batterie_preset(self):
         R.activer_preset(self.root, "iphone13-batterie", actif=True)
