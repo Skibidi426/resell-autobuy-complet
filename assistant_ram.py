@@ -11,6 +11,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from filtre_iphone import cotes_revente
 from searcher import (
     JOURNAL,
     ROOT,
@@ -110,6 +111,11 @@ def history(root, before=0, cfg=None):
         )
         for i, data, t, ms, latest in rows
     ]
+    # Cotes iPhone calculées ici, jamais enregistrées avec l'annonce : une fiche
+    # modifiée serait prise pour une nouvelle version et signalée une seconde fois.
+    for row in out:
+        if row.get("niche") == "iphone":
+            row.update(cotes_revente(row.get("modele_filtre") or row.get("modele"), row.get("go") or 0))
     try:
         from regles_autocop import enrichir_annonce
 

@@ -99,6 +99,9 @@ class Ecrans(unittest.TestCase):
         def scenario(page):
             self.vue(page, "argus")
             page.locator("#argus tbody tr", has_text="iPhone 13").wait_for()
+            ligne = page.locator("#argus tbody tr", has_text="iPhone 13").first.inner_text()
+            self.assertIn("190,00", ligne)  # cote prudente, celle qui décide
+            self.assertIn("310,00", ligne)  # cote marché, pour comparer
             page.locator("#pc-modele option").first.wait_for(state="attached")
             page.select_option("#pc-modele", "iPhone 13")
             page.select_option("#pc-piece", "batterie")

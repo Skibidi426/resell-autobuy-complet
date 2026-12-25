@@ -486,6 +486,19 @@ def prix_revente_conseille(modele, stockage=0):
     return round(base + bonus, 2)
 
 
+def cotes_revente(modele, stockage=0):
+    """Les deux cotes d'un iPhone, pour l'affichage seulement, en centimes.
+
+    La prudente sert à toutes les décisions ; la marché montre l'écart possible.
+    """
+    if modele not in REVENTE:
+        return dict(cote_prudente_cts=None, cote_marche_cts=None)
+    return dict(
+        cote_prudente_cts=round(prix_revente(modele, stockage) * 100),
+        cote_marche_cts=round(prix_revente_conseille(modele, stockage) * 100) or None,
+    )
+
+
 def etendre_defauts_formulaire(groupes):
     """Transforme les groupes du sélecteur en clés de défauts du filtre."""
     vus = []
