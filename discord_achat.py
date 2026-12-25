@@ -230,25 +230,32 @@ async def watch(client, engine, start, channel):
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     derniere_batterie = 0.0
+    dernier_relire = 0.0
+    dernier_ipc = 0.0
+    dernier_sante = 0.0
     while not (engine.root / "STOP").exists():
         t = time.perf_counter()
-        reglages.relire(engine.cfg)
+        if t - dernier_relire >= 0.25:
+            await asyncio.to_thread(reglages.relire, engine.cfg)
+            dernier_relire = t
         if (engine.root / "PAUSE").exists():
             await asyncio.sleep(0.2)
             continue
         batch = await asyncio.to_thread(fresh, engine.root, start)
-        # Relire APRÈS l'I/O disque : un autre programme a pu écrire reglages.json
-        # pendant le thread. Sinon une fiche neuve serait filtrée avec d'anciens
-        # mots_inclus, marquée vue, puis plus jamais réévaluée (course Windows).
-        reglages.relire(engine.cfg)
         seen.intersection_update(x["id"] for x in batch)
-        for x in batch:
-            if x["id"] in seen:
-                continue
+        nouveaux = [x for x in batch if x["id"] not in seen]
+        if nouveaux:
+            # Relire APRÈS l'I/O disque : un autre programme a pu écrire reglages.json
+            # pendant le thread. Sinon une fiche neuve serait filtrée avec d'anciens
+            # mots_inclus, marquée vue, puis plus jamais réévaluée (course Windows).
+            await asyncio.to_thread(reglages.relire, engine.cfg)
+            dernier_relire = time.perf_counter()
+        for x in nouveaux:
             seen.add(x["id"])
             if engine.panneaux is not None:
                 await engine.panneaux.signaler(x)
-            reglages.relire(engine.cfg)
+                await asyncio.to_thread(reglages.relire, engine.cfg)
+                dernier_relire = time.perf_counter()
             if not reglages.mots_inclus_ok(x, engine.cfg):
                 continue
             if not engine.pending:
@@ -380,19 +387,26 @@ async def watch(client, engine, start, channel):
                                             LOG.warning("Trace non envoyée (%s)", type(exc).__name__)
                     except Exception:
                         LOG.warning("Évaluation des règles programmables impossible")
-        try:
-            from vinted_searcher import lire_alertes_ipc
+        maintenant = time.perf_counter()
+        if maintenant - dernier_ipc >= 1.0:
+            dernier_ipc = maintenant
+            try:
+                from vinted_searcher import lire_alertes_ipc
 
-            for alerte in lire_alertes_ipc(engine.root):
-                await engine.alerter_urgence(alerte.get("texte") or "URGENT · Vinted")
-        except Exception:
-            LOG.warning("File d'alertes Vinted illisible")
-        try:
-            import crm
+                for alerte in await asyncio.to_thread(lire_alertes_ipc, engine.root):
+                    await engine.alerter_urgence(alerte.get("texte") or "URGENT · Vinted")
+            except Exception:
+                LOG.warning("File d'alertes Vinted illisible")
+        if maintenant - dernier_sante >= 5.0:
+            dernier_sante = maintenant
+            try:
+                import crm
 
-            crm.noter_sante(engine.root, "discord", statut="ok", detail="watch")
-        except Exception:
-            pass
+                await asyncio.to_thread(
+                    crm.noter_sante, engine.root, "discord", statut="ok", detail="watch"
+                )
+            except Exception:
+                pass
         # Boucle ~50 ms : réaction quasi instantanée à l'import.
         reste = 0.05 - (time.perf_counter() - t)
         if reste > 0:

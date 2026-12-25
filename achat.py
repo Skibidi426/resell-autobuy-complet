@@ -220,6 +220,13 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
             # scoring ne peut jamais être réservée/payée automatiquement, même
             # si autorise_achat_auto a été contourné ou modifié en amont.
             return False
+        if auto and (
+            motif_verrou_autocop_ddr5(stored)
+            or motif_verrou_autocop_ddr5(item)
+            or (isinstance(total_centimes, int) and total_centimes > 5000)
+        ):
+            # Verrou 5B en base : l'autocop ne réserve jamais hors DDR5 < 50 €.
+            return False
         if db.execute("SELECT 1 FROM orders WHERE url=?", (item["url"],)).fetchone():
             return False
         if reserve and auto:
@@ -741,6 +748,10 @@ class Achat:
             return False
         if self.mode_auto and (
             x.get("doute_description") or x.get("blocage_autocop")
+        ):
+            return False
+        if self.mode_auto and motif_verrou_autocop_ddr5(
+            x, getattr(self, "regle_auto", None)
         ):
             return False
         if self.mode_auto and self.motif_pause_urgence_autocop():
