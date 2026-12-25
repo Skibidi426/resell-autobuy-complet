@@ -27,11 +27,10 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 
 ## 3. Où on en est
 
-`master` contient les PR 1 à 39. Les PR 37, 38 et 39 ont été fusionnées le 25/12 à 07h55, et le résultat est identique au code testé. Deux PR attendent, dans n'importe quel ordre :
+`master` contient les PR 1 à 40, et le résultat est identique au code testé (suite complète réussie sur le PC). Une PR attend :
 
 | PR | Contenu | CI |
 |---|---|---|
-| [40](https://github.com/Skibidi426/resell-autobuy-complet/pull/40) | URSSAF : vraie date de vente, vente comptée trop tôt, plafond 2026 | verte |
 | [41](https://github.com/Skibidi426/resell-autobuy-complet/pull/41) | Tests Windows : le nettoyage n'échoue plus au hasard. C'est ce qui a mis `master` en rouge juste après la PR 37 ; `master` est repassé au vert depuis, mais l'échec peut revenir | en cours |
 
 **Sur le PC**
@@ -45,8 +44,8 @@ Tout le monde lit ce fichier **avant et après chaque tâche**. Il dit où on en
 
 | N° | Tâche | Qui | État |
 |---|---|---|---|
-| T1 | Relire les PR 40 et 41 | Grok | à attribuer |
-| T2 | Fusionner les PR 40 et 41 | Propriétaire, puis Grok ou Claude | bloqué par T1 |
+| T1 | Relire la PR 41 | Grok | à attribuer |
+| T2 | Fusionner la PR 41 | Propriétaire, puis Grok ou Claude | bloqué par T1 |
 | T3 | Mettre à jour le vrai bot sur le PC, bot fermé | Claude | attend que le propriétaire ferme le bot |
 | T4 | Décider des deux points de sécurité de l'autocop (section 5) | Propriétaire | à attribuer |
 | T5 | Essai réel d'AUTOBUY puis de l'autocop (jalon J4 de `PLAN-ACIER.md`) | Propriétaire | bloqué par T4 |
@@ -90,6 +89,7 @@ Chacun ajoute ses idées ici. Grok les transforme en tâches ou les écarte.
 
 Une ligne par passage, la plus récente en haut.
 
+- 25/12/2026 — Claude — PR 40 constatée dans `master` (fusion non faite par Claude).
 - 25/12/2026 — Claude — PR 41 ouverte (CI Windows instable). Mise à jour du vrai bot répétée sur des copies : `config.toml` et la base passent sans perte.
 - 25/12/2026 — Claude — PR 37, 38 et 39 constatées dans `master` (fusion non faite par Claude). PR 40 redirigée vers `master`.
 - 25/12/2026 — Claude — PR 40 ouverte (déclarations URSSAF). Tableau de la copie de test démarré, pages vérifiées, puis arrêté.
