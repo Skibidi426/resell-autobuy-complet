@@ -1,10 +1,14 @@
 """Chantier L : fiscalité URSSAF net-net, suivi colis, commandes Discord owner-only."""
 from __future__ import annotations
 
+import csv
+import io
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import datetime
 from http.client import HTTPConnection
 from pathlib import Path
@@ -25,6 +29,8 @@ from fiscalite_resell import (
     TAUX_VERSEMENT_LIBERATOIRE,
     calculer_fiscalite,
     cellule_csv,
+    charger_operations,
+    declaration_csv_depuis_query,
     exporter_declaration_urssaf_csv,
     payload_resume,
 )
@@ -47,6 +53,10 @@ INTRUS = 111222333444555666
 MAINTENANT = datetime(2026, 3, 15, 12, 0, tzinfo=FUSEAU)
 JOUR = 86400.0
 HEURE = 3600.0
+# Bases présentes mais illisibles : texte quelconque, ou en-tête SQLite tronqué.
+BASE_CORROMPUE = b"ceci n'est pas une base SQLite, juste du texte. " * 20
+BASE_TRONQUEE = b"SQLite format 3\x00" + b"\x00" * 64
+MOTIF_BASE_ILLISIBLE = "illisible ou occupée"
 
 
 def _vente(**kwargs):
@@ -95,6 +105,21 @@ def _texte(interaction):
             return args[0]
         return kwargs.get("content") or ""
     return ""
+
+
+def _lignes_csv(brut):
+    """Lignes du CSV de déclaration en dictionnaires (clés = en-têtes)."""
+    lignes = list(csv.reader(io.StringIO(brut.decode("utf-8-sig")), delimiter=";"))
+    return [dict(zip(lignes[0], ligne)) for ligne in lignes[1:]]
+
+
+def _taux_du_csv(brut):
+    """Cellules de la colonne taux_cotisations des lignes total, mois et niche."""
+    return [
+        ligne["taux_cotisations"]
+        for ligne in _lignes_csv(brut)
+        if ligne["ventilation"] in ("total", "mois", "niche")
+    ]
 
 
 class FiscaliteCalculs(unittest.TestCase):
@@ -323,6 +348,96 @@ class FiscaliteCalculs(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculer_fiscalite(operations=ops, periode="=1+1", maintenant=MAINTENANT)
 
+    def test_csv_taux_cotisations_exact(self):
+        ops = [_vente(prix_revente_reel_cts=10000, prix_achat_cts=0, frais_vinted_cts=0)]
+        # 6,25 % : la cellule vaut 0.0625 (jamais 0.062, arrondi) et la cotisation suit : 6,25 €.
+        for saisie in (0.0625, 6.25, "6,25"):
+            with self.subTest(saisie=saisie):
+                brut = exporter_declaration_urssaf_csv(
+                    operations=ops, periode="tout", taux_urssaf=saisie, maintenant=MAINTENANT
+                )
+                self.assertEqual(set(_taux_du_csv(brut)), {"0.0625"})
+                [total] = [l for l in _lignes_csv(brut) if l["ventilation"] == "total"]
+                self.assertEqual(total["cotisations_eur"], "6.25")
+        # Les autres taux gardent leur valeur exacte dans la colonne.
+        for taux, attendu in (
+            (TAUX_ACRE, "0.0620"),
+            (TAUX_COTISATIONS, "0.1230"),
+            (0.0, "0.0000"),
+            (0.123456, "0.123456"),
+        ):
+            with self.subTest(taux=taux):
+                brut = exporter_declaration_urssaf_csv(
+                    operations=ops, periode="tout", taux_urssaf=taux, maintenant=MAINTENANT
+                )
+                self.assertEqual(set(_taux_du_csv(brut)), {attendu})
+
+
+class LectureBaseCrm(unittest.TestCase):
+    """Base absente : 0 vente. Base présente mais illisible : une erreur, jamais 0 €."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def _enregistrer_une_vente(self):
+        fiche = crm.ajouter_inventaire(
+            self.root,
+            dict(niche="ddr5", titre="DDR5 16Go", prix_achat_cts=4000, prix_revente_estime_cts=10000),
+        )
+        crm.modifier_inventaire(
+            self.root, fiche["id"], dict(statut="vendu", prix_revente_reel_cts=10000)
+        )
+
+    def test_base_absente_zero_vente_sans_erreur(self):
+        self.assertEqual(charger_operations(self.root), [])
+        out = calculer_fiscalite(root=self.root, periode="tout", maintenant=MAINTENANT)
+        self.assertTrue(out["ok"])
+        self.assertEqual((out["nb_ventes"], out["ca_encaisse_cts"], out["total_urssaf_cts"]), (0, 0, 0))
+        resume = payload_resume(self.root, query=dict(periode="tout"), cfg=config())
+        self.assertEqual(resume["nb_ventes"], 0)
+        brut = exporter_declaration_urssaf_csv(root=self.root, periode="tout", maintenant=MAINTENANT)
+        self.assertEqual(brut[:3], b"\xef\xbb\xbf")
+        # La base absente n'est pas créée pour l'occasion.
+        self.assertFalse((self.root / "crm.sqlite").exists())
+
+    def test_base_corrompue_erreur_explicite(self):
+        # Une vente existe : un résumé à 0 € la ferait disparaître de la déclaration.
+        self._enregistrer_une_vente()
+        self.assertEqual(len(charger_operations(self.root)), 1)
+        lectures = (
+            charger_operations,
+            lambda racine: calculer_fiscalite(root=racine, periode="tout", maintenant=MAINTENANT),
+            lambda racine: payload_resume(racine, query=dict(periode="tout"), cfg=config()),
+            lambda racine: exporter_declaration_urssaf_csv(
+                root=racine, periode="tout", maintenant=MAINTENANT
+            ),
+            lambda racine: declaration_csv_depuis_query(racine, query=dict(periode="tout")),
+        )
+        for octets in (BASE_CORROMPUE, BASE_TRONQUEE):
+            with self.subTest(octets=octets[:20]):
+                (self.root / "crm.sqlite").write_bytes(octets)
+                for lecture in lectures:
+                    with self.assertRaisesRegex(ValueError, MOTIF_BASE_ILLISIBLE) as contexte:
+                        lecture(self.root)
+                    # L'erreur SQLite d'origine reste attachée, pour le journal.
+                    self.assertIsInstance(contexte.exception.__cause__, sqlite3.Error)
+
+    def test_base_verrouillee_erreur_explicite(self):
+        self._enregistrer_une_vente()
+        # Un autre programme tient la base : SQLite attend son délai de 5 s puis renonce
+        # (le test dure quelques secondes).
+        with closing(sqlite3.connect(self.root / "crm.sqlite", isolation_level=None)) as autre:
+            autre.execute("BEGIN EXCLUSIVE")
+            try:
+                with self.assertRaisesRegex(ValueError, MOTIF_BASE_ILLISIBLE):
+                    charger_operations(self.root)
+            finally:
+                autre.execute("ROLLBACK")
+        # Verrou levé : la vente est toujours là.
+        self.assertEqual(len(charger_operations(self.root)), 1)
+
 
 class SuiviColisFonctions(unittest.TestCase):
     def setUp(self):
@@ -495,6 +610,10 @@ class RoutesHttp(unittest.TestCase):
         self.assertIn("text/csv", ctype)
         self.assertEqual(body[:3], b"\xef\xbb\xbf")
         self.assertIn(b"ca_encaisse_eur", body)
+        # La colonne taux porte le taux exact : 6,25 % s'écrit 0.0625.
+        code, body, _ = self._req("GET", "/api/fiscalite/declaration.csv?periode=tout&taux=6.25")
+        self.assertEqual(code, 200)
+        self.assertEqual(set(_taux_du_csv(body)), {"0.0625"})
         code, _, _ = self._req("GET", "/api/fiscalite/inconnu")
         self.assertEqual(code, 404)
         # Routes historiques toujours joignables.
@@ -544,6 +663,16 @@ class RoutesHttp(unittest.TestCase):
         self.assertEqual(code, 400)
         code, _, _ = self._req("GET", "/api/colis/inconnu")
         self.assertEqual(code, 404)
+
+    def test_base_corrompue_refusee_en_400(self):
+        # Ni résumé ni CSV à 0 € : la base illisible est refusée, avec son motif.
+        (self.root / "crm.sqlite").write_bytes(BASE_CORROMPUE)
+        for chemin in ("/api/fiscalite/resume?periode=tout", "/api/fiscalite/declaration.csv?periode=tout"):
+            with self.subTest(chemin=chemin):
+                code, body, ctype = self._req("GET", chemin)
+                self.assertEqual(code, 400)
+                self.assertIn("application/json", ctype)
+                self.assertIn(MOTIF_BASE_ILLISIBLE, json.loads(body)["error"])
 
     def test_host_refuse(self):
         conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
@@ -624,6 +753,19 @@ class CommandesDiscord(unittest.IsolatedAsyncioTestCase):
         await colis.callback(ok2)
         self.assertNotEqual(_texte(ok2), REFUS_PROPRIETAIRE)
         await client.close()
+
+    async def test_urssaf_base_corrompue_repond_indisponible(self):
+        # Un message d'indisponibilité, jamais un embed à 0 vente et 0,00 €.
+        (self.root / "crm.sqlite").write_bytes(BASE_CORROMPUE)
+        cfg = dict(config(), proprietaire_id=PROPRIO, proprietaire_discord_id=PROPRIO)
+        client = discord.Client(intents=discord.Intents.none())
+        client.tree = app_commands.CommandTree(client)
+        enregistrer_commandes(client, PROPRIO, self.root, lambda: cfg)
+        interaction = _interaction(PROPRIO)
+        await client.tree.get_command("urssaf").callback(interaction, "tout", 0, 0)
+        await client.close()
+        self.assertEqual(_texte(interaction), "Résumé URSSAF indisponible pour le moment.")
+        self.assertNotIn("embed", interaction.response.send_message.await_args.kwargs)
 
     async def test_proprietaire_absent_refuse_tout_le_monde(self):
         import os
