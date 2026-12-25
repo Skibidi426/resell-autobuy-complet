@@ -187,6 +187,50 @@ def marge_nette(revente, prix_livre, cout_piece):
     return round(float(revente) - (float(prix_livre) + float(cout_piece)), 2)
 
 
+def defauts_acceptes(cfg):
+    """Défauts qu'au moins une règle iPhone active accepte de réparer."""
+    acceptes = {"ecran_casse", "dos_casse", "batterie_faible"}
+    for regle in _regles_iphone_actives(cfg):
+        if not regle.get("exiger_zero_defaut"):
+            acceptes.update(regle.get("defauts_autorises") or [])
+    return acceptes
+
+
+def _juger_description(item, fiche, cfg):
+    """La description a le dernier mot : une annonce « propre » doit le prouver."""
+    lecture = fiche.get("lecture") or {}
+    defauts = list(fiche.get("defauts") or [])
+    item["lecture"] = dict(verdict=lecture.get("verdict", ""), resume=lecture.get("resume", ""))
+    if item["motif"]:
+        return
+    if fiche.get("red_flags"):
+        detail = lecture.get("resume") if "description" in fiche["red_flags"] else ""
+        item["motif"] = "Red flag iPhone : " + ", ".join(fiche["red_flags"]) + (f" ({detail})" if detail else "")
+        return
+    imprevus = [x for x in defauts if x not in defauts_acceptes(cfg) and x not in ("cosmetique", "ecran_non_officiel", "pour_pieces")]
+    if imprevus:
+        item["motif"] = "Panne lue dans la description : " + ", ".join(imprevus)
+        return
+    if defauts and item.get("profil_iphone") == "propre":
+        cout = float(fiche.get("cout_reparation") or 0)
+        marge = marge_nette(item["revente_estimee_cts"] / 100, item["prix"] / 100, cout)
+        item.update(
+            profil_iphone="reparable",
+            cout_piece_cts=int(round(cout * 100)),
+            marge_cts=int(round(marge * 100)),
+            score_affaire="EXCELLENTE" if marge >= 70 else ("BONNE" if marge >= 40 else "CORRECTE"),
+        )
+        if marge <= 0:
+            item["motif"] = "Marge nette insuffisante"
+            return
+    if item.get("profil_iphone") == "propre" and lecture.get("verdict") != "ok":
+        item["motif"] = "Description à vérifier : " + (lecture.get("resume") or "rien ne dit que ça marche")
+        return
+    if lecture.get("a_lire") or lecture.get("verdict") == "doute":
+        passages = lecture.get("a_lire") or [x["extrait"] for x in lecture.get("doutes") or []]
+        item["raison_downgrade"] = "À lire : " + " / ".join(f"« {p} »" for p in passages[:2])
+
+
 def analyse_ddr5(d, cfg):
     from searcher import analyse as analyse_ram
 
@@ -284,10 +328,10 @@ def analyse_iphone(d, cfg):
         item["defauts_detectes"] = fiche.get("defauts") or []
         item["batterie_pct"] = fiche.get("batterie_pct")
         item["modele_filtre"] = fiche.get("modele") or item.get("modele")
-        if fiche.get("red_flags") and not item["motif"]:
-            item["motif"] = "Red flag iPhone : " + ", ".join(fiche["red_flags"])
+        _juger_description(item, fiche, cfg)
     except Exception:
-        pass
+        if not item["motif"]:
+            item["motif"] = "Description illisible par le filtre, annonce écartée"
     vendeur, avis, note = _meta_vendeur(d)
     if vendeur:
         item["vendeur"] = vendeur
