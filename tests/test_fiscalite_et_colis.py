@@ -188,7 +188,7 @@ class FiscaliteCalculs(unittest.TestCase):
         self.assertEqual(out["seuil_franchise_tva"]["plafond_eur"], SEUIL_FRANCHISE_TVA_EUR)
         self.assertAlmostEqual(
             out["plafond_micro_bic"]["progression_pct"],
-            round(90000 / 188700 * 100, 2),
+            round(90000 / 203100 * 100, 2),
             places=2,
         )
 

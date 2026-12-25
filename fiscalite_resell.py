@@ -9,8 +9,8 @@ Taux micro-BIC vente de marchandises :
 - ACRE 6,2 %
 - versement libératoire optionnel 1,0 %
 
-Plafonds France : 188 700 € (micro-BIC marchandises) et 85 000 €
-(franchise en base de TVA).
+Plafonds France : micro-BIC marchandises selon l'année (188 700 € jusqu'en 2025,
+203 100 € depuis 2026) et 85 000 € (franchise en base de TVA).
 """
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ BOM_UTF8 = b"\xef\xbb\xbf"
 TAUX_COTISATIONS = 0.123
 TAUX_ACRE = 0.062
 TAUX_VERSEMENT_LIBERATOIRE = 0.010
-PLAFOND_MICRO_BIC_EUR = 188_700.0
+PLAFOND_MICRO_BIC_EUR = 203_100.0  # depuis 2026, source impots.gouv.fr
+PLAFOND_MICRO_BIC_AVANT_2026_EUR = 188_700.0
 SEUIL_FRANCHISE_TVA_EUR = 85_000.0
 
 NICHES = ("ram_ddr5", "iphone_repare", "autre")
@@ -172,13 +173,9 @@ def _est_vendue(item):
     statut = str(item.get("statut") or "").strip().lower()
     if statut in ("annule", "annulé"):
         return False
-    if statut == "vendu":
-        return True
-    if item.get("prix_revente_reel_cts") not in (None, ""):
-        return True
-    if item.get("prix_revente_reel") not in (None, "") or item.get("prix_vente") not in (None, ""):
-        return statut in ("", "vendu")
-    return False
+    if statut:
+        return statut == "vendu"  # un prix saisi d'avance n'est pas un encaissement
+    return any(item.get(k) not in (None, "") for k in ("prix_revente_reel_cts", "prix_revente_reel", "prix_vente"))
 
 
 def ca_cts(item):
@@ -468,7 +465,9 @@ def calculer_fiscalite(
         **resume,
         ca_annuel_cts=ca_annuel_cts,
         ca_annuel_eur=ca_annuel_eur,
-        plafond_micro_bic=_plafond(ca_annuel_eur, PLAFOND_MICRO_BIC_EUR),
+        plafond_micro_bic=_plafond(
+            ca_annuel_eur, PLAFOND_MICRO_BIC_EUR if annee_plafond >= 2026 else PLAFOND_MICRO_BIC_AVANT_2026_EUR
+        ),
         seuil_franchise_tva=_plafond(ca_annuel_eur, SEUIL_FRANCHISE_TVA_EUR),
         par_mois=ventilation_mois,
         par_niche=ventilation_niche,
