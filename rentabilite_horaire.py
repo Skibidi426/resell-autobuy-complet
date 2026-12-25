@@ -214,13 +214,11 @@ def _est_vendue(item):
     statut = str(item.get("statut") or "").strip().lower()
     if statut in ("annule", "annulé"):
         return False
-    if statut == "vendu":
-        return True
+    if statut:
+        return statut == "vendu"  # un prix saisi d'avance ne fait pas une vente
     if item.get("prix_revente_reel_cts") not in (None, ""):
         return True
-    if item.get("prix_revente_reel") not in (None, "") or item.get("prix_vente") not in (None, ""):
-        return statut in ("", "vendu")
-    return False
+    return item.get("prix_revente_reel") not in (None, "") or item.get("prix_vente") not in (None, "")
 
 
 def ca_cts(item):
@@ -594,8 +592,7 @@ def calculer_rentabilite(
 def payload_horaire(root=None, cfg=None, query=None, inventaire=None, chemin=None, maintenant=None):
     """GET /api/rentabilite/horaire — lecture seule, CRM et JSON tolérants."""
     cfg = cfg or {}
-    query = query or {}
-    chemin = chemin or query.get("chemin") or None
+    # Le fichier des temps ne vient jamais de l'adresse demandée.
     payload = calculer_rentabilite(
         inventaire=inventaire,
         root=root,

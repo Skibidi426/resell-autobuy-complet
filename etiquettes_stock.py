@@ -266,6 +266,8 @@ def _eur_cts(cts):
 
 
 def _fmt_eur(valeur):
+    if valeur is None:
+        return "—"
     try:
         n = float(valeur or 0.0)
     except (TypeError, ValueError):
@@ -343,8 +345,9 @@ def fiche_depuis_lot(item):
         defaut_specs=extraire_defaut_specs(item),
         cout_achat_eur=_eur_cts(achat_cts),
         cout_pieces_eur=_eur_cts(pieces_cts),
-        prix_cible_eur=_eur_cts(cible_cts),
-        marge_nette_eur=_eur_cts(marge_cts),
+        # Sans prix cible, une « marge » serait seulement le coût en négatif.
+        prix_cible_eur=_eur_cts(cible_cts) if cible_cts else None,
+        marge_nette_eur=_eur_cts(marge_cts) if cible_cts else None,
         date_entree=_fmt_date(item.get("created_at") or item.get("date_entree")),
         identifiant=extraire_identifiant(item),
         statut=str(item.get("statut") or ""),

@@ -15,6 +15,8 @@ from securite_discord import (
 
 
 def _euros(valeur):
+    if valeur is None:
+        return "—"
     try:
         n = float(valeur or 0.0)
     except (TypeError, ValueError):

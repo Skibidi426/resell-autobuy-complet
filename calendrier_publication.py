@@ -25,6 +25,7 @@ JOURS_REPUBLICATION = 7
 # weekday() : lundi=0 … dimanche=6. Fenêtres [début, fin) en heures locales.
 PICS_SEMAINE = ((18, 21),)
 PICS_WEEKEND = ((10, 12), (17, 21))
+JOURS_SEMAINE = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 
 STATUTS_PRETS = frozenset({"recu", "en_vente", "pret", "pret_a_publier"})
 STATUTS_EXCLUS = frozenset({"vendu", "annule", "annulé", "achete", "en_transit", "en_reparation"})
@@ -271,7 +272,7 @@ def construire_creneaux(
                         quand=iso,
                         date=curseur.strftime("%Y-%m-%d"),
                         heure=curseur.strftime("%H:%M"),
-                        jour_semaine=curseur.strftime("%A"),
+                        jour_semaine=JOURS_SEMAINE[curseur.weekday()],
                         article_id=article.get("id"),
                         titre=article.get("titre"),
                         niche=article.get("niche"),
