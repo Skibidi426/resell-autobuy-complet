@@ -7,6 +7,7 @@ assouplir un verdict local à risque élevé.
 from __future__ import annotations
 
 import io
+import ipaddress
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,7 +23,34 @@ _LARGEUR_BANDE_MAX = 0.14
 TIMEOUT_PHOTO_S = 1.8
 MAX_PHOTO_OCTETS = 1_500_000
 MAX_PHOTOS_DISTANTES = 4
-_USER_AGENT_PHOTO = "Resell-Autobuy-vision/1.0"
+# UA navigateur réaliste, aligné sur Edge (profil d'achat) pour l'anti-ban.
+_USER_AGENT_PHOTO = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+)
+_SUFFIXES_HOTES_VINTED = ("vinted.net", "vinted.fr", "vinted.com")
+_MARQUEURS_HORS_PRODUIT = (
+    ".svg",
+    "logo",
+    "avatar",
+    "sprite",
+    "icon",
+    "favicon",
+    "data:",
+    "blob:",
+)
+_HOTES_ASSETS_UI = (
+    "marketplace-web-assets.vinted.com",
+    "static-assets.vinted.com",
+)
+_SIGNAUX_PHOTO_NON_ANALYSABLE = (
+    "photo_illisible",
+    "aucune_photo",
+    "pillow_absent",
+    "photo_distante_ignoree",
+    "photo_hors_produit",
+    "url_photo_refusee",
+)
 
 
 def _pillow():
@@ -78,12 +106,78 @@ def _normaliser_sources(chemins_ou_bytes):
         return [chemins_ou_bytes]
 
 
-def _est_url_http(source):
-    if not isinstance(source, str):
-        return False
-    texte = source.strip()
+def _url_photo_normalisee(source):
+    texte = str(source or "").strip()
     if texte.startswith("//"):
         texte = "https:" + texte
+    return texte
+
+
+def _hote_est_ip(hote):
+    texte = str(hote or "").strip().strip("[]")
+    if not texte:
+        return False
+    try:
+        ipaddress.ip_address(texte)
+        return True
+    except ValueError:
+        return False
+
+
+def _ip_interdite(hote):
+    texte = str(hote or "").strip().strip("[]")
+    try:
+        ip = ipaddress.ip_address(texte)
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or (getattr(ip, "is_site_local", False))
+    )
+
+
+def _hote_vinted_autorise(hote):
+    h = str(hote or "").strip().lower().rstrip(".")
+    if not h or h in {"localhost", "localhost.localdomain"}:
+        return False
+    if _hote_est_ip(h) or _ip_interdite(h):
+        return False
+    for suffixe in _SUFFIXES_HOTES_VINTED:
+        if h == suffixe or h.endswith("." + suffixe):
+            return True
+    return False
+
+
+def url_photo_autorisee(source):
+    """HTTPS uniquement, hôte CDN / domaine Vinted, jamais IP locale ou privée."""
+    if not isinstance(source, str):
+        return False
+    texte = _url_photo_normalisee(source)
+    if not texte or texte.lower().startswith(("data:", "blob:", "file:", "javascript:")):
+        return False
+    try:
+        parts = urlsplit(texte)
+    except Exception:
+        return False
+    if parts.scheme != "https" or not parts.hostname:
+        return False
+    if parts.username or parts.password:
+        return False
+    if parts.port not in (None, 443):
+        return False
+    return _hote_vinted_autorise(parts.hostname)
+
+
+def _est_url_http(source):
+    """Compat : une URL distante candidate (http ou https), avant allowlist."""
+    if not isinstance(source, str):
+        return False
+    texte = _url_photo_normalisee(source)
     try:
         parts = urlsplit(texte)
     except Exception:
@@ -91,40 +185,101 @@ def _est_url_http(source):
     return parts.scheme in ("http", "https") and bool(parts.netloc)
 
 
-def _url_http_normalisee(source):
-    texte = str(source or "").strip()
-    if texte.startswith("//"):
-        texte = "https:" + texte
-    return texte
+def est_photo_produit_vinted(source):
+    """True si l'URL ressemble à une photo d'annonce Vinted, pas un logo / avatar."""
+    if not url_photo_autorisee(source):
+        return False
+    texte = _url_photo_normalisee(source)
+    bas = texte.lower()
+    if any(marqueur in bas for marqueur in _MARQUEURS_HORS_PRODUIT):
+        return False
+    try:
+        parts = urlsplit(texte)
+    except Exception:
+        return False
+    hote = (parts.hostname or "").lower()
+    if hote in _HOTES_ASSETS_UI or hote.startswith("static-assets.") or "assets.vinted." in hote:
+        return False
+    if hote == "vinted.net" or hote.endswith(".vinted.net"):
+        return True
+    chemin = (parts.path or "").lower()
+    if chemin.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+        return True
+    if "/t/" in chemin or "/f/" in chemin:
+        return True
+    return False
 
 
-class _RedirectHttpSeulement(urllib.request.HTTPRedirectHandler):
+def filtrer_sources_photos(chemins_ou_bytes):
+    """Garde octets, fichiers locaux et URLs photo produit Vinted uniquement."""
+    sources = _normaliser_sources(chemins_ou_bytes)
+    propres = []
+    vus = set()
+    for src in sources:
+        if hasattr(src, "save") and hasattr(src, "size"):
+            propres.append(src)
+            continue
+        if isinstance(src, (bytes, bytearray, memoryview)):
+            marque = bytes(src)
+            if marque in vus:
+                continue
+            vus.add(marque)
+            propres.append(bytes(src))
+            continue
+        if isinstance(src, dict):
+            src = src.get("url") or src.get("src") or src.get("chemin") or src.get("full_size_url") or ""
+        if isinstance(src, Path):
+            src = str(src)
+        if not isinstance(src, str):
+            continue
+        texte = src.strip()
+        if not texte or texte in vus:
+            continue
+        if _est_url_http(texte) or texte.startswith("//") or texte.lower().startswith(("data:", "blob:")):
+            if not est_photo_produit_vinted(texte):
+                continue
+            texte = _url_photo_normalisee(texte)
+        vus.add(texte)
+        propres.append(texte)
+        if len(propres) >= 8:
+            break
+    return propres
+
+
+class _RedirectAllowlistVinted(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _est_url_http(newurl):
-            raise urllib.error.URLError("redirection photo hors http(s)")
+        cible = _url_photo_normalisee(newurl)
+        if not url_photo_autorisee(cible):
+            raise urllib.error.URLError("redirection photo hors allowlist Vinted HTTPS")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def telecharger_photo_url(url, timeout=TIMEOUT_PHOTO_S, max_octets=MAX_PHOTO_OCTETS):
-    """Télécharge une photo distante en octets, timeout court et taille bornée.
+    """Télécharge une photo Vinted en octets, timeout court et taille bornée.
 
-    Aucun suivi hors http(s). Lève TimeoutError / OSError / ValueError en cas d'échec.
+    HTTPS + allowlist CDN Vinted uniquement. Redirections hors allowlist refusées.
+    Lève TimeoutError / OSError / ValueError en cas d'échec.
     """
-    cible = _url_http_normalisee(url)
-    if not _est_url_http(cible):
-        raise ValueError("URL photo invalide")
+    cible = _url_photo_normalisee(url)
+    if not url_photo_autorisee(cible):
+        raise ValueError("URL photo refusée (allowlist Vinted HTTPS)")
     delai = max(0.2, min(float(timeout or TIMEOUT_PHOTO_S), 2.0))
     plafond = max(1024, int(max_octets or MAX_PHOTO_OCTETS))
     requete = urllib.request.Request(
         cible,
-        headers={"User-Agent": _USER_AGENT_PHOTO, "Accept": "image/*,*/*;q=0.8"},
+        headers={
+            "User-Agent": _USER_AGENT_PHOTO,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+            "Referer": "https://www.vinted.fr/",
+        },
         method="GET",
     )
-    opener = urllib.request.build_opener(_RedirectHttpSeulement)
+    opener = urllib.request.build_opener(_RedirectAllowlistVinted)
     with opener.open(requete, timeout=delai) as reponse:
         final = getattr(reponse, "geturl", lambda: cible)()
-        if final and not _est_url_http(final):
-            raise ValueError("URL photo finale invalide")
+        if final and not url_photo_autorisee(_url_photo_normalisee(final)):
+            raise ValueError("URL photo finale hors allowlist Vinted HTTPS")
         data = reponse.read(plafond + 1)
     if not data:
         raise ValueError("Photo distante vide")
@@ -140,7 +295,9 @@ def _ouvrir_image(source, Image):
         return Image.open(io.BytesIO(bytes(source))).convert("RGB")
     if isinstance(source, dict):
         source = source.get("url") or source.get("src") or source.get("chemin") or ""
-    if _est_url_http(source):
+    if _est_url_http(source) or (isinstance(source, str) and source.strip().startswith("//")):
+        if not url_photo_autorisee(source):
+            raise ValueError("URL photo refusée (allowlist Vinted HTTPS)")
         octets = telecharger_photo_url(source)
         return Image.open(io.BytesIO(octets)).convert("RGB")
     chemin = Path(source)
@@ -337,11 +494,18 @@ def analyser_photos_iphone(chemins_ou_bytes, cfg=None):
         return _verdict(False, "moyen", ["pillow_absent"], 0.15)
     if not sources:
         return _verdict(False, "moyen", ["aucune_photo"], 0.2)
+    sources = filtrer_sources_photos(sources)
+    if not sources:
+        return _verdict(True, "faible", ["aucune_photo_produit"], 0.35)
     verdicts = []
     distantes = 0
     for src in sources:
         try:
-            if _est_url_http(src if isinstance(src, str) else (src.get("url") if isinstance(src, dict) else "")):
+            candidat = src if isinstance(src, str) else (src.get("url") if isinstance(src, dict) else "")
+            if _est_url_http(candidat) or (isinstance(candidat, str) and candidat.startswith("//")):
+                if not url_photo_autorisee(candidat):
+                    verdicts.append(_verdict(True, "faible", ["url_photo_refusee"], 0.3))
+                    continue
                 distantes += 1
                 if distantes > MAX_PHOTOS_DISTANTES:
                     verdicts.append(_verdict(True, "moyen", ["photo_distante_ignoree"], 0.4))
@@ -350,7 +514,25 @@ def analyser_photos_iphone(chemins_ou_bytes, cfg=None):
             verdicts.append(_analyser_image(im))
         except Exception:
             verdicts.append(_verdict(False, "moyen", ["photo_illisible"], 0.25))
-    verdict = _agreger(verdicts)
+    if not verdicts:
+        return _verdict(True, "faible", ["aucune_photo_produit"], 0.35)
+    # Les photos illisibles / refusées ne doivent pas écraser une vraie photo saine
+    # ni être agrégées comme un piège. On n'agrège que les analyses abouties
+    # et les vrais verdicts à risque élevé.
+    analyses = [
+        v
+        for v in verdicts
+        if v.get("risque") == "eleve"
+        or not any(s in _SIGNAUX_PHOTO_NON_ANALYSABLE for s in (v.get("signaux") or []))
+    ]
+    if not analyses:
+        # Timeout / illisible : on conserve le diagnostic, sans le transformer en piège élevé.
+        return _hook_ia_optionnel(_agreger(verdicts), sources, cfg=cfg)
+    verdict = _agreger(analyses)
+    for v in verdicts:
+        for s in v.get("signaux") or []:
+            if s in _SIGNAUX_PHOTO_NON_ANALYSABLE and s not in (verdict.get("signaux") or []):
+                verdict.setdefault("signaux", []).append(s)
     return _hook_ia_optionnel(verdict, sources, cfg=cfg)
 
 

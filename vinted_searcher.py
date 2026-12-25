@@ -116,7 +116,19 @@ EXTRAIRE_CATALOGUE = r"""() => {
     vus.add(id);
     const carte = carteDe(a) || a;
     const img = (carte && carte.querySelector('img')) || a.querySelector('img');
-    const photo = attr(img, 'src') || attr(img, 'data-src') || '';
+    let photo = attr(img, 'src') || attr(img, 'data-src') || '';
+    if (photo.startsWith('//')) photo = 'https:' + photo;
+    if (!/^https:\\/\\//i.test(photo) || /logo|avatar|sprite|icon|favicon|\\.svg/i.test(photo)
+        || /^(data|blob):/i.test(photo)) photo = '';
+    else {
+      try {
+        const h = new URL(photo).hostname.toLowerCase();
+        const ok = h === 'vinted.net' || h.endsWith('.vinted.net')
+          || h === 'vinted.fr' || h.endsWith('.vinted.fr')
+          || h === 'vinted.com' || h.endsWith('.vinted.com');
+        if (!ok) photo = '';
+      } catch { photo = ''; }
+    }
     const labels = [
       attr(a, 'title'), attr(a, 'aria-label'),
       attr(carte, 'title'), attr(carte, 'aria-label'),
@@ -242,10 +254,26 @@ LIRE_FICHE = r"""() => {
   }
   const photos = [];
   const vues = new Set();
-  const pousser = (u) => {
-    u = String(u || '').trim();
+  const photoProduit = (brut) => {
+    let u = String(brut || '').trim();
+    if (!u || /^(data|blob|file|javascript):/i.test(u)) return '';
     if (u.startsWith('//')) u = 'https:' + u;
-    if (!/^https?:\/\//i.test(u) || vues.has(u) || photos.length >= 8) return;
+    if (!/^https:\/\//i.test(u)) return '';
+    let hote = '';
+    try { hote = new URL(u).hostname.toLowerCase(); } catch { return ''; }
+    const okHote = hote === 'vinted.net' || hote.endsWith('.vinted.net')
+      || hote === 'vinted.fr' || hote.endsWith('.vinted.fr')
+      || hote === 'vinted.com' || hote.endsWith('.vinted.com');
+    if (!okHote) return '';
+    const bas = u.toLowerCase();
+    if (/\\.svg(?:\\?|$)/.test(bas) || /logo|avatar|sprite|icon|favicon/.test(bas)) return '';
+    if (hote.includes('assets.vinted.') || hote.startsWith('static-assets.')
+        || hote.startsWith('marketplace-web-assets.')) return '';
+    return u;
+  };
+  const pousser = (u) => {
+    u = photoProduit(u);
+    if (!u || vues.has(u) || photos.length >= 8) return;
     vues.add(u);
     photos.push(u);
   };
@@ -253,7 +281,11 @@ LIRE_FICHE = r"""() => {
   if (typeof imgLd === 'string') pousser(imgLd);
   else if (Array.isArray(imgLd)) imgLd.forEach(x => pousser(typeof x === 'string' ? x : (x && (x.url || x.contentUrl))));
   else if (imgLd && typeof imgLd === 'object') pousser(imgLd.url || imgLd.contentUrl);
-  for (const img of document.querySelectorAll('img[src], img[data-src]')) {
+  const galerie = document.querySelectorAll(
+    '[data-testid*="item-photo"] img, [data-testid*="photo"] img, .item-photos img, [class*="item-photo"] img'
+  );
+  const sources = galerie.length ? galerie : document.querySelectorAll('img[src], img[data-src]');
+  for (const img of sources) {
     pousser(img.getAttribute('src') || img.getAttribute('data-src'));
   }
   return {
@@ -657,9 +689,19 @@ def _url_photo(brut):
         texte = texte.split(",")[0].strip().split(" ")[0]
     if texte.startswith("//"):
         texte = "https:" + texte
-    if not re.match(r"^https?://", texte, re.I):
+    texte = texte.split()[0][:500]
+    try:
+        from vision_antipiege import est_photo_produit_vinted
+    except Exception:
+        if not re.match(r"^https://", texte, re.I):
+            return ""
+        bas = texte.lower()
+        if any(x in bas for x in (".svg", "logo", "avatar", "sprite", "icon", "data:")):
+            return ""
+        return texte
+    if not est_photo_produit_vinted(texte):
         return ""
-    return texte.split()[0][:500]
+    return texte
 
 
 def extraire_photos_html(page_html):
@@ -671,9 +713,6 @@ def extraire_photos_html(page_html):
     def ajouter(brut):
         url = _url_photo(brut)
         if not url or url in vus:
-            return
-        bas = url.lower()
-        if any(x in bas for x in (".svg", "logo", "avatar", "sprite", "icon")):
             return
         vus.add(url)
         urls.append(url)
@@ -882,12 +921,11 @@ def fiche_vers_json(url, fiche):
     for url in photos:
         if url in vus:
             continue
-        if not re.match(r"^https?://", url, re.I) and not url.startswith("//"):
+        propre = _url_photo(url)
+        if not propre or propre in vus:
             continue
-        if url.startswith("//"):
-            url = "https:" + url
-        vus.add(url)
-        propres.append(url[:500])
+        vus.add(propre)
+        propres.append(propre)
         if len(propres) >= MAX_PHOTOS_FICHE:
             break
     if propres:
@@ -1143,7 +1181,11 @@ def lire_fiche_page(page, url):
     if not fiche:
         fiche = lire_fiche_html(html_page)
     elif isinstance(fiche, dict):
-        photos = list(fiche.get("photos") or fiche.get("photo_urls") or [])
+        photos = []
+        for src in list(fiche.get("photos") or fiche.get("photo_urls") or []):
+            url_photo = _url_photo(src)
+            if url_photo and url_photo not in photos:
+                photos.append(url_photo)
         if not photos:
             photos = extraire_photos_html(html_page)
         if photos:
