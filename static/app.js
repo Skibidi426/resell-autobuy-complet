@@ -177,7 +177,7 @@ document.addEventListener('click', e => {
 
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, revente: loadRevente,
-  argus: loadArgus, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
+  argus: loadArgus, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
   alertes: loadSysteme, vendeurs: loadVendeurs
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
@@ -349,9 +349,10 @@ async function settle(promises) {
   return r.map(x => x.status === 'fulfilled' ? x.value : null);
 }
 async function loadCockpit() {
-  const [o, sante, kan, alertes, regles] = await settle([
-    api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles')
+  const [o, sante, kan, alertes, regles, sec] = await settle([
+    api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles'), api('api/securite/vinted')
   ]);
+  renderSecuriteCockpit(sec);
   if (regles) { S.regles = regles; majPause(regles); }
   if (alertes) {
     const recentes = alertes.filter(a => Date.now() / 1000 - (a.ts || 0) < 86400).length;
@@ -452,6 +453,89 @@ function renderTopDeals(b) {
 }
 
 /* =====================================================================
+   Sécurité anti-ban Vinted (/api/securite/vinted) — lecture seule
+   ===================================================================== */
+function quotaCells(utilises, limite) {
+  const n = Math.max(0, Math.min(10, Number(limite) || 0)), u = Math.max(0, Number(utilises) || 0);
+  const q = h('div', { class: 'quota' + (n === 0 ? ' zero' : u >= n ? ' full' : ''), role: 'meter', 'aria-label': 'Autocops aujourd’hui', 'aria-valuemin': '0', 'aria-valuemax': String(n), 'aria-valuenow': String(Math.min(u, n)) });
+  for (let i = 0; i < Math.max(n, 1); i++) q.append(h('i', { class: n && i < u ? 'on' : '' }));
+  return q;
+}
+function etatSecurite(sec) {
+  const pause = sec.pause_antiban || {}, cd = sec.cooldown_checkout || {};
+  if (pause.active) return ['Pause anti-ban', 'bad'];
+  if (sec.quota_atteint) return ['Quota atteint', 'warn'];
+  if (cd.actif) return ['Cooldown', 'warn'];
+  return ['Protégé', 'ok'];
+}
+const badgeCooldown = cd => cd && cd.actif ? badge(duree(cd.reste_s) + ' restant', 'warn') : badge('prêt', 'ok');
+const badgePause = p => p && p.active ? badge('active · ' + duree(p.reste_s), 'bad') : badge('inactive', 'ok');
+function blocDiscord(d) {
+  d = d || {};
+  const b = h('b', { title: d.message_refus || '' }, badge(d.verrouille ? 'Owner-only' : 'Ouvert', d.verrouille ? 'ok' : 'bad'),
+    h('small', { class: 'muted', text: d.proprietaire_configure ? 'propriétaire configuré' : 'repli : propriétaire de l’application' }));
+  return b;
+}
+function compteSignaux(sig) {
+  const c = (sig && sig.compte) || {};
+  return [num(c.captcha), num(c['3ds']), num(c.http_429)].join(' · ');
+}
+function renderSecuriteCockpit(sec) {
+  const box = $('securite'), etat = $('sec-etat');
+  if (!sec) { etat.textContent = ''; box.replaceChildren(empty('Quota anti-ban illisible pour l’instant.')); return; }
+  const [lab, ton] = etatSecurite(sec), sig = sec.signaux_antibot || {};
+  etat.className = 'badge ' + ton; etat.textContent = lab;
+  box.replaceChildren(...[
+    h('div', { class: 'budget-big' }, h('b', { text: num(sec.autocops_jour) + ' / ' + num(sec.max_autocops_par_jour) }), h('span', { text: 'autocops aujourd’hui · ' + num(sec.quota_restant) + ' restant(s)' })),
+    quotaCells(sec.autocops_jour, sec.max_autocops_par_jour),
+    dl([
+      ['Cooldown checkout', badgeCooldown(sec.cooldown_checkout)],
+      ['Pause anti-ban', badgePause(sec.pause_antiban)],
+      ['Discord', blocDiscord(sec.discord)],
+      ['Captcha · 3DS · 429', badge(compteSignaux(sig), sig.total ? 'warn' : 'ok')]
+    ]),
+    sec.alerte_quota ? h('p', { class: 'muted small', text: sec.alerte_quota }) : null
+  ].filter(Boolean));
+}
+function renderSecuriteSysteme(sec) {
+  const banner = $('sec-banner');
+  if (!sec) { banner.hidden = true; $('sys-securite').replaceChildren(empty('Quota anti-ban illisible.')); $('sys-signaux').replaceChildren(); return; }
+  const pause = sec.pause_antiban || {}, cd = sec.cooldown_checkout || {}, sig = sec.signaux_antibot || {}, c = sig.compte || {};
+  const prof = sec.profil_humain_anti_ban || {}, ui = prof.jitter_ui_ms || [], pay = prof.jitter_payer_ms || [];
+  banner.hidden = !(pause.active || sec.quota_atteint);
+  $('sec-banner-txt').textContent = pause.active
+    ? 'Pause anti-ban active · ' + (pause.motif || 'signal anti-bot') + ' · reprise dans ' + duree(pause.reste_s)
+    : (sec.alerte_quota || 'Quota quotidien atteint');
+  $('sys-sec-jour').textContent = (sec.jour || '') + ' · ' + (sec.fuseau || 'Europe/Paris');
+  const hist = (sec.historique_autocops || []).slice(-3).reverse();
+  $('sys-securite').replaceChildren(...[
+    h('div', { class: 'budget-big' }, h('b', { text: num(sec.autocops_jour) + ' / ' + num(sec.max_autocops_par_jour) }), h('span', { text: 'autocops aujourd’hui' })),
+    quotaCells(sec.autocops_jour, sec.max_autocops_par_jour),
+    dl([
+      ['Checkouts réels', num(sec.checkouts_jour) + ' / ' + num(sec.max_checkouts_par_jour) + ' · max ' + num(sec.max_checkouts_par_heure) + ' / h'],
+      ['Cooldown checkout', h('b', {}, badgeCooldown(cd), h('small', { class: 'muted', text: duree(cd.duree_s || sec.cooldown_checkout_s) + ' entre deux achats' }))],
+      ['Pause anti-ban', badgePause(pause)],
+      ['Cadence humaine', ui.length ? 'UI ' + ui.join('–') + ' ms · payer ' + pay.join('–') + ' ms' + (sec.jitter_actif ? '' : ' · désactivée') : '—'],
+      ['Autocop', badge(sec.autocop ? 'activé' : 'désactivé', sec.autocop ? 'accent' : 'neutral')],
+      hist.length && ['Derniers autocops', hist.map(a => (a.iso ? new Date(a.iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—') + ' ' + (a.statut || '')).join(' · ')]
+    ])
+  ].filter(Boolean));
+  const cell = (lab, v) => h('div', {}, h('span', { text: lab }), h('b', { class: v ? 'warn' : '', text: num(v) }));
+  const recents = sig.recents || [];
+  $('sys-signaux').replaceChildren(
+    h('div', { class: 'sig-grid' }, cell('Captcha', c.captcha), cell('3D Secure', c['3ds']), cell('HTTP 429', c.http_429), cell('Cloudflare', c.cloudflare)),
+    dl([
+      ['Verrou Discord', blocDiscord(sec.discord)],
+      ['Refus enregistrés (session)', num((sec.discord || {}).refus_session)],
+      ['Signal en cours', sig.signal_pause ? badge(sig.signal_pause.replace('_', ' '), 'bad') : badge('aucun', 'ok')]
+    ]),
+    recents.length
+      ? h('div', { class: 'timeline' }, recents.map(r => h('div', {}, h('i', { class: 'dot warn' }), h('div', {}, h('strong', { text: r.type.replace('_', ' ') }), h('p', { class: 'muted small', text: r.detail || '' })), h('small', { text: ilya(r.ts) }))))
+      : h('p', { class: 'muted small', style: { marginTop: '10px' }, text: 'Aucun signal anti-bot récent.' })
+  );
+}
+
+/* =====================================================================
    Journal des décisions (/api/crm/flux)
    ===================================================================== */
 const DECISION_TONE = { deal: 'ok', autobuy: 'accent', achete: 'ok', alerte: 'warn', rejete: 'neutral', rejet: 'neutral' };
@@ -544,21 +628,24 @@ for (const s of STATUTS) {
 $('s-statut').onchange = () => loadView(true);
 let dragId = null;
 async function loadStock() {
-  const [rows, o, kan] = await settle([
+  const [rows, o, kan, rp] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
-    api('api/crm/overview'), api('api/stock/kanban')
+    api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing')
   ]);
+  const veille = renderVeilleStock(rp);
   if (!rows) throw Error('Inventaire indisponible');
   S.inventaire = rows;
   if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
   const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
-  if (o) $('pnl').replaceChildren(
+  if (o) $('pnl').replaceChildren(...[
     tile('Investi', euro(o.investi_cts), rows.length + ' deal(s)'),
     tile('Réalisé', signe(o.pnl_realise_cts), 'marge sur ventes', { cls: tone(o.pnl_realise_cts) }),
     tile('Latent', signe(o.pnl_latent_cts), 'si tout part au prix estimé', { cls: tone(o.pnl_latent_cts) }),
     tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) }),
-    tile('En cours', num(actifs), 'pièces non vendues')
-  );
+    tile('En cours', num(actifs), 'pièces non vendues'),
+    rp && tile('À repricer', num(veille.props.length), 'en ligne depuis > ' + num(rp.jours_stagnation) + ' j', { cls: veille.props.length ? 'neg' : '' }),
+    rp && tile('Colis en retard', num(veille.colis.length), 'en transit > ' + num(rp.jours_retard_colis) + ' j', { cls: veille.colis.length ? 'neg' : '' })
+  ].filter(Boolean));
   // Kanban glisser-déposer
   const kb = $('kanban');
   kb.replaceChildren();
@@ -582,7 +669,8 @@ async function loadStock() {
       const m = x.statut === 'vendu' ? x.marge_realisee_cts : x.marge_latente_cts;
       const card = h('button', { type: 'button', class: 'kcard', draggable: 'true', on: { click: () => ouvrirDeal(x) } },
         h('strong', { text: x.titre }),
-        h('span', { class: 'kmeta' }, h('span', { text: (x.niche || '').toUpperCase() + ' · ' + euro(x.cout_total_cts) }), h('b', { class: tone(m), text: signe(m) })));
+        h('span', { class: 'kmeta' }, h('span', { text: (x.niche || '').toUpperCase() + ' · ' + euro(x.cout_total_cts) }), h('b', { class: tone(m), text: signe(m) })),
+        veille.badges(x));
       card.addEventListener('dragstart', e => { dragId = x.id; card.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(x.id)); });
       card.addEventListener('dragend', () => card.classList.remove('dragging'));
       col.append(card);
@@ -612,13 +700,49 @@ async function loadStock() {
       h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
       h('td', { class: 'num', text: euro(x.prix_achat_cts) }),
       h('td', { class: 'num', text: euro(x.cout_total_cts) }),
-      h('td', {}, badge(STATUT_LABEL[x.statut] || x.statut, STATUT_TONE[x.statut])),
+      h('td', {}, badge(STATUT_LABEL[x.statut] || x.statut, STATUT_TONE[x.statut]), veille.badges(x)),
       h('td', { class: 'num' }, h('span', { class: tone(m), text: signe(m) }), vendu ? '' : h('small', { class: 'muted', text: ' latente' })),
       h('td', { class: 'row-actions' },
         h('button', { type: 'button', class: 'btn ghost sm', title: 'Éditer', on: { click: () => ouvrirDeal(x) } }, icon('edit'), 'Éditer'),
         boutonConfirm('Supprimer', async () => { await api('api/crm/inventaire/' + x.id, undefined, 'DELETE'); toast('Deal supprimé'); loadView(true); }))
     );
   }));
+}
+
+/* Repricing & colis (/api/stock/repricing) : propositions seulement, rien n'est appliqué. */
+function renderVeilleStock(rp) {
+  const props = (rp && rp.propositions_repricing) || [], colis = (rp && rp.colis_en_retard) || [];
+  // Les identifiants ne sont comparables que si l'analyse lit l'inventaire CRM.
+  const parId = rp && rp.source === 'crm';
+  const index = list => { const m = new Map(); for (const it of list) { if (parId) m.set('#' + it.id, it); m.set('t:' + it.titre, it); } return m; };
+  const iProps = index(props), iColis = index(colis);
+  const chercher = (m, x) => (parId && m.get('#' + x.id)) || m.get('t:' + x.titre);
+  const badges = x => {
+    const out = [];
+    const p = chercher(iProps, x), c = chercher(iColis, x);
+    if (p) out.push(h('span', { class: 'badge warn reprice', title: (p.motif || '') + ' · actuel ' + eur(p.prix_actuel_eur) + ' · plancher ' + eur(p.plancher_eur) + ' (marge min ' + eur(p.marge_min_eur) + ')', text: '−' + nf.format(p.baisse_pct) + ' % · ' + eur(p.prix_propose_eur) }));
+    if (c) out.push(h('span', { class: 'badge bad late', title: c.alerte || '', text: Math.floor(c.jours_en_transit) + ' j en transit' }));
+    return out.length ? h('span', { class: 'chips' }, out) : null;
+  };
+  $('stock-veille').hidden = !props.length && !colis.length;
+  $('colis-card').hidden = !colis.length;
+  $('reprice-card').hidden = !props.length;
+  if (colis.length) {
+    $('colis-count').textContent = colis.length + ' > ' + rp.jours_retard_colis + ' j';
+    $('colis-sub').textContent = 'vérifier au point relais';
+    $('colis').replaceChildren(h('div', { class: 'mini' }, colis.slice(0, 6).map(c => h('div', { title: c.alerte || '' },
+      h('strong', { text: c.titre, title: c.titre }),
+      h('small', { text: [c.point_relais && c.transporteur && c.point_relais.includes(c.transporteur) ? '' : c.transporteur, c.point_relais, eur(c.capital_immobilise_eur) + ' immobilisés'].filter(Boolean).join(' · ') }),
+      h('span', { class: 'num warn', text: Math.floor(c.jours_en_transit) + ' j' })))));
+  }
+  if (props.length) {
+    $('reprice-sub').textContent = 'en ligne > ' + rp.jours_stagnation + ' j · baisse ' + nf.format(rp.baisse_min_pct) + '–' + nf.format(rp.baisse_max_pct) + ' %';
+    $('reprice').replaceChildren(h('div', { class: 'mini' }, props.slice(0, 6).map(p => h('div', { title: p.motif || '' },
+      h('strong', { text: p.titre, title: p.titre }),
+      h('small', { text: Math.floor(p.jours_en_ligne) + ' j en ligne · marge ' + eur(p.marge_actuelle_eur) + ' → ' + eur(p.marge_proposee_eur) + ' · plancher ' + eur(p.plancher_eur) }),
+      h('span', { class: 'num reprice-line' }, h('s', { text: eur(p.prix_actuel_eur) }), h('b', { text: eur(p.prix_propose_eur) }))))));
+  }
+  return { props, colis, badges };
 }
 
 const CTS_FIELDS = ['prix_achat_cts', 'frais_vinted_cts', 'cout_reparation_cts', 'prix_revente_estime_cts', 'prix_revente_reel_cts'];
@@ -854,6 +978,114 @@ $('rep-modele').onchange = calculMarge;
 $('rep-achat').oninput = $('rep-revente').oninput = calculMarge;
 
 /* =====================================================================
+   Croissance du capital & top opportunités
+   (/api/croissance/simulation, /api/opportunites/classement)
+   ===================================================================== */
+const CR = { horizon: 90 };
+const eur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const eurE = v => (v === null || v === undefined || isNaN(Number(v))) ? '—' : eur0.format(Number(v));
+const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
+const eurAxe = v => Math.abs(v) >= 10000 ? compact.format(v) + ' €' : eur0.format(v);
+const VERDICT = { pepite: ['Pépite', 'ok'], interessant: ['Intéressant', 'accent'], a_verifier: ['À vérifier', 'warn'], eviter: ['À éviter', 'bad'] };
+document.querySelectorAll('#cr-horizon button').forEach(b => b.onclick = () => {
+  CR.horizon = Number(b.dataset.j);
+  document.querySelectorAll('#cr-horizon button').forEach(x => x.classList.toggle('on', x === b));
+  loadView(true);
+});
+let crTimer = 0;
+for (const id of ['cr-capital', 'cr-marge', 'cr-rotation', 'cr-flips']) {
+  $(id).addEventListener('input', () => {
+    const v = euros($(id).value);
+    $(id).setAttribute('aria-invalid', v !== null && (isNaN(v) || v < 0) ? 'true' : 'false');
+    clearTimeout(crTimer); crTimer = setTimeout(() => loadView(true), 300);
+  });
+}
+$('cr-reinvestir').onchange = () => loadView(true);
+async function loadCroissance() {
+  const q = new URLSearchParams({ horizon: String(CR.horizon), reinvestir: $('cr-reinvestir').checked ? '1' : '0' });
+  for (const [id, k] of [['cr-capital', 'capital'], ['cr-marge', 'marge'], ['cr-rotation', 'rotation'], ['cr-flips', 'flips']]) {
+    const v = euros($(id).value);
+    if (v !== null && !isNaN(v) && v >= 0) q.set(k, String(v));
+  }
+  const [sim, op] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15')]);
+  if (sim) renderCroissance(sim);
+  if (op) renderOpportunites(op);
+}
+function renderCroissance(sim) {
+  const sc = sim.scenarios || {}, re = sim.courbe || [], pr = (sc.prudent || {}).courbe || [], ag = (sc.agressif || {}).courbe || [];
+  $('cr-capital').placeholder = nf.format(sim.capital_depart_eur);
+  $('cr-marge').placeholder = nf.format(sim.marge_nette_moyenne_eur);
+  $('cr-rotation').placeholder = nf.format(sim.rotation_jours);
+  $('cr-flips').placeholder = String(sim.flips_simultanes_max);
+  const cal = sim.calibration_reelle;
+  $('cr-calib').textContent = cal ? 'calibré sur ' + cal.nb_ventes + ' vente(s) réelle(s)' : 'paramètres par défaut · aucune vente terminée au stock';
+  const j2 = sim.jours_pour_doubler;
+  $('cr-kpis').replaceChildren(
+    tile('Capital final', eurE(sim.capital_final_eur), 'départ ' + eurE(sim.capital_depart_eur) + ' · J' + sim.horizon_jours),
+    tile('Profit cumulé', signeE(sim.profit_cumule_eur), 'ROI ' + pct(sim.roi_pct), { cls: tone(sim.profit_cumule_eur) }),
+    tile('Multiplicateur', '×' + nf.format(sim.multiplicateur || 0), 'prudent ×' + nf.format((sc.prudent || {}).multiplicateur || 0) + ' · agressif ×' + nf.format((sc.agressif || {}).multiplicateur || 0)),
+    tile('Capital doublé', j2 !== null && j2 !== undefined ? 'J' + j2 : '—', j2 !== null && j2 !== undefined ? 'scénario réaliste' : 'pas sur cet horizon'),
+    tile('Profit mensuel', eurE(sim.profit_mensuel_estime_eur), 'estimation lissée sur 30 j'),
+    tile('Flips', num(sim.flips_cumules), 'ticket ' + eurE(sim.ticket_moyen_eur) + ' · ' + sim.flips_simultanes_max + ' en parallèle')
+  );
+  $('cr-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Réaliste'), h('span', {}, h('i', { class: 'lband' }), 'Prudent – agressif'), h('span', {}, h('i', { class: 'lref' }), 'Capital de départ'));
+  const xs = re.map(p => p.jour), val = (c, i) => c[i] ? c[i].capital_eur : null;
+  S.redraw.croissance = () => C.projection($('cr-chart'), {
+    x: xs, line: re.map(p => p.capital_eur),
+    lo: pr.length === re.length ? pr.map(p => p.capital_eur) : null,
+    hi: ag.length === re.length ? ag.map(p => p.capital_eur) : null,
+    ref: sim.capital_depart_eur, height: 260, fmt: eurAxe, xfmt: j => 'J' + j,
+    label: 'Projection du capital sur ' + sim.horizon_jours + ' jours',
+    title: i => 'Jour ' + xs[i],
+    rows: i => [
+      { label: 'Réaliste', value: eurE(val(re, i)), cls: 'series-1' },
+      { label: 'Prudent', value: eurE(val(pr, i)) },
+      { label: 'Agressif', value: eurE(val(ag, i)) },
+      { label: 'Profit cumulé', value: signeE(re[i].profit_cumule_eur) },
+      { label: 'Flips', value: num(re[i].flips_cumules) }
+    ],
+    empty: 'Projection indisponible.'
+  });
+  if (S.view === 'croissance') S.redraw.croissance();
+  const hz = sim.horizon_jours;
+  const jalons = [7, 14, 30, 60, 90, 180, 270].filter(d => d < hz && d >= hz / 8).slice(-3).concat([hz]);
+  const ligne = (c, d) => { const p = c.find(x => x.jour === d); return p ? p.capital_eur : null; };
+  $('cr-jalons').querySelector('tbody').replaceChildren(...jalons.map(d => {
+    const p = re.find(x => x.jour === d) || {};
+    return h('tr', {}, h('td', { class: 'dim', text: 'J' + d }), h('td', { class: 'num', text: eurE(ligne(pr, d)) }), h('td', { class: 'num' }, h('b', { text: eurE(p.capital_eur) })), h('td', { class: 'num', text: eurE(ligne(ag, d)) }), h('td', { class: 'num', text: num(p.flips_cumules) }));
+  }));
+}
+function renderOpportunites(op) {
+  const rows = op.opportunites || [], top = rows[0];
+  $('op-kpis').replaceChildren(
+    tile('Annonces scorées', num(op.total_analysees), 'dernières annonces de la veille'),
+    tile('Pépites', num(op.nb_pepites), 'score ≥ 80, risque faible', { cls: op.nb_pepites ? 'pos' : '' }),
+    tile('Marge potentielle', eurE(op.marge_potentielle_totale_eur), 'hors annonces à éviter'),
+    tile('Meilleur score', top ? top.score_opportunite + ' / 100' : '—', top ? top.titre : 'aucune annonce')
+  );
+  const tb = $('op-table').querySelector('tbody');
+  if (!rows.length) return emptyRow(tb, 8, 'Aucune annonce à scorer pour l’instant : le classement se remplit avec la veille.');
+  tb.replaceChildren(...rows.map((x, i) => {
+    const [vlab, vton] = VERDICT[x.verdict] || [x.verdict || '—', 'neutral'], f = x.facteurs || {}, s = Number(x.score_opportunite) || 0;
+    const score = h('div', { class: 'score-bar ' + (vton === 'accent' ? '' : vton) }, h('b', { text: String(s) }), h('span', { class: 'track' }, h('i', { style: { width: Math.max(0, Math.min(100, s)) + '%' } })));
+    const tipRows = [{ label: 'Marge', value: nf.format(f.marge || 0) + ' / 100' }, { label: 'Confiance vendeur', value: nf.format(f.confiance_vendeur || 0) + ' / 100' }, { label: 'Rapidité de revente', value: nf.format(f.rapidite_revente || 0) + ' / 100' }, { label: 'Risque piège', value: nf.format(f.risque_piege || 0) + ' / 100' }];
+    score.addEventListener('mouseenter', e => C.showTip(e, 'Score ' + s + ' / 100', tipRows));
+    score.addEventListener('mousemove', C.moveTip);
+    score.addEventListener('mouseleave', C.hideTip);
+    const cat = String(x.categorie || '').toLowerCase();
+    return h('tr', {},
+      h('td', { class: 'num dim', text: String(i + 1) }),
+      h('td', { class: 'title', text: x.titre || '—', title: (x.titre || '') + (x.vendeur ? ' · ' + x.vendeur : '') }),
+      h('td', {}, cat ? badge(cat === 'iphone' ? 'iPhone' : cat.toUpperCase(), cat === 'iphone' ? 'info' : 'accent') : '—'),
+      h('td', { class: 'num', text: eur(x.prix_eur) }),
+      h('td', { class: 'num ' + tone(x.marge_estimee_eur), text: x.marge_estimee_eur === null || x.marge_estimee_eur === undefined ? '—' : signeE(x.marge_estimee_eur) }),
+      h('td', {}, score),
+      h('td', {}, badge(vlab, vton)),
+      h('td', { class: 'row-actions' }, boutonOuvrir(x.url)));
+  }));
+}
+
+/* =====================================================================
    Compta & export
    ===================================================================== */
 async function loadExport() { /* vue statique, téléchargements à la demande */ }
@@ -1016,7 +1248,8 @@ async function loadNiches() {
    Santé & alertes
    ===================================================================== */
 async function loadSysteme() {
-  const [o, s, alertes] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes')]);
+  const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')]);
+  renderSecuriteSysteme(sec);
   if (s) {
     const al = s.alertes || {}, wd = s.watchdog || {}, hor = s.horaire_adaptatif || {}, ss = s.session_checkout_perso || {};
     $('sys-kpis').replaceChildren(
@@ -1219,7 +1452,8 @@ document.addEventListener('keydown', e => {
 /* =====================================================================
    Boucles
    ===================================================================== */
-function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (k !== 'marges' || S.view === 'stock') S.redraw[k](); } catch (e) { /* ignore */ } } }
+const REDRAW_VUE = { marges: 'stock', croissance: 'croissance' };
+function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (!REDRAW_VUE[k] || S.view === REDRAW_VUE[k]) S.redraw[k](); } catch (e) { /* ignore */ } } }
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawAll, 150); });
 setInterval(() => {

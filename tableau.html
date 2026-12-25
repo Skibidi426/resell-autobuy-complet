@@ -46,6 +46,7 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 20v-5h-5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol>
   <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 9h6v6H9z"/><path d="M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9Zm6 0V6.5A2.5 2.5 0 1 1 17.5 9H15Zm0 6v2.5a2.5 2.5 0 1 0 2.5-2.5H15Zm-6 0v2.5A2.5 2.5 0 1 1 6.5 15H9Z"/></symbol>
 </svg>
 
@@ -65,6 +66,7 @@
     <button type="button" class="nav" data-view="stock" data-key="4"><svg class="ico"><use href="#i-box"/></svg><span>Stock &amp; P&amp;L</span><em class="nav-count" id="nav-stock"></em></button>
     <button type="button" class="nav" data-view="revente" data-tab="revente" data-key="5"><svg class="ico"><use href="#i-studio"/></svg><span>Studio Revente</span></button>
     <button type="button" class="nav" data-view="argus" data-key="6"><svg class="ico"><use href="#i-argus"/></svg><span>Argus &amp; réparation</span></button>
+    <button type="button" class="nav" data-view="croissance"><svg class="ico"><use href="#i-trend"/></svg><span>Croissance &amp; opportunités</span></button>
     <button type="button" class="nav" data-view="export" data-key="7"><svg class="ico"><use href="#i-receipt"/></svg><span>Compta &amp; export</span></button>
     <p class="nav-label">Automatisation</p>
     <button type="button" class="nav" data-view="regles" data-key="8"><svg class="ico"><use href="#i-bolt"/></svg><span>Règles Autocop</span><em class="nav-count warn" id="nav-pause"></em></button>
@@ -126,6 +128,10 @@
         <div id="budget"></div>
       </div>
       <div class="card">
+        <div class="card-head"><div class="card-title"><h2>Anti-ban Vinted</h2></div><span class="badge neutral" id="sec-etat"></span></div>
+        <div id="securite"><p class="empty">Lecture du quota…</p></div>
+      </div>
+      <div class="card">
         <div class="card-head"><div class="card-title"><h2>Santé système</h2></div><button type="button" class="btn ghost sm" data-go="alertes">Détails</button></div>
         <div id="health"></div>
         <div class="sante" id="sante"></div>
@@ -177,6 +183,10 @@
     <span class="muted hint">Glisse une carte d'une colonne à l'autre pour changer son statut.</span>
   </div>
   <div class="kpis" id="pnl"></div>
+  <div class="veille-stock" id="stock-veille" hidden>
+    <div class="card" id="colis-card" hidden><div class="card-head"><div class="card-title"><svg class="ico warn-ico"><use href="#i-alert"/></svg><h2>Colis en retard</h2><span class="muted" id="colis-sub"></span></div><span class="badge warn" id="colis-count"></span></div><div id="colis"></div></div>
+    <div class="card" id="reprice-card" hidden><div class="card-head"><div class="card-title"><h2>Baisses de prix conseillées</h2><span class="muted" id="reprice-sub"></span></div><span class="badge neutral">jamais appliquées seules</span></div><div id="reprice"></div></div>
+  </div>
   <div class="kanban" id="kanban"></div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Marge par deal</h2><span class="muted">réalisée ou latente</span></div><div class="legend" id="marge-legend"></div></div><div id="marge-chart"></div></div>
@@ -249,6 +259,28 @@
   </div>
 </section>
 
+<!-- ============ CROISSANCE ============ -->
+<section class="view" id="view-croissance" data-title="Croissance &amp; opportunités" hidden>
+  <div class="toolbar">
+    <div class="segmented" id="cr-horizon" role="group" aria-label="Horizon">
+      <button type="button" data-j="30">30 j</button><button type="button" data-j="90" class="on">90 j</button><button type="button" data-j="180">180 j</button><button type="button" data-j="365">1 an</button>
+    </div>
+    <label class="field inline"><span>Capital</span><input id="cr-capital" class="w-num" inputmode="decimal" placeholder="300"></label>
+    <label class="field inline"><span>Marge / flip</span><input id="cr-marge" class="w-num" inputmode="decimal" placeholder="28"></label>
+    <label class="field inline"><span>Rotation (j)</span><input id="cr-rotation" class="w-num" inputmode="decimal" placeholder="5"></label>
+    <label class="field inline"><span>Flips en parallèle</span><input id="cr-flips" class="w-num" inputmode="numeric" placeholder="8"></label>
+    <label class="check"><input id="cr-reinvestir" type="checkbox" checked> Réinvestir les gains</label>
+  </div>
+  <div class="kpis" id="cr-kpis"></div>
+  <div class="card">
+    <div class="card-head"><div class="card-title"><h2>Projection du capital</h2><span class="muted" id="cr-calib"></span></div><div class="legend" id="cr-legend"></div></div>
+    <div class="chart" id="cr-chart"></div>
+    <div class="table-wrap jalons"><table class="table" id="cr-jalons"><thead><tr><th>Jalon</th><th class="num">Prudent</th><th class="num">Réaliste</th><th class="num">Agressif</th><th class="num">Flips (réaliste)</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="kpis" id="op-kpis"></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top opportunités</h2><span class="muted">score 0–100 · marge 40 %, vendeur 25 %, rapidité 20 %, risque 15 %</span></div></div><div class="table-wrap"><table class="table" id="op-table"><thead><tr><th class="num">#</th><th>Annonce</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Marge est.</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody></tbody></table></div></div>
+</section>
+
 <!-- ============ EXPORT ============ -->
 <section class="view" id="view-export" data-title="Compta &amp; export" hidden>
   <div class="grid-3">
@@ -318,7 +350,12 @@
 
 <!-- ============ ALERTES ============ -->
 <section class="view" id="view-alertes" data-title="Santé &amp; alertes" hidden>
+  <div class="banner" id="sec-banner" hidden><svg class="ico"><use href="#i-shield"/></svg><span id="sec-banner-txt"></span></div>
   <div class="kpis" id="sys-kpis"></div>
+  <div class="grid-2">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Quota &amp; cadence anti-ban</h2><span class="muted" id="sys-sec-jour"></span></div></div><div id="sys-securite"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Signaux anti-bot</h2><span class="muted">captcha · 3DS · 429, jamais contournés</span></div></div><div id="sys-signaux"></div></div>
+  </div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Composants</h2></div></div><div id="sys-composants"></div></div>
     <div class="card"><div class="card-head"><div class="card-title"><h2>Cadence & session</h2></div></div><div id="sys-details"></div></div>

@@ -457,6 +457,67 @@ def noter_checkout(root, annonce=None, cfg=None, maintenant=None, statut="tente"
     return etat
 
 
+def etat_cooldown(root, cfg=None, maintenant=None) -> dict:
+    """État lecture seule du cooldown checkout (même calcul que l'autorisation)."""
+    etat = charger_quota(root, cfg, maintenant)
+    duree = cooldown_checkout_s(cfg)
+    dernier = float(etat.get("dernier_checkout_ts") or 0)
+    ecoule = _ts(maintenant) - dernier if dernier else None
+    reste = max(0.0, duree - ecoule) if ecoule is not None and duree else 0.0
+    return dict(
+        actif=reste > 0,
+        duree_s=duree,
+        reste_s=round(reste, 1),
+        dernier_checkout_ts=dernier,
+    )
+
+
+SIGNAUX_ANTIBOT = ("captcha", "3ds", "http_429", "cloudflare", "http_403")
+
+
+def _signal_texte(texte) -> str | None:
+    """Les motifs de pause s'écrivent « http_429 » : on normalise avant détection."""
+    return detecter_signal_antibot(str(texte or "").replace("_", " "))
+
+
+def resume_signaux_antibot(alertes=None, historique=None, pause=None) -> dict:
+    """Compteurs captcha / 3DS / 429 lus dans le watchdog et la pause anti-ban.
+
+    Lecture seule : aucun signal n'est résolu ni contourné.
+    """
+    alertes = alertes if isinstance(alertes, dict) else {}
+    compte = {nom: 0 for nom in SIGNAUX_ANTIBOT}
+    for nom in ("captcha", "3ds"):
+        try:
+            compte[nom] = max(0, int(alertes.get(nom) or 0))
+        except (TypeError, ValueError):
+            compte[nom] = 0
+    recents = []
+    for item in historique or []:
+        if not isinstance(item, dict):
+            continue
+        type_ = str(item.get("type") or "").lower()
+        detail = str(item.get("detail") or "")
+        signal = type_ if type_ in SIGNAUX_ANTIBOT else _signal_texte(detail or type_)
+        if not signal:
+            continue
+        if signal not in ("captcha", "3ds"):
+            compte[signal] = compte.get(signal, 0) + 1
+        recents.append(dict(type=signal, detail=detail[:160], ts=item.get("ts")))
+    pause = pause if isinstance(pause, dict) else {}
+    signal_pause = _signal_texte(pause.get("motif") or "")
+    if pause.get("active") and signal_pause and signal_pause not in ("captcha", "3ds"):
+        compte[signal_pause] = max(1, compte.get(signal_pause, 0))
+    total = sum(compte.values())
+    return dict(
+        compte=compte,
+        total=total,
+        recents=recents[-5:][::-1],
+        signal_pause=signal_pause if pause.get("active") else None,
+        contournement=False,
+    )
+
+
 def jitter_ms(minimum, maximum, rng=None) -> int:
     """Délai borné, gaussien centré, jamais constant."""
     lo, hi = int(minimum), int(maximum)

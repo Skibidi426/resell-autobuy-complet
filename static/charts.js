@@ -205,5 +205,90 @@
     return wrap;
   }
 
-  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
+  /* Pas « rond » pour une graduation (1, 2, 2,5, 5 × 10^n). */
+  function niceStep(v) {
+    if (!(v > 0)) return 1;
+    var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+
+  /* ---------- Courbe de projection (série unique + bande d'incertitude) ----------
+     opts: { x:[jours], line:[valeurs], lo:[…], hi:[…], ref: valeur de départ,
+             height, fmt(v), xfmt(x), title(i), rows(i), label, empty }
+     Une seule échelle Y, ligne 2 px, bande discrète, réticule + infobulle au survol,
+     seule la valeur finale est étiquetée directement. */
+  function projection(container, opts) {
+    container.replaceChildren();
+    var xs = opts.x || [], line = opts.line || [], n = Math.min(xs.length, line.length);
+    if (n < 2) { container.append(h('p', 'empty', opts.empty || 'Pas assez de points pour tracer la projection.')); return; }
+    var lo = opts.lo && opts.lo.length >= n ? opts.lo : null, hi = opts.hi && opts.hi.length >= n ? opts.hi : null;
+    var fmt = opts.fmt || function (v) { return String(Math.round(v)); };
+    var xfmt = opts.xfmt || function (x) { return 'J' + x; };
+    var W = Math.max(280, container.clientWidth || 640), H = opts.height || 240;
+    var tous = line.slice(0, n).concat(lo ? lo.slice(0, n) : [], hi ? hi.slice(0, n) : []);
+    if (isFinite(opts.ref)) tous.push(opts.ref);
+    var vmin = Math.min.apply(null, tous), vmax = Math.max.apply(null, tous);
+    if (vmax - vmin < 1e-9) { vmax = vmin + 1; }
+    var pas = niceStep((vmax - vmin) / 4);
+    var y0 = Math.floor(vmin / pas) * pas, y1 = Math.ceil(vmax / pas) * pas;
+    if (y0 < 0 && vmin >= 0) y0 = 0;
+    var finalTxt = fmt(line[n - 1]);
+    var m = { t: 12, r: Math.max(48, finalTxt.length * 7 + 14), b: 24, l: Math.max(44, fmt(y1).length * 6.6 + 12) };
+    var iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var x0v = xs[0], x1v = xs[n - 1];
+    var X = function (v) { return m.l + iw * (v - x0v) / ((x1v - x0v) || 1); };
+    var Y = function (v) { return m.t + ih - ih * (v - y0) / ((y1 - y0) || 1); };
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': opts.label || 'Projection' });
+    var axis = svg('g', { class: 'axis' });
+    for (var v = y0; v <= y1 + pas / 2; v += pas) {
+      var y = Y(v);
+      root.append(svg('line', { class: Math.abs(v - y0) < 1e-9 ? 'baseline' : 'gridline', x1: m.l, x2: W - m.r, y1: y, y2: y }));
+      var ty = svg('text', { x: m.l - 8, y: y + 3.5, 'text-anchor': 'end' }); ty.textContent = fmt(v); axis.append(ty);
+    }
+    var span = x1v - x0v, pasX = [1, 2, 5, 7, 10, 15, 30, 60, 90, 120].find(function (p) { return span / p <= Math.max(3, Math.floor(iw / 70)); }) || 120;
+    for (var xv = x0v; xv <= x1v; xv += pasX) {
+      var tx = svg('text', { x: X(xv), y: H - 6, 'text-anchor': xv === x0v ? 'start' : 'middle' }); tx.textContent = xfmt(xv); axis.append(tx);
+    }
+    var chemin = function (vals) {
+      var d = '';
+      for (var i = 0; i < n; i++) d += (i ? 'L' : 'M') + X(xs[i]).toFixed(1) + ',' + Y(vals[i]).toFixed(1);
+      return d;
+    };
+    if (lo && hi) {
+      var bande = chemin(hi);
+      for (var j = n - 1; j >= 0; j--) bande += 'L' + X(xs[j]).toFixed(1) + ',' + Y(lo[j]).toFixed(1);
+      root.append(svg('path', { class: 'proj-band', d: bande + 'Z' }));
+      root.append(svg('path', { class: 'proj-edge', d: chemin(hi) }), svg('path', { class: 'proj-edge', d: chemin(lo) }));
+    }
+    if (isFinite(opts.ref)) {
+      var yr = Y(opts.ref);
+      root.append(svg('line', { class: 'refline', x1: m.l, x2: W - m.r, y1: yr, y2: yr }));
+    }
+    root.append(svg('path', { class: 'proj-line', d: chemin(line) }));
+    var xe = X(xs[n - 1]), ye = Y(line[n - 1]);
+    root.append(svg('circle', { class: 'proj-dot', cx: xe, cy: ye, r: 4 }));
+    var fin = svg('text', { class: 'label strong', x: xe + 8, y: ye + 4 }); fin.textContent = finalTxt; root.append(fin);
+    root.append(axis);
+    /* Réticule */
+    var cross = svg('line', { class: 'crosshair', x1: 0, x2: 0, y1: m.t, y2: m.t + ih, visibility: 'hidden' });
+    var dot = svg('circle', { class: 'proj-dot', r: 4.5, visibility: 'hidden' });
+    var hit = svg('rect', { class: 'hit', x: m.l, y: m.t, width: Math.max(0, iw), height: ih });
+    root.append(cross, dot, hit);
+    function survol(e) {
+      var box = root.getBoundingClientRect();
+      var sx = (e.clientX - box.left) * (W / (box.width || W));
+      var cible = x0v + (sx - m.l) / (iw || 1) * span, idx = 0, best = Infinity;
+      for (var k = 0; k < n; k++) { var dd = Math.abs(xs[k] - cible); if (dd < best) { best = dd; idx = k; } }
+      var cx = X(xs[idx]);
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', cx); dot.setAttribute('cy', Y(line[idx])); dot.setAttribute('visibility', 'visible');
+      showTip(e, opts.title ? opts.title(idx) : xfmt(xs[idx]), opts.rows ? opts.rows(idx) : [{ label: 'Valeur', value: fmt(line[idx]) }]);
+    }
+    hit.addEventListener('mouseenter', survol);
+    hit.addEventListener('mousemove', survol);
+    hit.addEventListener('mouseleave', function () { cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); hideTip(); });
+    container.append(root);
+  }
+
+  window.Charts = { bars: bars, spark: spark, hbars: hbars, diverging: diverging, stack: stack, projection: projection, showTip: showTip, moveTip: moveTip, hideTip: hideTip };
 })();
