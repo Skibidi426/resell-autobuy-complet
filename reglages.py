@@ -193,6 +193,16 @@ def enregistrer(mises_a_jour, fichier=None, cfg=None):
     return overlay
 
 
+def _texte_reglement(chemin):
+    try:
+        return chemin.read_text("utf-8-sig")
+    except FileNotFoundError:
+        return None
+
+
+_CACHE_RELIRE = {}
+
+
 def relire(cfg):
     """Met cfg à jour. Faux si un réglage est illisible : les derniers valides restent.
 
@@ -200,9 +210,31 @@ def relire(cfg):
     démarrage, ne changent jamais ici.
 
     Un programme lancé en simulation y reste jusqu'au prochain lancement : Edge n'est
-    pas ouvert et ses données sont dans simulation/. dry_run_choisi garde le choix fait."""
+    pas ouvert et ses données sont dans simulation/. dry_run_choisi garde le choix fait.
+
+    Relit toujours le contenu réel des deux fichiers (aucun cache d'horodatage :
+    Windows retarde parfois mtime). Si rien n'a changé depuis le dernier
+    chargement valide, on renvoie True sans revalider : la boucle de veille
+    appelait config() plusieurs fois par 50 ms, ce qui bloquait la boucle
+    asyncio sous charge Windows.
+    """
     from searcher import config
 
+    try:
+        from searcher import ROOT
+
+        tom = _texte_reglement(Path(ROOT) / "config.toml")
+        overlay = _texte_reglement(_chemin())
+        cle = (id(cfg), str(Path(ROOT) / "config.toml"), str(_chemin()), tom, overlay)
+        cache = _CACHE_RELIRE.get("valide")
+        if (
+            cache is not None
+            and cache[0] == cle
+            and all(cfg.get(k) == v for k, v in cache[1].items())
+        ):
+            return True
+    except OSError:
+        cle = None
     lance_en_simulation = cfg.get("lance_en_simulation", cfg.get("dry_run", True))
     try:
         live = config()
@@ -214,6 +246,8 @@ def relire(cfg):
         dry_run_choisi=live["dry_run"],
         dry_run=lance_en_simulation or live["dry_run"],
     )
+    if cle is not None:
+        _CACHE_RELIRE["valide"] = (cle, dict(cfg))
     return True
 
 
