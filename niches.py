@@ -72,8 +72,41 @@ ACCESSOIRE = re.compile(
 PANNES = (
     ("ecran", re.compile(r"\b(?:ecran(?:\s+)?(?:casse|hs|fissure)|vitre avant cassee|screen cracked)\b", re.I)),
     ("dos", re.compile(r"\b(?:vitre arriere|dos(?:\s+)?(?:casse|hs|fissure)|back glass)\b", re.I)),
-    ("batterie", re.compile(r"\b(?:batterie(?:\s+)?(?:hs|a changer|faible|a remplacer)?|battery)\b", re.I)),
+    # Le qualificatif est obligatoire : « batterie 91% » n'est pas une panne.
+    ("batterie", re.compile(
+        r"\b(?:batterie(?:\s+)?(?:hs|a changer|faible|a remplacer)|battery(?:\s+)?(?:hs|weak|replace)|"
+        r"batterie\s+(?:a|à)\s+(?:changer|remplacer))\b",
+        re.I,
+    )),
 )
+
+
+def _regles_iphone_actives(cfg):
+    """Presets / règles iPhone actives, si le fichier local est lisible."""
+    root = (cfg or {}).get("_root") or (cfg or {}).get("root")
+    if not root:
+        return []
+    try:
+        from pathlib import Path
+
+        from regles_autocop import charger
+
+        etat = charger(Path(root), amorcer=False)
+        return [
+            r
+            for r in (etat.get("regles") or [])
+            if isinstance(r, dict) and r.get("actif") and r.get("niche") == "iphone"
+        ]
+    except Exception:
+        return []
+
+
+def preset_iphone_propre_actif(cfg):
+    return any(r.get("exiger_zero_defaut") for r in _regles_iphone_actives(cfg))
+
+
+def preset_iphone_reparable_actif(cfg):
+    return any(not r.get("exiger_zero_defaut") for r in _regles_iphone_actives(cfg))
 
 
 def niches_actives(cfg=None):
@@ -194,7 +227,9 @@ def analyse_iphone(d, cfg):
     brut = item["titre"] + " " + item["description"]
     t = clean(brut)
     vendeur_motif = filtre_vendeur(d, cfg)
-    plafond = cents(cfg.get("plafond_euros", "50.00"))
+    from searcher import plafond_iphone_centimes
+
+    plafond = plafond_iphone_centimes(cfg)
     modele = modele_iphone(brut) or modele_iphone(t)
     if not item["disponible"]:
         item["motif"] = "Indisponible"
@@ -232,9 +267,14 @@ def analyse_iphone(d, cfg):
         if item["prix"] > plafond:
             item["motif"] = "Prix hors budget"
         elif not pannes:
-            item["motif"] = "iPhone sans panne réparable ciblée"
+            # iPhone propre : plus de rejet niche. Les presets « propre » scorent
+            # l'annonce ; les presets réparables l'écartent plus tard. iCloud / HS
+            # restent bloqués plus haut.
+            item["profil_iphone"] = "propre"
         elif marge <= 0:
             item["motif"] = "Marge nette insuffisante"
+        else:
+            item["profil_iphone"] = "reparable"
     try:
         from filtre_iphone import analyser_iphone as _filtre
 

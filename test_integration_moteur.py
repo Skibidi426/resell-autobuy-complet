@@ -28,6 +28,12 @@ ANNONCE_OK = dict(
     description="Fonctionne parfaitement, testée",
     disponible=True,
     prix="45.00",
+    vendeur="alice_fiable",
+    note_vendeur=4.9,
+    avis_vendeur=80,
+    nb_avis=80,
+    nb_ventes=120,
+    anciennete_jours=800,
 )
 
 

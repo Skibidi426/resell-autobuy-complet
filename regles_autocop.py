@@ -582,13 +582,16 @@ def stats_jour(root):
 
 
 def _prix_euros(annonce):
-    prix = annonce.get("prix")
-    if isinstance(prix, int) and prix > 200:  # centimes moteur
-        return prix / 100.0
+    prix = annonce.get("prix") if isinstance(annonce, dict) else annonce
     try:
-        return float(str(prix).replace(",", "."))
-    except (TypeError, ValueError):
-        return 0.0
+        from searcher import prix_en_euros
+
+        return prix_en_euros(prix, annonce if isinstance(annonce, dict) else None)
+    except Exception:
+        try:
+            return float(str(prix).replace(",", "."))
+        except (TypeError, ValueError):
+            return 0.0
 
 
 def _avis_note(annonce):
@@ -867,7 +870,21 @@ def evaluer_annonce_regles(annonce, regles, compteurs_jour=None):
                 batterie_pct=analyse.get("batterie_pct"),
             )
     except Exception:
-        pass
+        return DecisionAutocop(
+            decision="rejet",
+            regle=None,
+            defauts=[],
+            red_flags=flags + ["vendeur_scoring"],
+            score_confiance=0,
+            cout_reparation=0.0,
+            marge_nette=0.0,
+            roi_pct=0.0,
+            raison_downgrade="",
+            explications=["Scoring vendeur indisponible : validation manuelle requise"],
+            modele=analyse.get("modele") or "",
+            stockage_go=int(analyse.get("stockage_go") or 0),
+            batterie_pct=analyse.get("batterie_pct"),
+        )
     if flags:
         return DecisionAutocop(
             decision="rejet",
@@ -982,8 +999,16 @@ def enrichir_annonce(root, item):
             description=item.get("description") or "",
             prix=prix,
             go=item.get("go"),
+            url=item.get("url"),
+            ts=item.get("ts"),
+            disponible=item.get("disponible"),
+            niche=item.get("niche"),
             avis_vendeur=item.get("avis_vendeur"),
             note_vendeur=item.get("note_vendeur"),
+            vendeur=item.get("vendeur"),
+            nb_avis=item.get("nb_avis"),
+            nb_ventes=item.get("nb_ventes"),
+            anciennete_jours=item.get("anciennete_jours"),
             motif=item.get("motif"),
         )
         dec = evaluer_annonce_regles(annonce, etat.get("regles") or [], charger_compteurs(root))

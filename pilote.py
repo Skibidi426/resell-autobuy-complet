@@ -135,7 +135,7 @@ def correspond(x, regle, budget_c):
         if not autorise_achat_auto(x):
             return False
     except Exception:
-        pass
+        return False
     return True
 
 
@@ -155,13 +155,17 @@ def regle_programmable_ok(x, regle, budget_c):
     if not isinstance(regle, dict) or not regle.get("id"):
         return False
     prix = x.get("prix", 10**9)
-    if isinstance(prix, int) and prix > 200:
-        prix_e = prix / 100.0
-    else:
+    try:
+        from searcher import prix_en_euros
+
+        prix_e = prix_en_euros(prix, x)
+    except Exception:
         try:
             prix_e = float(prix)
         except (TypeError, ValueError):
             return False
+    if prix_e <= 0:
+        return False
     plafond = float(regle.get("prix_max_article") or 0)
     if plafond and prix_e > plafond + 1e-9:
         return False

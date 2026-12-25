@@ -268,7 +268,18 @@ class MoteurCore(unittest.IsolatedAsyncioTestCase):
         regle = pilote.analyser_reference("ddr5 ram 16go en dessous de 70€")
         self.assertTrue(
             pilote.correspond(
-                dict(titre="RAM DDR5 16 Go", description="", go=16, format="", prix=6900),
+                dict(
+                    titre="RAM DDR5 16 Go",
+                    description="",
+                    go=16,
+                    format="",
+                    prix=6900,
+                    vendeur="alice_fiable",
+                    note_vendeur=4.9,
+                    nb_avis=80,
+                    nb_ventes=120,
+                    anciennete_jours=800,
+                ),
                 regle,
                 10000,
             )

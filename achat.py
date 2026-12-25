@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 from urllib.parse import urlsplit
@@ -13,6 +14,24 @@ from searcher import (
     format_accepte,
     plafond_article_centimes,
     plafond_livre_centimes,
+)
+
+LOG = logging.getLogger("achat")
+
+# Fraîcheur d'alerte (clic / départ autocop). Le checkout peut ensuite attendre
+# jusqu'à 120 s + 20 s : la revalidation utilise une fenêtre élargie.
+FRAICHEUR_ALERTE_S = 90
+ATTENTE_CHECKOUT_S = 120
+ATTENTE_TOTAL_S = 20
+MARGE_PARCOURS_S = 50
+TIMEOUT_PARCOURS_S = ATTENTE_CHECKOUT_S + ATTENTE_TOTAL_S + MARGE_PARCOURS_S
+FRAICHEUR_CHECKOUT_S = FRAICHEUR_ALERTE_S + TIMEOUT_PARCOURS_S
+
+ETATS_STANDARD = (
+    "bon état",
+    "très bon état",
+    "neuf avec étiquette",
+    "neuf sans étiquette",
 )
 
 
@@ -542,13 +561,15 @@ class Achat:
             from score_vendeur import autorise_achat_auto
 
             if not autorise_achat_auto(x):
+                LOG.info("Autocop abort : vendeur non autorisé (%s)", x.get("id"))
                 return None
         except Exception:
-            pass
+            LOG.warning("Scoring vendeur en erreur : autocop bloqué (fail-closed)")
+            return None
         if not eligible_autocop_seuil(x, self.cfg):
             return None
         if not self.cfg.get("dry_run", True):
-            from securite_vinted import autoriser_autocop_journalier, noter_autocop
+            from securite_vinted import autoriser_autocop_journalier, noter_tentative_autocop
 
             garde = autoriser_autocop_journalier(self.root, self.cfg, x)
             if not garde.get("ok"):
@@ -557,13 +578,23 @@ class Achat:
                     or "Quota quotidien atteint — protection anti-ban active"
                 )
                 return garde.get("motif")
-            noter_autocop(self.root, x, statut="tente", cfg=self.cfg)
+            # Tentative anti-ban seulement : le quota d'achats n'est consommé
+            # qu'après un clic Payer réel.
+            noter_tentative_autocop(self.root, x, cfg=self.cfg)
         self.regle_auto = regle
         self.mode_auto = True
         try:
             if x["prix"] > self.plafond_article_actuel():
                 return None
             return await self.execute(x)
+        except TimeoutError:
+            LOG.warning("Timeout autocop pour %s", x.get("id"))
+            await self.alerter_urgence(
+                "Autocop interrompu : délai dépassé. Vérifie Edge. Aucun nouvel essai automatique."
+            )
+            self.pending = False
+            self.mode_auto = False
+            return "Délai du parcours dépassé. Vérifie Edge. Aucun nouvel essai automatique."
         finally:
             self.mode_auto = False
 
@@ -576,10 +607,16 @@ class Achat:
         if self.mode_auto:
             # En auto, le plafond pilote PAR COMMANDE (livré) borne aussi l'article.
             return self.plafond_livre_actuel()
+        if (getattr(self, "annonce_en_cours", None) or {}).get("niche") == "iphone":
+            from searcher import plafond_iphone_centimes
+
+            return plafond_iphone_centimes(self.cfg)
         return plafond_article_centimes(self.cfg)
 
     def plafond_livre_actuel(self):
         """Total livré max (article + port + protection)."""
+        from searcher import PLAFOND_GLOBAL_CENTIMES, plafond_iphone_centimes
+
         if self.mode_auto:
             import pilote
             state = pilote.charger(self.root)
@@ -589,18 +626,36 @@ class Achat:
             cap = cents(brut)
             seuil = seuil_autocop_centimes(self.cfg)
             if seuil > 0:
-                return min(cap, seuil)
-            return cap
+                cap = min(cap, seuil)
+            regle = getattr(self, "regle_auto", None)
+            if isinstance(regle, dict) and regle.get("prix_max_livre"):
+                try:
+                    cap = max(cap, cents(regle.get("prix_max_livre")))
+                except (TypeError, ValueError):
+                    pass
+            return min(cap, PLAFOND_GLOBAL_CENTIMES)
+        if (getattr(self, "annonce_en_cours", None) or {}).get("niche") == "iphone":
+            return max(plafond_livre_centimes(self.cfg), plafond_iphone_centimes(self.cfg))
         return plafond_livre_centimes(self.cfg)
 
-    def valid(self, x):
+    def _plafond_annonce(self, x):
+        if self.mode_auto:
+            return self.plafond_article_actuel()
+        if (x or {}).get("niche") == "iphone":
+            from searcher import plafond_iphone_centimes
+
+            return plafond_iphone_centimes(self.cfg)
+        return self.plafond_article_actuel()
+
+    def valid(self, x, checkout=False):
+        age_max = FRAICHEUR_CHECKOUT_S if (checkout or self.pending) else FRAICHEUR_ALERTE_S
         base = (
             not (self.root / "STOP").exists()
             and not (self.root / "PAUSE").exists()
-            and 0 <= time.time() - x["ts"] <= 90
+            and 0 <= time.time() - x["ts"] <= age_max
             and not x["motif"]
             and x["disponible"] is True
-            and 0 < x["prix"] <= self.plafond_article_actuel()
+            and 0 < x["prix"] <= self._plafond_annonce(x)
         )
         if not base:
             return False
@@ -608,13 +663,81 @@ class Achat:
             return True
         return format_accepte(x.get("format") or "", self.cfg) and x["go"] in self.cfg["capacites"]
 
+    def etat_fiche_accepte(self, etat, x):
+        e = str(etat or "").strip().lower()
+        if e in ETATS_STANDARD:
+            return True
+        if e != "satisfaisant":
+            return False
+        if (x.get("niche") or "") != "iphone":
+            return False
+        regle = getattr(self, "regle_auto", None)
+        if isinstance(regle, dict):
+            if regle.get("exiger_zero_defaut"):
+                return False
+            if regle.get("defauts_autorises") or "reparer" in str(regle.get("id") or ""):
+                return True
+        return bool(x.get("pannes") or x.get("profil_iphone") == "reparable")
+
+    def _journaliser_checkout(self, x, statut, resultat=""):
+        try:
+            from journal_checkout import enregistrer_checkout
+
+            metrics = self.derniere_latence or {}
+            enregistrer_checkout(
+                annonce_id=str((x or {}).get("id") or ""),
+                titre=(x or {}).get("titre") or "",
+                prix=(x or {}).get("prix") or 0,
+                niche=(x or {}).get("niche") or "ddr5",
+                detection_ms=metrics.get("detection_ms") or 0,
+                checkout_ms=metrics.get("checkout_ms") or 0,
+                statut=statut,
+                root=self.root,
+                resultat=str(resultat or "")[:180],
+            )
+        except Exception:
+            LOG.warning("Journal checkout indisponible")
+
+    def _photos_annonce(self, x):
+        if not isinstance(x, dict):
+            return []
+        for cle in ("photos", "images", "photo", "image"):
+            val = x.get(cle)
+            if val:
+                return val
+        return []
+
+    async def verifier_vision_iphone(self, x):
+        """Anti-piège photo. Désactivable, sans clé API. Piège détecté = arrêt."""
+        if (x.get("niche") or "") != "iphone":
+            return True, ""
+        if not self.cfg.get("vision_antipiege", True):
+            return True, ""
+        photos = self._photos_annonce(x)
+        if not photos:
+            return True, ""
+        try:
+            from vision_antipiege import analyser_photos_iphone, fusionner_verdict_iphone
+
+            photo = analyser_photos_iphone(photos, cfg=self.cfg)
+            fusion = fusionner_verdict_iphone(x, photo)
+        except Exception:
+            return False, "Vision anti-piège indisponible. Validation manuelle. Aucun paiement."
+        if fusion.get("blocage_autocop") or fusion.get("risque") == "eleve" or not fusion.get("ok", True):
+            return False, "Piège photo détecté. Validation manuelle. Aucun paiement."
+        if fusion.get("action") == "validation_manuelle" and self.mode_auto:
+            return False, "Vision prudente : validation manuelle. Aucun paiement auto."
+        return True, ""
+
     async def execute(self, x):
         if self.lock.locked() or self.pending:
             return "Une commande est déjà en cours. Aucun ordre en attente."
         async with self.lock:
             if not self.valid(x) or not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto):
+                self._journaliser_checkout(x, "abort", "Annonce expirée, modifiée ou déjà traitée.")
                 return "Annonce expirée, modifiée ou déjà traitée."
             if self.cfg["dry_run"]:
+                self._journaliser_checkout(x, "simulation", "Simulation uniquement. Aucun accès à Vinted ni achat.")
                 return "Simulation uniquement. Aucun accès à Vinted ni achat."
             from securite_vinted import autoriser_checkout_reel, pause_humaine
 
@@ -630,12 +753,22 @@ class Achat:
             self._paiement_engage = False
             self._t_exec = time.perf_counter()
             try:
-                async with asyncio.timeout(150):
+                async with asyncio.timeout(TIMEOUT_PARCOURS_S):
                     resultat = await self.checkout(x)
                 latence = self.texte_latence()
                 if latence and latence not in str(resultat):
-                    return f"{resultat} · {latence}"
+                    resultat = f"{resultat} · {latence}"
+                statut = "paiement" if self._paiement_engage else "abort"
+                self._journaliser_checkout(x, statut, resultat)
                 return resultat
+            except TimeoutError:
+                LOG.warning("Timeout checkout pour %s", (x or {}).get("id"))
+                await self.alerter_urgence(
+                    "Checkout interrompu : délai dépassé. Vérifie Edge. Aucun nouvel essai automatique."
+                )
+                msg = "Délai du parcours dépassé. Vérifie Edge. Aucun nouvel essai automatique."
+                self._journaliser_checkout(x, "timeout", msg)
+                return msg
             finally:
                 # Un échec / abort ne doit jamais laisser pending=True.
                 # Après un clic Payer, pending reste True : la session est engagée.
@@ -698,13 +831,7 @@ class Achat:
         if (
             f["titre"] != x["titre"]
             or f["description"] != x["description"]
-            or f["etat"].lower()
-            not in (
-                "bon état",
-                "très bon état",
-                "neuf avec étiquette",
-                "neuf sans étiquette",
-            )
+            or not self.etat_fiche_accepte(f.get("etat"), x)
             or cents(f["prix"]) != x["prix"]
             or cents(f["affiche"]) != x["prix"]
             or x["prix"] > cap_article
@@ -712,7 +839,10 @@ class Achat:
             or not x["prix"] <= protege <= cap_livre
         ):
             return "La fiche ou le prix diffère de l’alerte. Arrêt."
-        if not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto) or not self.valid(x):
+        ok_vision, motif_vision = await self.verifier_vision_iphone(x)
+        if not ok_vision:
+            return motif_vision
+        if not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto) or not self.valid(x, checkout=True):
             return "Alerte révoquée."
         detection_ms = (time.perf_counter() - t_detect) * 1000
         self._detection_ms = detection_ms
@@ -729,7 +859,7 @@ class Achat:
             checkout_page = p
         except Exception:
             ctx = getattr(self, "pw_context", None)
-            fin = time.monotonic() + 120  # ouverture déjà vue à ~70 s
+            fin = time.monotonic() + ATTENTE_CHECKOUT_S  # ouverture déjà vue à ~70 s
             for i in range(2400):
                 if time.monotonic() > fin:
                     break
@@ -778,7 +908,7 @@ class Achat:
         # Limite en temps réel : sur un PC chargé, une lecture prend plus de 0,1 s.
         total = None
         prev = None
-        fin = time.monotonic() + 20
+        fin = time.monotonic() + ATTENTE_TOTAL_S
         for i in range(250):
             if time.monotonic() > fin:
                 break
@@ -792,7 +922,7 @@ class Achat:
             return "Récapitulatif non vérifiable. Aucun paiement."
         if total > cap_livre:
             return "Total livré au-dessus du plafond. Aucun paiement."
-        if await p.evaluate(CONTROLE, args) != total or not self.valid(x):
+        if await p.evaluate(CONTROLE, args) != total or not self.valid(x, checkout=True):
             return "Total instable ou arrêt demandé. Aucun paiement."
         # Point relais : vérifier la liste blanche avant tout paiement.
         relais = self.relais_autorises()
@@ -859,7 +989,7 @@ class Achat:
         await pause_humaine("payer")
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto
-        ) or not self.valid(x):
+        ) or not self.valid(x, checkout=True):
             return "Ordre bloqué ou déjà enregistré."
         try:
             import crm
@@ -880,9 +1010,11 @@ class Achat:
         # Un refus avant Payer (prix, frais, relais) ne compte pas : un nouvel
         # essai légitime sur la même annonce reste possible. Le cooldown,
         # l'anti-doublon et les plafonds ne s'arment qu'après un clic Payer réel.
-        from securite_vinted import noter_checkout
+        from securite_vinted import noter_autocop, noter_checkout
 
         noter_checkout(self.root, x, cfg=self.cfg, statut="paiement")
+        if self.mode_auto:
+            noter_autocop(self.root, x, statut="paye", cfg=self.cfg)
         motif = await self.defi_visible(p)
         if not motif:
             motif = await self.surveiller_defi(p, tours=4)

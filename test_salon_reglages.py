@@ -383,7 +383,8 @@ async def test_reprise_en_reel_confirmee_en_prive(tmp_path, config_toml):
 
 def fiche(numero, prix="40.00", titre="RAM DDR5 16 Go SO-DIMM", description="Fonctionne parfaitement"):
     return dict(
-        url=f"https://www.vinted.fr/items/{numero}", titre=titre, description=description, disponible=True, prix=prix
+        url=f"https://www.vinted.fr/items/{numero}", titre=titre, description=description, disponible=True, prix=prix,
+        vendeur="alice_fiable", note_vendeur=4.9, avis_vendeur=80, nb_avis=80, nb_ventes=120, anciennete_jours=800,
     )
 
 

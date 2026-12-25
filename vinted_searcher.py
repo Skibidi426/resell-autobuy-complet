@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fichiers import lire_json
-from searcher import canonical, cents, clean, database, plafond_article_centimes
+from searcher import canonical, cents, clean, database, plafond_recherche_centimes
 
 log = logging.getLogger("vinted_searcher")
 
@@ -370,7 +370,7 @@ def prochaine_requete(cfg):
 
 
 def url_recherche(cfg, query=None):
-    prix_max = plafond_article_centimes(cfg) / 100
+    prix_max = plafond_recherche_centimes(cfg) / 100
     texte = str(query or requetes_catalogue(cfg)[0]).strip()
     params = {
         "search_text": texte,

@@ -98,6 +98,7 @@ class ScoreVendeur(unittest.TestCase):
         self.assertEqual(inconnu["niveau"], "prudent")
         self.assertGreaterEqual(inconnu["score"], 35)
         self.assertFalse(inconnu["bloquer_autocop"])
+        self.assertTrue(inconnu["confirmation_manuelle"])
 
         suspect = evaluer_vendeur(vendeur_suspect())
         self.assertEqual(suspect["niveau"], "suspect")
@@ -138,8 +139,9 @@ class IntegrationAlerteAutocop(unittest.TestCase):
         item = analyse(ITEM, config())
         self.assertEqual(item["motif"], "")
         self.assertIn("score_vendeur", item)
-        self.assertFalse(item.get("blocage_autocop"))
-        self.assertTrue(autorise_achat_auto(item))
+        self.assertTrue(item.get("blocage_autocop"))
+        self.assertFalse(autorise_achat_auto(item))
+        self.assertTrue(item.get("confirmation_manuelle_vendeur"))
 
     def test_filtres_vendeur_historiques_restent_permissifs(self):
         item = analyse(
@@ -171,6 +173,14 @@ class IntegrationAlerteAutocop(unittest.TestCase):
             go=16,
             format="DIMM",
             prix=4000,
+        )
+        ok.update(
+            vendeur="alice_fiable",
+            note_vendeur=4.9,
+            nb_avis=80,
+            avis_vendeur=80,
+            nb_ventes=120,
+            anciennete_jours=800,
         )
         self.assertTrue(pilote.correspond(ok, regle, 10000))
         ko = dict(ok, **{k: vendeur_suspect()[k] for k in (
