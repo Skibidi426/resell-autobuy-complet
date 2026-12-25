@@ -11,8 +11,7 @@ from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
-from zoneinfo import ZoneInfo
+from unittest.mock import AsyncMock, patch
 
 import discord
 from discord import app_commands
@@ -38,8 +37,11 @@ from securite_discord import (
     vider_audit,
 )
 from securite_vinted import (
+    FUSEAU,
+    FuseauParisRepli,
     autoriser_autocop_journalier,
     autoriser_checkout_reel,
+    charger_fuseau_paris,
     definir_jitter,
     definir_limite_autocop,
     delai_payer_ms,
@@ -59,7 +61,7 @@ from vinted_searcher import verifier_isolation_profils
 
 PROPRIO = 891710592568676402
 INTRUS = 111222333444555666
-PARIS = ZoneInfo("Europe/Paris")
+PARIS = FUSEAU
 
 
 def _interaction(uid=PROPRIO, guild=True):
@@ -338,6 +340,32 @@ class QuotaAutocop(unittest.TestCase):
     def test_limite_bornee(self):
         self.assertEqual(definir_limite_autocop(self.root, 99, self.cfg, self.jour), 10)
         self.assertEqual(definir_limite_autocop(self.root, -3, self.cfg, self.jour), 0)
+
+    def test_fuseau_repli_sans_tzdata(self):
+        import securite_vinted as S
+        from zoneinfo import ZoneInfoNotFoundError
+
+        repli = FuseauParisRepli()
+        hiver = datetime(2026, 1, 15, 12, 0, tzinfo=repli)
+        ete = datetime(2026, 7, 15, 12, 0, tzinfo=repli)
+        self.assertEqual(hiver.utcoffset(), timedelta(hours=1))
+        self.assertEqual(ete.utcoffset(), timedelta(hours=2))
+        self.assertEqual(hiver.tzname(), "CET")
+        self.assertEqual(ete.tzname(), "CEST")
+        self.assertEqual(repli.fromutc(datetime(2026, 1, 15, 11, 0, tzinfo=repli)).hour, 12)
+        self.assertEqual(repli.fromutc(datetime(2026, 7, 15, 10, 0, tzinfo=repli)).hour, 12)
+        with patch.object(S, "charger_fuseau_paris", wraps=S.charger_fuseau_paris):
+            with patch("zoneinfo.ZoneInfo", side_effect=ZoneInfoNotFoundError("Europe/Paris")):
+                fuseau = charger_fuseau_paris()
+        self.assertIsInstance(fuseau, FuseauParisRepli)
+        jour = datetime(2026, 12, 24, 23, 30, tzinfo=fuseau)
+        from securite_vinted import jour_local
+
+        self.assertEqual(jour_local(jour), "2026-12-24")
+        self.assertEqual(
+            autoriser_autocop_journalier(self.root, self.cfg, maintenant=jour)["ok"],
+            True,
+        )
 
 
 class ConfirmationLimiteMp(unittest.IsolatedAsyncioTestCase):

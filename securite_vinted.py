@@ -11,15 +11,74 @@ import logging
 import os
 import random
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from fichiers import ecrire_json, lire_json
 
 LOG = logging.getLogger("securite_vinted")
 
-FUSEAU = ZoneInfo("Europe/Paris")
+
+def _dernier_dimanche(annee, mois):
+    """Dernier dimanche du mois (règle UE)."""
+    if mois == 12:
+        jour = datetime(annee + 1, 1, 1) - timedelta(days=1)
+    else:
+        jour = datetime(annee, mois + 1, 1) - timedelta(days=1)
+    return jour - timedelta(days=(jour.weekday() + 1) % 7)
+
+
+def _offset_paris_utc(utc_naif):
+    """CET UTC+1 / CEST UTC+2 selon le dernier dimanche de mars et d'octobre."""
+    debut = _dernier_dimanche(utc_naif.year, 3).replace(hour=1, minute=0, second=0, microsecond=0)
+    fin = _dernier_dimanche(utc_naif.year, 10).replace(hour=1, minute=0, second=0, microsecond=0)
+    if debut <= utc_naif < fin:
+        return timedelta(hours=2)
+    return timedelta(hours=1)
+
+
+class FuseauParisRepli(tzinfo):
+    """Europe/Paris sans base IANA : Windows sans le paquet tzdata."""
+
+    def utcoffset(self, dt):
+        if dt is None:
+            return timedelta(hours=1)
+        local = dt.replace(tzinfo=None)
+        if _offset_paris_utc(local - timedelta(hours=2)) == timedelta(hours=2):
+            return timedelta(hours=2)
+        return timedelta(hours=1)
+
+    def dst(self, dt):
+        if dt is None:
+            return timedelta(0)
+        return timedelta(hours=1) if self.utcoffset(dt) == timedelta(hours=2) else timedelta(0)
+
+    def tzname(self, dt):
+        if dt is not None and self.utcoffset(dt) == timedelta(hours=2):
+            return "CEST"
+        return "CET"
+
+    def fromutc(self, dt):
+        if dt.tzinfo is not self:
+            raise ValueError("fromutc: fuseau inattendu")
+        utc = dt.replace(tzinfo=None)
+        return (utc + _offset_paris_utc(utc)).replace(tzinfo=self)
+
+
+def charger_fuseau_paris():
+    """Tente ZoneInfo('Europe/Paris'), sinon repli CET/CEST sans tzdata."""
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    except Exception:
+        return FuseauParisRepli()
+    try:
+        return ZoneInfo("Europe/Paris")
+    except (ZoneInfoNotFoundError, ModuleNotFoundError, KeyError):
+        LOG.warning("Fuseau Europe/Paris indisponible, repli CET/CEST sans tzdata")
+        return FuseauParisRepli()
+
+
+FUSEAU = charger_fuseau_paris()
 FICHIER_QUOTA = "quota_autocop_jour.json"
 MAX_AUTOCOPS_DEFAUT = 2
 MAX_AUTOCOPS_MIN = 0
