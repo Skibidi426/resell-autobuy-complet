@@ -1065,12 +1065,19 @@ $('rv-studio').onclick = () => {
    ===================================================================== */
 const RP = { source: 'tout', pannes: new Set(['ecran_casse']), pret: false };
 const RISQUE_TONE = { faible: 'ok', moyen: 'warn', eleve: 'bad' };
+function detecterModeleTelephone(x) {
+  if (!x) return '';
+  const champs = [x.modele, x.modele_iphone, x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' ');
+  const texte = sansAccent(champs);
+  const m = texte.match(/\bi\s*phone\s*(11|12|13|14|15)\s*(pro\s*max|pro|plus|mini)?\b/);
+  return m ? m[0] : '';
+}
 function estTelephoneAReparer(x) {
   if (!x) return false;
   const niche = String(x.niche || '').toLowerCase();
-  const texte = sansAccent([x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' '));
-  if (niche === 'ddr5' || (/\bddr\s*5\b|\bram\b/.test(texte) && !/iphone/.test(texte))) return false;
-  const tel = niche === 'iphone' || /iphone/.test(texte);
+  const texte = sansAccent([x.modele, x.modele_iphone, x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' '));
+  if (niche === 'ddr5' || niche === 'ram' || niche === 'ram_ddr5' || (/\bddr\s*5\b|\bram\b/.test(texte) && !detecterModeleTelephone(x) && niche !== 'iphone')) return false;
+  const tel = niche === 'iphone' || Boolean(detecterModeleTelephone(x));
   if (!tel) return false;
   if (x.statut === 'vendu' || x.statut === 'annule') return false;
   if (x.statut === 'en_reparation') return true;
@@ -1122,10 +1129,10 @@ function renderReparation(p) {
     h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null),
     h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
     h('td', {}, h('div', { class: 'rp-pannes' }, (x.pannes_libelles || []).map(l => badge(l, 'neutral')))),
-    h('td', { class: 'num', title: 'Achat ' + eur(x.prix_achat_eur) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
+    h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
-    h('td', { class: 'num ' + tone(x.benefice_net_eur), text: signeE(x.benefice_net_eur) }),
+    h('td', { class: 'num ' + tone(x.benefice_net_eur), text: x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur) }),
     h('td', { class: 'num', text: eur(x.euro_par_heure) })
   )));
   $('rp-risque-aide').replaceChildren(

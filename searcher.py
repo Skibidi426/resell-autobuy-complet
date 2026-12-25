@@ -304,7 +304,8 @@ def clean(s):
 BAD = re.compile(
     r"\b(?:hs\b|h\.s|casse|defect|defectueux|abim|panne|incomplet|pour pieces|a reparer|instable|erreur|"
     r"ne (?:s['’])?(?:fonctionne|marche|demarre|reconn|allume)|(?:fonctionne|marche)\w* (?:pas|plus|mal)|"
-    r"non test|pas test|jamais test|non fonction|non reconnu|non detect|grille|plie|probleme|"
+    r"non test|pas test|jamais test|non fonction|non reconnu|non detect|grille|plie|"
+    r"(?<!sans )(?<!aucun )(?<!pas de )(?<!zero )probleme|"
     r"untested|broken|faulty|not working|as is|en l.etat|vides?\b|boite seule|emballage seul|sans ram|"
     r"facture seule|radiateur seul|heatsink|ventilateur|waterblock|cle usb|"
     r"(?:une?|1) (?:seule? |sur |/ ?)|pas de (?:barrette|ram|memoire)|(?:boite|emballage) uniquement|"
@@ -550,6 +551,8 @@ def analyse_ddr5(d, cfg):
     vendeur_motif = filtre_vendeur(d, cfg)
     if not item["disponible"]:
         item["motif"] = "Indisponible"
+    elif item["prix"] <= 0:
+        item["motif"] = "Prix nul ou négatif"
     elif not 0 < item["prix"] <= plafond_article:
         item["motif"] = "Prix hors budget"
     elif vendeur_motif:
@@ -584,6 +587,28 @@ def analyse_ddr5(d, cfg):
         attacher_evaluation(item, d)
     except Exception:
         pass
+    if not item["motif"]:
+        try:
+            from lecture_description import lire
+
+            lecture = lire(item["titre"], item["description"], "ddr5")
+            if not isinstance(lecture, dict):
+                raise ValueError("Lecture de description invalide")
+            verdict = lecture.get("verdict")
+            resume = lecture.get("resume") or ""
+            if verdict == "refus":
+                item["motif"] = "Panne ou piège lu dans la description : " + resume
+            elif verdict == "doute":
+                item["blocage_autocop"] = True
+                item["doute_description"] = True
+                item["raison_downgrade"] = "À vérifier avant de cliquer : " + resume
+            elif verdict != "ok":
+                raise ValueError("Verdict de description inconnu")
+        except Exception:
+            # Fail-closed : une lecture en erreur ne doit jamais laisser passer un paiement auto.
+            item["motif"] = "Description illisible par le filtre, annonce écartée"
+            item["blocage_autocop"] = True
+            item["doute_description"] = True
     return item
 
 

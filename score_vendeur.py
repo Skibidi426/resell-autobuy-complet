@@ -326,6 +326,10 @@ def attacher_evaluation(item, source=None):
 
 def autorise_achat_auto(annonce):
     """False si le compte est suspect, inconnu, ou si le scoring échoue."""
+    if isinstance(annonce, dict) and (
+        annonce.get("doute_description") or annonce.get("motif")
+    ):
+        return False
     try:
         ev = evaluer_vendeur(annonce)
     except Exception:

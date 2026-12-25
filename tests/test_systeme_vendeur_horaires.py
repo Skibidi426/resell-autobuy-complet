@@ -154,7 +154,9 @@ class IntegrationAlerteAutocop(unittest.TestCase):
 
     def test_analyse_bloque_et_signale_motif(self):
         item = analyse(vendeur_suspect(), config())
-        self.assertEqual(item["motif"], "")
+        # « paiement hors Vinted » est désormais un refus de lecture_description.
+        self.assertTrue(item["motif"])
+        self.assertIn("Panne ou piège lu dans la description", item["motif"])
         self.assertTrue(item["blocage_autocop"])
         self.assertEqual(item["niveau_vendeur"], "suspect")
         self.assertIn("suspect", item["motif_vendeur"].lower())
