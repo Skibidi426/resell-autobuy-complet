@@ -98,6 +98,8 @@ PROFILS_RESERVES = (
     "edge-recherche",
     "microsoft/edge/user data",
     "microsoft\\edge\\user data",
+    "resell-autobuy/edge",
+    "resell-autobuy\\edge",
 )
 
 
@@ -248,7 +250,14 @@ def _resoudre_profil(root: Path, chemin: Any, alias: str) -> Path:
     if any(reserve in texte for reserve in PROFILS_RESERVES):
         raise ValueError(
             "Le profil Edge du compte doit être distinct des profils "
-            "Edge-Recherche et Edge personnel."
+            "Edge-Recherche, Edge personnel et du compte d'achat."
+        )
+    # Le dossier d'achat du projet se termine par Resell-Autobuy/Edge.
+    if texte.rstrip("/\\").endswith("resell-autobuy/edge") or texte.rstrip("/\\").endswith(
+        "resell-autobuy\\edge"
+    ):
+        raise ValueError(
+            "Le compte personnel d'achat ne doit jamais servir à publier."
         )
     if resolu.name.lower() == "edge" and "profils_edge" not in texte:
         raise ValueError("Le profil Edge du compte doit être un dossier isolé dédié.")
@@ -351,6 +360,42 @@ def charger_comptes(root: Any = None) -> list[dict[str, Any]]:
         except ValueError:
             continue
     return comptes
+
+
+def definir_etat_compte(
+    root: Any,
+    alias: str,
+    etat: str,
+    motif: str = "",
+) -> dict[str, Any]:
+    """Active ou met en pause un compte de publication. Aucun secret."""
+    base = _assurer_racine(root)
+    alias = _alias(alias)
+    etat = _etat(etat)
+    comptes = _lire_comptes_brut(base)
+    trouve = None
+    for compte in comptes:
+        if str(compte.get("alias")) == alias:
+            compte["etat"] = etat
+            compte["motif_pause"] = _texte(motif, 160) if etat == "en_pause" else ""
+            trouve = compte
+            break
+    if trouve is None:
+        raise ValueError("Compte introuvable.")
+    _refuser_secrets(trouve)
+    ecrire_json(_chemin_comptes(base), dict(comptes=comptes, mis_a_jour=time.time()), indent=2)
+    return _compte_public(
+        dict(
+            alias=alias,
+            profil_edge=str(trouve.get("profil_edge") or ""),
+            niche=_niche(trouve.get("niche") or "ddr5"),
+            quota_journalier_max=max(1, _entier(trouve.get("quota_journalier_max"), 4)),
+            pause_min_minutes=max(5, _entier(trouve.get("pause_min_minutes"), 20)),
+            pause_max_minutes=max(5, _entier(trouve.get("pause_max_minutes"), 50)),
+            etat=etat,
+            motif_pause=trouve.get("motif_pause") or "",
+        )
+    )
 
 
 def enregistrer_compte(root: Any, compte: dict[str, Any]) -> dict[str, Any]:
@@ -856,6 +901,13 @@ def resume_multicompte(root: Any = None, maintenant: Any = None) -> dict[str, An
         )
     pubs = list(file.get("publications") or [])
     en_attente = [p for p in pubs if p.get("statut") == "en_attente"]
+    planning = sorted(
+        en_attente,
+        key=lambda p: (_nombre(p.get("planifie_ts"), 0.0), p.get("alias") or ""),
+    )
+    utilise_total = sum(int(q.get("utilise") or 0) for q in quotas.values())
+    plafond_total = sum(int(q.get("max") or 0) for q in quotas.values())
+    actifs = sum(1 for c in comptes if c.get("etat") == "actif")
     return dict(
         ok=True,
         dry_run=True,
@@ -863,9 +915,15 @@ def resume_multicompte(root: Any = None, maintenant: Any = None) -> dict[str, An
         comptes=details,
         quotas_du_jour=quotas,
         file=pubs,
+        planning=planning,
         en_attente=len(en_attente),
         prochaine=prochaine_publication_prete(base, maintenant=ts),
+        prochain_creneau=planning[0] if planning else None,
+        comptes_actifs=actifs,
+        publications_du_jour=utilise_total,
+        plafond_du_jour=plafond_total,
         publication_auto=False,
+        compte_achat_interdit=True,
     )
 
 

@@ -136,7 +136,7 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
     def moteur(self):
         return self.bot(discord_achat, "STOP",
                         lambda f: any("Veille DDR5 prête" in m["content"] for m in f.dans("mp"))
-                        and {c["name"] for c in f.commandes} >= {"reglages", "statut", "autocop", "revente", "serveur", "bilan"})
+                        and {c["name"] for c in f.commandes} >= {"reglages", "statut", "autocop", "revente", "serveur", "bilan", "negociation", "multicompte"})
 
     async def accorder(self, faux, r):
         """Accepte la confirmation privée demandée par la réponse r."""
