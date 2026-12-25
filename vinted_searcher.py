@@ -1105,10 +1105,29 @@ def _verifier_page(page, response=None):
         raise BlocageVinted(etat if etat != "ok" else f"HTTP {statut}")
 
 
+def _est_timeout_playwright(exc):
+    return isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
+
+
 def lire_catalogue_page(page, cfg, query=None):
-    response = page.goto(
-        url_recherche(cfg, query=query), wait_until="domcontentloaded", timeout=30000
-    )
+    response = None
+    try:
+        response = page.goto(
+            url_recherche(cfg, query=query), wait_until="domcontentloaded", timeout=30000
+        )
+    except Exception as exc:
+        if not _est_timeout_playwright(exc):
+            raise
+        # Certains scripts tiers retardent domcontentloaded alors que le HTML
+        # du catalogue est déjà présent : on tente d'extraire avant d'abandonner.
+        log.warning("Timeout catalogue Vinted (30 s), tentative de lecture du DOM chargé")
+        try:
+            if not extraire_catalogue(page.content()):
+                raise exc
+        except BlocageVinted:
+            raise
+        except Exception:
+            raise exc
     _verifier_page(page, response)
     try:
         bruts = page.evaluate(EXTRAIRE_CATALOGUE)
@@ -1225,7 +1244,13 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
         else:
             if not _pause(root, min(pause, 8), arret):
                 break
-            fiche = lire_fiche_page(page, item["url"])
+            try:
+                fiche = lire_fiche_page(page, item["url"])
+            except Exception as exc:
+                if _est_timeout_playwright(exc):
+                    log.warning("Timeout lecture fiche %s (30 s), annonce ignorée pour cette passe", ident)
+                    continue
+                raise
         prix_connu = None
         try:
             # Le prix du catalogue d'abord : c'est lui que doit_revoir compare.
@@ -1296,6 +1321,7 @@ def boucle_sync(root, cfg, arret=None):
     # Pause puis reprise n'abrège pas l'attente due après un refus de Vinted.
     if not _pause(root, _BLOCAGE["fin"] - time.time(), arret):
         return
+    timeouts_consecutifs = 0
     try:
         while not _doit_arreter(root, arret):
             try:
@@ -1322,6 +1348,7 @@ def boucle_sync(root, cfg, arret=None):
                         pass
                 produire_une_fois(root, cfg, page, arret=arret)
                 _ECHECS["n"] = 0
+                timeouts_consecutifs = 0
                 try:
                     import crm
 
@@ -1374,8 +1401,22 @@ def boucle_sync(root, cfg, arret=None):
                 if not _pause(root, delai, arret):
                     break
                 continue
-            except Exception:
-                log.exception("Lecture Vinted interrompue")
+            except Exception as exc:
+                if _est_timeout_playwright(exc):
+                    timeouts_consecutifs += 1
+                    log.warning(
+                        "Timeout Vinted (30 s, %d consécutif(s)) : %s",
+                        timeouts_consecutifs,
+                        exc,
+                    )
+                    if timeouts_consecutifs < 2:
+                        intervalle = intervalle_effectif(cfg)
+                        if not _pause(root, intervalle, arret):
+                            break
+                        continue
+                else:
+                    log.exception("Lecture Vinted interrompue")
+                timeouts_consecutifs = 0
                 if ctx is not None:
                     try:
                         ctx.close()

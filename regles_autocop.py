@@ -896,8 +896,6 @@ def _evaluer_une(annonce, regle, analyse, compteurs):
                 return None
         stockage = go
         modele = f"DDR5 {go} Go" if go else "DDR5"
-        defauts = []
-        flags = []
     else:
         modeles = [normaliser(m) for m in (regle.get("modeles") or [])]
         if modeles and not any(m in normaliser(texte) for m in modeles):
@@ -939,6 +937,17 @@ def _evaluer_une(annonce, regle, analyse, compteurs):
     downgrade = ""
     vague = bool(analyse.get("vague"))
     motif_niche = motif_refus_autocop_regle(regle)
+    if decision == "autocop" and not motif_niche:
+        niche_annonce = str(
+            annonce.get("niche") or analyse.get("niche") or ""
+        ).strip().lower()
+        if niche_annonce != "ddr5" or "iphone" in normaliser(texte):
+            motif_niche = MOTIF_AUTOCOP_DDR5_SEUL
+        elif prix > PLAFOND_AUTOCOP_DDR5_EUROS or livre > PLAFOND_AUTOCOP_DDR5_EUROS:
+            motif_niche = (
+                "Autocop refusé : RAM DDR5 uniquement à moins de 50 € "
+                "(plafond propriétaire)."
+            )
     if decision == "autocop" and motif_niche:
         decision = "autobuy"
         downgrade = motif_niche
@@ -984,29 +993,62 @@ def _analyse_annonce(annonce):
     if detecter_modele(texte) or "iphone" in normaliser(texte):
         fiche = analyser_iphone(titre, desc, prix=prix, port=port, protection=protection)
         return fiche
-    # DDR5 / custom
+    # DDR5 / custom : lire d'abord la description pour détecter pannes et défauts.
     go = _ddr5_go(annonce, texte)
+    niche_detectee = "ddr5" if go or "ddr5" in normaliser(texte) else "custom"
     revente = 55.0 if go == 16 else (90.0 if go == 32 else 0.0)
     livre = prix + port + protection
     marge = round(revente - livre, 2) if revente else 0.0
     roi = round((marge / livre) * 100, 2) if livre else 0.0
     score = 80 if go else 50
+    red_flags = []
+    defauts = []
+    vague = False
+    try:
+        from lecture_description import lire as lire_desc
+
+        lu = lire_desc(titre, desc, "ddr5")
+        refus = list(dict.fromkeys(
+            str(r.get("raison") or "").strip()
+            for r in (lu.get("refus") or [])
+            if str(r.get("raison") or "").strip()
+        ))
+        doutes = list(dict.fromkeys(
+            str(d.get("raison") or "").strip()
+            for d in (lu.get("doutes") or [])
+            if str(d.get("raison") or "").strip()
+        ))
+        if lu.get("verdict") == "refus" and refus:
+            red_flags.extend(refus)
+            defauts.extend(refus)
+            score = 0
+        elif lu.get("verdict") == "doute" and doutes:
+            defauts.extend(doutes)
+            vague = True
+            score = min(score, 40)
+    except Exception:
+        pass
     if annonce.get("motif"):
+        motif_str = str(annonce.get("motif")).strip()
+        if motif_str and motif_str not in red_flags:
+            red_flags.append(motif_str)
+        if motif_str and motif_str not in defauts:
+            defauts.append(motif_str)
         score = min(score, 40)
     return dict(
         modele=f"DDR5 {go} Go" if go else "",
         stockage_go=go,
         batterie_pct=None,
-        red_flags=[],
-        defauts=[],
-        vague=description_vague(titre, desc) if "iphone" in normaliser(texte) else False,
+        red_flags=red_flags,
+        defauts=defauts,
+        vague=vague,
         cout_reparation=0.0,
         prix_revente=revente,
         cout_total=livre,
         marge_nette=marge,
         roi_pct=roi,
         score_confiance=score,
-        niche="ddr5" if go or "ddr5" in normaliser(texte) else "custom",
+        niche=niche_detectee,
     )
 
 
@@ -1058,7 +1100,7 @@ def evaluer_annonce_regles(annonce, regles, compteurs_jour=None):
         return DecisionAutocop(
             decision="rejet",
             regle=None,
-            defauts=[],
+            defauts=list(analyse.get("defauts") or []) or list(flags),
             red_flags=flags,
             score_confiance=int(analyse.get("score_confiance") or 0),
             cout_reparation=0.0,
