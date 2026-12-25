@@ -294,15 +294,16 @@ _ETAT_UTILE = re.compile(
 )
 
 
-@lru_cache(maxsize=4096)
-def _normaliser_cached(texte):
+def normaliser(texte):
+    return _normaliser(str(texte or ""))
+
+
+@lru_cache(maxsize=512)
+def _normaliser(texte):
+    """Chaque détecteur repart du même texte : il n'est nettoyé qu'une fois."""
     s = unicodedata.normalize("NFKD", texte)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     return s.replace("\u00a0", " ").replace("\u202f", " ").replace("'", " ").strip()
-
-
-def normaliser(texte):
-    return _normaliser_cached(str(texte or ""))
 
 
 def _nie(texte, debut, fin):
@@ -490,6 +491,19 @@ def prix_revente_conseille(modele, stockage=0):
         if stockage == 128 and plancher == 64:
             bonus = 15.0
     return round(base + bonus, 2)
+
+
+def cotes_revente(modele, stockage=0):
+    """Les deux cotes d'un iPhone, pour l'affichage seulement, en centimes.
+
+    La prudente sert à toutes les décisions ; la marché montre l'écart possible.
+    """
+    if modele not in REVENTE:
+        return dict(cote_prudente_cts=None, cote_marche_cts=None)
+    return dict(
+        cote_prudente_cts=round(prix_revente(modele, stockage) * 100),
+        cote_marche_cts=round(prix_revente_conseille(modele, stockage) * 100) or None,
+    )
 
 
 def etendre_defauts_formulaire(groupes):

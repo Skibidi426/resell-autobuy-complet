@@ -11,6 +11,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from filtre_iphone import cotes_revente
 from searcher import (
     JOURNAL,
     ROOT,
@@ -110,6 +111,11 @@ def history(root, before=0, cfg=None):
         )
         for i, data, t, ms, latest in rows
     ]
+    # Cotes iPhone calculées ici, jamais enregistrées avec l'annonce : une fiche
+    # modifiée serait prise pour une nouvelle version et signalée une seconde fois.
+    for row in out:
+        if row.get("niche") == "iphone":
+            row.update(cotes_revente(row.get("modele_filtre") or row.get("modele"), row.get("go") or 0))
     try:
         from regles_autocop import enrichir_annonce
 
@@ -187,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 payload, code = traite
                 return self.reply(payload, code)
-            if chemin.startswith("/api/revente/") or chemin == "/api/ia/statut":
+            if chemin.startswith("/api/revente/") or chemin.startswith("/api/ia/"):
                 return self._revente_get(chemin)
             if chemin.startswith("/api/systeme/"):
                 from serveur_crm import traiter_get
@@ -331,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._crm_write(chemin, d)
         if chemin.startswith("/api/autocop/"):
             return self._autocop_write(chemin, d)
+        if chemin.startswith("/api/ia/"):
+            return self._ia_write(chemin, d)
         if chemin.startswith("/api/revente/"):
             from serveur_crm import traiter_post
 
@@ -476,6 +484,10 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         if chemin == "/api/ia/statut":
             return self.reply(statut_ia(s.cfg))
+        if chemin == "/api/ia/chatgpt-gratuit":
+            from chatgpt_gratuit import statut as statut_chatgpt
+
+            return self.reply(statut_chatgpt(s.cfg))
         if chemin == "/api/revente/brouillons":
             import brouillon_vinted
 
@@ -483,6 +495,21 @@ class Handler(BaseHTTPRequestHandler):
             for b in liste:
                 b["edge"] = brouillon_vinted.etat(s.root, b["id"])
             return self.reply(liste)
+        return self.reply({}, 404)
+
+    def _ia_write(self, chemin, data):
+        s = self.server
+        if chemin == "/api/ia/chatgpt-gratuit" and self.command == "POST":
+            from chatgpt_gratuit import enregistrer_activation
+
+            if "actif" not in (data or {}):
+                raise ValueError("Indique si ChatGPT gratuit doit être activé.")
+            return self.reply(enregistrer_activation(data.get("actif") is True))
+        if chemin == "/api/ia/chatgpt-gratuit/connexion" and self.command == "POST":
+            from chatgpt_gratuit import lancer_connexion
+
+            explicite = data.get("action_explicite") is True
+            return self.reply(lancer_connexion(action_explicite=explicite), 202)
         return self.reply({}, 404)
 
     def _revente_write(self, chemin, data):

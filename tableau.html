@@ -220,6 +220,15 @@
 <!-- ============ STUDIO ============ -->
 <section class="view" id="view-revente" data-title="Studio Revente" hidden>
   <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</span><span class="badge neutral" id="ia-statut"></span></div>
+  <div class="card" id="chatgpt-gratuit-carte">
+    <div class="card-head"><div class="card-title"><h2>ChatGPT gratuit</h2><span class="muted">négociation et génération d'annonces, sans clé API</span></div></div>
+    <p class="muted" id="chatgpt-gratuit-aide">Active ChatGPT gratuit si tu n'as plus de tokens payants. Une connexion manuelle unique dans le profil Edge-ChatGPT suffit. Captcha ou limite : tu les gères toi-même, le texte local prend le relais.</p>
+    <p id="chatgpt-gratuit-etat" class="muted">État : chargement…</p>
+    <div class="actions">
+      <label class="check"><input id="chatgpt-gratuit-actif" type="checkbox"> Utiliser ChatGPT gratuit</label>
+      <button type="button" class="btn" id="chatgpt-gratuit-connexion">Ouvrir ChatGPT dans Edge</button>
+    </div>
+  </div>
   <div class="grid-studio">
     <div class="card">
       <div class="card-head"><div class="card-title"><h2>Article</h2></div></div>
@@ -381,7 +390,7 @@
     <div class="table-wrap jalons"><table class="table" id="cr-jalons"><thead><tr><th>Jalon</th><th class="num">Prudent</th><th class="num">Réaliste</th><th class="num">Agressif</th><th class="num">Flips (réaliste)</th></tr></thead><tbody></tbody></table></div>
   </div>
   <div class="kpis" id="op-kpis"></div>
-  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top opportunités</h2><span class="muted">score 0–100 · marge 40 %, vendeur 25 %, rapidité 20 %, risque 15 %</span></div></div><div class="table-wrap"><table class="table" id="op-table"><thead><tr><th class="num">#</th><th>Annonce</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Marge est.</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top opportunités</h2><span class="muted">score 0–100 · marge 40 %, vendeur 25 %, rapidité 20 %, risque 15 %</span></div></div><div class="table-wrap"><table class="table" id="op-table"><thead><tr><th class="num">#</th><th>Annonce</th><th>Catégorie</th><th class="num">Prix</th><th class="num" title="Revente prudente (utilisée pour décider) · revente au prix du marché">Cotes</th><th class="num">Marge est.</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody></tbody></table></div></div>
   <h3 class="section-title" id="capital-plan">Répartition du capital</h3>
   <div class="kpis" id="al-kpis"></div>
   <div class="grid-2">

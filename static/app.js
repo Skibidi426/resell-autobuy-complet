@@ -211,6 +211,9 @@ function show() {
   for (const x of rows) list.append(ligneFlux(x, st.dry));
 }
 
+// iPhone : la cote prudente décide, la cote marché est affichée à côté pour comparer.
+const COTES_AIDE = 'Revente prudente (utilisée pour décider) · revente au prix du marché';
+const deuxCotes = x => x.cote_prudente_cts ? euro(x.cote_prudente_cts) + ' · ' + (x.cote_marche_cts ? euro(x.cote_marche_cts) : '—') : '—';
 function ligneFlux(x, dry) {
   const admissible = !x.motif && x.latest;
   const row = h('article', { class: 'feed-row ' + (admissible ? 'is-ok' : 'is-muted') + (S.freshIds.has(x.id) ? ' fresh' : '') });
@@ -223,7 +226,7 @@ function ligneFlux(x, dry) {
     else if (x.decision_regle === 'alerte') titre.append(badge('Alerte', 'warn'));
     if (x.blocage_autocop || x.paiement_hors_vinted) titre.append(badge('Vendeur à risque', 'bad'));
   }
-  const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? x.modele : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
+  const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? [x.modele, x.cote_prudente_cts ? 'cotes ' + deuxCotes(x) : ''].filter(Boolean).join(' · ') : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
   const info = h('div', { class: 'feed-info' }, titre,
     h('small', { text: new Date(x.ts * 1000).toLocaleString('fr-FR') + ' · ' + x.ms + ' ms · ' + specs }));
   const metrics = h('div', { class: 'feed-metrics' });
@@ -262,7 +265,8 @@ async function refresh() {
   if (S.busy || S.stopped) return;
   S.busy = true;
   try {
-    const head = await api('etat/0');
+    // Première ouverture : on attend. Couper à 4,5 s et recommencer empilait les calculs sur un PC lent.
+    const head = await api('etat/0', undefined, undefined, S.last === null ? 20000 : undefined);
     if (S.stopped) return;
     if (!head.alive) throw Error('Searcher arrêté');
     S.head = head; S.dry = !!head.dry; S.lastOk = Date.now(); S.lent = false;
@@ -937,7 +941,45 @@ async function loadRevente() {
     if (garde) sel.value = garde;
   }
   if (brouillons) renderBrouillons(brouillons);
-  if (ia) $('ia-statut').textContent = 'IA · ' + (ia.mode || 'deterministe') + (ia.fournisseur ? ' · ' + ia.fournisseur : '') + (ia.ia_active ? '' : ' · désactivée');
+  if (ia) {
+    const g = ia.chatgpt_gratuit || {};
+    const etats = { desactive: 'désactivé', connexion_requise: 'connexion requise', pret: 'prêt', limite: 'limite atteinte', captcha: 'vérification requise', occupe: 'fenêtre ouverte', indisponible: 'indisponible' };
+    const libelle = g.chatgpt_gratuit
+      ? ('ChatGPT gratuit · ' + (etats[g.connexion] || g.connexion || 'inconnu'))
+      : ('IA · ' + (ia.mode || 'deterministe') + (ia.fournisseur ? ' · ' + ia.fournisseur : '') + (ia.ia_active ? '' : ' · désactivée'));
+    $('ia-statut').textContent = libelle;
+    if ($('chatgpt-gratuit-actif')) $('chatgpt-gratuit-actif').checked = !!g.chatgpt_gratuit;
+    if ($('chatgpt-gratuit-etat')) $('chatgpt-gratuit-etat').textContent = g.message || ia.message || 'ChatGPT gratuit désactivé. Les textes restent générés en local.';
+  }
+}
+if ($('chatgpt-gratuit-actif')) {
+  $('chatgpt-gratuit-actif').onchange = async () => {
+    const actif = $('chatgpt-gratuit-actif').checked;
+    try {
+      const g = await api('api/ia/chatgpt-gratuit', { actif }, 'POST', 8000);
+      $('chatgpt-gratuit-etat').textContent = g.message || '';
+      toast(actif ? 'ChatGPT gratuit activé' : 'ChatGPT gratuit désactivé');
+      loadRevente();
+    } catch (err) {
+      $('chatgpt-gratuit-actif').checked = !actif;
+      $('chatgpt-gratuit-etat').textContent = err.message;
+    }
+  };
+}
+if ($('chatgpt-gratuit-connexion')) {
+  $('chatgpt-gratuit-connexion').onclick = async () => {
+    const btn = $('chatgpt-gratuit-connexion');
+    btn.disabled = true;
+    try {
+      const g = await api('api/ia/chatgpt-gratuit/connexion', { action_explicite: true }, 'POST', 10000);
+      $('chatgpt-gratuit-etat').textContent = g.message || 'Fenêtre Edge-ChatGPT ouverte. Connecte-toi à ChatGPT, puis reviens ici.';
+      toast('Edge-ChatGPT ouvert');
+    } catch (err) {
+      $('chatgpt-gratuit-etat').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 }
 function renderBrouillons(list) {
   const box = $('brouillons');
@@ -998,7 +1040,7 @@ async function genererRevente(sauver) {
     throw new Error("Écris un titre ou choisis un article du stock.");
   }
   const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
-  const x = await api('api/revente/generer', payload, 'POST', 60000);
+  const x = await api('api/revente/generer', payload, 'POST', 120000);
   $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
   let photos = 0; const refus = [];
   if (sauver) for (const f of ($('rv-photo').files || [])) {
@@ -1216,7 +1258,7 @@ async function loadArgus() {
   else {
     const max = Math.max(...mods.map(m => m.mediane_cts || 0), 1);
     box.replaceChildren(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, ['Modèle', 'Capacité', 'Échantillon', 'P25 ventes rapides', 'Médiane', 'Prix max conseillé', 'Fourchette'].map((t, i) => h('th', { class: i >= 2 && i <= 5 ? 'num' : '', text: t })))),
+      h('thead', {}, h('tr', {}, ['Modèle', 'Capacité', 'Échantillon', 'P25 ventes rapides', 'Médiane', 'Prix max conseillé', 'Cote prudente', 'Cote marché', 'Fourchette'].map((t, i) => h('th', { class: i >= 2 && i <= 7 ? 'num' : '', text: t })))),
       h('tbody', {}, mods.map(m => h('tr', {},
         h('td', { class: 'title', text: m.modele || '—' }),
         h('td', { class: 'dim', text: m.capacite_go ? m.capacite_go + ' Go' : '—' }),
@@ -1224,6 +1266,8 @@ async function loadArgus() {
         h('td', { class: 'num', text: m.p25_vente_rapide_cts !== null ? euro(m.p25_vente_rapide_cts) : '—' }),
         h('td', { class: 'num', text: m.mediane_cts !== null ? euro(m.mediane_cts) : '—' }),
         h('td', { class: 'num' }, h('b', { class: 'pos', text: m.prix_max_conseille_cts !== null ? euro(m.prix_max_conseille_cts) : '—' })),
+        h('td', { class: 'num', title: COTES_AIDE, text: m.cote_prudente_cts ? euro(m.cote_prudente_cts) : '—' }),
+        h('td', { class: 'num dim', title: COTES_AIDE, text: m.cote_marche_cts ? euro(m.cote_marche_cts) : '—' }),
         h('td', { style: { minWidth: '160px' } }, C.hbars([{ label: '', value: m.mediane_cts || 0, display: '', color: 'var(--series-1)' }], { max: max }))
       ))))));
   }
@@ -1494,7 +1538,7 @@ function renderOpportunites(op) {
     tile('Meilleur score', top ? top.score_opportunite + ' / 100' : '—', top ? top.titre : 'aucune annonce')
   );
   const tb = $('op-table').querySelector('tbody');
-  if (!rows.length) return emptyRow(tb, 8, 'Aucune annonce à scorer pour l’instant : le classement se remplit avec la veille.');
+  if (!rows.length) return emptyRow(tb, 9, 'Aucune annonce à scorer pour l’instant : le classement se remplit avec la veille.');
   tb.replaceChildren(...rows.map((x, i) => {
     const [vlab, vton] = VERDICT[x.verdict] || [x.verdict || '—', 'neutral'], f = x.facteurs || {}, s = Number(x.score_opportunite) || 0;
     const score = h('div', { class: 'score-bar ' + (vton === 'accent' ? '' : vton) }, h('b', { text: String(s) }), h('span', { class: 'track' }, h('i', { style: { width: Math.max(0, Math.min(100, s)) + '%' } })));
@@ -1508,6 +1552,7 @@ function renderOpportunites(op) {
       h('td', { class: 'title', text: x.titre || '—', title: (x.titre || '') + (x.vendeur ? ' · ' + x.vendeur : '') }),
       h('td', {}, cat ? badge(cat === 'iphone' ? 'iPhone' : cat.toUpperCase(), cat === 'iphone' ? 'info' : 'accent') : '—'),
       h('td', { class: 'num', text: eur(x.prix_eur) }),
+      h('td', { class: 'num dim', title: COTES_AIDE, text: deuxCotes(x) }),
       h('td', { class: 'num ' + tone(x.marge_estimee_eur), text: x.marge_estimee_eur === null || x.marge_estimee_eur === undefined ? '—' : signeE(x.marge_estimee_eur) }),
       h('td', {}, score),
       h('td', {}, badge(vlab, vton)),

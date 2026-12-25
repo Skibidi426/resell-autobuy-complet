@@ -2,9 +2,10 @@
 
 Calcule une offre ou une réponse, rédige un message poli en français, et
 journalise localement. Aucun envoi Vinted : le mode par défaut est
-``validation``. Un appel ChatGPT optionnel peut reformuler le message ;
-sans clé, sans URL, ou en cas d'erreur, le fallback local déterministe
-s'applique. Aucun secret n'est écrit, aucun contournement.
+``validation``. Un appel ChatGPT optionnel peut reformuler le message : clé API payante,
+ou ChatGPT gratuit dans Edge-ChatGPT. Sans session, sans clé, ou en cas
+d'erreur, le fallback local déterministe s'applique. Aucun secret n'est
+écrit, aucun cookie n'est lu, aucun contournement.
 """
 from __future__ import annotations
 
@@ -962,17 +963,38 @@ def _url_llm() -> str:
     return base.rstrip("/")
 
 
-def _ia_active() -> bool:
-    """Réglage ``ia_active`` de config.toml : sans lui, aucun appel IA (payant), même avec une clé."""
+def _cfg_ia() -> dict:
     try:
         from searcher import config
 
-        return bool(config().get("ia_active", False))
+        cfg = dict(config() or {})
+    except Exception:
+        cfg = {}
+    try:
+        from chatgpt_gratuit import fusionner_cfg
+
+        return fusionner_cfg(cfg)
+    except Exception:
+        return cfg
+
+
+def _ia_active() -> bool:
+    """Réglage ``ia_active`` : sans lui, aucun appel IA, même avec une clé."""
+    return bool(_cfg_ia().get("ia_active", False))
+
+
+def _chatgpt_gratuit_actif() -> bool:
+    try:
+        from chatgpt_gratuit import actif
+
+        return bool(actif(_cfg_ia()))
     except Exception:
         return False
 
 
 def _llm_configure() -> bool:
+    if _chatgpt_gratuit_actif():
+        return True
     if _cle_llm():
         return True
     url = (
@@ -984,7 +1006,20 @@ def _llm_configure() -> bool:
 
 
 def _appeler_chatgpt(prompt: str, modele: str, timeout: float = TIMEOUT_LLM_S) -> str | None:
-    """Appel OpenAI-compatible. None si non configuré ou erreur réseau."""
+    """Appel ChatGPT gratuit (Edge) ou API compatible. None si indisponible."""
+    if _chatgpt_gratuit_actif():
+        try:
+            from chatgpt_gratuit import ChatGPTGratuitIndisponible, demander
+
+            return demander(
+                _consignes_systeme(),
+                prompt,
+                delai=max(float(timeout or 0), 40),
+            )
+        except ChatGPTGratuitIndisponible:
+            return None
+        except Exception:
+            return None
     if not _llm_configure():
         return None
     url = _url_llm()
@@ -1056,6 +1091,7 @@ def generer_reponse_chatgpt(
     """Reformule via ChatGPT si configuré, sinon fallback local déterministe.
 
     N'envoie rien sur Vinted. Aucune clé n'est lue hors variables d'environnement.
+    ChatGPT gratuit passe par Edge-ChatGPT, sans cookie ni jeton interne.
     """
     contexte = dict(contexte_article or {}) if isinstance(contexte_article, dict) else {}
     borne = dict(borne_calcul_python or {}) if isinstance(borne_calcul_python, dict) else {}

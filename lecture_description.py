@@ -16,6 +16,7 @@ Module pur : ni réseau, ni fichier écrit.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import sys
@@ -45,7 +46,7 @@ _VERBE = _ou(
     "glisse", "clique", "verrouille", "deverrouille", "zoome", "filme", "pass(?:e|ent)", "voi(?:t|ent)", "suit", "suivent", "eclaire",
 )
 _FAUTES = [(re.compile(a), b) for a, b in (
-    (r"[’`´]", "'"), (r"\bh\s?[.\-/]\s?s\b\.?", "hs"), (r"\bh s\b", "hs"), (r"([a-z])\1{2,}", r"\1"),
+    (r"[’`´]", "'"), (r"\bh[^\S\n]?[.\-/][^\S\n]?s\b\.?", "hs"), (r"\bh s\b", "hs"), (r"([a-z])\1{2,}", r"\1"),
     (r"\bfonction?ne?(?=nt\b|\b)(?<!fonction)", "fonctionne"), (r"\bfonctione", "fonctionne"), (r"\bmarches?\b", "marche"),
     (r"\bs ?'? ?al{1,2}ume", "s'allume"), (r"\bcam(?:e)?ras?\b", "camera"), (r"\becrans?t?\b", "ecran"), (r"\bbat{1,2}erie?s?\b", "batterie"),
     (r"\bdefau(?:t?s?|x)\b", "defaut"), (r"\bdefectu\w*", "defectueux"), (r"\bpro?bl?em+e?s?\b|\bpb\b|\bsoucis?\b", "probleme"),
@@ -55,7 +56,7 @@ _FAUTES = [(re.compile(a), b) for a, b in (
     (r"\bblo(?:ck|k|qu)(?:er|es?|ees?)\b", "bloque"), (r"\bdeblo(?:ck|k|qu)(?:er|es?|ees?)\b", "debloque"),
     (r"\bca\b|\bsa\b(?= " + _VERBE + ")", "ca"), (r"\bappareils? photos?\b", "camera"), (r"\bpieces?\b", "piece"),
     (rf"\b({_VERBE}) (?:pa|pas?s)\b", r"\1 pas"), (rf"\b({_VERBE}) (?:pu|plu)\b", r"\1 plus"),
-    (r"\bpart(?:out| tout)\b", "partout"), (r"[\u274c\U0001F6AB\u26d4]", " croix rouge "), (r"[\u2705\u2714\u2611\U0001F44D\U0001F44C]", " ok "), (r"\s+", " "),
+    (r"\bpart(?:out| tout)\b", "partout"), (r"[\u274c\U0001F6AB\u26d4]", " croix rouge "), (r"[\u2705\u2714\u2611\U0001F44D\U0001F44C]", " ok "), (r"[^\S\n]+", " "),
     # « il faut » et « y a » écrits à l'oral, listes à tirets
     (r"\bfo (?=le |la |les |que )", "faut "), (r"\blancien", "l'ancien"),
 )]
@@ -64,15 +65,15 @@ _FAUTES = [(re.compile(a), b) for a, b in (
 def normaliser(texte):
     """Minuscules, sans accent, fautes courantes corrigées, lignes gardées."""
     brut = unicodedata.normalize("NFKD", str(texte or "").replace("œ", "oe"))
-    brut = "".join(c for c in brut if not unicodedata.combining(c) and unicodedata.category(c) != "Cf").lower()
+    if not brut.isascii():
+        brut = "".join(c for c in brut if c < "\x80" or not (unicodedata.combining(c) or unicodedata.category(c) == "Cf"))
+    brut = brut.lower()
     brut = re.sub(r"(?<=[a-z])@(?=[a-z])", "a", brut)  # « c@mera »
     brut = re.sub(r"(?<![\w'])(?:[a-z] ){2,}[a-z](?!\w)", lambda m: m[0].replace(" ", ""), brut)  # « h s », « e c r a n »
-    lignes = []
-    for ligne in re.split(r"[\r\n]+", brut):
-        for motif, mot in _FAUTES:
-            ligne = motif.sub(mot, ligne)
-        lignes.append(ligne.strip())
-    return "\n".join(x for x in lignes if x)
+    brut = re.sub(r"[\r\n]+", "\n", brut)
+    for motif, mot in _FAUTES:
+        brut = motif.sub(mot, brut)
+    return "\n".join(x for x in (ligne.strip() for ligne in brut.split("\n")) if x)
 
 
 # Tournures rassurantes ou neutres, retirées avant de chercher une panne.
@@ -390,10 +391,19 @@ def _inquiete(passage):
 def lire(titre, description="", niche="iphone", filet=True):
     """Verdict sur l'annonce entière, avec les passages qui l'expliquent.
 
+    Le tableau relit jusqu'à 100 annonces à chaque nouveauté : le résultat d'un
+    même texte est gardé en mémoire, et l'appelant en reçoit sa propre copie.
     ``filet=False`` saute les notes « À lire » du gros filtre : le verdict
     refus / les défauts restent ceux du diagnostic, seuls les doutes baissent.
     """
     niche = "ddr5" if str(niche or "").strip().lower() == "ddr5" else "iphone"
+    return copy.deepcopy(
+        _lire(str(titre or ""), str(description or ""), niche, bool(filet))
+    )
+
+
+@lru_cache(maxsize=1024)
+def _lire(titre, description, niche, filet=True):
     brut = re.sub(r"\s*\n\s*", "\n", re.sub(r"([^\w\s])\1{3,}", r"\1\1\1", f"{titre or ''}\n{description or ''}"[:TEXTE_MAX]))
     texte = _nettoyer(brut)
     propres = _REFUS_IPHONE if niche == "iphone" else _REFUS_RAM

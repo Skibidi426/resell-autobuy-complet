@@ -333,7 +333,8 @@ def page_html(root, cfg=None) -> str:
 
   <section class="carte">
     <h2>Négociation automatique</h2>
-    <p class="aide">Simulateur local. Modèle {_esc(nego.get("modele") or "gpt-6.2-instant")}, repli déterministe sans clé API. Expédition promise le lendemain de la commande. La réponse ne révèle jamais qu'il s'agit d'un programme.</p>
+    <p class="aide">Simulateur local. Modèle {_esc(nego.get("modele") or "gpt-6.2-instant")}, repli déterministe sans clé API. ChatGPT gratuit s'active dans le Studio revente du CRM, après une connexion manuelle dans Edge-ChatGPT. Expédition promise le lendemain de la commande. La réponse ne révèle jamais qu'il s'agit d'un programme.</p>
+    <p class="aide" id="chatgpt-gratuit-nego">ChatGPT gratuit : état visible dans le Studio revente. Sans session connectée ou en cas de limite, la réponse locale est utilisée.</p>
     <form id="form-nego" class="champs">
       <div class="plein"><label for="n-titre">Titre de l'annonce</label><input id="n-titre" value="RAM DDR5 16 Go"></div>
       <div><label for="n-prix">Prix affiché</label><input id="n-prix" value="60"></div>

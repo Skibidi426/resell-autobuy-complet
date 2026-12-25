@@ -20,6 +20,7 @@ from fiscalite_resell import TAUX_URSSAF_DEFAUT, resoudre_taux_urssaf, valider_t
 
 _CACHE_ANALYSE = {}
 _CACHE_ANALYSE_MAX = 4096
+_FLAGS_VENDEUR = frozenset({"vendeur_suspect", "vendeur_scoring"})
 
 SOURCES = ("tout", "annonces", "stock")
 NIVEAUX_RISQUE = ("faible", "moyen", "eleve")
@@ -630,18 +631,32 @@ def _flags_comme_filtre(titre, description):
     return flags, batterie, filtre_iphone.detecter_modele(brut), filtre_iphone.detecter_stockage(brut)
 
 
+def _flags_produit(flags):
+    """Retire les drapeaux vendeur ajoutés par l'ingest / l'autocop."""
+    return [f for f in (flags or []) if f not in _FLAGS_VENDEUR]
+
+
+def _red_flags_reutilisables(item):
+    """Les flags stockés ne sont réutilisés que s'ils ne portent pas de drapeau vendeur."""
+    stockes = (item or {}).get("red_flags") if isinstance(item, dict) else None
+    if not isinstance(stockes, list):
+        return False
+    return not any(f in _FLAGS_VENDEUR for f in stockes)
+
+
 def _analyse_crm(item):
     """Même signaux que ``analyser_iphone``, sans recalculer le superflu.
 
     Les events déjà ingérés portent ``red_flags`` issus du même filtre.
+    Si l'ingest y a ajouté ``vendeur_suspect`` / ``vendeur_scoring``, on
+    recalcule : ces drapeaux vendeur ne doivent pas changer le verdict.
     Batterie, modèle et stockage restent recalculés comme ``analyser_iphone``.
     """
     titre, description, prix = _texte_analyse(item)
     brut = f"{titre} {description}"
-    stockes = item.get("red_flags") if isinstance(item, dict) else None
-    if isinstance(stockes, list):
+    if _red_flags_reutilisables(item):
         return dict(
-            red_flags=list(stockes),
+            red_flags=_flags_produit(item.get("red_flags")),
             batterie_pct=filtre_iphone.detecter_batterie(brut),
             modele=filtre_iphone.detecter_modele(brut),
             stockage_go=filtre_iphone.detecter_stockage(brut),
@@ -670,7 +685,7 @@ def _prechauffer_analyses(items):
     for item in items or []:
         if not isinstance(item, dict):
             continue
-        if isinstance(item.get("red_flags"), list):
+        if _red_flags_reutilisables(item):
             continue
         titre, description, prix = _texte_analyse(item)
         cle = (titre, description, float(prix or 0))

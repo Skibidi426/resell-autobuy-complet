@@ -562,6 +562,71 @@ class ExactitudeEtPerformance(unittest.TestCase):
                 self.assertEqual(modele, live["modele"])
                 self.assertEqual(stockage, live["stockage_go"])
 
+    def _event_avec_flags(self, root, titre, desc, prix, red_flags, url):
+        item = dict(
+            titre=titre,
+            description=desc,
+            prix=prix,
+            niche="iphone",
+            url=url,
+            disponible=True,
+        )
+        if red_flags is not None:
+            item["red_flags"] = list(red_flags)
+        with database(root) as db:
+            db.execute(
+                "INSERT INTO events(url, data, ts, ms) VALUES (?,?,?,?)",
+                (item["url"], json.dumps(item, ensure_ascii=False), 1.0, 12.0),
+            )
+        return item
+
+    def test_drapeaux_vendeur_meme_verdict_que_sans_cache(self):
+        cas = (
+            (
+                "iPhone 13 128 Go",
+                "Très bon état, batterie 91 %, Face ID OK, iCloud débloqué, aucun défaut",
+                28000,
+                ["vendeur_suspect"],
+            ),
+            (
+                "iPhone 13 128 Go écran cassé",
+                "Écran cassé, Face ID OK, iCloud débloqué, fonctionne encore",
+                14000,
+                ["vendeur_scoring"],
+            ),
+            (
+                "iPhone 12 bloqué iCloud",
+                "Bloqué iCloud, écran cassé",
+                7000,
+                ["icloud", "description", "vendeur_suspect", "vendeur_scoring"],
+            ),
+        )
+        for titre, desc, prix, flags in cas:
+            with self.subTest(flags=flags, titre=titre):
+                tmp_live = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp_live.cleanup)
+                racine_live = Path(tmp_live.name)
+                url = "https://www.vinted.fr/items/" + str(abs(hash(titre + flags[0])) % 10_000_000)
+                self._event_avec_flags(self.root, titre, desc, prix, flags, url)
+                self._event_avec_flags(racine_live, titre, desc, prix, None, url)
+                vider_cache_analyse()
+                rapide = collecter_opportunites(
+                    self.root, cfg={"taux_urssaf": 0.0}, query={"source": "annonces"}
+                )
+                vider_cache_analyse()
+                live = collecter_opportunites(
+                    racine_live, cfg={"taux_urssaf": 0.0}, query={"source": "annonces"}
+                )
+                self.assertEqual(rapide["opportunites"], live["opportunites"])
+                self.assertEqual(rapide["kpis"], live["kpis"])
+                for fiche in rapide["opportunites"]:
+                    self.assertNotIn("vendeur_suspect", fiche.get("red_flags") or [])
+                    self.assertNotIn("vendeur_scoring", fiche.get("red_flags") or [])
+                # isole le prochain sous-cas
+                with database(self.root) as db:
+                    db.execute("DELETE FROM events")
+                vider_cache_analyse()
+
     def test_events_ingeres_memes_fiches_que_reanalyse(self):
         from niches import analyse_iphone
         from searcher import config

@@ -52,7 +52,8 @@ requetes_pepites = []
 # Connecteur IA optionnel. La clé n'est jamais lue ici : OPENAI_API_KEY /
 # ANTHROPIC_API_KEY / OLLAMA_URL ou le coffre Windows uniquement.
 ia_active = false
-# Vide : la première clé trouvée. Sinon "openai", "anthropic" ou "ollama".
+# Vide : la première clé trouvée. Sinon "openai", "anthropic", "ollama"
+# ou "chatgpt_gratuit" (interface web, profil Edge-ChatGPT, sans clé API).
 ia_fournisseur = ""
 # Plafond quotidien d'autocops (0 à 10). Défaut strict : 2. Changement via
 # #reglages-autocop, uniquement après confirmation en MP par le propriétaire.
