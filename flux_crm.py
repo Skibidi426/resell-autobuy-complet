@@ -1,0 +1,538 @@
+"""Flux live optimisé (delta SQLite), AUTOBUY CRM et réglages parité Discord."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+import reglages
+from fichiers import ecrire_json, lire_json
+from searcher import cents, database, plafond_livre_centimes
+
+PARIS = ZoneInfo("Europe/Paris")
+LOG = logging.getLogger("flux_crm")
+
+_NICHES_VALIDES = ("iphone", "ddr5")
+_SOURCES_VALIDES = ("vinted", "dossier")
+_FORMATS_VALIDES = {"dimm": "dimm", "sodimm": "sodimm", "tous": "any", "any": "any"}
+
+
+def valider_url_photo(url) -> str:
+    """Valide strictement une URL photo HTTPS (rejette http://, javascript:, data:, etc.)."""
+    texte = str(url or "").strip()
+    if not texte or len(texte) > 1000:
+        return ""
+    if texte.startswith("//"):
+        texte = "https:" + texte
+    try:
+        p = urlsplit(texte)
+    except ValueError:
+        return ""
+    if p.scheme.lower() != "https" or not p.netloc:
+        return ""
+    if any(c in texte for c in ("\n", "\r", "\t", " ", '"', "'", "<", ">")):
+        return ""
+    return texte
+
+
+def valider_url_vinted(url) -> str:
+    """Valide strictement une URL d'annonce Vinted (https://www.vinted.fr/... ou https://vinted.fr/...)."""
+    texte = str(url or "").strip()
+    if not texte or len(texte) > 1000:
+        return ""
+    try:
+        p = urlsplit(texte)
+    except ValueError:
+        return ""
+    if p.scheme.lower() != "https":
+        return ""
+    host = (p.hostname or "").lower()
+    if host not in ("www.vinted.fr", "vinted.fr"):
+        return ""
+    if not p.path or p.path == "/":
+        return ""
+    if any(c in texte for c in ("\n", "\r", "\t", " ", '"', "'", "<", ">")):
+        return ""
+    return texte
+
+
+def _extraire_photo_valide(item: dict) -> str:
+    candidats = []
+    for cle in ("photo", "photos", "photo_urls", "images", "image"):
+        val = item.get(cle)
+        if not val:
+            continue
+        if isinstance(val, str):
+            candidats.append(val)
+        elif isinstance(val, (list, tuple)):
+            for x in val:
+                if isinstance(x, str):
+                    candidats.append(x)
+                elif isinstance(x, dict):
+                    candidats.append(x.get("url") or x.get("src") or "")
+    for c in candidats:
+        ok = valider_url_photo(c)
+        if ok:
+            return ok
+    return ""
+
+
+def _prix_euros(item: dict) -> float:
+    brut = item.get("prix")
+    if isinstance(brut, bool) or brut is None:
+        return 0.0
+    if isinstance(brut, int):
+        # Dans events.data, prix est en centimes (int).
+        return round(brut / 100.0, 2)
+    try:
+        v = float(str(brut).replace(",", ".").strip())
+        if not math.isfinite(v) or v < 0:
+            return 0.0
+        return round(v, 2)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _inferer_niche(item: dict) -> str:
+    niche = str(item.get("niche") or "").strip().lower()
+    if niche in ("iphone", "ddr5"):
+        return niche
+    texte = f"{item.get('titre') or ''} {item.get('modele') or ''}".lower()
+    if "iphone" in texte:
+        return "iphone"
+    return "ddr5"
+
+
+def _formater_ts(ts) -> str:
+    try:
+        t = float(ts)
+        if not math.isfinite(t) or t <= 0:
+            return ""
+        return datetime.fromtimestamp(t, tz=PARIS).strftime("%H:%M:%S")
+    except (ValueError, TypeError, OSError):
+        return ""
+
+
+def _enrichir_telephone(item: dict, prix_eur: float) -> tuple[float | None, float | None, bool, list[str]]:
+    defauts = item.get("defauts") or item.get("defauts_detectes") or []
+    if isinstance(defauts, str):
+        defauts = [d.strip() for d in defauts.split(",") if d.strip()]
+    elif isinstance(defauts, (list, tuple)):
+        defauts = [str(d).strip() for d in defauts if str(d).strip()]
+    else:
+        defauts = []
+
+    prix_max = item.get("prix_max_a_payer_eur")
+    marge = item.get("marge_estimee_eur")
+    if marge is None:
+        marge = item.get("benefice_net_eur")
+    if marge is None:
+        marge = item.get("marge_nette")
+    donneur = bool(item.get("donneur_pieces") or item.get("est_donneur"))
+
+    modele = str(item.get("modele") or "").strip()
+    if prix_max is None and modele:
+        try:
+            from couts_reparation import cout_pieces
+            from filtre_iphone import REVENTE
+
+            spec = REVENTE.get(modele)
+            if isinstance(spec, dict) and spec.get("base"):
+                revente = float(spec["base"])
+                cout_rep = float(cout_pieces(modele, defauts) or 0.0)
+                prix_max = max(0.0, round(revente - cout_rep - 35.0, 2))
+                if marge is None:
+                    marge = round(revente - prix_eur - cout_rep, 2)
+        except Exception:
+            pass
+
+    if prix_max is not None:
+        try:
+            v = float(prix_max)
+            prix_max = round(v, 2) if math.isfinite(v) else None
+        except (ValueError, TypeError):
+            prix_max = None
+    if marge is not None:
+        try:
+            v = float(marge)
+            marge = round(v, 2) if math.isfinite(v) else None
+        except (ValueError, TypeError):
+            marge = None
+    return prix_max, marge, donneur, defauts
+
+
+def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
+    niche = _inferer_niche(item)
+    prix = _prix_euros(item)
+    frais = item.get("frais_port_eur")
+    if frais is None and item.get("frais_port") is not None:
+        try:
+            fp = float(item.get("frais_port"))
+            frais = round(fp / 100.0, 2) if isinstance(item.get("frais_port"), int) and fp > 50 else round(fp, 2)
+        except (ValueError, TypeError):
+            frais = 0.0
+    try:
+        frais_port = round(float(frais or 0.0), 2)
+        if not math.isfinite(frais_port) or frais_port < 0:
+            frais_port = 0.0
+    except (ValueError, TypeError):
+        frais_port = 0.0
+
+    prix_total = round(prix + frais_port, 2)
+    motif = str(item.get("motif") or "").strip()
+    admissible = not bool(motif)
+
+    modele = str(item.get("modele") or "").strip()
+    if not modele and niche == "ddr5":
+        go = item.get("go")
+        fmt = item.get("format") or ""
+        modele = f"DDR5 {go} Go {fmt}".strip() if go else "DDR5"
+
+    prix_max, marge, donneur, defauts = (
+        _enrichir_telephone(item, prix) if niche == "iphone" else (None, item.get("marge_nette"), False, [])
+    )
+    if marge is not None:
+        try:
+            marge = round(float(marge), 2) if math.isfinite(float(marge)) else None
+        except (ValueError, TypeError):
+            marge = None
+
+    note = item.get("note_vendeur")
+    try:
+        vendeur_note = round(float(note), 2) if note not in (None, "") and math.isfinite(float(note)) else None
+    except (ValueError, TypeError):
+        vendeur_note = None
+
+    avis = item.get("avis_vendeur")
+    try:
+        vendeur_avis = int(avis) if avis not in (None, "") else None
+    except (ValueError, TypeError):
+        vendeur_avis = None
+
+    return {
+        "id": int(event_id),
+        "niche": niche,
+        "titre": str(item.get("titre") or "Annonce sans titre")[:240],
+        "modele": modele[:120],
+        "prix": prix,
+        "frais_port": frais_port,
+        "prix_total": prix_total,
+        "photo": _extraire_photo_valide(item),
+        "url": valider_url_vinted(item.get("url")),
+        "score_affaire": str(item.get("score_affaire") or ""),
+        "admissible": admissible,
+        "defauts": defauts,
+        "prix_max_a_payer_eur": prix_max,
+        "marge_estimee_eur": marge,
+        "donneur_pieces": donneur,
+        "vendeur_note": vendeur_note,
+        "vendeur_avis": vendeur_avis,
+        "detecte_a": _formater_ts(ts or item.get("ts")),
+        "raison_rejet": motif[:200],
+    }
+
+
+def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> dict:
+    """Endpoint delta ultra-rapide directement sur SQLite events."""
+    q = query or {}
+    try:
+        depuis_id = max(0, int(q.get("depuis_id", 0) or 0))
+    except (ValueError, TypeError):
+        raise ValueError("depuis_id doit être un entier positif.")
+    try:
+        limit = int(q.get("limit", 40) or 40)
+    except (ValueError, TypeError):
+        raise ValueError("limit doit être un entier.")
+    limit = max(1, min(100, limit))
+
+    niche_filtre = str(q.get("niche", "tous") or "tous").strip().lower()
+    if niche_filtre not in ("tous", "iphone", "ddr5"):
+        raise ValueError("niche doit être tous, iphone ou ddr5.")
+    admissibles_seuls = str(q.get("admissibles", "0") or "0").strip().lower() in ("1", "true", "oui")
+
+    sql_limit = limit if (niche_filtre == "tous" and not admissibles_seuls) else min(limit * 5, 500)
+    annonces = []
+    dernier_id = 0
+    with database(root) as db:
+        row_max = db.execute("SELECT MAX(id) FROM events").fetchone()
+        dernier_id = int(row_max[0] or 0) if row_max else 0
+        rows = db.execute(
+            "SELECT id, data, ts FROM events WHERE id > ? ORDER BY id DESC LIMIT ?",
+            (depuis_id, sql_limit),
+        ).fetchall()
+
+    for ev_id, raw, ts in rows:
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                continue
+        except (ValueError, TypeError):
+            continue
+        fiche = normaliser_annonce(ev_id, data, ts=ts)
+        if niche_filtre != "tous" and fiche["niche"] != niche_filtre:
+            continue
+        if admissibles_seuls and not fiche["admissible"]:
+            continue
+        annonces.append(fiche)
+        if len(annonces) >= limit:
+            break
+
+    return {
+        "ok": True,
+        "dernier_id": dernier_id,
+        "mode_pause": (Path(root) / "PAUSE").exists(),
+        "dry_run": bool(cfg.get("dry_run", True)),
+        "source_annonces": str(cfg.get("source_annonces") or "dossier"),
+        "annonces": annonces,
+    }
+
+
+def _chemin_reglages_crm(root: Path) -> Path:
+    return Path(root) / "reglages_crm.json"
+
+
+def _lire_autocop_crm(root: Path, cfg: dict) -> bool:
+    base = bool(cfg.get("autocop", False))
+    try:
+        data = lire_json(_chemin_reglages_crm(root))
+        if isinstance(data, dict) and isinstance(data.get("autocop"), bool):
+            return data["autocop"]
+    except (FileNotFoundError, ValueError, OSError):
+        pass
+    try:
+        import regles_autocop as R
+
+        etat = R.charger(root)
+        if etat.get("pause_urgence"):
+            return False
+    except Exception:
+        pass
+    return base
+
+
+def payload_reglages(root: Path, cfg: dict) -> dict:
+    """Lit les réglages live (parité Discord) sans exposer aucun secret."""
+    try:
+        reglages.relire(cfg)
+    except Exception:
+        pass
+    plafond_art = round(cents(cfg.get("plafond_euros", "50.00")) / 100.0, 2)
+    plafond_liv = round(plafond_livre_centimes(cfg) / 100.0, 2)
+    fmt = str(cfg.get("format_ram") or "any").strip().lower()
+    return {
+        "ok": True,
+        "dry_run": bool(cfg.get("dry_run", True)),
+        "autocop": _lire_autocop_crm(root, cfg),
+        "plafond_euros": plafond_art,
+        "plafond_livre_euros": plafond_liv,
+        "max_autocops_par_jour": int(cfg.get("max_autocops_par_jour", 2)),
+        "source_annonces": str(cfg.get("source_annonces") or "dossier"),
+        "format_ram": "tous" if fmt == "any" else fmt,
+        "niches_actives": list(cfg.get("niches_actives") or ["ddr5"]),
+        "pause": reglages.pause_active(root),
+    }
+
+
+def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
+    """Valide et persiste les réglages CRM (atomique via reglages.py + PAUSE)."""
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu.")
+
+    maj_reglages = {}
+    if "dry_run" in data:
+        if not isinstance(data["dry_run"], bool):
+            raise ValueError("dry_run doit être un booléen.")
+        if data["dry_run"] is False and cfg.get("autorisation_plateforme") is not True:
+            raise ValueError("Mode réel bloqué sans autorisation_plateforme.")
+        maj_reglages["dry_run"] = data["dry_run"]
+
+    if "plafond_euros" in data:
+        raw_p = data["plafond_euros"]
+        if isinstance(raw_p, bool):
+            raise ValueError("plafond_euros invalide.")
+        try:
+            pv = float(str(raw_p).replace(",", ".").strip())
+        except (ValueError, TypeError):
+            raise ValueError("plafond_euros invalide.")
+        if not math.isfinite(pv) or not (1 <= pv <= 5000):
+            raise ValueError("plafond_euros doit être entre 1 et 5000 €.")
+        maj_reglages["plafond_livre_euros"] = f"{pv:.2f}"
+        maj_reglages["plafond_euros"] = f"{pv:.2f}"
+
+    if "max_autocops_par_jour" in data:
+        raw_m = data["max_autocops_par_jour"]
+        if isinstance(raw_m, bool):
+            raise ValueError("max_autocops_par_jour doit être un entier entre 0 et 10.")
+        try:
+            mv = int(raw_m)
+        except (ValueError, TypeError):
+            raise ValueError("max_autocops_par_jour doit être un entier entre 0 et 10.")
+        if not (0 <= mv <= 10):
+            raise ValueError("max_autocops_par_jour doit être compris entre 0 et 10.")
+        maj_reglages["max_autocops_par_jour"] = mv
+
+    if "source_annonces" in data:
+        src = str(data["source_annonces"]).strip().lower()
+        if src not in _SOURCES_VALIDES:
+            raise ValueError("source_annonces doit être vinted ou dossier.")
+        maj_reglages["source_annonces"] = src
+
+    if "format_ram" in data:
+        fmt_brut = str(data["format_ram"]).strip().lower().replace("-", "")
+        if fmt_brut not in _FORMATS_VALIDES:
+            raise ValueError("format_ram doit être dimm, sodimm ou tous.")
+        maj_reglages["format_ram"] = _FORMATS_VALIDES[fmt_brut]
+
+    if "niches_actives" in data:
+        raw_n = data["niches_actives"]
+        if not isinstance(raw_n, list) or not raw_n:
+            raise ValueError("Sélectionne au moins une niche active (iphone ou ddr5).")
+        propres = []
+        for n in raw_n:
+            nom = str(n).strip().lower()
+            if nom not in _NICHES_VALIDES:
+                raise ValueError(f"Niche inconnue : {nom}")
+            if nom not in propres:
+                propres.append(nom)
+        maj_reglages["niches_actives"] = propres
+
+    if "autocop" in data and not isinstance(data["autocop"], bool):
+        raise ValueError("autocop doit être un booléen.")
+    if "pause" in data and not isinstance(data["pause"], bool):
+        raise ValueError("pause doit être un booléen.")
+
+    if maj_reglages:
+        reglages.enregistrer(maj_reglages, cfg=cfg)
+        cfg.update(maj_reglages)
+
+    if "autocop" in data:
+        actif = data["autocop"]
+        cfg["autocop"] = actif
+        ecrire_json(_chemin_reglages_crm(root), {"autocop": actif, "maj_ts": time.time()})
+        try:
+            import regles_autocop as R
+
+            R.pause_urgence(root, not actif)
+        except Exception:
+            pass
+
+    if "pause" in data:
+        if data["pause"]:
+            reglages.pauser(root)
+        else:
+            reglages.reprendre(root)
+
+    return payload_reglages(root, cfg)
+
+
+def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queue=None) -> tuple[dict, int]:
+    """Traite une demande POST /api/crm/autobuy avec tous les garde-fous."""
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "Requête JSON invalide."}, 400
+    if data.get("confirme") is not True:
+        return {"ok": False, "error": "Confirmation explicite requise (confirme: true)."}, 400
+
+    url = valider_url_vinted(data.get("url"))
+    if not url:
+        return {"ok": False, "error": "URL Vinted invalide (https://www.vinted.fr/... requis)."}, 400
+
+    raw_prix = data.get("prix")
+    if isinstance(raw_prix, bool) or raw_prix is None:
+        return {"ok": False, "error": "Prix manquant ou invalide."}, 400
+    try:
+        prix_eur = float(str(raw_prix).replace(",", ".").strip())
+    except (ValueError, TypeError):
+        return {"ok": False, "error": "Prix invalide."}, 400
+    if not math.isfinite(prix_eur) or prix_eur <= 0:
+        return {"ok": False, "error": "Le prix doit être strictement positif."}, 400
+
+    if reglages.pause_active(root):
+        return {
+            "ok": False,
+            "error": "Bot en pause : reprends la surveillance avant de déclencher un AUTOBUY.",
+        }, 409
+
+    plafond_c = plafond_livre_centimes(cfg)
+    prix_c = int(round(prix_eur * 100))
+    if prix_c > plafond_c:
+        return {
+            "ok": False,
+            "error": f"Prix ({prix_eur:.2f} €) supérieur au plafond livré autorisé ({plafond_c / 100:.2f} €).",
+        }, 409
+
+    titre = str(data.get("titre") or "Annonce Vinted").strip()[:200]
+    niche = str(data.get("niche") or "ddr5").strip().lower()
+    if niche not in ("iphone", "ddr5"):
+        niche = "ddr5"
+
+    if cfg.get("dry_run", True):
+        return {
+            "ok": True,
+            "mode": "simulation",
+            "message": "Simulation AUTOBUY validée (aucun achat réel).",
+            "url": url,
+            "prix": round(prix_eur, 2),
+            "niche": niche,
+        }, 200
+
+    if cfg.get("autorisation_plateforme") is not True:
+        return {"ok": False, "error": "Mode réel bloqué sans autorisation_plateforme."}, 403
+
+    fiche = {
+        "id": int(data.get("id") or 0),
+        "url": url,
+        "titre": titre,
+        "prix": prix_c,
+        "niche": niche,
+        "ts": time.time(),
+        "source": "crm_autobuy",
+    }
+
+    if engine is not None:
+        def _lancer():
+            try:
+                exec_fn = getattr(engine, "execute", None)
+                if callable(exec_fn):
+                    res = exec_fn(fiche)
+                    if asyncio.iscoroutine(res):
+                        loop = getattr(engine, "loop", None)
+                        if loop is not None and loop.is_running():
+                            asyncio.run_coroutine_threadsafe(res, loop)
+                        else:
+                            asyncio.run(res)
+            except Exception as exc:
+                LOG.warning("AUTOBUY CRM interrompu (%s)", type(exc).__name__)
+
+        threading.Thread(target=_lancer, daemon=True, name="crm-autobuy").start()
+        return {
+            "ok": True,
+            "mode": "reel",
+            "statut": "en_cours",
+            "message": "AUTOBUY lancé sur le moteur Edge (garde-fous CAPTCHA/3DS/plafond actifs).",
+            "url": url,
+        }, 202
+
+    if autobuy_queue is not None:
+        try:
+            autobuy_queue.put_nowait(fiche)
+            return {
+                "ok": True,
+                "mode": "reel",
+                "statut": "en_file",
+                "message": "Demande AUTOBUY transmise au moteur Edge (garde-fous CAPTCHA/3DS/plafond actifs).",
+                "url": url,
+            }, 202
+        except Exception:
+            return {"ok": False, "error": "File AUTOBUY indisponible."}, 503
+
+    return {
+        "ok": False,
+        "error": "Aucun moteur d'achat connecté (lancez le bot complet via connecter.py).",
+    }, 409

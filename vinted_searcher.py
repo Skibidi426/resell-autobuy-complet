@@ -171,6 +171,7 @@ EXTRAIRE_CATALOGUE = r"""() => {
       titre: titre.slice(0, 250),
       prix,
       texte,
+      photo: photo || '',
       photos: photo ? [photo] : [],
     });
   }
@@ -187,9 +188,13 @@ EXTRAIRE_CATALOGUE = r"""() => {
       const prix = String(price.amount || price.numeric || prod.price_numeric || '').replace(',', '.');
       if (!titre && !prix) return;
       vus.add('j'+id);
+      const rawP = (prod.photo && (prod.photo.url || prod.photo.full_size_url)) || (Array.isArray(prod.photos) && prod.photos[0] && (prod.photos[0].url || prod.photos[0].full_size_url)) || '';
+      const hPhoto = /^https:\/\//i.test(String(rawP)) ? String(rawP) : '';
       hydrate.push({
         id, url: 'https://www.vinted.fr/items/' + id,
         titre: titre.slice(0, 250), prix, texte: titre,
+        photo: hPhoto,
+        photos: hPhoto ? [hPhoto] : [],
       });
     };
     const walk = (n, depth) => {
@@ -398,15 +403,37 @@ def requetes_catalogue(cfg):
     pepites = (cfg or {}).get("requetes_pepites") or []
     if isinstance(pepites, (list, tuple)):
         extras.extend(pepites)
+    iphone_qs = []
     try:
         from niches import niches_actives, requetes_niche
 
         actives = niches_actives(cfg)
         if actives != ["ddr5"]:
             for nom in actives:
-                extras.extend(requetes_niche(nom))
+                if nom == "iphone":
+                    iphone_qs.extend(requetes_niche(nom))
+                else:
+                    extras.extend(requetes_niche(nom))
     except Exception:
         pass
+    if iphone_qs:
+        # Priorité / entrelacement des requêtes iPhone quand la niche est active.
+        fusion = []
+        i_idx = 0
+        d_idx = 0
+        ddr_base = list(propres)
+        while len(fusion) < 12 and (i_idx < len(iphone_qs) or d_idx < len(ddr_base)):
+            if i_idx < len(iphone_qs):
+                q = str(iphone_qs[i_idx]).strip()
+                i_idx += 1
+                if q and q not in fusion:
+                    fusion.append(q)
+            if len(fusion) < 12 and d_idx < len(ddr_base):
+                q = str(ddr_base[d_idx]).strip()
+                d_idx += 1
+                if q and q not in fusion:
+                    fusion.append(q)
+        propres = fusion
     for q in extras:
         texte = str(q).strip()
         if texte and texte not in propres:
@@ -910,7 +937,7 @@ def fiche_vers_json(url, fiche):
     if fiche.get("note_vendeur") not in (None, ""):
         payload["note_vendeur"] = fiche.get("note_vendeur")
     photos = []
-    for cle in ("photos", "photo_urls"):
+    for cle in ("photo", "photos", "photo_urls"):
         val = fiche.get(cle)
         if isinstance(val, str) and val.strip():
             photos.append(val.strip())
@@ -928,6 +955,7 @@ def fiche_vers_json(url, fiche):
         propres.append(propre)
         if len(propres) >= MAX_PHOTOS_FICHE:
             break
+    payload["photo"] = propres[0] if propres else ""
     if propres:
         payload["photos"] = propres
         payload["photo_urls"] = propres

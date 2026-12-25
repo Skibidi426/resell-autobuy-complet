@@ -43,7 +43,10 @@ REQUETES = {
         "iphone 13 mini",
         "iphone 14",
         "iphone 15",
+        "iphone 13 pro",
+        "iphone 14 pro",
         "iphone ecran casse",
+        "iphone batterie",
         "iphone hs",
     ],
 }

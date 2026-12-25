@@ -36,7 +36,7 @@ STATIC_MIME = {
 _NOM_STATIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[a-z0-9]{2,5}")
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
+    "connect-src 'self'; img-src 'self' data: blob: https://*.vinted.net https://*.vinted.fr; font-src 'self'; "
     "manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
 
@@ -181,6 +181,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 cible, mime = trouve
                 return self.reply(cible.read_bytes(), content_type=mime)
+            if chemin == "/api/flux/annonces":
+                from flux_crm import payload_flux_annonces
+
+                return self.reply(payload_flux_annonces(s.root, s.cfg, self._qs()))
             if chemin.startswith("/api/crm/"):
                 return self._crm_get(chemin)
             if chemin.startswith("/api/autocop/"):
@@ -391,6 +395,10 @@ class Handler(BaseHTTPRequestHandler):
         q = self._qs()
         if chemin == "/api/crm/overview":
             return self.reply(crm.overview(s.root, s.cfg))
+        if chemin == "/api/crm/reglages":
+            from flux_crm import payload_reglages
+
+            return self.reply(payload_reglages(s.root, s.cfg))
         if chemin == "/api/crm/flux":
             return self.reply(
                 crm.lister_flux(
@@ -416,6 +424,21 @@ class Handler(BaseHTTPRequestHandler):
         import crm
 
         s = self.server
+        if chemin == "/api/crm/reglages" and self.command == "POST":
+            from flux_crm import enregistrer_reglages_crm
+
+            return self.reply(enregistrer_reglages_crm(s.root, s.cfg, data))
+        if chemin == "/api/crm/autobuy" and self.command == "POST":
+            from flux_crm import traiter_autobuy
+
+            payload, code = traiter_autobuy(
+                s.root,
+                s.cfg,
+                data,
+                engine=getattr(s, "engine", None),
+                autobuy_queue=getattr(s, "autobuy_queue", None),
+            )
+            return self.reply(payload, code)
         if chemin == "/api/crm/inventaire" and self.command == "POST":
             return self.reply(crm.ajouter_inventaire(s.root, data), 201)
         if chemin.startswith("/api/crm/inventaire/"):
@@ -591,13 +614,15 @@ class Serveur(ThreadingHTTPServer):
     request_queue_size = 64
 
 
-def serve(root, cfg, open_edge=True, ready=None):
+def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None):
     root.mkdir(exist_ok=True, parents=True)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     with Serveur(("127.0.0.1", cfg["port"]), Handler) as s:
         s.origin = f"http://127.0.0.1:{s.server_port}"
         s.instance = uuid.uuid4().hex
         s.root, s.cfg, s.timeout = root, cfg, 0.2
+        s.engine = engine
+        s.autobuy_queue = autobuy_queue
         stop = root / "STOP"
         stop.unlink(missing_ok=True)
         s.worker = mp.Process(target=run, args=(root, cfg))

@@ -210,7 +210,7 @@ async def private_channel(client, cfg, confirm=input):
     return channel
 
 
-async def watch(client, engine, start, channel):
+async def watch(client, engine, start, channel, autobuy_queue=None):
     await client.wait_until_ready()
     if (
         channel.type != discord.ChannelType.private
@@ -241,6 +241,23 @@ async def watch(client, engine, start, channel):
         if (engine.root / "PAUSE").exists():
             await asyncio.sleep(0.2)
             continue
+        if autobuy_queue is not None:
+            while True:
+                try:
+                    demande = autobuy_queue.get_nowait()
+                except Exception:
+                    break
+                if isinstance(demande, dict) and not engine.pending:
+                    try:
+                        res_crm = await engine.execute(demande)
+                        if engine.trace:
+                            await engine.trace(
+                                demande.get("titre", "AUTOBUY CRM"),
+                                demande.get("prix", 0),
+                                str(res_crm),
+                            )
+                    except Exception as exc:
+                        LOG.warning("AUTOBUY CRM interrompu (%s)", type(exc).__name__)
         batch = await asyncio.to_thread(fresh, engine.root, start)
         seen.intersection_update(x["id"] for x in batch)
         nouveaux = [x for x in batch if x["id"] not in seen]
@@ -474,7 +491,10 @@ async def main():
             engine.pw_context = ctx
             engine.page = page
         ready = mp.Event()
-        dashboard = mp.Process(target=serve, args=(root, cfg, True, ready))
+        autobuy_queue = mp.Queue()
+        dashboard = mp.Process(
+            target=serve, args=(root, cfg, True, ready, None, autobuy_queue)
+        )
         dashboard.start()
         tasks = []
         try:
@@ -653,7 +673,7 @@ async def main():
                     await engine.panneaux.trace(titre, prix, resultat)
 
             engine.trace = trace
-            tasks.append(asyncio.create_task(watch(client, engine, debut_veille, channel)))
+            tasks.append(asyncio.create_task(watch(client, engine, debut_veille, channel, autobuy_queue=autobuy_queue)))
             while dashboard.is_alive() and not (root / "STOP").exists():
                 for t in tasks:
                     if t.done():

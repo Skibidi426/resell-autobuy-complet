@@ -485,9 +485,11 @@ def attacher_photos(item, source):
     if not isinstance(item, dict):
         return item
     photos = extraire_photos_annonce(source if isinstance(source, dict) else item)
+    urls = [p for p in photos if isinstance(p, str) and p.startswith("https://")]
+    item["photo"] = urls[0] if urls else ""
     if photos:
         item["photos"] = photos
-        item["photo_urls"] = [p for p in photos if isinstance(p, str)]
+        item["photo_urls"] = urls
     return item
 
 
@@ -872,6 +874,7 @@ def cfg_live(cfg):
         "scan_adaptatif",
         "seuil_autocop_euros",
         "niches_actives",
+        "max_autocops_par_jour",
         "requetes_pepites",
     ):
         if cle in live:
