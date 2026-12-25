@@ -75,6 +75,25 @@ class Lecture(unittest.TestCase):
             with self.subTest(texte=texte):
                 self.assertEqual(lire("iPhone 13", texte)["verdict"], "ok", lire("iPhone 13", texte)["resume"])
 
+    def test_relire_la_meme_annonce_ne_recalcule_rien(self):
+        # Le tableau relit 100 annonces à chaque nouveauté et abandonne après 4,5 s.
+        texte = "Fonctionne parfaitement, annonce relue par le tableau"
+        premier = lire("RAM DDR5 16 Go", texte, "ddr5")
+        avant = lecture_description._lire.cache_info()
+        self.assertEqual(lire("RAM DDR5 16 Go", texte, "DDR5 "), premier)
+        apres = lecture_description._lire.cache_info()
+        self.assertEqual((apres.hits, apres.misses), (avant.hits + 1, avant.misses))
+
+    def test_modifier_un_resultat_ne_change_pas_le_suivant(self):
+        texte = "Fonctionne parfaitement mais une broche est tordue"
+        premier = lire("RAM DDR5 16 Go", texte, "ddr5")
+        self.assertEqual(premier["verdict"], "refus")
+        premier["verdict"] = "ok"
+        premier["refus"].clear()
+        suivant = lire("RAM DDR5 16 Go", texte, "ddr5")
+        self.assertEqual(suivant["verdict"], "refus")
+        self.assertTrue(suivant["refus"])
+
     def test_ram_non_ecc_et_lignes_techniques_ne_sont_pas_des_pannes(self):
         for texte in ("Barrette non ECC", "Idéal montage vidéo", "Kit 2x16 Go 5600 MHz CL30 Samsung"):
             with self.subTest(texte=texte):
@@ -95,9 +114,9 @@ class Lecture(unittest.TestCase):
     def test_texte_enorme_lu_en_temps_raisonnable(self):
         lire("iPhone 13", "ok")
         for texte in ("\n" * 6000, "ne " * 2000, "sans rayure, " * 450, "a" * 6000, "vends une " * 600):
-            debut = time.perf_counter()
+            debut = time.process_time()
             lire("iPhone 13", texte)
-            self.assertLess(time.perf_counter() - debut, 10, repr(texte[:12]))
+            self.assertLess(time.process_time() - debut, 10, repr(texte[:12]))
 
 
 class DansLeBot(unittest.TestCase):
