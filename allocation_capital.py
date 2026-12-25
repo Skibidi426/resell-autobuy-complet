@@ -21,6 +21,8 @@ MAX_AUTOCOPS_DEFAUT = 2
 RESERVE_PCT = 0.18
 RESERVE_MIN_EUR = 25.0
 CONCENTRATION_MAX = 0.70
+STOCK_MIN_CONCENTRATION = 3  # en dessous, un seul achat ferait sonner l'alerte
+LIBELLES_NICHES = {"ram_ddr5": "la RAM DDR5", "iphone_repare": "les iPhone"}
 TICKET_RAM_EUR = 45.0
 TICKET_IPHONE_EUR = 120.0
 PLAFOND_UNITAIRE_IPHONE_EUR = 150.0
@@ -459,7 +461,7 @@ def indice_liquidite(budget_libre, capital_total, capital_immobilise, jours_stoc
     return int(round(_borne(indice, 0.0, 100.0)))
 
 
-def _alertes(indice, stock_items, maintenant, reserve, budget_libre, parts, capital_immobilise):
+def _alertes(indice, stock_items, maintenant, reserve, budget_libre, stats, capital_immobilise):
     alertes = []
     maintenant_ts = maintenant_paris(maintenant).timestamp()
     dormants = []
@@ -503,19 +505,23 @@ def _alertes(indice, stock_items, maintenant, reserve, budget_libre, parts, capi
                 niveau="attention",
                 message=(
                     "La trésorerie libre ne couvre pas la réserve de sécurité "
-                    f"recommandée ({_arrondi(reserve):.2f} €)."
+                    f"recommandée ({_arrondi(reserve):.2f} €).".replace(".", ",", 1)
                 ),
             )
         )
-    if capital_immobilise > 0:
+    # Sur le stock réel : la répartition conseillée, elle, est déjà plafonnée à 70 %.
+    if capital_immobilise > 0 and len(stock_items) >= STOCK_MIN_CONCENTRATION:
         for nom in NICHES:
-            part = _nombre((parts or {}).get(nom), 0.0)
+            part = _nombre((stats.get(nom) or {}).get("capital_immobilise_eur")) / capital_immobilise * 100.0
             if part > CONCENTRATION_MAX * 100.0 + 0.05:
                 alertes.append(
                     dict(
                         code="concentration",
                         niveau="attention",
-                        message=f"Concentration excessive sur {nom} ({part:.1f} %).",
+                        message=(
+                            f"{part:.0f} % du capital en stock est sur {LIBELLES_NICHES[nom]} : "
+                            "varier limite le risque si ce marché ralentit."
+                        ),
                     )
                 )
     return alertes
@@ -591,7 +597,7 @@ def calculer_allocation(
         maintenant,
         reserve,
         budget_libre,
-        repartition["parts"],
+        stats,
         capital_immobilise,
     )
     return dict(

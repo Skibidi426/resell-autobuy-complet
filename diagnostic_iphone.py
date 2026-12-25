@@ -60,6 +60,18 @@ POINTS_BLOQUANTS = frozenset(
     {"icloud_off", "charge_port", "ecran_tactile", "face_id", "reseau_sim"}
 )
 
+# Points non bloquants : l'échec n'empêche pas la vente, mais l'annonce le dit.
+DEFAUTS_ANNONCE = {
+    "true_tone": "True Tone absent",
+    "cameras": "défaut sur une caméra",
+    "micros_hp": "défaut de micro ou de haut-parleur",
+    "wifi_bt": "défaut Wi-Fi ou Bluetooth",
+    "boutons": "un bouton répond mal",
+    "vibreur": "vibreur hors service",
+    "batterie_ok": "batterie à remplacer",
+    "etancheite_joint": "étanchéité non garantie",
+}
+
 STATUTS = ("pret_revente", "a_reprendre")
 GRADES = ("A+", "A", "B", "C")
 COSMETIQUES = ("excellent", "tres_bon", "bon", "correct", "use")
@@ -219,7 +231,7 @@ def _batterie_pct(valeur):
         raise ValueError("Santé batterie (%) requise")
     try:
         n = int(round(float(str(valeur).strip().replace(",", ".").replace("%", ""))))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Santé batterie invalide") from exc
     if n < 0 or n > 100:
         raise ValueError("Santé batterie hors bornes (0–100 %)")
@@ -355,11 +367,17 @@ def texte_annonce_vinted(fiche):
     if points.get("cameras"):
         details.append("caméras vérifiées")
     suite = ", ".join(details) if details else "fonctions essentielles vérifiées"
+    defauts = [texte for cle, texte in DEFAUTS_ANNONCE.items() if not points.get(cle)]
+    conclusion = (
+        f"À savoir avant l'achat : {', '.join(defauts)}. "
+        if defauts
+        else "Téléphone prêt à l'emploi, testé pour un usage quotidien serein. "
+    )
     return (
         f"{modele} réparé et contrôlé en atelier, grade {grade}. "
         f"Santé de batterie mesurée à {batterie} %. État cosmétique : {libelle_cosmo}. "
         f"Contrôle technique en 14 points effectué avant mise en vente : {suite}. "
-        "Téléphone prêt à l'emploi, testé pour un usage quotidien serein. "
+        f"{conclusion}"
         "N'hésitez pas si vous souhaitez une précision avant l'achat."
     )
 
@@ -604,6 +622,11 @@ def lister_diagnostics(root=None, chemin=None, maintenant=None):
 def payload_diagnostics(root, cfg=None, query=None, chemin=None, maintenant=None):
     cfg = cfg or {}
     payload = lister_diagnostics(root, chemin=chemin, maintenant=maintenant)
+    payload["modeles"] = list(MODELES)
+    payload["cosmetiques"] = list(COSMETIQUES)
+    payload["points_controle"] = [
+        dict(cle=cle, libelle=LIBELLES_POINTS[cle], bloquant=cle in POINTS_BLOQUANTS) for cle in POINTS
+    ]
     payload["dry_run"] = bool(cfg.get("dry_run", True))
     payload["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
     payload["autocop"] = bool(cfg.get("autocop", False))

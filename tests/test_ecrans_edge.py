@@ -43,6 +43,17 @@ def remplir(root):
     return ids
 
 
+def remplir_suite(root):
+    """Objectifs, contrôles et temps, pour les photos d'écran et les vues déjà remplies."""
+    from diagnostic_iphone import POINTS, enregistrer_diagnostic
+    from objectifs_resell import definir_objectifs
+
+    definir_objectifs(dict(objectif_profit_net=500, objectif_ca=1500, objectif_flips=10), root=root)
+    for modele, echecs in (("iPhone 13", ()), ("iPhone 12", ("cameras", "true_tone")), ("iPhone 14 Pro", ("face_id",))):
+        enregistrer_diagnostic(dict(modele=modele, batterie_pct=88, etat_cosmetique="tres_bon",
+                                    points={p: p not in echecs for p in POINTS}), root=root)
+
+
 class Ecrans(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -86,6 +97,7 @@ class Ecrans(unittest.TestCase):
     def test_edge_pieces_radar_litiges_backups(self):
         def scenario(page):
             self.vue(page, "argus")
+            page.locator("#argus tbody tr", has_text="iPhone 13").wait_for()
             page.locator("#pc-modele option").first.wait_for(state="attached")
             page.select_option("#pc-modele", "iPhone 13")
             page.select_option("#pc-piece", "batterie")
@@ -111,6 +123,99 @@ class Ecrans(unittest.TestCase):
             page.locator("#lt-table tbody tr", has_text=PIEGE).wait_for()
             page.click("#bk-creer")
             page.locator("#bk-table .badge.ok", has_text="Vérifié").wait_for()
+
+        self.ouvrir(scenario)
+
+    def test_edge_objectifs_et_capital(self):
+        def scenario(page):
+            self.vue(page, "croissance")
+            page.get_by_text("Aucun objectif fixé", exact=False).wait_for()
+            page.click("#ob-edit")
+            page.fill("#ob-form [name=objectif_profit_net]", "beaucoup")
+            page.click("#ob-form .btn.primary")
+            page.locator("#ob-form output.bad").wait_for()
+            page.fill("#ob-form [name=objectif_profit_net]", "500,50")
+            page.fill("#ob-form [name=objectif_flips]", "10")
+            page.click("#ob-form .btn.primary")
+            page.locator("#ob-jauges .gauge").nth(1).wait_for()
+            self.assertEqual(page.locator("#ob-jauges .gauge").count(), 2)
+            self.assertIn("140,00", page.inner_text("#ob-jauges"))  # 40 + 100 € sur deux ventes
+            self.assertIn("2 sur 10", page.inner_text("#ob-jauges"))
+            # Rouvrir montre les objectifs fixés : enregistrer ne les efface pas.
+            page.click("#ob-edit")
+            self.assertEqual(page.input_value("#ob-form [name=objectif_profit_net]"), "500,5")
+            page.click("#ob-close")
+
+            page.fill("#al-budget", "1000")
+            page.press("#al-budget", "Enter")
+            page.locator("#al-kpis", has_text="1 000,00").wait_for()
+            page.locator("#al-parts .hbar").nth(1).wait_for()
+            page.locator("#al-plan .mini > div").first.wait_for()
+            page.locator("#al-alertes", has_text="iPhone 14 Pro (20 j)").wait_for()
+
+        self.ouvrir(scenario)
+
+    def test_edge_etiquette_et_temps(self):
+        def scenario(page):
+            self.vue(page, "stock")
+            ligne = page.locator("#rh-table tbody tr", has_text="RAM DDR5 32 Go Corsair")
+            ligne.locator("input").fill("30")
+            ligne.locator("input").press("Enter")
+            page.locator("#rh-table tbody tr", has_text="RAM DDR5 32 Go Corsair").locator(".badge.ok").wait_for()
+            self.assertIn("80,00", page.locator("#rh-table tbody tr", has_text="Corsair").inner_text())  # 40 € en 30 min
+            page.locator("#stock tbody tr", has_text=PIEGE).get_by_role("button", name="Étiquette").click()
+            image = page.locator("#et-apercu")
+            image.wait_for()
+            image.evaluate("i => i.decode()")
+            self.assertGreater(image.evaluate("i => i.naturalWidth"), 100)
+            with page.context.expect_page() as fiche:
+                page.click("#et-fiche")
+            fiche.value.get_by_text("Fiche atelier", exact=False).first.wait_for()
+            self.assertIn(PIEGE, fiche.value.inner_text("body"))
+
+        self.ouvrir(scenario)
+
+    def test_edge_controle_iphone(self):
+        def scenario(page):
+            self.vue(page, "argus")
+            page.get_by_text("Aucun téléphone contrôlé", exact=False).wait_for()
+            page.click("#dg-add")
+            page.locator("#dg-points input").nth(13).wait_for()
+            for case in page.locator("#dg-points input").all():
+                case.check()
+            page.uncheck("#dg-points [name=cameras]")
+            page.fill("#dg-form [name=batterie_pct]", "87")
+            page.fill("#dg-form [name=identifiant]", "490154203237519")
+            page.click("#dg-form .btn.primary")
+            page.locator("#dg-form output.bad", has_text="Luhn").wait_for()
+            page.fill("#dg-form [name=identifiant]", "490154203237518")
+            page.click("#dg-form .btn.primary")
+            ligne = page.locator("#dg-table tbody tr", has_text="iPhone 13")
+            ligne.wait_for()
+            self.assertIn("Caméras", ligne.inner_text())
+            self.assertIn("13 / 14", ligne.inner_text())
+            with page.context.expect_page() as fiche:
+                ligne.get_by_role("button", name="Certificat").click()
+            fiche.value.get_by_text("défaut sur une caméra", exact=False).wait_for()
+            # La correction repart du contrôle enregistré.
+            ligne.get_by_role("button", name="Modifier le contrôle", exact=False).click()
+            self.assertEqual(page.input_value("#dg-form [name=batterie_pct]"), "87")
+            page.uncheck("#dg-points [name=face_id]")
+            page.click("#dg-form .btn.primary")
+            page.locator("#dg-table tbody tr .badge.bad", has_text="À reprendre").wait_for()
+            self.assertEqual(page.locator("#dg-table tbody tr").count(), 1)
+
+        self.ouvrir(scenario)
+
+    def test_edge_calendrier_prepare_l_annonce(self):
+        def scenario(page):
+            self.vue(page, "revente")
+            page.locator("#cp-semaine .day").nth(6).wait_for()
+            self.assertEqual(page.locator("#cp-semaine .day").count(), 7)
+            self.assertEqual(page.locator("#cp-semaine .slot").count(), 3)  # deux reçus, un à republier
+            page.locator("#cp-semaine .slot.again", has_text="iPhone 14 Pro").wait_for()
+            page.locator("#cp-semaine .slot", has_text="Kingston").click()
+            self.assertEqual(page.input_value("#rv-titre"), "RAM DDR5 16 Go Kingston")
 
         self.ouvrir(scenario)
 

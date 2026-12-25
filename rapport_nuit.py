@@ -8,6 +8,7 @@ aucun contournement captcha / 3DS.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from contextlib import closing
@@ -84,9 +85,10 @@ def _nombre(valeur, defaut=0.0):
     if valeur in (None, ""):
         return defaut
     try:
-        return float(str(valeur).strip().replace(",", ".").replace("€", ""))
+        n = float(str(valeur).strip().replace(",", ".").replace("€", ""))
     except (TypeError, ValueError):
         return defaut
+    return n if math.isfinite(n) else defaut
 
 
 def _entier(valeur, defaut=0):

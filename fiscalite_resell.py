@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -51,12 +52,11 @@ def _nombre(valeur, defaut=0.0):
         return defaut
     if isinstance(valeur, bool):
         return defaut
-    if isinstance(valeur, (int, float)):
-        return float(valeur)
     try:
-        return float(str(valeur).strip().replace(",", ".").replace("€", "").replace("%", ""))
+        n = float(str(valeur).strip().replace(",", ".").replace("€", "").replace("%", ""))
     except (TypeError, ValueError):
         return defaut
+    return n if math.isfinite(n) else defaut
 
 
 def _cts_depuis(item, cles_cts, cles_eur):

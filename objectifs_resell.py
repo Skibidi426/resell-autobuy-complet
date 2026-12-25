@@ -54,14 +54,14 @@ def _nombre(valeur, defaut=0.0):
         return defaut
     if isinstance(valeur, bool):
         return defaut
-    if isinstance(valeur, (int, float)):
-        return float(valeur)
     try:
-        return float(
+        n = float(
             str(valeur).strip().replace(",", ".").replace("€", "").replace("%", "").replace(" ", "")
         )
     except (TypeError, ValueError):
         return defaut
+    # « nan » et « inf » produiraient un JSON illisible par le tableau.
+    return n if math.isfinite(n) else defaut
 
 
 def _entier(valeur, defaut=0):
@@ -71,7 +71,7 @@ def _entier(valeur, defaut=0):
         return defaut
     try:
         return int(round(float(str(valeur).strip().replace(",", "."))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return defaut
 
 
@@ -521,7 +521,7 @@ def calculer_progression(objectifs=None, ventes=None, maintenant=None):
     else:
         plan = (
             f"Encore {flips_restants} flip(s) au profit moyen observé de "
-            f"{profit_moyen:.2f} € pour atteindre {obj_profit:.2f} €."
+            f"{profit_moyen:.2f} € pour atteindre {obj_profit:.2f} €.".replace(".", ",", 2)
         )
 
     return dict(

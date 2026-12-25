@@ -203,6 +203,11 @@
     <div class="card"><div class="card-head"><div class="card-title"><h2>Marge par deal</h2><span class="muted">réalisée ou latente</span></div><div class="legend" id="marge-legend"></div></div><div id="marge-chart"></div></div>
     <div class="card"><div class="card-head"><div class="card-title"><h2>Capital immobilisé par étape</h2></div></div><div id="capital"></div></div>
   </div>
+  <div class="card flush" id="rentabilite">
+    <div class="card-head pad"><div class="card-title"><h2>Gain par heure de travail</h2><span class="muted">temps réel si tu le saisis, sinon durée type</span></div></div>
+    <div class="kpis flat" id="rh-kpis"></div>
+    <div class="table-wrap"><table class="table" id="rh-table"><thead><tr><th>Vente</th><th>Travail</th><th>Minutes</th><th class="num">Profit</th><th class="num">€/h</th><th class="num">€/h après URSSAF</th></tr></thead><tbody></tbody></table></div>
+  </div>
   <div class="card flush"><div class="table-wrap"><table class="table" id="stock"><thead><tr><th>Titre</th><th>Niche</th><th class="num">Achat</th><th class="num">Coût total</th><th>Statut</th><th class="num">Marge</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
@@ -249,6 +254,7 @@
       <div class="card"><div class="card-head"><div class="card-title"><h2>Courbe de prix</h2><span class="muted">vente rapide → marge max</span></div></div><div id="rv-courbe"><p class="empty">Génère une annonce pour estimer le prix de revente.</p></div></div>
     </div>
   </div>
+  <div class="card" id="calendrier"><div class="card-head"><div class="card-title"><h2>Quand publier</h2><span class="muted" id="cp-sub"></span></div><span class="badge neutral">tu publies toi-même</span></div><div class="week" id="cp-semaine"></div><p class="gauge-note" id="cp-note"></p></div>
   <div class="card"><div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2></div></div><div id="brouillons" class="draft-grid"></div></div>
 </section>
 
@@ -267,6 +273,12 @@
       <div id="rep-out" class="calc-out"></div>
     </div>
     <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Coûts pièces</h2><span class="muted" id="rep-frais"></span></div></div><div class="table-wrap"><table class="table" id="rep-table"><thead></thead><tbody></tbody></table></div></div>
+  </div>
+  <h3 class="section-title" id="controle-iphone">Contrôle qualité iPhone avant revente</h3>
+  <div class="kpis" id="dg-kpis"></div>
+  <div class="card flush">
+    <div class="card-head pad"><div class="card-title"><h2>Téléphones contrôlés</h2><span class="muted" id="dg-sub"></span></div><div class="card-tools"><button type="button" class="btn primary sm" id="dg-add"><svg class="ico"><use href="#i-plus"/></svg>Contrôler un iPhone</button></div></div>
+    <div class="table-wrap"><table class="table" id="dg-table"><thead><tr><th>Modèle</th><th>IMEI / S/N</th><th class="num">Batterie</th><th>Grade</th><th class="num">Points</th><th>À reprendre</th><th>Statut</th><th></th></tr></thead><tbody></tbody></table></div>
   </div>
   <h3 class="section-title" id="pieces">Pièces détachées iPhone · capacité de réparation</h3>
   <div class="kpis" id="pc-kpis"></div>
@@ -303,6 +315,11 @@
 
 <!-- ============ CROISSANCE ============ -->
 <section class="view" id="view-croissance" data-title="Croissance &amp; opportunités" hidden>
+  <div class="card" id="objectifs">
+    <div class="card-head"><div class="card-title"><h2>Objectifs du mois</h2><span class="muted" id="ob-sub"></span></div><div class="card-tools"><span class="badge neutral" id="ob-statut" hidden></span><button type="button" class="btn sm" id="ob-edit"><svg class="ico"><use href="#i-edit"/></svg>Fixer mes objectifs</button></div></div>
+    <div class="goals" id="ob-jauges"></div>
+    <p class="gauge-note" id="ob-plan"></p>
+  </div>
   <div class="toolbar">
     <div class="segmented" id="cr-horizon" role="group" aria-label="Horizon">
       <button type="button" data-j="30">30 j</button><button type="button" data-j="90" class="on">90 j</button><button type="button" data-j="180">180 j</button><button type="button" data-j="365">1 an</button>
@@ -321,6 +338,17 @@
   </div>
   <div class="kpis" id="op-kpis"></div>
   <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Top opportunités</h2><span class="muted">score 0–100 · marge 40 %, vendeur 25 %, rapidité 20 %, risque 15 %</span></div></div><div class="table-wrap"><table class="table" id="op-table"><thead><tr><th class="num">#</th><th>Annonce</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Marge est.</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody></tbody></table></div></div>
+  <h3 class="section-title" id="capital-plan">Répartition du capital</h3>
+  <div class="kpis" id="al-kpis"></div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Budget conseillé</h2><span class="muted" id="al-sub">conseil seulement</span></div><label class="field inline"><span>Argent disponible (€)</span><input id="al-budget" class="w-num" inputmode="decimal"></label></div>
+      <div id="al-parts"></div>
+      <div id="al-plan"></div>
+      <p class="gauge-note">Conseil seulement : l'autobuy et l'autocop gardent leurs propres règles et leur budget.</p>
+    </div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>À surveiller</h2></div><span class="badge" id="al-count"></span></div><div id="al-alertes"></div></div>
+  </div>
   <h3 class="section-title" id="radar">Radar tendances marché</h3>
   <div class="kpis" id="mt-kpis"></div>
   <div class="grid-radar">
@@ -560,6 +588,43 @@
     </div>
     <div class="modal-foot"><button class="btn primary">Enregistrer le dossier</button><button type="button" class="btn" id="lt-close">Annuler</button><output></output></div>
   </form>
+</dialog>
+
+<dialog id="ob-modal" class="modal">
+  <form id="ob-form" autocomplete="off">
+    <div class="modal-head"><div><h2>Objectifs du mois</h2><p class="muted">Laisse vide ce que tu ne veux pas suivre.</p></div><button type="button" class="btn ghost icon-only" id="ob-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body"><div class="form-grid">
+      <label class="field"><span>Profit net (€)</span><input name="objectif_profit_net" inputmode="decimal" placeholder="500"></label>
+      <label class="field"><span>Chiffre d'affaires (€)</span><input name="objectif_ca" inputmode="decimal" placeholder="1 500"></label>
+      <label class="field"><span>Nombre de ventes</span><input name="objectif_flips" inputmode="numeric" placeholder="15"></label>
+      <label class="field"><span>ROI (%)</span><input name="objectif_roi_pct" inputmode="decimal" placeholder="40"></label>
+    </div></div>
+    <div class="modal-foot"><button class="btn primary">Enregistrer</button><button type="button" class="btn" id="ob-close">Annuler</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="dg-modal" class="modal">
+  <form id="dg-form" autocomplete="off">
+    <div class="modal-head"><div><h2>Contrôle qualité iPhone</h2><p class="muted">Coche seulement ce que tu as vraiment testé. Les défauts seront écrits dans l'annonce.</p></div><button type="button" class="btn ghost icon-only" id="dg-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <label class="field"><span>Modèle</span><select name="modele" id="dg-modele" required></select></label>
+        <label class="field"><span>Article CRM</span><select name="reference_lot" id="dg-lot"></select></label>
+        <label class="field"><span>IMEI ou n° de série</span><input name="identifiant" class="mono" maxlength="64" spellcheck="false" placeholder="Optionnel"></label>
+        <label class="field"><span>Santé batterie (%)</span><input name="batterie_pct" inputmode="numeric" required placeholder="88"></label>
+        <label class="field span-2"><span>État extérieur</span><select name="etat_cosmetique" id="dg-cosmetique"></select></label>
+      </div>
+      <fieldset class="proofs" id="dg-points"><legend>Points testés et conformes</legend></fieldset>
+      <label class="field"><span>Notes</span><input name="notes" maxlength="400" placeholder="Pour toi, pas dans l'annonce"></label>
+    </div>
+    <div class="modal-foot"><button class="btn primary">Enregistrer le contrôle</button><button type="button" class="btn" id="dg-close">Annuler</button><output></output></div>
+  </form>
+</dialog>
+
+<dialog id="et-modal" class="modal">
+  <div class="modal-head"><div><h2>Étiquette</h2><p class="muted" id="et-titre"></p></div><button type="button" class="btn ghost icon-only" id="et-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+  <div class="modal-body"><div class="label-preview"><img id="et-apercu" alt="Code-barres du lot"></div></div>
+  <div class="modal-foot"><button type="button" class="btn primary" id="et-fiche"><svg class="ico"><use href="#i-external"/></svg>Ouvrir la fiche à imprimer</button><button type="button" class="btn" id="et-svg"><svg class="ico"><use href="#i-download"/></svg>Code-barres seul</button></div>
 </dialog>
 
 <dialog id="palette" class="palette" aria-label="Palette de commandes">
