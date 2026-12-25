@@ -4,3 +4,5 @@ keyring>=24,<26
 pytest>=8,<9
 # Studio photo : optionnel à l'exécution, utilisé dès qu'il est installé.
 Pillow>=10,<14
+# Connecteur IA (Claude) : chargé seulement si ia_active = true.
+anthropic>=2,<3

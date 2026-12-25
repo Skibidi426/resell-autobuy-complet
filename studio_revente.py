@@ -5,6 +5,7 @@ sans lui, le fichier d'origine est recopié sans planter.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import io
@@ -913,10 +914,19 @@ def enregistrer_commandes(client, owner_getter, root_getter, guild=None):
             except ValueError:
                 await interaction.response.send_message("Prix invalide.", ephemeral=True)
                 return
-        brouillon_data = creer_brouillon_vinted(root, article)
+        # L'IA et l'écriture du brouillon passent dans un fil à part : pendant ce
+        # temps, les alertes et l'achat continuent.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            brouillon_data = await asyncio.to_thread(creer_brouillon_vinted, root, article)
+        except (OSError, ValueError) as exc:
+            await interaction.followup.send(f"Brouillon impossible : {exc}"[:300], ephemeral=True)
+            return
         carte = embed_succes_revente(brouillon_data, niche=brouillon_data.get("niche"))
-        await interaction.response.send_message(
-            "Brouillon prêt. Copie le texte et publie toi-même sur Vinted. Aucune publication automatique.",
+        info = brouillon_data.get("ia_info")
+        await interaction.followup.send(
+            "Brouillon prêt. Copie le texte et publie toi-même sur Vinted. Aucune publication automatique."
+            + (f"\n{info}" if info else ""),
             embed=carte,
             ephemeral=True,
         )
