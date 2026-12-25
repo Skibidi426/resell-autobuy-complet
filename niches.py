@@ -1,23 +1,27 @@
 """Registre de niches Resell. DDR5 reste le défaut ; iPhone s'active à la demande.
 
 Aucune lecture Vinted ici : uniquement l'analyse texte déjà utilisée par le Searcher.
+Les prix des pièces viennent de la grille unique ``couts_reparation``.
 """
 from __future__ import annotations
 
 import re
 from typing import Any
 
+import couts_reparation
+from filtre_iphone import MODELES, REVENTE
+
 NICHES_DEFAUT = ["ddr5"]
 
-# Coûts pièces de départ (€), prudents, pour marge nette iPhone cassé / réparable.
+# Revente prudente (€) et stockage de départ de chaque modèle, repris de
+# ``filtre_iphone.REVENTE``. Ce sont des prix de REVENTE : les prix de pièces
+# ne sont plus dupliqués ici (``couts_reparation`` fait foi).
 COUTS_IPHONE = {
-    "iPhone 11": dict(revente=105.0, ecran=20.0, dos=25.0, batterie=20.0, stockage_base=64),
-    "iPhone 12": dict(revente=135.0, ecran=50.0, dos=40.0, batterie=20.0, stockage_base=64),
-    "iPhone 12 mini": dict(revente=110.0, ecran=45.0, dos=40.0, batterie=20.0, stockage_base=64),
-    "iPhone 13": dict(revente=190.0, ecran=60.0, dos=40.0, batterie=20.0, stockage_base=128),
-    "iPhone 13 mini": dict(revente=180.0, ecran=55.0, dos=40.0, batterie=20.0, stockage_base=128),
-    "iPhone 14": dict(revente=235.0, ecran=60.0, dos=20.0, batterie=20.0, stockage_base=128),
-    "iPhone 15": dict(revente=320.0, ecran=60.0, dos=55.0, batterie=20.0, stockage_base=128),
+    nom: dict(
+        revente=float(REVENTE[nom]["base"]),
+        stockage_base=int(REVENTE[nom]["stockage"]),
+    )
+    for nom in MODELES
 }
 
 MODELES_IPHONE = tuple(COUTS_IPHONE)
@@ -44,14 +48,14 @@ REQUETES = {
     ],
 }
 
+# Variante la plus longue d'abord : « Pro Max » n'est jamais lu comme « Pro »,
+# ni « Pro » comme le modèle de base. « max » seul reste écarté (ambigu).
 RE_MODELE = re.compile(
-    r"\bi\s*phone\s*(11|12|13|14|15)\s*(mini)?\b(?!\s*(?:pro|plus|max))",
+    r"\bi\s*phone\s*(11|12|13|14|15)\s*(pro\s*max|pro|plus|mini|max)?\b",
     re.I,
 )
-RE_PRO_PLUS = re.compile(
-    r"\bi\s*phone\s*(?:11|12|13|14|15)\s*(?:pro(?:\s*max)?|plus|max)\b",
-    re.I,
-)
+# Générations qui existent vraiment dans la liste (filtre_iphone.MODELES).
+VARIANTES_AUTORISEES = {"mini": ("12", "13"), "plus": ("14", "15")}
 RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)
 
 HARD_IPHONE = re.compile(
@@ -148,18 +152,25 @@ def requetes_niche(nom):
 
 
 def modele_iphone(texte):
-    t = texte or ""
-    if RE_PRO_PLUS.search(t):
-        return None
-    m = RE_MODELE.search(t)
+    """Nom du modèle dans la liste des 19, sinon None (hors liste 11–15)."""
+    m = RE_MODELE.search(texte or "")
     if not m:
         return None
     base = f"iPhone {m.group(1)}"
-    if m.group(2):
-        if m.group(1) in ("12", "13"):
-            return f"{base} mini"
+    variante = (m.group(2) or "").replace(" ", "").lower()
+    if variante == "promax":
+        nom = base + " Pro Max"
+    elif variante == "pro":
+        nom = base + " Pro"
+    elif variante in VARIANTES_AUTORISEES:
+        if m.group(1) not in VARIANTES_AUTORISEES[variante]:
+            return None
+        nom = base + (" Plus" if variante == "plus" else " mini")
+    elif variante:
         return None
-    return base
+    else:
+        nom = base
+    return nom if nom in COUTS_IPHONE else None
 
 
 def pannes_reparables(texte):
@@ -171,12 +182,26 @@ def pannes_reparables(texte):
     return trouvees
 
 
+# Noms de pannes de la niche -> défauts de la grille unique.
+PANNE_VERS_DEFAUT = {
+    "ecran": "ecran_casse",
+    "dos": "dos_casse",
+    "batterie": "batterie_faible",
+}
+
+
 def cout_pieces(modele, pannes):
-    table = COUTS_IPHONE.get(modele) or {}
+    """Coût des pièces (€) et détail ``[(panne, prix), ...]``, lu dans ``couts_reparation``."""
     total = 0.0
     detail = []
     for panne in pannes or []:
-        prix = float(table.get(panne) or 0)
+        defaut = PANNE_VERS_DEFAUT.get(str(panne or "").strip().lower())
+        if not defaut:
+            continue
+        try:
+            prix = couts_reparation.prix_piece(modele, defaut)
+        except ValueError:
+            continue
         if prix:
             total += prix
             detail.append((panne, prix))
@@ -400,7 +425,7 @@ REGISTRE: dict[str, dict[str, Any]] = {
     ),
     "iphone": dict(
         nom="iPhone 11–15",
-        description="iPhone 11, 12, 12 mini, 13, 13 mini, 14, 15 cassés / réparables.",
+        description="iPhone 11 à 15 (Pro, Pro Max, Plus, mini) cassés / réparables.",
         requetes=REQUETES["iphone"],
         analyser=analyse_iphone,
         modeles=list(MODELES_IPHONE),

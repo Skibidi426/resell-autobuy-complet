@@ -2,12 +2,15 @@
 
 Aucune lecture Vinted, aucun secret. Les négations (« pas bloqué iCloud »,
 « Face ID OK », « batterie neuve ») ne doivent jamais déclencher de faux positif.
+Les prix des pièces viennent de la grille unique ``couts_reparation``.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
 from functools import lru_cache
+
+import couts_reparation
 
 MODELES = (
     "iPhone 11",
@@ -104,45 +107,6 @@ RAPPEL_RED_FLAGS = (
     "restent TOUJOURS bloqués."
 )
 
-# Coûts de réparation (€) par famille de modèle. Valeurs prudentes.
-_ECRAN = {
-    "11": 45.0,
-    "11p": 55.0,
-    "12": 50.0,
-    "12m": 45.0,
-    "12p": 70.0,
-    "13": 65.0,
-    "13m": 55.0,
-    "13p": 85.0,
-    "14": 75.0,
-    "14p": 80.0,
-    "14r": 95.0,
-    "15": 80.0,
-    "15p": 85.0,
-    "15r": 110.0,
-}
-_FAMILLE = {
-    "iPhone 11": "11",
-    "iPhone 11 Pro": "11p",
-    "iPhone 11 Pro Max": "11p",
-    "iPhone 12": "12",
-    "iPhone 12 mini": "12m",
-    "iPhone 12 Pro": "12p",
-    "iPhone 12 Pro Max": "12p",
-    "iPhone 13": "13",
-    "iPhone 13 mini": "13m",
-    "iPhone 13 Pro": "13p",
-    "iPhone 13 Pro Max": "13p",
-    "iPhone 14": "14",
-    "iPhone 14 Plus": "14p",
-    "iPhone 14 Pro": "14r",
-    "iPhone 14 Pro Max": "14r",
-    "iPhone 15": "15",
-    "iPhone 15 Plus": "15p",
-    "iPhone 15 Pro": "15r",
-    "iPhone 15 Pro Max": "15r",
-}
-
 DEFAUTS = (
     "batterie_faible",
     "ecran_casse",
@@ -155,18 +119,6 @@ DEFAUTS = (
     "cosmetique",
     "pour_pieces",
 )
-
-COUT_FIXE = {
-    "batterie_faible": 25.0,
-    "dos_casse": 35.0,
-    "face_id_hs": 80.0,
-    "camera_hs": 45.0,
-    "micro_hp_hs": 30.0,
-    "connecteur_charge": 35.0,
-    "ecran_non_officiel": 40.0,
-    "cosmetique": 15.0,
-    "pour_pieces": 50.0,
-}
 
 RED_FLAGS = (
     "accessoire",
@@ -455,14 +407,21 @@ def description_vague(titre, description):
 
 
 def cout_reparation(modele, defauts):
-    fam = _FAMILLE.get(modele, "13")
+    """Coût des pièces (€) et détail ``[(défaut, prix), ...]`` depuis la grille unique.
+
+    Modèle absent ou inconnu : prix de l'iPhone 13, comme autrefois (famille « 13 »).
+    Un défaut inconnu ne compte pas ; un défaut répété n'est compté qu'une fois.
+    """
+    nom = couts_reparation.modele_ou_defaut(modele)
     total = 0.0
     detail = []
+    vus = set()
     for d in defauts or []:
-        if d == "ecran_casse":
-            prix = _ECRAN.get(fam, 65.0)
-        else:
-            prix = float(COUT_FIXE.get(d) or 0)
+        d = str(d or "").strip().lower()
+        if not d or d in vus:
+            continue
+        vus.add(d)
+        prix = couts_reparation.prix_piece(nom, d)
         if prix:
             total += prix
             detail.append((d, prix))
