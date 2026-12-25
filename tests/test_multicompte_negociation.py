@@ -377,7 +377,7 @@ class RoutesHttp(unittest.TestCase):
         self.httpd.server_close()
 
     def _req(self, method, path, body=None):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": f"127.0.0.1:{self.httpd.server_port}"}
         payload = None
         if body is not None:

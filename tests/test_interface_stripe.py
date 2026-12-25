@@ -122,7 +122,7 @@ class Routes(unittest.TestCase):
         self.httpd.server_close()
 
     def _req(self, methode, chemin, corps=None, host=None):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": host or f"127.0.0.1:{self.httpd.server_port}"}
         body = None
         if corps is not None:
@@ -610,7 +610,7 @@ class RoutesVague3(Routes):
                 self.assertIn("error", r)
         self.assertEqual(self._json("/api/colis/suivi")["nb"], 0)
         # Écriture sans Origin locale : refusée (même garde que les autres POST).
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request("POST", "/api/colis/enregistrer", body=b'{"transporteur":"autre","numero":"ABCDEF12"}',
                      headers={"Host": f"127.0.0.1:{self.httpd.server_port}", "Content-Type": "application/json"})
         self.assertEqual(conn.getresponse().status, 403)

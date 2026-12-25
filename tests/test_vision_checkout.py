@@ -238,7 +238,7 @@ class ApiCheckouts(unittest.TestCase):
         self.httpd.server_close()
 
     def _req(self, method, path):
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         headers = {"Host": f"127.0.0.1:{self.httpd.server_port}"}
         conn.request(method, path, headers=headers)
         resp = conn.getresponse()

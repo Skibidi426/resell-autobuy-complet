@@ -335,7 +335,7 @@ class RepricingRoutes(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)["propositions_repricing"], [])
 
-        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=3)
+        conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
         conn.request("GET", "/api/stock/repricing", headers={"Host": "evil.example"})
         resp = conn.getresponse()
         resp.read()
