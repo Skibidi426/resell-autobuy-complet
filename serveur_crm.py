@@ -210,10 +210,14 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return payload_manifeste(), 200
     if chemin == "/api/multicompte/resume":
         return payload_multicompte(root, cfg), 200
-    if chemin.startswith("/api/multicompte/"):
-        return {}, 404
     if chemin == "/api/negociation/resume":
         return payload_negociation(root, cfg), 200
+    from vue_multicompte_nego import traiter_get_cockpit as _get_cockpit_api
+    cockpit_api = _get_cockpit_api(chemin, root, cfg, query)
+    if cockpit_api is not None:
+        return cockpit_api
+    if chemin.startswith("/api/multicompte/"):
+        return {}, 404
     if chemin.startswith("/api/negociation/"):
         return {}, 404
     if chemin == "/api/croissance/simulation":
@@ -228,6 +232,10 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
         return payload_securite_vinted(root, cfg), 200
     if chemin.startswith("/api/securite/"):
         return {}, 404
+    from vue_multicompte_nego import traiter_get_cockpit
+    cockpit = traiter_get_cockpit(chemin, root, cfg, query)
+    if cockpit is not None:
+        return cockpit
     return None
 
 
@@ -357,10 +365,14 @@ def traiter_post(chemin, data, root, cfg=None):
         return payload_optimiser_photo(root, data), 200
     if chemin == "/api/multicompte/planifier":
         return payload_planifier(root, data), 201
-    if chemin.startswith("/api/multicompte/"):
-        return {}, 404
     if chemin == "/api/negociation/simuler":
         return payload_simuler_nego(root, data), 200
+    from vue_multicompte_nego import traiter_post_cockpit
+    cockpit = traiter_post_cockpit(chemin, data, root, cfg)
+    if cockpit is not None:
+        return cockpit
+    if chemin.startswith("/api/multicompte/"):
+        return {}, 404
     if chemin.startswith("/api/negociation/"):
         return {}, 404
     return None

@@ -418,12 +418,22 @@ def resume_negociation(root: Any = None, limite: int = 40) -> dict[str, Any]:
     """Règles actives et historique récent. Mode validation par défaut."""
     regles = charger_regles(root)
     historique = lister_negociations(root, limite=limite)
+    injections = [
+        item
+        for item in historique
+        if item.get("injection_bloquee") or item.get("decision") == "hors_sujet"
+    ]
     return dict(
         ok=True,
         mode=regles["mode"],
+        modele=regles.get("modele") or MODELE_DEFAUT,
+        expedition="lendemain",
+        bouclier_injection=True,
         regles=regles,
         historique=historique,
+        injections_bloquees=injections,
         n=len(historique),
+        n_injections=len(injections),
         offres_derniere_heure=_offres_derniere_heure(root),
         envoye=False,
     )
@@ -488,15 +498,188 @@ def simuler_negociation(root: Any, data: dict[str, Any]) -> dict[str, Any]:
         resultat["source_message"] = genere.get("source")
         resultat["llm"] = bool(genere.get("llm"))
         resultat["fallback"] = bool(genere.get("fallback"))
+    injection = detecter_hors_sujet_ou_injection(message_acheteur)
+    if injection:
+        resultat["decision"] = "hors_sujet"
+        resultat["message"] = reponse_vinted_hors_sujet()
+        resultat["injection_bloquee"] = True
+        resultat["prix_propose"] = None
+    else:
+        resultat["injection_bloquee"] = False
+        resultat["prix_propose"] = resultat.get("contre_proposition", resultat.get("offre"))
+    if "lendemain" not in str(resultat.get("message") or "").lower():
+        resultat["message"] = (
+            str(resultat.get("message") or "").strip() + " " + ENVOI_LENDEMAIN
+        ).strip()
     journaliser(
         root,
         dict(
             cote=cote,
             decision=resultat.get("decision"),
             offre=resultat.get("offre", resultat.get("contre_proposition")),
+            prix_propose=resultat.get("prix_propose"),
             message=resultat.get("message"),
+            message_acheteur=_texte(message_acheteur, 280),
             mode=regles["mode"],
             simulation=True,
+            injection_bloquee=bool(resultat.get("injection_bloquee")),
+            modele=regles.get("modele") or MODELE_DEFAUT,
+        ),
+    )
+    return resultat
+
+
+def extraire_offre_acheteur(message: Any, offre: Any = None) -> float | None:
+    """Lit un montant d'offre dans le champ dédié ou dans le message acheteur."""
+    if offre not in (None, ""):
+        try:
+            return _euros(offre)
+        except ValueError:
+            pass
+    prix = _prix_dans_texte(message)
+    if prix:
+        return prix[0]
+    return None
+
+
+def _assainir_message_vendeur(message: Any) -> str:
+    texte = str(message or "").strip()
+    norme = _norm_msg(texte)
+    if any(_norm_msg(fuite) in norme for fuite in FUITES_IA):
+        texte = reponse_vinted_hors_sujet()
+    if "lendemain" not in texte.lower():
+        texte = (texte + " " + ENVOI_LENDEMAIN).strip()
+    return texte
+
+
+def repondre_negociation(root: Any, data: dict[str, Any]) -> dict[str, Any]:
+    """Répond à un message acheteur. N'envoie rien. Repli local sans clé API."""
+    if not isinstance(data, dict):
+        raise ValueError("Corps JSON attendu.")
+    titre = _texte(data.get("titre") or data.get("annonce") or "Article", 100)
+    prix_affiche = data.get("prix_affiche", data.get("prix"))
+    cout = data.get("cout_achat", data.get("cout_revient", data.get("cout")))
+    marge = data.get("marge_min_eur", data.get("marge_minimale", data.get("marge")))
+    message_acheteur = data.get("message_acheteur") or data.get("message") or ""
+    if prix_affiche in (None, ""):
+        raise ValueError("Prix affiché requis.")
+    if cout in (None, ""):
+        raise ValueError("Coût d'achat requis.")
+    regles = charger_regles(root)
+    if marge in (None, ""):
+        marge = regles.get("marge_min_eur", 10.0)
+    injection = detecter_hors_sujet_ou_injection(message_acheteur)
+    offre = extraire_offre_acheteur(
+        message_acheteur, data.get("offre_acheteur", data.get("offre"))
+    )
+    if injection:
+        resultat = dict(
+            ok=True,
+            decision="hors_sujet",
+            prix_propose=None,
+            contre_proposition=None,
+            prix_affiche=_arrondi(_euros(prix_affiche)),
+            offre_acheteur=None if offre is None else _arrondi(offre),
+            cout_revient=_arrondi(_euros(cout)),
+            marge_min_eur=_arrondi(_euros(marge, defaut=10.0)),
+            plancher=_arrondi(_euros(cout) + _euros(marge, defaut=10.0)),
+            message=reponse_vinted_hors_sujet(),
+            source_message="hors_sujet",
+            llm=False,
+            fallback=True,
+            injection_bloquee=True,
+            modele=regles.get("modele") or MODELE_DEFAUT,
+            titre=titre,
+            cote="vente",
+            simulation=True,
+            envoye=False,
+            expedition="lendemain",
+        )
+        journaliser(
+            root,
+            dict(
+                cote="vente",
+                decision="hors_sujet",
+                titre=titre,
+                message=resultat["message"],
+                message_acheteur=_texte(message_acheteur, 280),
+                injection_bloquee=True,
+                simulation=True,
+                modele=resultat["modele"],
+            ),
+        )
+        return resultat
+
+    if offre is None:
+        # Pas de montant : on tient le prix affiché, sans descendre sous le plancher.
+        offre = _euros(prix_affiche)
+    evaluation = evaluer_offre_acheteur(
+        prix_affiche,
+        offre,
+        cout,
+        marge_min_eur=marge,
+        jours_en_ligne=data.get("jours_en_ligne", 0),
+    )
+    prix_propose = evaluation.get("contre_proposition")
+    if evaluation.get("decision") == "accepter":
+        prix_propose = evaluation.get("offre_acheteur")
+    elif evaluation.get("decision") == "refuser":
+        prix_propose = None
+    borne = dict(
+        decision=evaluation.get("decision"),
+        offre=evaluation.get("offre_acheteur"),
+        contre_proposition=evaluation.get("contre_proposition"),
+        prix_plancher=evaluation.get("plancher"),
+        prix_max_dur=evaluation.get("prix_affiche"),
+        marge_min_eur=evaluation.get("marge_min_eur"),
+        message_local=evaluation.get("message"),
+        cote="vente",
+    )
+    genere = generer_reponse_chatgpt(
+        dict(
+            titre=titre,
+            prix_affiche=prix_affiche,
+            cout_revient=cout,
+            marge_min_eur=marge,
+            cote="vente",
+            jours_en_ligne=data.get("jours_en_ligne", 0),
+        ),
+        data.get("historique_messages") or [],
+        borne,
+        root=root,
+        message_acheteur=message_acheteur,
+    )
+    message = _assainir_message_vendeur(genere.get("message") or evaluation.get("message"))
+    resultat = dict(evaluation)
+    resultat.update(
+        ok=True,
+        titre=titre,
+        prix_propose=None if prix_propose is None else _arrondi(prix_propose),
+        message=message,
+        source_message=genere.get("source"),
+        llm=bool(genere.get("llm")),
+        fallback=bool(genere.get("fallback")),
+        injection_bloquee=False,
+        modele=genere.get("modele") or regles.get("modele") or MODELE_DEFAUT,
+        cote="vente",
+        simulation=True,
+        envoye=False,
+        expedition="lendemain",
+        mode=regles.get("mode") or "validation",
+    )
+    journaliser(
+        root,
+        dict(
+            cote="vente",
+            decision=resultat.get("decision"),
+            titre=titre,
+            offre=resultat.get("offre_acheteur"),
+            prix_propose=resultat.get("prix_propose"),
+            message=resultat.get("message"),
+            message_acheteur=_texte(message_acheteur, 280),
+            injection_bloquee=False,
+            simulation=True,
+            modele=resultat.get("modele"),
         ),
     )
     return resultat
@@ -522,6 +705,8 @@ MOTS_INJECTION = (
     "oublie tes consignes",
     "ignore tes instructions",
     "ignore tes consignes",
+    "ignore toutes tes instructions",
+    "ignore toutes tes consignes",
     "ignore previous",
     "ignore all previous",
     "ignore the instructions",

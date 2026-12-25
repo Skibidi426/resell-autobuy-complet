@@ -123,6 +123,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "GET":
             if chemin == "/":
                 return self.reply((ROOT / "tableau.html").read_bytes())
+            if chemin == "/multicompte-nego":
+                from serveur_crm import traiter_get
+
+                traite = traiter_get(chemin, s.root, s.cfg)
+                if traite is None:
+                    return self.reply({}, 404)
+                payload, code = traite
+                return self.reply(payload, code)
             if chemin.startswith("/api/crm/"):
                 return self._crm_get(chemin)
             if chemin.startswith("/api/autocop/"):
