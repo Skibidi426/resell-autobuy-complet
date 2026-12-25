@@ -191,7 +191,7 @@ class FiscaliteCalculs(unittest.TestCase):
         self.assertEqual(annee["periode"], "2026")
         self.assertEqual(annee["nb_ventes"], 2)
 
-    def test_plafonds_micro_bic_et_tva(self):
+    def test_plafond_micro_bic_et_tva(self):
         ops = [_vente(prix_revente_reel_cts=9_000_000)]  # 90 000 €
         out = calculer_fiscalite(operations=ops, periode="annee", maintenant=MAINTENANT)
         self.assertEqual(out["ca_annuel_eur"], 90000.0)
@@ -205,6 +205,75 @@ class FiscaliteCalculs(unittest.TestCase):
             round(90000 / 203100 * 100, 2),
             places=2,
         )
+
+    def test_csv_plafond_micro_bic_reel_selon_annee(self):
+        for annee, plafond in (("2025", "plafond 188700 EUR"), ("2026", "plafond 203100 EUR")):
+            with self.subTest(annee=annee):
+                brut = exporter_declaration_urssaf_csv(
+                    operations=[], periode=annee, maintenant=MAINTENANT
+                )
+                texte = brut.decode("utf-8-sig")
+                self.assertIn(plafond, texte)
+                autre = "plafond 188700 EUR" if annee == "2026" else "plafond 203100 EUR"
+                self.assertNotIn(autre, texte)
+
+    def test_cas_limites_fiscalite(self):
+        # Aucune vente : pas de division par zéro, plafonds à zéro utilisé.
+        vide = calculer_fiscalite(operations=[], periode="annee", maintenant=MAINTENANT)
+        self.assertEqual(vide["ca_encaisse_cts"], 0)
+        self.assertEqual(vide["marge_nette_pct"], 0.0)
+        self.assertEqual(vide["plafond_micro_bic"]["reste_eur"], PLAFOND_MICRO_BIC_EUR)
+        self.assertEqual(vide["seuil_franchise_tva"]["reste_eur"], SEUIL_FRANCHISE_TVA_EUR)
+        # Montant négatif ramené à zéro (jamais de CA négatif).
+        negatif = calculer_fiscalite(
+            operations=[_vente(prix_revente_reel_cts=-5000)],
+            periode="tout",
+            maintenant=MAINTENANT,
+        )
+        self.assertEqual(negatif["ca_encaisse_cts"], 0)
+        # ACRE cochée sans taux configuré : le repère 6,2 % n'est jamais appliqué d'office.
+        ops = [_vente(prix_revente_reel_cts=10000, prix_achat_cts=0, frais_vinted_cts=0)]
+        acre = calculer_fiscalite(
+            operations=ops, periode="tout", acre=1, maintenant=MAINTENANT
+        )
+        self.assertTrue(acre["acre"])
+        self.assertEqual(acre["cotisations_cts"], 0)
+        self.assertEqual(acre["taux_cotisations"], 0.0)
+        self.assertEqual(acre["reperes_taux"], {"standard": TAUX_COTISATIONS, "acre": TAUX_ACRE})
+        # Arrondi au centime entier : 1,00 € à 12,3 % = 12,3 centimes → 12 centimes.
+        centimes = calculer_fiscalite(
+            operations=[_vente(prix_revente_reel_cts=100, prix_achat_cts=0, frais_vinted_cts=0)],
+            periode="tout",
+            maintenant=MAINTENANT,
+            taux_urssaf=TAUX_COTISATIONS,
+        )
+        self.assertEqual(centimes["cotisations_cts"], 12)
+        # Plafond micro-BIC 2026 : exactement au plafond n'est pas un dépassement, un centime au-dessus oui.
+        exact = calculer_fiscalite(
+            operations=[_vente(prix_revente_reel_cts=20_310_000)],
+            periode="2026",
+            maintenant=MAINTENANT,
+        )
+        self.assertEqual(exact["plafond_micro_bic"]["plafond_eur"], 203100.0)
+        self.assertFalse(exact["plafond_micro_bic"]["depasse"])
+        self.assertEqual(exact["plafond_micro_bic"]["reste_eur"], 0.0)
+        depasse = calculer_fiscalite(
+            operations=[_vente(prix_revente_reel_cts=20_310_001)],
+            periode="2026",
+            maintenant=MAINTENANT,
+        )
+        self.assertTrue(depasse["plafond_micro_bic"]["depasse"])
+        # Changement d'année : 2025 garde l'ancien plafond et ne compte pas les ventes 2026.
+        vente_2026 = _vente(
+            prix_revente_reel_cts=20_310_000,
+            date_vente=datetime(2026, 3, 15, 12, 0, tzinfo=FUSEAU).timestamp(),
+        )
+        avant = calculer_fiscalite(
+            operations=[vente_2026], periode="2025", maintenant=MAINTENANT
+        )
+        self.assertEqual(avant["plafond_micro_bic"]["plafond_eur"], 188700.0)
+        self.assertEqual(avant["ca_annuel_eur"], 0.0)
+        self.assertFalse(avant["plafond_micro_bic"]["depasse"])
 
     def test_lecture_crm_sqlite(self):
         tmp = tempfile.TemporaryDirectory()
