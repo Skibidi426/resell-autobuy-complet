@@ -35,7 +35,10 @@ def _interroger():
         stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         env=dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1"),
     )
-    return json.loads(r.stdout)
+    executions = json.loads(r.stdout)
+    if not isinstance(executions, list):
+        raise ValueError("réponse inattendue de gh")  # sinon elle effacerait un état rouge
+    return executions
 
 
 def resumer(executions):

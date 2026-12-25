@@ -3,6 +3,7 @@
 Persiste un état structuré dans <racine>/sante_systeme.json
 (simulation/ par défaut). Aucun secret, cookie ou jeton n'est lu ni écrit.
 Les défis captcha / 3DS sont seulement journalisés : aucun contournement.
+Ce module note l'état du bot : il ne lance et ne relance aucun programme.
 """
 from __future__ import annotations
 
@@ -61,40 +62,70 @@ def etat_vide():
     )
 
 
+def _nombre(valeur):
+    """Vrai pour un nombre utilisable : ni texte, ni null, ni NaN, ni infini."""
+    return isinstance(valeur, (int, float)) and abs(valeur) < 1e300
+
+
+def _completer(depart, lu):
+    """Valeurs lues par-dessus celles de départ. Un champ du mauvais type est ignoré :
+    un seul `null` faisait échouer toutes les notes suivantes, sans fin."""
+    complet = dict(depart)
+    for cle, valeur in lu.items():
+        defaut = depart.get(cle)
+        if isinstance(defaut, (int, float)) or cle == "dernier_scan_edge_recherche":
+            garder = _nombre(valeur)
+        else:
+            garder = defaut is None or isinstance(valeur, type(defaut))
+        if garder:
+            complet[cle] = valeur
+    return complet
+
+
 def _charger(root=None, cfg=None):
     chemin = chemin_sante(root, cfg)
+    vide = etat_vide()
     try:
         data = lire_json(chemin)
         if not isinstance(data, dict):
             raise ValueError
-        base = etat_vide()
-        base.update(data)
-        base.setdefault("alertes", dict(captcha=0, **{"3ds": 0}, expiration_session=0))
-        base.setdefault("watchdog", etat_vide()["watchdog"])
-        base.setdefault("latences_detection_ms", [])
-        base.setdefault("dernieres_alertes", [])
-        return base
-    except (OSError, ValueError, FileNotFoundError):
-        return etat_vide()
+    except (OSError, ValueError, RecursionError) as exc:
+        # Tenu par un autre programme : l'état existe, `_sauver` ne doit pas l'écraser.
+        if isinstance(exc, PermissionError) and chemin.exists():
+            vide["_verrouille"] = True
+        return vide
+    base = _completer(vide, data)
+    for bloc in ("alertes", "watchdog"):
+        base[bloc] = _completer(vide[bloc], base[bloc])
+    base["latences_detection_ms"] = [x for x in base["latences_detection_ms"] if _nombre(x)]
+    base["dernieres_alertes"] = [x for x in base["dernieres_alertes"] if isinstance(x, dict)]
+    base.pop("_verrouille", None)
+    return base
 
 
 def _sauver(etat, root=None, cfg=None):
     chemin = chemin_sante(root, cfg)
-    chemin.parent.mkdir(parents=True, exist_ok=True)
     propre = dict(etat)
+    verrouille = propre.pop("_verrouille", False)
     # Fenêtre courte : on ne grossit pas le fichier.
     latences = [float(x) for x in (propre.get("latences_detection_ms") or [])][-40:]
     propre["latences_detection_ms"] = latences
     propre["dernieres_alertes"] = list(propre.get("dernieres_alertes") or [])[-20:]
     propre["maj_a"] = time.time()
     propre["uptime_s"] = round(max(0.0, time.time() - float(propre.get("demarre_a") or _PROCESSUS["demarre_a"])), 1)
-    ecrire_json(chemin, propre, indent=1)
+    if not verrouille:
+        try:
+            chemin.parent.mkdir(parents=True, exist_ok=True)
+            ecrire_json(chemin, propre, indent=1)
+        except OSError:
+            pass  # fichier tenu ou disque plein : cette note est perdue, le bot continue
     return propre
 
 
 def demarrer(root=None, cfg=None):
     etat = _charger(root, cfg)
-    if not etat.get("demarre_a"):
+    # Heure d'un lancement précédent (PC redémarré, coupure) ou dans le futur (horloge corrigée).
+    if not _PROCESSUS["demarre_a"] <= etat["demarre_a"] <= time.time():
         etat["demarre_a"] = _PROCESSUS["demarre_a"]
     etat["session_checkout_perso"] = lire_session_checkout(root)
     return _sauver(etat, root, cfg)
@@ -215,7 +246,7 @@ def noter_alerte(root=None, cfg=None, type_="captcha", detail=""):
 
 def delai_redemarrage(tentatives, base=BACKOFF_BASE_S, plafond=BACKOFF_PLAFOND_S, jitter=False, rng=None):
     """Backoff exponentiel pour un redémarrage watchdog (secondes)."""
-    n = max(0, int(tentatives or 0))
+    n = min(max(0, int(tentatives or 0)), 60)  # au-delà, 2 ** n ne tient plus dans un float
     delai = min(float(plafond), float(base) * (2 ** n))
     if jitter:
         tireur = rng.uniform if rng is not None else __import__("random").uniform
@@ -238,6 +269,7 @@ def noter_redemarrage(root=None, cfg=None, tentatives=None):
 def snapshot(root=None, cfg=None):
     """État live complet, sans secret."""
     etat = _charger(root, cfg)
+    etat.pop("_verrouille", None)
     etat["uptime_s"] = round(
         max(0.0, time.time() - float(etat.get("demarre_a") or _PROCESSUS["demarre_a"])),
         1,
