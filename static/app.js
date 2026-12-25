@@ -700,7 +700,7 @@ function renderBrouillons(list) {
         },
       },
     });
-    return h('div', { class: 'draft' },
+    return h('article', { class: 'draft' },
       h('strong', { text: b.titre || b.id }),
       h('span', { class: 'muted small', text: (b.categorie || '') }),
       (b.a_confirmer || []).length ? h('p', { class: 'muted small', text: 'À confirmer : ' + b.a_confirmer.join(', ') }) : null,
