@@ -398,5 +398,16 @@ class Fichiers(Base):
         self.assertEqual([p.name for p in self.root.iterdir()], ["a.json"])
 
 
+class NettoyageDesTests(unittest.TestCase):
+    def test_base_encore_lue_a_la_fin_d_un_test(self):
+        d = tempfile.TemporaryDirectory()
+        f = open(Path(d.name) / "ram.sqlite", "w")
+        minuteur = threading.Timer(0.7, f.close)
+        minuteur.start()
+        self.addCleanup(minuteur.join)
+        d.cleanup()
+        self.assertFalse(Path(d.name).exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
