@@ -636,7 +636,7 @@ $('s-statut').onchange = () => loadView(true);
 if ($('s-reparer')) $('s-reparer').onchange = () => loadView(true);
 let dragId = null;
 async function loadStock() {
-  const [rows, o, kan, rp, sc, rh] = await settle([
+  let [rows, o, kan, rp, sc, rh] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
     api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
     api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire')
@@ -646,14 +646,19 @@ async function loadStock() {
   renderSuiviColis(sc, rows || S.inventaire);
   if (!rows) throw Error('Inventaire indisponible');
   S.inventaire = rows;
-  if ($('s-reparer') && $('s-reparer').checked) rows = rows.filter(estTelephoneAReparer);
+  const filtreReparer = $('s-reparer') && $('s-reparer').checked;
+  if (filtreReparer) rows = rows.filter(estTelephoneAReparer);
   if (!$('s-statut').value) $('nav-stock').textContent = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
   const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
-  if (o) $('pnl').replaceChildren(...[
-    tile('Investi', euro(o.investi_cts), rows.length + ' deal(s)'),
-    tile('Réalisé', signe(o.pnl_realise_cts), 'marge sur ventes', { cls: tone(o.pnl_realise_cts) }),
-    tile('Latent', signe(o.pnl_latent_cts), 'si tout part au prix estimé', { cls: tone(o.pnl_latent_cts) }),
-    tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) }),
+  const investi = filtreReparer ? rows.reduce((a, r) => a + (r.cout_total_cts || 0), 0) : (o && o.investi_cts);
+  const realise = filtreReparer ? rows.reduce((a, r) => a + (r.marge_realisee_cts || 0), 0) : (o && o.pnl_realise_cts);
+  const latent = filtreReparer ? rows.reduce((a, r) => a + (r.marge_latente_cts || 0), 0) : (o && o.pnl_latent_cts);
+  const roi = filtreReparer ? (investi ? Math.round(realise / investi * 1000) / 10 : 0) : (o && o.roi_pct);
+  if (o || filtreReparer) $('pnl').replaceChildren(...[
+    tile('Investi', euro(investi), rows.length + ' deal(s)'),
+    tile('Réalisé', signe(realise), 'marge sur ventes', { cls: tone(realise) }),
+    tile('Latent', signe(latent), 'si tout part au prix estimé', { cls: tone(latent) }),
+    tile('ROI', pct(roi), 'réalisé / investi', { cls: tone(roi) }),
     tile('En cours', num(actifs), 'pièces non vendues'),
     rp && tile('À repricer', num(veille.props.length), 'en ligne depuis > ' + num(rp.jours_stagnation) + ' j', { cls: veille.props.length ? 'neg' : '' }),
     rp && tile('Colis en retard', num(veille.colis.length), 'en transit > ' + num(rp.jours_retard_colis) + ' j', { cls: veille.colis.length ? 'neg' : '' })
@@ -1070,7 +1075,10 @@ function estTelephoneAReparer(x) {
   if (x.statut === 'vendu' || x.statut === 'annule') return false;
   if (x.statut === 'en_reparation') return true;
   if (Number(x.cout_reparation_cts || 0) > 0) return true;
-  return /casse|fissure|\bhs\b|batterie|face id|pour pieces|a reparer|ecran|vitre|connecteur|camera|oxyd|icloud/.test(texte);
+  if (/aucun defaut|rien a signaler/.test(texte)) return false;
+  if (/casse|fissure|\bhs\b|pour pieces|a reparer|oxyd|face id hs|batterie (faible|hs|a changer|a remplacer)|ecran (casse|hs|fissure)|vitre|connecteur|camera hs/.test(texte)) return true;
+  if (/bloque(?:e)?\s+icloud|icloud\s+bloque|fmi bloque/.test(texte)) return true;
+  return false;
 }
 function queryReparation() {
   const q = new URLSearchParams();
@@ -1163,16 +1171,17 @@ function simulerReparation() {
     if (revente !== null && revente > 0) corps.prix_revente_estime = revente;
     try {
       const r = await api('api/reparations/simuler', corps);
-      out.replaceChildren(
+      const blocs = [
         h('div', { class: 'rp-sim-grid' },
           h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') })),
           h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
           h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
           h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: 'marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
-        ),
-        r.a_eviter ? h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }) : null,
-        h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f })))
-      );
+        )
+      ];
+      if (r.a_eviter) blocs.push(h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }));
+      blocs.push(h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f }))));
+      out.replaceChildren(...blocs);
     } catch (err) { out.replaceChildren(h('p', { class: 'muted', text: err.message })); }
   }, 180);
 }

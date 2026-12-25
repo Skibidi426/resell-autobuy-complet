@@ -222,6 +222,21 @@ class CalculsReparation(unittest.TestCase):
         self.assertEqual(vide["pieces"][0]["disponibilite"], "a_commander")
         self.assertTrue(any("rupture" in f for f in vide["facteurs_risque"]))
 
+    def test_icloud_inconnu_nest_pas_bloque(self):
+        fiche = calculer_fiche(
+            modele="iPhone 12 Pro",
+            pannes=["face_id_hs"],
+            prix_achat=150,
+            prix_revente=270,
+            frais_annexes=8,
+            texte="iPhone 12 Pro Face ID HS, iCloud inconnu",
+            flags=["icloud"],
+            taux_urssaf=0.0,
+        )
+        self.assertEqual(fiche["icloud"], "inconnu")
+        self.assertTrue(any("inconnu" in f.lower() for f in fiche["facteurs_risque"]))
+        self.assertFalse(any("bloqué" in f.lower() for f in fiche["facteurs_risque"]))
+
 
 class FiltrageOpportunites(unittest.TestCase):
     def setUp(self):

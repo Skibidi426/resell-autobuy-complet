@@ -101,6 +101,12 @@ _ICLOUD_OK = re.compile(
     r"\b(?:icloud (?:debloque|ok|clean|off)|sans icloud|pas bloque(?:e)?(?:\s+icloud)?|"
     r"fmi (?:off|desactive)|localiser desactive)\b"
 )
+_ICLOUD_BLOQUE = re.compile(
+    r"\b(?:(?:bloque(?:e)?|verrouill\w*)\s+(?:icloud|fmi|compte apple)|"
+    r"(?:icloud|fmi|compte apple)\s+(?:bloque(?:e)?|verrouill\w*|lock)|"
+    r"activation lock|compte apple bloque)\b"
+)
+_ICLOUD_INCONNU = re.compile(r"\b(?:icloud|fmi)\s+(?:inconnu|inconnue|\?)\b")
 _CHASSIS = re.compile(r"\b(?:chassis tordu|chassis plie|chassis abime|cadre tordu)\b")
 _DDR5 = re.compile(r"\bddr\s*5\b|\bram\b|\bbarrette\b")
 _LIMITE_DEFAUT = 80
@@ -205,13 +211,17 @@ def est_telephone(item):
 
 def _icloud_statut(texte, flags):
     flags = set(flags or [])
-    if flags & _FLAGS_ICLOUD:
-        return "bloque"
     t = filtre_iphone.normaliser(texte)
     if _ICLOUD_OK.search(t):
         return "ok"
-    if "icloud" in t or "fmi" in t:
+    if _ICLOUD_INCONNU.search(t):
+        return "inconnu"
+    if _ICLOUD_BLOQUE.search(t) or (flags & _FLAGS_ICLOUD and re.search(r"\b(?:bloque|verrouill|lock)\b", t)):
         return "bloque"
+    if flags & {"activation", "compte_apple", "mdm", "code_oublie"}:
+        return "bloque"
+    if "icloud" in t or "fmi" in t or flags & _FLAGS_ICLOUD:
+        return "inconnu"
     return "inconnu"
 
 
@@ -468,6 +478,8 @@ def calculer_fiche(
     marge_pct = _arrondi(benefice / investi * 100.0, 2) if investi else 0.0
     euro_heure = _arrondi(benefice / heures, 2) if heures else 0.0
     flags = list(flags if flags is not None else filtre_iphone.red_flags(texte or titre))
+    if _icloud_statut(texte or titre, flags) != "bloque":
+        flags = [f for f in flags if f not in _FLAGS_ICLOUD]
     risque = calculer_risque(
         pannes=pannes,
         flags=flags,
