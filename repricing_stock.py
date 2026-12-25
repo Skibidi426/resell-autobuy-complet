@@ -11,6 +11,7 @@ Compatible Python 3.10 / 3.11.
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import datetime
 from pathlib import Path
@@ -35,11 +36,8 @@ def _entier(valeur, defaut=0):
         return defaut
     try:
         return int(valeur)
-    except (TypeError, ValueError):
-        try:
-            return int(float(str(valeur).replace(",", ".").replace("€", "").strip()))
-        except (TypeError, ValueError):
-            return defaut
+    except (TypeError, ValueError, OverflowError):
+        return int(_nombre(valeur, defaut))
 
 
 def _nombre(valeur, defaut=None):
@@ -47,12 +45,11 @@ def _nombre(valeur, defaut=None):
         return defaut
     if isinstance(valeur, bool):
         return defaut
-    if isinstance(valeur, (int, float)):
-        return float(valeur)
     try:
-        return float(str(valeur).strip().replace(",", ".").replace("€", "").replace("%", ""))
+        n = float(str(valeur).strip().replace(",", ".").replace("€", "").replace("%", ""))
     except (TypeError, ValueError):
         return defaut
+    return n if math.isfinite(n) else defaut
 
 
 def _euros_depuis_cts(valeur):

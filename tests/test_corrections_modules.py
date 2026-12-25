@@ -1,23 +1,34 @@
 """Défauts trouvés à la relecture des modules objectifs, étiquettes, capital,
 diagnostic, rentabilité et calendrier. Hors ligne, dossiers temporaires."""
 import json
+import sqlite3
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import allocation_capital
+import argus_vinted
 import calendrier_publication
 import commandes_objectifs_etiquettes
+import crm
 import diagnostic_iphone
 import etiquettes_stock
+import fiscalite_resell
+import negociation_auto
 import objectifs_resell
+import publication_multicompte
+import rapport_nuit
 import rentabilite_horaire
+import repricing_stock
 
 
 def points(*echecs):
@@ -95,6 +106,81 @@ class Corrections(unittest.TestCase):
         p = calendrier_publication.payload_calendrier(
             self.root, inventaire=[lot], maintenant=datetime(2026, 12, 25, 8, tzinfo=calendrier_publication.FUSEAU))
         self.assertEqual(p["creneaux"][0]["jour_semaine"], "vendredi")
+
+
+class CoteArgus(unittest.TestCase):
+    """La carte Argus restait vide : rien n'enregistrait les prix vus par le chercheur."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def _vu(self, titre, euros, niche="iphone", **extra):
+        crm.noter_flux(self.root, dict(titre=titre, prix=euros * 100, niche=niche, **extra))
+
+    def test_flux_du_chercheur_alimente_l_argus(self):
+        for prix in (300, 320, 340):
+            self._vu("iPhone 13 128 Go", prix)
+        self._vu("Corsair DDR5 32 Go", 80, niche="ddr5", go=32)
+        cotes = {(m["modele"], m["capacite_go"]): m for m in argus_vinted.resume(self.root)["modeles"]}
+        self.assertEqual(set(cotes), {("iPhone 13", 128), ("DDR5 32 Go", 32)})
+        self.assertEqual(cotes["iPhone 13", 128]["echantillon"], 3)
+        self.assertEqual(cotes["iPhone 13", 128]["mediane_cts"], 32000)
+
+    def test_doublons_lots_pannes_et_vieilles_annonces_ecartes(self):
+        for _ in range(3):
+            self._vu("iPhone 13 128 Go", 300, url="https://www.vinted.fr/items/1")
+        self._vu("Lot de 3 iPhone 13 128 Go", 900)
+        self._vu("iPhone 13 128 Go écran cassé", 90)
+        self._vu("iPhone 13 128 Go bloqué iCloud", 50)
+        self._vu("iPhone 13 128 Go", 999)
+        with closing(sqlite3.connect(self.root / "crm.sqlite")) as db, db:
+            db.execute("UPDATE flux_annonces SET ts=? WHERE prix_cts=99900", (time.time() - 40 * 86400,))
+        modeles = argus_vinted.resume(self.root)["modeles"]
+        self.assertEqual([(m["echantillon"], m["mediane_cts"]) for m in modeles], [(1, 30000)])
+
+    def test_base_locale_et_flux_reunis(self):
+        argus_vinted.enregistrer_annonce(self.root, "iPhone 13", 128, "bon", 200, parti_vite=True)
+        self._vu("iPhone 13 128 Go", 300)
+        [cote] = argus_vinted.resume(self.root)["modeles"]
+        self.assertEqual((cote["echantillon"], cote["mediane_cts"], cote["p25_vente_rapide_cts"]), (2, 25000, 20000))
+
+
+class NombresEtStatuts(unittest.TestCase):
+    def test_nombres_infinis_ignores(self):
+        for module in (publication_multicompte, fiscalite_resell, repricing_stock, rapport_nuit):
+            for valeur in ("inf", "-inf", "nan", float("inf"), float("nan")):
+                with self.subTest(module=module.__name__, valeur=valeur):
+                    self.assertEqual(module._nombre(valeur, 7.0), 7.0)
+        for valeur in ("inf", "nan", "-3"):
+            with self.assertRaises(ValueError):
+                negociation_auto._euros(valeur)
+        self.assertEqual(repricing_stock._entier(float("inf"), 4), 4)
+        self.assertEqual(repricing_stock._entier("12,9 €"), 12)
+
+    def test_negociation_sans_ia_quand_elle_est_coupee(self):
+        demande = (dict(titre="DDR5 32 Go", prix_affiche=80), [], dict(decision="contre_offre", contre_offre=75, prix_plancher=70))
+        with patch.object(negociation_auto, "_appeler_chatgpt", return_value="Bonjour, 75 € et envoi le lendemain.") as appel:
+            with patch("searcher.config", return_value=dict(ia_active=False)):
+                r = negociation_auto.generer_reponse_chatgpt(*demande, message_acheteur="70 € ?")
+            self.assertEqual((r["llm"], appel.called), (False, False))
+            with patch("searcher.config", return_value=dict(ia_active=True)):
+                negociation_auto.generer_reponse_chatgpt(*demande, message_acheteur="70 € ?")
+            self.assertTrue(appel.called)
+
+    def test_annonce_jamais_dite_publiee_sans_l_etre(self):
+        with tempfile.TemporaryDirectory() as d:
+            publication_multicompte.enregistrer_compte(d, dict(alias="ram", niche="ddr5"))
+            publication_multicompte.planifier_publication(d, dict(titre="DDR5 32 Go", article_id="7", prix=80))
+            r = publication_multicompte.executer_file_publication(d, dry_run=False)
+            self.assertFalse(r["poste"])
+            [pub] = publication_multicompte.resume_multicompte(d)["file"]
+            self.assertEqual(pub["statut"], "a_publier_manuellement")
+            self.assertIn(pub["statut"], publication_multicompte.STATUTS_FILE)
+            # L'article reste réservé : il ne part pas sur un second compte.
+            with self.assertRaises(ValueError):
+                publication_multicompte.planifier_publication(d, dict(titre="DDR5 32 Go", article_id="7", prix=80))
 
 
 if __name__ == "__main__":

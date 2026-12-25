@@ -9,6 +9,7 @@ compte en pause immédiatement ; aucun contournement n'est tenté.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import time
@@ -29,6 +30,7 @@ STATUTS_FILE = (
     "en_attente",
     "en_cours",
     "simulee",
+    "a_publier_manuellement",
     "publiee",
     "annulee",
     "bloquee",
@@ -139,15 +141,16 @@ def _nombre(valeur: Any, defaut: float = 0.0) -> float:
     if valeur in (None, ""):
         return defaut
     try:
-        return float(str(valeur).strip().replace(",", ".").replace("€", ""))
+        n = float(str(valeur).strip().replace(",", ".").replace("€", ""))
     except (TypeError, ValueError):
         return defaut
+    return n if math.isfinite(n) else defaut
 
 
 def _entier(valeur: Any, defaut: int = 0) -> int:
     try:
         return int(valeur)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return defaut
 
 
@@ -556,7 +559,7 @@ def _article_deja_pris(file: dict[str, Any], article_id: str) -> dict[str, Any] 
     for pub in file.get("publications") or []:
         if pub.get("article_id") != article_id:
             continue
-        if pub.get("statut") in ("en_attente", "en_cours", "simulee", "publiee"):
+        if pub.get("statut") in ("en_attente", "en_cours", "simulee", "a_publier_manuellement", "publiee"):
             return pub
     return None
 
@@ -722,7 +725,7 @@ def prochaine_publication_prete(
             1
             for p in file.get("publications") or []
             if p.get("alias") == compte["alias"]
-            and p.get("statut") in ("simulee", "publiee")
+            and p.get("statut") in ("simulee", "a_publier_manuellement", "publiee")
             and _jour(_nombre(p.get("execute_ts") or p.get("planifie_ts"), 0.0)) == jour
         )
         if deja >= int(compte["quota_journalier_max"]):
@@ -835,7 +838,7 @@ def executer_file_publication(
         file = _charger_file(base)
         for pub in file["publications"]:
             if pub.get("id") == pret.get("id"):
-                pub["statut"] = "simulee" if dry_run else "publiee"
+                pub["statut"] = statut
                 pub["dry_run"] = dry_run
                 pub["execute_ts"] = ts
                 pub["poste"] = False
@@ -843,7 +846,7 @@ def executer_file_publication(
         file.setdefault("dernieres_publications", {})[alias] = ts
         file.setdefault("verrous", {})[article_id] = dict(
             alias=alias,
-            statut="simulee" if dry_run else "publiee",
+            statut=statut,
             depuis=ts,
         )
         _sauver_file(base, file)

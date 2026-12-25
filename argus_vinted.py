@@ -11,10 +11,11 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from filtre_iphone import detecter_modele
+from filtre_iphone import defauts_reparables, detecter_modele, detecter_stockage, red_flags
 
 ETATS = ("neuf", "tres_bon", "bon", "correct", "defectueux")
 MARGE_CIBLE_CTS = 1500
+JOURS_COTE = 30
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS annonces(
     id INTEGER PRIMARY KEY,
@@ -145,6 +146,11 @@ def argus_dynamique(root, modele, capacite_go=None, etat=None):
             rows = db.execute("SELECT prix_cts,parti_vite FROM annonces" + sql, args).fetchall()
         except sqlite3.OperationalError:
             return vide
+    return _cote(vide, rows)
+
+
+def _cote(vide, rows):
+    """Complète la fiche ``vide`` avec les prix de ``rows`` (``prix_cts``, ``parti_vite``)."""
     prix = [int(r["prix_cts"]) for r in rows if r["prix_cts"]]
     vites = [int(r["prix_cts"]) for r in rows if r["prix_cts"] and r["parti_vite"]]
     if not prix:
@@ -153,9 +159,7 @@ def argus_dynamique(root, modele, capacite_go=None, etat=None):
     p25 = _percentile(vites, 0.25) if vites else _percentile(prix, 0.25)
     reference = min(mediane, p25 if p25 is not None else mediane)
     return dict(
-        modele=str(modele or "").strip(),
-        capacite_go=int(capacite_go or 0),
-        etat=etat or None,
+        vide,
         echantillon=len(prix),
         mediane_cts=mediane,
         p25_vente_rapide_cts=p25,
@@ -333,25 +337,61 @@ def simuler_backtest(root, regles, limite=500):
     return resultat
 
 
+def _observations_flux(root, maintenant=None):
+    """Prix vus par le chercheur depuis 30 jours, prêts pour la cote.
+
+    Une annonce relevée plusieurs fois compte une fois. Les lots et les
+    téléphones en panne sont écartés : ils tireraient la médiane vers le bas.
+    """
+    from radar_tendances import capacite_ddr5, nb_pieces_lot
+
+    debut = (time.time() if maintenant is None else float(maintenant)) - JOURS_COTE * 86400
+    vus, out = set(), []
+    for ligne in _lire_flux(root, 5000):
+        titre, url = ligne.get("titre") or "", ligne.get("url") or ""
+        if not ligne.get("prix_cts") or (ligne.get("ts") or 0) < debut or (url and url in vus):
+            continue
+        vus.add(url)
+        if nb_pieces_lot(dict(titre=titre)) > 1:
+            continue
+        modele = detecter_modele(titre)
+        if modele:
+            if red_flags(titre) or defauts_reparables(titre):
+                continue
+            capacite = detecter_stockage(titre)
+        else:
+            capacite = capacite_ddr5(ligne) if ligne.get("niche") == "ddr5" else 0
+            if not capacite:
+                continue
+            modele = f"DDR5 {capacite} Go"
+        out.append(dict(modele=modele, capacite_go=capacite, prix_cts=ligne["prix_cts"], parti_vite=0))
+    return out
+
+
 def resume(root, regles=None, limite=200):
-    """Résumé argus des modèles observés, avec backtest facultatif."""
-    modeles = []
+    """Résumé argus : base locale et flux du chercheur, avec backtest facultatif."""
+    groupes = {}
+    for row in _observations_flux(root):
+        groupes.setdefault((row["modele"], row["capacite_go"]), []).append(row)
     if chemin_base(root).exists():
         with closing(sqlite3.connect(chemin_base(root), timeout=5)) as db:
             db.row_factory = sqlite3.Row
             try:
                 rows = db.execute(
-                    "SELECT DISTINCT modele,capacite_go FROM annonces ORDER BY modele"
+                    "SELECT modele,capacite_go,prix_cts,parti_vite FROM annonces"
                 ).fetchall()
             except sqlite3.OperationalError:
                 rows = []
-        vus = set()
         for row in rows:
-            cle = (row["modele"], row["capacite_go"])
-            if cle in vus:
-                continue
-            vus.add(cle)
-            modeles.append(argus_dynamique(root, row["modele"], row["capacite_go"]))
+            groupes.setdefault((row["modele"] or "", row["capacite_go"] or 0), []).append(row)
+    modeles = [
+        _cote(
+            dict(modele=modele, capacite_go=capacite, etat=None, echantillon=0, mediane_cts=None,
+                 p25_vente_rapide_cts=None, prix_max_conseille_cts=None),
+            groupes[modele, capacite],
+        )
+        for modele, capacite in sorted(groupes)
+    ]
     out = dict(modeles=modeles, backtest=None)
     if regles:
         out["backtest"] = simuler_backtest(root, regles, limite)

@@ -521,7 +521,7 @@ def calculer_progression(objectifs=None, ventes=None, maintenant=None):
     else:
         plan = (
             f"Encore {flips_restants} flip(s) au profit moyen observé de "
-            f"{profit_moyen:.2f} € pour atteindre {obj_profit:.2f} €."
+            f"{profit_moyen:.2f} € pour atteindre {obj_profit:.2f} €.".replace(".", ",", 2)
         )
 
     return dict(

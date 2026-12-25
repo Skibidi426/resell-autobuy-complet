@@ -76,7 +76,7 @@ def _euros(valeur: Any, defaut: float | None = None) -> float:
         n = float(str(valeur).strip().replace(",", ".").replace("€", "").replace(" ", ""))
     except (TypeError, ValueError) as exc:
         raise ValueError("Montant invalide.") from exc
-    if n != n or n < 0:  # NaN
+    if not 0 <= n < float("inf"):  # NaN et infini compris
         raise ValueError("Montant invalide.")
     return n
 
@@ -962,6 +962,16 @@ def _url_llm() -> str:
     return base.rstrip("/")
 
 
+def _ia_active() -> bool:
+    """Réglage ``ia_active`` de config.toml : sans lui, aucun appel IA (payant), même avec une clé."""
+    try:
+        from searcher import config
+
+        return bool(config().get("ia_active", False))
+    except Exception:
+        return False
+
+
 def _llm_configure() -> bool:
     if _cle_llm():
         return True
@@ -1081,7 +1091,7 @@ def generer_reponse_chatgpt(
         str(modele or "").strip()
         or str((regles or {}).get("modele") or MODELE_DEFAUT)
     )
-    llm_autorise = bool((regles or {}).get("llm_actif", True))
+    llm_autorise = bool((regles or {}).get("llm_actif", True)) and _ia_active()
     brut = None
     if llm_autorise:
         brut = _appeler_chatgpt(construit["prompt"], modele_effectif)

@@ -630,11 +630,12 @@ for (const s of STATUTS) {
 $('s-statut').onchange = () => loadView(true);
 let dragId = null;
 async function loadStock() {
-  const [rows, o, kan, rp, sc] = await settle([
+  const [rows, o, kan, rp, sc, rh] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
     api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
-    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : ''))
+    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire')
   ]);
+  renderRentabilite(rh);
   const veille = renderVeilleStock(rp);
   renderSuiviColis(sc, rows || S.inventaire);
   if (!rows) throw Error('Inventaire indisponible');
@@ -707,6 +708,7 @@ async function loadStock() {
       h('td', {}, badge(STATUT_LABEL[x.statut] || x.statut, STATUT_TONE[x.statut]), veille.badges(x)),
       h('td', { class: 'num' }, h('span', { class: tone(m), text: signe(m) }), vendu ? '' : h('small', { class: 'muted', text: ' latente' })),
       h('td', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn ghost sm', title: 'Étiquette avec code-barres', on: { click: () => ouvrirEtiquette(x) } }, icon('receipt'), 'Étiquette'),
         h('button', { type: 'button', class: 'btn ghost sm', title: 'Éditer', on: { click: () => ouvrirDeal(x) } }, icon('edit'), 'Éditer'),
         boutonConfirm('Supprimer', async () => { await api('api/crm/inventaire/' + x.id, undefined, 'DELETE'); toast('Deal supprimé'); loadView(true); }))
     );
@@ -914,7 +916,8 @@ $('deal-form').onsubmit = async e => {
    Studio revente
    ===================================================================== */
 async function loadRevente() {
-  const [deals, brouillons, ia] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut')]);
+  const [deals, brouillons, ia, cal] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut'), api('api/revente/calendrier')]);
+  renderCalendrier(cal);
   if (deals) {
     S.inventaire = deals;
     const sel = $('rv-deal'), garde = sel.value;
@@ -1045,7 +1048,8 @@ $('rv-studio').onclick = () => {
    Argus & réparation
    ===================================================================== */
 async function loadArgus() {
-  const [argus, couts, pieces] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8')]);
+  const [argus, couts, pieces, diag] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8'), api('api/reparation/diagnostics')]);
+  renderDiagnostics(diag);
   if (pieces) { PC.data = pieces; renderPieces(pieces); }
   const box = $('argus');
   const mods = (argus && argus.modeles) || [];
@@ -1264,7 +1268,9 @@ async function loadCroissance() {
   }
   // Le radar relit l'historique CRM : inutile de le recalculer à chaque frappe des paramètres.
   const radarFrais = Date.now() - RADAR.at > 30000;
-  const [sim, op, radar] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null)]);
+  const [sim, op, radar, ob] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')]);
+  renderObjectifs(ob);
+  await chargerCapital().catch(() => renderCapital(null));
   if (sim) renderCroissance(sim);
   if (op) renderOpportunites(op);
   if (radar) { RADAR.at = Date.now(); renderRadar(radar); }
@@ -1403,6 +1409,247 @@ function renderRadar(r) {
       h('td', { class: 'num dim', text: x.heure !== undefined && x.heure !== null ? hh(x.heure) + ' h' : '—', title: x.horodatage ? new Date(x.horodatage).toLocaleString('fr-FR') : '' }),
       h('td', { class: 'row-actions' }, boutonOuvrir(x.url)));
   }));
+}
+
+/* =====================================================================
+   Objectifs, capital, temps, contrôle iPhone, étiquettes, calendrier
+   ===================================================================== */
+const NICHES_CAPITAL = { ram_ddr5: 'RAM DDR5', iphone_repare: 'iPhone', autre: 'Autre' };
+const OBJECTIFS = {
+  objectif_profit_net: ['Profit net', 'profit_net_eur', 'profit_net_pct', eur],
+  objectif_ca: ['Chiffre d’affaires', 'ca_eur', 'ca_pct', eur],
+  objectif_flips: ['Ventes', 'flips', 'flips_pct', num],
+  objectif_roi_pct: ['ROI', 'roi_pct', 'roi_pct', pct]
+};
+const RYTHMES = { avance: ['En avance', 'ok'], dans_les_temps: ['Dans les temps', 'ok'], retard: ['En retard', 'warn'] };
+const OB = { data: null };
+function renderObjectifs(o) {
+  const box = $('ob-jauges'), st = $('ob-statut');
+  if (!o) { box.replaceChildren(empty('Objectifs illisibles pour le moment.')); $('ob-plan').textContent = ''; st.hidden = true; return; }
+  OB.data = o;
+  const but = o.objectifs || {}, fait = o.realise || {}, pr = o.progression || {}, proj = o.projection || {};
+  const mois = new Date(o.mois + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  $('ob-sub').textContent = mois + ' · jour ' + num(o.jour) + ' sur ' + num(o.jours_dans_mois);
+  const suivis = Object.entries(OBJECTIFS).filter(([k]) => Number(but[k]) > 0);
+  const rythme = suivis.length ? RYTHMES[(o.rythme || {}).statut] : null;
+  st.hidden = !rythme;
+  if (rythme) { st.className = 'badge ' + rythme[1]; st.textContent = rythme[0]; }
+  if (!suivis.length) {
+    box.replaceChildren(empty('Aucun objectif fixé. Ce mois-ci : ' + num(fait.flips) + ' vente(s), ' + eur(fait.profit_net_eur) + ' de profit net.'));
+    $('ob-plan').textContent = 'Fixe un objectif pour voir si tu es en avance ou en retard.';
+    return;
+  }
+  // Le trait marque où il faudrait en être aujourd'hui (le ROI, lui, ne se cumule pas).
+  const attendu = Math.round((Number(o.fraction_ecoulee) || 0) * 100);
+  box.replaceChildren(...suivis.map(([k, [lab, cle, clePct, fmt]]) => C.gauge({
+    label: lab, value: Math.max(0, Number(pr[clePct]) || 0), display: pct(pr[clePct]), tone: '',
+    marks: k === 'objectif_roi_pct' ? [] : [attendu],
+    foot: [fmt(fait[cle]) + ' sur ' + fmt(but[k]), k === 'objectif_roi_pct' ? '' : 'fin de mois à ce rythme : ' + fmt(k === 'objectif_flips' ? Math.round(proj[cle] || 0) : proj[cle])].filter(Boolean)
+  })));
+  $('ob-plan').textContent = Number(but.objectif_profit_net) > 0 ? (o.plan_action || {}).texte || '' : 'Ajoute un objectif de profit net pour savoir combien de ventes il te reste à faire.';
+}
+$('ob-edit').onclick = async () => {
+  // Sans les valeurs actuelles, enregistrer effacerait les objectifs déjà fixés.
+  if (!OB.data) renderObjectifs(await api('api/objectifs/progression').catch(() => null));
+  if (!OB.data) return toast('Objectifs illisibles pour le moment.');
+  const f = $('ob-form'), but = (OB.data || {}).objectifs || {}; f.reset();
+  const out = f.querySelector('output'); out.textContent = ''; out.className = '';
+  for (const k of Object.keys(OBJECTIFS)) f.elements[k].value = Number(but[k]) > 0 ? String(but[k]).replace('.', ',') : '';
+  $('ob-modal').showModal();
+};
+$('ob-close').onclick = $('ob-x').onclick = () => $('ob-modal').close();
+$('ob-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output'), corps = {};
+  for (const [k, [lab]] of Object.entries(OBJECTIFS)) {
+    const n = euros(f.elements[k].value);
+    if (n !== null && (isNaN(n) || n < 0)) { out.textContent = lab + ' : nombre invalide'; out.className = 'bad'; return; }
+    corps[k] = n === null ? 0 : n;
+  }
+  try {
+    await api('api/objectifs/definir', corps);
+    $('ob-modal').close();
+    toast('Objectifs du mois enregistrés');
+    renderObjectifs(await api('api/objectifs/progression'));
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
+
+/* Répartition du capital (/api/capital/allocation) : un conseil, jamais un ordre d'achat. */
+function renderCapital(a) {
+  if (!a) { $('al-kpis').replaceChildren(); $('al-parts').replaceChildren(empty('Calcul impossible pour le moment.')); $('al-plan').replaceChildren(); $('al-alertes').replaceChildren(); $('al-count').textContent = ''; return; }
+  const t = a.tresorerie || {}, r = a.repartition || {}, ni = a.niches || {}, plan = (a.plan_achat || {}).achats || [], al = a.alertes || [];
+  $('al-budget').placeholder = nf.format(t.budget_libre_eur || 0);
+  $('al-kpis').replaceChildren(
+    tile('Argent disponible', eur(t.budget_libre_eur), $('al-budget').value.trim() ? 'montant saisi' : 'budget du jour par défaut'),
+    tile('Capital en stock', eur(t.capital_immobilise_eur), num(a.stock_nb) + ' article(s) non vendus'),
+    tile('Qui dort > 14 j', eur(t.capital_dormant_eur), 'à baisser ou à republier', { cls: t.capital_dormant_eur ? 'neg' : '' }),
+    tile('À garder de côté', eur(t.reserve_securite_eur), 'pièces, frais, imprévus'),
+    tile('Liquidité', num(a.indice_liquidite) + ' / 100', '100 = tout tourne bien', { cls: a.indice_liquidite < 40 ? 'neg' : '' })
+  );
+  const lignes = Object.keys(r.budgets_eur || {}).map((k, i) => {
+    const s = ni[k] || {};
+    return { label: NICHES_CAPITAL[k] || k, value: r.budgets_eur[k], display: eur(r.budgets_eur[k]), color: i ? 'var(--series-2)' : 'var(--series-1)', tip: [
+      { label: 'Part', value: pct((r.parts || {})[k]) },
+      { label: s.roi_observe ? 'ROI de tes ventes' : 'ROI supposé (pas de vente)', value: pct(s.roi_pct) },
+      { label: s.rotation_observee ? 'Rotation observée' : 'Rotation supposée', value: nf.format(s.rotation_jours || 0) + ' j' }
+    ] };
+  });
+  $('al-parts').replaceChildren(t.budget_investissable_eur > 0 ? C.hbars(lignes) : empty('Rien à investir : garde ce qu’il te reste pour les pièces et les frais.'));
+  $('al-sub').textContent = eur(t.budget_investissable_eur) + ' à investir';
+  $('al-plan').replaceChildren(plan.length
+    ? h('div', { class: 'mini' }, plan.map(p => h('div', {}, h('strong', { text: p.rang + '. ' + (NICHES_CAPITAL[p.niche] || p.niche) }), h('small', { text: p.motif || '' }), h('span', { class: 'num', text: eur(p.budget_max_unitaire_eur) + ' max' }))))
+    : empty('Pas assez pour un achat aujourd’hui.'));
+  const urgent = al.some(x => x.niveau === 'urgent');
+  $('al-count').className = 'badge ' + (urgent ? 'bad' : al.length ? 'warn' : 'ok');
+  $('al-count').textContent = al.length ? num(al.length) + ' point(s)' : 'Rien à signaler';
+  $('al-alertes').replaceChildren(al.length
+    ? h('div', { class: 'mini' }, al.map(x => h('div', {}, h('strong', { class: 'wrap', text: x.message }), (x.articles || []).length ? h('small', { text: x.articles.slice(0, 4).map(z => z.titre + ' (' + Math.round(z.jours_en_stock) + ' j)').join(' · ') }) : null)))
+    : empty('Stock équilibré, rien ne dort.'));
+}
+async function chargerCapital() {
+  const v = euros($('al-budget').value);
+  if (v !== null && (isNaN(v) || v < 0)) return toast('Argent disponible : nombre invalide');
+  renderCapital(await api('api/capital/allocation' + (v === null ? '' : '?budget_libre=' + v)));
+}
+$('al-budget').onchange = () => chargerCapital().catch(err => toast(err.message));
+
+/* Gain par heure (/api/rentabilite/horaire) : durée saisie, sinon durée type. */
+const TRAVAUX = { ram_ddr5: 'RAM DDR5', iphone_batterie: 'iPhone · batterie', iphone_ecran: 'iPhone · écran', iphone_vitre_arriere: 'iPhone · vitre arrière', iphone_complet: 'iPhone · complet', autre: 'Autre' };
+function renderRentabilite(p) {
+  const tb = $('rh-table').querySelector('tbody');
+  if (!p) { $('rh-kpis').replaceChildren(); return emptyRow(tb, 6, 'Calcul impossible pour le moment.'); }
+  const g = p.global || {}, ventes = p.ventes || [], best = (p.classement_niches || [])[0];
+  const saisis = ventes.filter(v => v.source_temps === 'saisie_reelle').length;
+  $('rh-kpis').replaceChildren(
+    tile('Gain par heure', g.nb_ventes ? eur(g.taux_horaire_net) : '—', 'profit ÷ temps passé', { cls: tone(g.taux_horaire_net) }),
+    tile('Après URSSAF', g.nb_ventes ? eur(g.taux_horaire_net_net) : '—', 'cotisations ' + pct((p.taux_urssaf || 0) * 100) + ' du CA', { cls: tone(g.taux_horaire_net_net) }),
+    tile('Temps passé', g.nb_ventes ? duree(g.minutes * 60) : '—', num(saisis) + ' durée(s) saisie(s) sur ' + num(ventes.length)),
+    tile('Le plus rentable', best ? NICHES_CAPITAL[best.niche] || best.niche : '—', best ? eur(best.taux_horaire_net_net) + ' par heure' : 'aucune vente')
+  );
+  if (!ventes.length) return emptyRow(tb, 6, 'Le calcul démarre à ta première vente.');
+  tb.replaceChildren(...ventes.slice(0, 15).map(v => {
+    const mesure = v.source_temps === 'saisie_reelle';
+    const champ = h('input', { class: 'w-min', inputmode: 'numeric', value: String(v.minutes), 'aria-label': 'Minutes passées sur ' + v.titre });
+    champ.onchange = async () => {
+      champ.disabled = true;
+      try {
+        await api('api/rentabilite/temps', { lot_id: v.id, minutes: champ.value.trim(), type_reparation: v.type_reparation });
+        toast('Temps enregistré · ' + v.titre);
+        renderRentabilite(await api('api/rentabilite/horaire'));
+      } catch (err) { toast(err.message); champ.disabled = false; champ.value = String(v.minutes); }
+    };
+    return h('tr', {},
+      h('td', { class: 'title', text: v.titre, title: v.titre }),
+      h('td', { class: 'dim', text: TRAVAUX[v.type_reparation] || v.type_reparation }),
+      h('td', {}, champ, ' ', badge(mesure ? 'saisi' : 'durée type', mesure ? 'ok' : 'neutral')),
+      h('td', { class: 'num ' + tone(v.profit_net_eur), text: signeE(v.profit_net_eur) }),
+      h('td', { class: 'num', text: eur(v.taux_horaire_net) }),
+      h('td', { class: 'num' }, h('b', { text: eur(v.taux_horaire_net_net) })));
+  }));
+}
+
+/* Étiquettes (/api/stock/etiquette.svg et .html) */
+const codeLot = id => 'RSL-' + String(id).padStart(4, '0');
+function ouvrirEtiquette(x) {
+  const svg = '/api/stock/etiquette.svg?code=' + encodeURIComponent(codeLot(x.id));
+  $('et-titre').textContent = codeLot(x.id) + ' · ' + (x.titre || '');
+  $('et-apercu').src = svg;
+  $('et-fiche').onclick = () => window.open('/api/stock/etiquette.html?id=' + encodeURIComponent(x.id), '_blank', 'noopener');
+  $('et-svg').onclick = () => telecharger(svg, codeLot(x.id) + '.svg');
+  $('et-modal').showModal();
+}
+$('et-x').onclick = () => $('et-modal').close();
+
+/* Contrôle qualité iPhone (/api/reparation/diagnostics) */
+const COSMETIQUES = { excellent: 'Comme neuf', tres_bon: 'Très bon', bon: 'Bon', correct: 'Correct', use: 'Usé' };
+const DG = { data: null };
+function renderDiagnostics(p) {
+  const tb = $('dg-table').querySelector('tbody');
+  if (!p) { $('dg-kpis').replaceChildren(); return emptyRow(tb, 8, 'Contrôles illisibles pour le moment.'); }
+  DG.data = p;
+  const g = p.grades || {}, libelles = new Map((p.points_controle || []).map(x => [x.cle, x.libelle]));
+  $('dg-kpis').replaceChildren(
+    tile('Contrôlés', num(p.nb), num((p.points_controle || []).length) + ' points par téléphone'),
+    tile('Prêts à vendre', num(p.nb_prets), 'aucun point bloquant', { cls: p.nb_prets ? 'pos' : '' }),
+    tile('À reprendre', num(p.nb_a_reprendre), 'vente suspendue', { cls: p.nb_a_reprendre ? 'neg' : '' }),
+    tile('Grades', ['A+', 'A', 'B', 'C'].map(k => num(g[k] || 0)).join(' · '), 'A+ · A · B · C')
+  );
+  $('dg-sub').textContent = 'les défauts trouvés sont écrits dans le texte d’annonce';
+  if (!p.diagnostics.length) return emptyRow(tb, 8, 'Aucun téléphone contrôlé. Teste-le avant de le mettre en vente : tu évites les retours et les litiges.');
+  tb.replaceChildren(...p.diagnostics.map(d => {
+    const pret = d.statut === 'pret_revente', rates = Object.entries(d.points || {}).filter(([, ok]) => !ok).map(([k]) => libelles.get(k) || k);
+    return h('tr', { class: pret ? null : 'has-alert' },
+      h('td', { class: 'title' }, d.modele, d.reference_lot ? h('small', { class: 'muted', text: ' #' + d.reference_lot }) : null),
+      h('td', { class: 'mono', text: d.identifiant || '—' }),
+      h('td', { class: 'num', text: pct(d.batterie_pct) }),
+      h('td', {}, badge(d.grade, /^A/.test(d.grade) ? 'ok' : d.grade === 'B' ? 'accent' : 'warn')),
+      h('td', { class: 'num', text: num(d.nb_points_ok) + ' / ' + num(libelles.size) }),
+      h('td', { class: 'dim', title: rates.join(' · '), text: rates.length ? rates.slice(0, 2).join(' · ') + (rates.length > 2 ? ' · +' + (rates.length - 2) : '') : 'rien' }),
+      h('td', {}, badge(pret ? 'Prêt à vendre' : 'À reprendre', pret ? 'ok' : 'bad')),
+      h('td', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn ghost sm', title: 'Ouvrir le certificat imprimable', on: { click: () => window.open('/api/reparation/diagnostics/fiche.html?id=' + encodeURIComponent(d.id), '_blank', 'noopener') } }, icon('external'), 'Certificat'),
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Copier le texte d’annonce', 'aria-label': 'Copier le texte d’annonce de ' + d.modele, on: { click: () => copier(d.texte_vinted || '', 'Texte d’annonce copié') } }, icon('copy')),
+        h('button', { type: 'button', class: 'btn ghost sm icon-only', title: 'Modifier le contrôle', 'aria-label': 'Modifier le contrôle de ' + d.modele, on: { click: () => ouvrirDiagnostic(d) } }, icon('edit'))));
+  }));
+}
+async function ouvrirDiagnostic(d) {
+  const f = $('dg-form'), p = DG.data;
+  if (!p) return toast('Contrôles illisibles pour le moment.');
+  const lots = await api('api/crm/inventaire?niche=iphone').catch(() => []);
+  $('dg-modele').replaceChildren(...p.modeles.map(m => h('option', { value: m, text: m })));
+  $('dg-cosmetique').replaceChildren(...p.cosmetiques.map(k => h('option', { value: k, text: COSMETIQUES[k] || k })));
+  $('dg-lot').replaceChildren(h('option', { value: '', text: 'Aucun' }), ...lots.filter(x => x.statut !== 'annule').map(x => h('option', { value: String(x.id), text: '#' + x.id + ' · ' + x.titre })));
+  $('dg-points').replaceChildren(h('legend', { text: 'Points testés et conformes' }), ...p.points_controle.map(x => h('label', { class: 'check' }, h('input', { type: 'checkbox', name: x.cle }), ' ' + x.libelle, x.bloquant ? h('small', { class: 'muted', text: ' bloquant' }) : null)));
+  f.reset();
+  const out = f.querySelector('output'); out.textContent = ''; out.className = '';
+  f.dataset.id = d ? d.id : '';
+  f.elements.modele.value = d ? d.modele : p.modeles.includes('iPhone 13') ? 'iPhone 13' : p.modeles[0];
+  f.elements.etat_cosmetique.value = d ? d.etat_cosmetique : 'bon';
+  if (d) {
+    // Un article supprimé du CRM reste rattaché au contrôle.
+    if (d.reference_lot && !lots.some(x => String(x.id) === String(d.reference_lot))) $('dg-lot').append(h('option', { value: d.reference_lot, text: d.reference_lot }));
+    for (const k of ['reference_lot', 'identifiant', 'batterie_pct', 'notes']) f.elements[k].value = d[k] ?? '';
+    for (const x of p.points_controle) f.elements[x.cle].checked = !!(d.points || {})[x.cle];
+  }
+  $('dg-modal').showModal();
+}
+$('dg-add').onclick = () => ouvrirDiagnostic(null);
+$('dg-close').onclick = $('dg-x').onclick = () => $('dg-modal').close();
+$('dg-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output'), corps = { points: {} };
+  for (const k of ['modele', 'reference_lot', 'identifiant', 'batterie_pct', 'etat_cosmetique', 'notes']) corps[k] = f.elements[k].value.trim();
+  for (const x of DG.data.points_controle) corps.points[x.cle] = f.elements[x.cle].checked;
+  if (f.dataset.id) corps.id = f.dataset.id;
+  out.textContent = ''; out.className = '';
+  try {
+    const r = await api('api/reparation/diagnostics/enregistrer', corps);
+    $('dg-modal').close();
+    toast(r.modele + ' · grade ' + r.grade + (r.statut === 'pret_revente' ? ' · prêt à vendre' : ' · à reprendre avant la vente'));
+    renderDiagnostics(await api('api/reparation/diagnostics'));
+  } catch (err) { out.textContent = err.message; out.className = 'bad'; }
+};
+
+/* Calendrier de publication (/api/revente/calendrier) : des horaires conseillés, rien n'est publié. */
+function renderCalendrier(p) {
+  const box = $('cp-semaine');
+  if (!p) { box.replaceChildren(empty('Calendrier illisible pour le moment.')); $('cp-note').textContent = ''; return; }
+  const reste = (p.non_places || []).length;
+  $('cp-sub').textContent = num(p.nb_creneaux) + ' annonce(s) à placer sur 7 jours';
+  $('cp-note').textContent = 'Heures où Vinted est le plus fréquenté, ' + num(p.max_publications_jour) + ' par jour au plus, espacées de ' + num(p.espacement_min_min) + ' min.' + (reste ? ' ' + num(reste) + ' article(s) de plus la semaine d’après.' : '') + ' Clique sur un créneau pour préparer l’annonce.';
+  if (!p.nb_creneaux) { box.replaceChildren(empty('Rien à publier : aucun article reçu, et aucune annonce en ligne depuis plus de ' + num(p.jours_republication) + ' jours.')); return; }
+  box.replaceChildren(...p.planning.map((j, i) => h('div', { class: 'day' + (i ? '' : ' today') },
+    h('small', { text: i ? new Date(j.date + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : 'Aujourd’hui' }),
+    j.creneaux.map(c => h('button', { type: 'button', class: 'slot' + (c.action === 'republication' ? ' again' : ''), title: c.titre, on: { click: () => preparerAnnonce(c.article_id) } },
+      h('b', { text: c.heure }), h('span', { text: c.titre }), h('small', { text: c.action === 'republication' ? 'à republier · ' + Math.round(c.jours_en_ligne) + ' j' : 'à publier' }))))));
+}
+function preparerAnnonce(id) {
+  const sel = $('rv-deal');
+  sel.value = String(id);
+  if (!sel.value) return toast('Article introuvable dans le CRM');
+  sel.onchange();
+  $('view-revente').scrollIntoView({ block: 'start' });
+  $('rv-generer').focus({ preventScroll: true });
 }
 
 /* =====================================================================
@@ -1968,6 +2215,9 @@ function commandes() {
     { groupe: 'Actions', label: 'Enregistrer un dossier litige Vinted', icone: 'shield', run: () => { go('alertes'); ouvrirLitige(null); } },
     { groupe: 'Actions', label: 'Créer un backup vérifié SHA-256', icone: 'shield', run: () => { go('alertes'); $('bk-creer').click(); } },
     { groupe: 'Actions', label: 'Entrée / sortie de pièce iPhone', icone: 'argus', run: () => { go('argus'); setTimeout(() => $('pc-quantite').focus(), 50); } },
+    { groupe: 'Actions', label: 'Fixer mes objectifs du mois', icone: 'trend', run: () => { go('croissance'); $('ob-edit').click(); } },
+    { groupe: 'Actions', label: 'Contrôler un iPhone avant revente', icone: 'check', run: async () => { go('argus'); if (!DG.data) renderDiagnostics(await api('api/reparation/diagnostics').catch(() => null)); ouvrirDiagnostic(null); } },
+    { groupe: 'Actions', label: 'Calendrier de publication', icone: 'studio', run: () => { go('revente'); setTimeout(() => $('calendrier').scrollIntoView({ block: 'start' }), 50); } },
     { groupe: 'Actions', label: 'Radar tendances & heures d’or', icone: 'trend', run: () => { go('croissance'); setTimeout(() => $('radar').scrollIntoView({ block: 'start' }), 50); } },
     { groupe: 'Actions', label: 'Pause d’urgence Autocop', icone: 'pause', run: () => $('pause-autocop').click() },
     { groupe: 'Actions', label: 'Reprendre les règles Autocop', icone: 'play', run: () => $('reprendre-autocop').click() },

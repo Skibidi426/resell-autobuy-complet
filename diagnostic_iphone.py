@@ -622,6 +622,11 @@ def lister_diagnostics(root=None, chemin=None, maintenant=None):
 def payload_diagnostics(root, cfg=None, query=None, chemin=None, maintenant=None):
     cfg = cfg or {}
     payload = lister_diagnostics(root, chemin=chemin, maintenant=maintenant)
+    payload["modeles"] = list(MODELES)
+    payload["cosmetiques"] = list(COSMETIQUES)
+    payload["points_controle"] = [
+        dict(cle=cle, libelle=LIBELLES_POINTS[cle], bloquant=cle in POINTS_BLOQUANTS) for cle in POINTS
+    ]
     payload["dry_run"] = bool(cfg.get("dry_run", True))
     payload["source_annonces"] = str(cfg.get("source_annonces", "dossier"))
     payload["autocop"] = bool(cfg.get("autocop", False))

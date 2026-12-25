@@ -505,7 +505,7 @@ def _alertes(indice, stock_items, maintenant, reserve, budget_libre, stats, capi
                 niveau="attention",
                 message=(
                     "La trésorerie libre ne couvre pas la réserve de sécurité "
-                    f"recommandée ({_arrondi(reserve):.2f} €)."
+                    f"recommandée ({_arrondi(reserve):.2f} €).".replace(".", ",", 1)
                 ),
             )
         )

@@ -938,6 +938,58 @@ class RoutesVague4(Routes):
         self.assertTrue(any("SHA-256" in e for e in s0["erreurs"]))
 
 
+class ContratVague5(unittest.TestCase):
+    """Objectifs, capital, temps, contrôle iPhone, étiquettes, calendrier."""
+
+    def setUp(self):
+        self.html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        self.js = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.css = (STATIC / "stripe.css").read_text(encoding="utf-8")
+
+    def _cles(self, nom):
+        corps = self.js.split("const " + nom + " = {", 1)[1].split("};", 1)[0]
+        return re.findall(r"(?:^|[\s,{])([a-z0-9_]+): ", corps)
+
+    def test_ids_presents_et_branches(self):
+        ids = [i for i in _tableau().ids if re.match(r"(ob|al|rh|dg|et|cp)-", i)]
+        self.assertGreater(len(ids), 35)
+        for i in ids:
+            with self.subTest(id=i):
+                self.assertRegex(self.js, r"['#]" + re.escape(i) + r"\b", "élément jamais branché par app.js")
+
+    def test_blocs_dans_les_bonnes_vues(self):
+        for vue, ids in dict(croissance=("ob-jauges", "al-parts"), stock=("rh-table",), argus=("dg-table",), revente=("cp-semaine",)).items():
+            bloc = self.html.split('id="view-' + vue + '"', 1)[1].split("</section>", 1)[0]
+            for i in ids:
+                self.assertIn('id="' + i + '"', bloc)
+
+    def test_listes_alignees_sur_les_modules(self):
+        import allocation_capital
+        import diagnostic_iphone
+        import objectifs_resell
+        import rentabilite_horaire
+
+        self.assertEqual(self._cles("OBJECTIFS"), list(objectifs_resell.CLES_OBJECTIFS))
+        self.assertEqual(self._cles("TRAVAUX"), list(rentabilite_horaire.TYPES_REPARATION))
+        self.assertEqual(self._cles("COSMETIQUES"), list(diagnostic_iphone.COSMETIQUES))
+        self.assertEqual(self._cles("NICHES_CAPITAL"), list(rentabilite_horaire.NICHES))
+        self.assertLessEqual(set(allocation_capital.NICHES), set(self._cles("NICHES_CAPITAL")))
+        p = diagnostic_iphone.payload_diagnostics(ROOT / "dossier-absent")
+        self.assertEqual([x["cle"] for x in p["points_controle"]], list(diagnostic_iphone.POINTS))
+        self.assertEqual({x["cle"] for x in p["points_controle"] if x["bloquant"]}, set(diagnostic_iphone.POINTS_BLOQUANTS))
+
+    def test_aucun_achat_declenche_depuis_ces_ecrans(self):
+        bloc = self.js.split("Objectifs, capital, temps, contrôle iPhone", 1)[1].split("/* =====", 1)[0]
+        for interdit in ("autocop/", "checkout", "api/acheter", "innerHTML", "vinted.fr"):
+            with self.subTest(interdit=interdit):
+                self.assertNotIn(interdit, bloc)
+        self.assertIn("l'autobuy et l'autocop gardent leurs propres règles", self.html)
+
+    def test_styles_par_jetons(self):
+        bloc = self.css.split("/* ---------- Objectifs, capital", 1)[1].split("/* ---------- Dialogues", 1)[0]
+        self.assertEqual(re.findall(r"#[0-9A-Fa-f]{3,8}\b", bloc), [])
+
+
 class ContratVague4(unittest.TestCase):
     """Contrat DOM / JS / CSS des blocs pièces, radar, litiges et backups."""
 
