@@ -262,7 +262,11 @@ async def watch(client, engine, start, channel):
                 if engine.autocop_actif():
                     if x.get("auto_eligible"):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
-                    if x.get("motif") or x.get("blocage_autocop"):
+                    if (
+                        x.get("motif")
+                        or x.get("blocage_autocop")
+                        or x.get("confirmation_manuelle_vendeur")
+                    ):
                         continue
                     from achat import eligible_autocop_seuil
 
@@ -282,11 +286,28 @@ async def watch(client, engine, start, channel):
                             None,
                         )
                         if regle and engine.panneaux is not None:
-                            resultat = await engine.executer_autocop(
-                                x, regle=regle, etat=etat,
-                                panneaux=engine.panneaux,
-                            )
-                            if resultat and engine.trace:
+                            try:
+                                resultat = await engine.executer_autocop(
+                                    x, regle=regle, etat=etat,
+                                    panneaux=engine.panneaux,
+                                )
+                            except TimeoutError:
+                                LOG.warning("Timeout autocop (pilote) pour %s", x.get("id"))
+                                engine.pending = False
+                                resultat = (
+                                    "Délai du parcours dépassé. Vérifie Edge. "
+                                    "Aucun nouvel essai automatique."
+                                )
+                                try:
+                                    await engine.alerter_urgence(resultat)
+                                except Exception:
+                                    pass
+                            if resultat is None:
+                                LOG.info(
+                                    "Autocop abort silencieux (pilote) annonce %s",
+                                    x.get("id"),
+                                )
+                            elif engine.trace:
                                 try:
                                     await engine.trace(x["titre"], x["prix"], str(resultat))
                                 except discord.HTTPException as exc:
@@ -320,19 +341,38 @@ async def watch(client, engine, start, channel):
                                 and engine.panneaux is not None
                             ):
                                 programmable = dict(dec.regle, programmable=True)
-                                resultat = await engine.executer_autocop(
-                                    x, regle=programmable, etat=etat,
-                                    panneaux=engine.panneaux,
-                                )
-                                if resultat:
+                                try:
+                                    resultat = await engine.executer_autocop(
+                                        x, regle=programmable, etat=etat,
+                                        panneaux=engine.panneaux,
+                                    )
+                                except TimeoutError:
+                                    LOG.warning("Timeout autocop (règle) pour %s", x.get("id"))
+                                    engine.pending = False
+                                    resultat = (
+                                        "Délai du parcours dépassé. Vérifie Edge. "
+                                        "Aucun nouvel essai automatique."
+                                    )
                                     try:
-                                        noter_achat_regle(
-                                            engine.root,
-                                            dec.regle.get("id"),
-                                            (x.get("prix") or 0) / 100,
-                                        )
+                                        await engine.alerter_urgence(resultat)
                                     except Exception:
                                         pass
+                                if resultat is None:
+                                    LOG.info(
+                                        "Autocop abort silencieux (règle) annonce %s",
+                                        x.get("id"),
+                                    )
+                                elif resultat:
+                                    paiement_ok = str(resultat).startswith("Paiement demandé")
+                                    if paiement_ok:
+                                        try:
+                                            noter_achat_regle(
+                                                engine.root,
+                                                dec.regle.get("id"),
+                                                (x.get("prix") or 0) / 100,
+                                            )
+                                        except Exception:
+                                            pass
                                     if engine.trace:
                                         try:
                                             await engine.trace(x["titre"], x["prix"], str(resultat))

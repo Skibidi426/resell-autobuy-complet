@@ -167,14 +167,25 @@ def _etat_vide(jour, cfg=None) -> dict:
         ),
         autocops=[],
         checkouts=[],
+        tentatives=[],
         pause_jusqu=0.0,
         pause_motif="",
         dernier_checkout_ts=0.0,
+        corrompu=False,
+        erreur_quota="",
     )
 
 
+def _quota_corrompu(jour, cfg, motif) -> dict:
+    etat = _etat_vide(jour, cfg)
+    etat["corrompu"] = True
+    etat["erreur_quota"] = str(motif or "Quota autocop illisible")
+    LOG.error("%s — achats automatiques bloqués (fail-closed)", etat["erreur_quota"])
+    return etat
+
+
 def charger_quota(root, cfg=None, maintenant=None) -> dict:
-    """Lit le compteur du jour. Fichier absent ou autre jour → état vide."""
+    """Lit le compteur du jour. Fichier absent → état vide. Illisible → fail-closed."""
     jour = jour_local(maintenant)
     cfg = cfg or {}
     chemin = chemin_quota(root)
@@ -184,10 +195,9 @@ def charger_quota(root, cfg=None, maintenant=None) -> dict:
     except FileNotFoundError:
         return etat
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        LOG.warning("Quota autocop illisible, reprise à zéro prudente")
-        return etat
+        return _quota_corrompu(jour, cfg, "Quota autocop illisible ou JSON corrompu")
     if not isinstance(brut, dict):
-        return etat
+        return _quota_corrompu(jour, cfg, "Quota autocop invalide (objet JSON attendu)")
     if str(brut.get("jour") or "") != jour:
         # Nouveau jour local : on conserve seulement la limite confirmée.
         limite = brut.get("max_autocops_par_jour", etat["max_autocops_par_jour"])
@@ -200,6 +210,7 @@ def charger_quota(root, cfg=None, maintenant=None) -> dict:
     etat["max_checkouts_par_jour"] = etat["max_autocops_par_jour"]
     etat["autocops"] = [x for x in (brut.get("autocops") or []) if isinstance(x, dict)]
     etat["checkouts"] = [x for x in (brut.get("checkouts") or []) if isinstance(x, dict)]
+    etat["tentatives"] = [x for x in (brut.get("tentatives") or []) if isinstance(x, dict)]
     try:
         etat["pause_jusqu"] = float(brut.get("pause_jusqu") or 0)
     except (TypeError, ValueError):
@@ -213,9 +224,25 @@ def charger_quota(root, cfg=None, maintenant=None) -> dict:
 
 
 def sauver_quota(root, etat) -> None:
+    if isinstance(etat, dict) and etat.get("corrompu"):
+        LOG.error("Refus d'écraser un quota autocop corrompu")
+        return
     chemin = chemin_quota(root)
     Path(root).mkdir(parents=True, exist_ok=True)
     ecrire_json(chemin, etat, indent=2)
+
+
+def quota_est_corrompu(root, cfg=None, maintenant=None) -> bool:
+    return bool(charger_quota(root, cfg, maintenant).get("corrompu"))
+
+
+def max_tentatives_jour(cfg=None) -> int:
+    cfg = cfg or {}
+    try:
+        n = int(cfg.get("max_tentatives_autocop_jour", 6))
+    except (TypeError, ValueError):
+        n = 6
+    return max(0, min(30, n))
 
 
 def limite_autocop_jour(root, cfg=None, maintenant=None) -> int:
@@ -264,6 +291,17 @@ def autoriser_autocop_journalier(root, cfg=None, annonce=None, maintenant=None) 
     etat = charger_quota(root, cfg, maintenant)
     limite = borner_limite_autocop(etat.get("max_autocops_par_jour"))
     utilises = len(etat.get("autocops") or [])
+    if etat.get("corrompu"):
+        alerte = etat.get("erreur_quota") or "Quota autocop illisible — achats bloqués"
+        return dict(
+            ok=False,
+            autorise=False,
+            utilises=utilises,
+            limite=limite,
+            motif=alerte,
+            alerte=alerte,
+            corrompu=True,
+        )
     pause = etat_pause(root, cfg, maintenant)
     if pause.get("active"):
         return dict(
@@ -286,6 +324,21 @@ def autoriser_autocop_journalier(root, cfg=None, annonce=None, maintenant=None) 
             motif=alerte,
             alerte=alerte,
         )
+    tentatives = list(etat.get("tentatives") or [])
+    plafond_tentatives = max_tentatives_jour(cfg)
+    if plafond_tentatives and len(tentatives) >= plafond_tentatives:
+        alerte = (
+            f"Plafond de tentatives autocop atteint ({len(tentatives)}/"
+            f"{plafond_tentatives}) — protection anti-ban active"
+        )
+        return dict(
+            ok=False,
+            autorise=False,
+            utilises=utilises,
+            limite=limite,
+            motif=alerte,
+            alerte=alerte,
+        )
     return dict(
         ok=True,
         autorise=True,
@@ -297,8 +350,27 @@ def autoriser_autocop_journalier(root, cfg=None, annonce=None, maintenant=None) 
     )
 
 
+def noter_tentative_autocop(root, annonce=None, cfg=None, maintenant=None) -> dict:
+    """Trace une tentative sans consommer le quota d'achats du jour."""
+    etat = charger_quota(root, cfg, maintenant)
+    if etat.get("corrompu"):
+        return etat
+    etat.setdefault("tentatives", []).append(
+        dict(
+            ts=_ts(maintenant),
+            iso=_maintenant(maintenant).isoformat(),
+            annonce_id=_annonce_id(annonce),
+            statut="tentative",
+        )
+    )
+    sauver_quota(root, etat)
+    return etat
+
+
 def noter_autocop(root, annonce=None, statut="tente", cfg=None, maintenant=None) -> dict:
     etat = charger_quota(root, cfg, maintenant)
+    if etat.get("corrompu"):
+        return etat
     etat.setdefault("autocops", []).append(
         dict(
             ts=_ts(maintenant),
@@ -393,6 +465,12 @@ def autoriser_checkout_reel(root, annonce=None, cfg=None, maintenant=None) -> di
     cfg = cfg or {}
     etat = charger_quota(root, cfg, maintenant)
     maintenant_ts = _ts(maintenant)
+    if etat.get("corrompu"):
+        return dict(
+            ok=False,
+            motif=etat.get("erreur_quota") or "Quota autocop illisible — checkout bloqué",
+            corrompu=True,
+        )
     pause = etat_pause(root, cfg, maintenant)
     if pause.get("active"):
         return dict(ok=False, motif=pause.get("motif") or "Pause anti-ban active.")
@@ -442,6 +520,8 @@ def autoriser_checkout_reel(root, annonce=None, cfg=None, maintenant=None) -> di
 
 def noter_checkout(root, annonce=None, cfg=None, maintenant=None, statut="tente") -> dict:
     etat = charger_quota(root, cfg, maintenant)
+    if etat.get("corrompu"):
+        return etat
     maintenant_ts = _ts(maintenant)
     etat.setdefault("checkouts", []).append(
         dict(
@@ -617,6 +697,8 @@ def payload_securite(root, cfg=None, maintenant=None) -> dict:
         quota_atteint=utilises >= limite,
         autoriser_autocop=bool(autorise.get("ok")),
         alerte_quota=autorise.get("alerte") or "",
+        quota_corrompu=bool(etat.get("corrompu")),
+        tentatives_jour=len(etat.get("tentatives") or []),
         cooldown_checkout_s=cooldown_checkout_s(cfg),
         max_checkouts_par_heure=max_checkouts_heure(cfg, root, maintenant),
         max_checkouts_par_jour=max_checkouts_jour(cfg, root, maintenant),

@@ -154,7 +154,11 @@ def evaluer_vendeur(annonce):
     meta = _meta(annonce)
     signaux = detecter_paiement_hors_vinted(annonce)
     details = []
-    score = 52.0  # inconnu : prudent, jamais bloquant à lui seul
+    score = 52.0  # inconnu : prudent ; l'achat auto exige une confirmation
+    meta_presente = any(
+        meta[k] not in (None, "")
+        for k in ("note_vendeur", "nb_avis", "nb_ventes", "anciennete_jours")
+    ) or bool(meta.get("vendeur"))
 
     note = meta["note_vendeur"]
     if note is not None:
@@ -251,7 +255,9 @@ def evaluer_vendeur(annonce):
     if signaux["paiement_hors_vinted"]:
         score_i = min(score_i, 18)
     niveau = niveau_depuis_score(score_i)
+    inconnu = not meta_presente
     bloquer = score_i < SEUIL_SUSPECT or bool(signaux["paiement_hors_vinted"])
+    confirmation = bool(inconnu) and not bloquer
     if bloquer:
         niveau = "suspect"
         if signaux["paiement_hors_vinted"]:
@@ -260,12 +266,15 @@ def evaluer_vendeur(annonce):
             )
         else:
             motif = f"Vendeur suspect (score {score_i})"
+    elif confirmation:
+        motif = "Vendeur inconnu : validation manuelle requise"
     else:
         motif = ""
     return dict(
         score=score_i,
         niveau=niveau,
         bloquer_autocop=bloquer,
+        confirmation_manuelle=confirmation,
         paiement_hors_vinted=bool(signaux["paiement_hors_vinted"]),
         contact_hors_vinted=bool(signaux["contact_hors_vinted"]),
         motifs_suspects=list(signaux["motifs"]),
@@ -297,23 +306,32 @@ def attacher_evaluation(item, source=None):
     try:
         ev = evaluer_vendeur(fusion)
     except Exception:
+        item["score_vendeur"] = 0
+        item["niveau_vendeur"] = "suspect"
+        item["blocage_autocop"] = True
+        item["paiement_hors_vinted"] = False
+        item["motif_vendeur"] = "Scoring vendeur indisponible : validation manuelle requise"
+        item["confirmation_manuelle_vendeur"] = True
         return item
     item["score_vendeur"] = ev["score"]
     item["niveau_vendeur"] = ev["niveau"]
-    item["blocage_autocop"] = bool(ev["bloquer_autocop"])
+    item["blocage_autocop"] = bool(ev["bloquer_autocop"] or ev.get("confirmation_manuelle"))
     item["paiement_hors_vinted"] = bool(ev["paiement_hors_vinted"])
     item["motif_vendeur"] = ev["motif"]
+    item["confirmation_manuelle_vendeur"] = bool(ev.get("confirmation_manuelle"))
     # Le motif d'analyse historique reste inchangé (filtres vendeur permissifs).
     # L'achat auto est bloqué via blocage_autocop / autorise_achat_auto.
     return item
 
 
 def autorise_achat_auto(annonce):
-    """False si le compte est suspect ou si un paiement hors Vinted est demandé."""
+    """False si le compte est suspect, inconnu, ou si le scoring échoue."""
     try:
         ev = evaluer_vendeur(annonce)
     except Exception:
-        return True
+        return False
+    if ev.get("confirmation_manuelle"):
+        return False
     return not ev["bloquer_autocop"]
 
 

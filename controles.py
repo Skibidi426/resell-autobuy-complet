@@ -30,7 +30,7 @@ FICHE = r"""id => {
  const etat = document.querySelector('[data-testid="item-status"],[data-testid="item-attributes-status"]')?.innerText
     || document.querySelector('[itemprop="itemCondition"]')?.innerText || "";
  const etats = etat.split('\n').map(s=>s.trim())
-   .filter(s=>/^(?:Bon état|Très bon état|Neuf avec étiquette|Neuf sans étiquette)$/i.test(s));
+   .filter(s=>/^(?:Bon état|Très bon état|Satisfaisant|Neuf avec étiquette|Neuf sans étiquette)$/i.test(s));
  const montants=document.querySelector('[data-testid="item-sidebar-price-container"]')?.innerText?.split('\n').map(l=>l.trim()).filter(Boolean) || [];
  const prix=montants[0]?.match(/^(\d+(?:[,.]\d{1,2})?)\s*€$/);
  const protege=montants[1]?.match(/^(\d+(?:[,.]\d{1,2})?)\s*€$/);

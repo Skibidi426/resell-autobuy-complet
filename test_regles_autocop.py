@@ -53,6 +53,12 @@ def iphone(**kw):
         description="Batterie 91%, Face ID OK, aucun défaut, écran intact, tout fonctionne",
         prix="120.00",
         disponible=True,
+        vendeur="alice_fiable",
+        note_vendeur=4.9,
+        avis_vendeur=80,
+        nb_avis=80,
+        nb_ventes=120,
+        anciennete_jours=800,
     )
     base.update(kw)
     return base
@@ -339,7 +345,7 @@ class MoteurRegles(unittest.TestCase):
 
     def test_ddr5_regles(self):
         dec = R.evaluer_annonce_regles(
-            dict(titre="RAM DDR5 16 Go SO-DIMM", description="Fonctionne parfaitement", prix="32.00", go=16),
+            dict(titre="RAM DDR5 16 Go SO-DIMM", description="Fonctionne parfaitement", prix="32.00", go=16, vendeur="alice_fiable", note_vendeur=4.9, nb_avis=80, nb_ventes=120, anciennete_jours=800),
             R.lister_regles(self.root),
         )
         self.assertEqual(dec.decision, "autobuy")
@@ -347,7 +353,7 @@ class MoteurRegles(unittest.TestCase):
 
     def test_ddr5_32go(self):
         dec = R.evaluer_annonce_regles(
-            dict(titre="Kit DDR5 32 Go DIMM", description="2x16 Go testé", prix="48.00", go=32),
+            dict(titre="Kit DDR5 32 Go DIMM", description="2x16 Go testé", prix="48.00", go=32, vendeur="alice_fiable", note_vendeur=4.9, nb_avis=80, nb_ventes=120, anciennete_jours=800),
             R.lister_regles(self.root),
         )
         self.assertIn(dec.decision, ("autobuy", "rejet"))
@@ -379,7 +385,7 @@ class MoteurRegles(unittest.TestCase):
 
     def test_priorite_pepite_avant_autobuy(self):
         dec = R.evaluer_annonce_regles(
-            dict(titre="DDR5 16Go DIMM", description="Fonctionne parfaitement, testée", prix="30.00", go=16),
+            dict(titre="DDR5 16Go DIMM", description="Fonctionne parfaitement, testée", prix="30.00", go=16, vendeur="alice_fiable", note_vendeur=4.9, nb_avis=80, nb_ventes=120, anciennete_jours=800),
             R.lister_regles(self.root),
         )
         self.assertEqual(dec.regle["id"], "ddr5-16go-pepite")
@@ -570,6 +576,11 @@ class PresetsEtPause(unittest.TestCase):
                 titre="iPhone 12 64Go",
                 description="Écran cassé, batterie 85%, Face ID OK, le téléphone s'allume et fonctionne",
                 prix="55",
+                vendeur="alice_fiable",
+                note_vendeur=4.9,
+                nb_avis=80,
+                nb_ventes=120,
+                anciennete_jours=800,
             ),
             R.lister_regles(self.root),
         )

@@ -17,6 +17,9 @@ JOURNAL = dict(
 )
 FORMATS_RAM = {"any", "dimm", "sodimm"}
 SOURCES = {"dossier", "vinted"}
+# Garde-fou global : jamais au-dessus de 400 € (presets iPhone jusqu'à 220 € livré).
+PLAFOND_GLOBAL_CENTIMES = 40000
+PLAFOND_IPHONE_PRESET_CENTIMES = 22000
 
 
 def cents(value):
@@ -27,14 +30,80 @@ def cents(value):
     return int(a) * 100 + int(b.ljust(2, "0"))
 
 
+def prix_en_euros(prix, annonce=None):
+    """Convertit un prix moteur (centimes) ou catalogue (euros) sans seuil 200.
+
+    Entier + fiche moteur (url / ts / disponible) = centimes.
+    Chaîne ou float = euros. Entier nu > 400 = centimes (ex. 15000 → 150 €).
+    Entier nu ≤ 400 = euros (ex. 250 → 250 €, presets iPhone).
+    """
+    if isinstance(prix, bool) or prix in (None, ""):
+        return 0.0
+    if isinstance(prix, float):
+        return float(prix)
+    if isinstance(prix, int):
+        moteur = False
+        if isinstance(annonce, dict):
+            moteur = bool(
+                annonce.get("url")
+                or annonce.get("ts") is not None
+                or "disponible" in annonce
+                or annonce.get("niche")
+            )
+        if moteur or prix > 400:
+            return prix / 100.0
+        return float(prix)
+    try:
+        return float(str(prix).strip().replace(",", ".").replace("€", "").strip())
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def plafond_article_centimes(cfg):
     """Prix article maximum (hors frais). Nécessaire, jamais suffisant pour payer."""
-    return cents(cfg["plafond_euros"])
+    return min(cents(cfg["plafond_euros"]), PLAFOND_GLOBAL_CENTIMES)
 
 
 def plafond_livre_centimes(cfg):
     """Total livré maximum (article + port + protection)."""
-    return cents(cfg.get("plafond_livre_euros", cfg["plafond_euros"]))
+    return min(
+        cents(cfg.get("plafond_livre_euros", cfg["plafond_euros"])),
+        PLAFOND_GLOBAL_CENTIMES,
+    )
+
+
+def plafond_iphone_centimes(cfg):
+    """Plafond iPhone : max(config, presets) borné par le garde-fou global."""
+    cfg_cap = plafond_article_centimes(cfg)
+    preset_cap = 0
+    actives = [str(x).strip().lower() for x in (cfg.get("niches_actives") or ["ddr5"])]
+    if "iphone" in actives:
+        preset_cap = PLAFOND_IPHONE_PRESET_CENTIMES
+        try:
+            from regles_autocop import PRESETS_AUTOCOP
+
+            preset_cap = max(
+                int(round(float(p.get("prix_max_livre") or p.get("prix_max_article") or 0) * 100))
+                for p in PRESETS_AUTOCOP.values()
+                if p.get("niche") == "iphone"
+            ) or preset_cap
+        except Exception:
+            pass
+        extra = cfg.get("plafond_iphone_euros")
+        if extra not in (None, ""):
+            try:
+                preset_cap = max(preset_cap, cents(extra))
+            except (TypeError, ValueError):
+                pass
+    return min(PLAFOND_GLOBAL_CENTIMES, max(cfg_cap, preset_cap))
+
+
+def plafond_recherche_centimes(cfg):
+    """price_to Vinted : plafond config, élargi aux presets iPhone si la niche est active."""
+    return min(
+        PLAFOND_GLOBAL_CENTIMES,
+        max(plafond_article_centimes(cfg), plafond_iphone_centimes(cfg)),
+    )
 
 
 def format_ram_effectif(cfg):
@@ -99,6 +168,8 @@ def _config():
     c.setdefault("cooldown_checkout_s", 180)
     c.setdefault("max_checkouts_par_heure", 2)
     c.setdefault("max_checkouts_par_jour", 2)
+    c.setdefault("vision_antipiege", True)
+    c.setdefault("max_tentatives_autocop_jour", 6)
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -110,8 +181,8 @@ def _config():
     if (
         type(c["dry_run"]) is not bool
         or type(c["notifications"]) is not bool
-        or not 0 < cents(c["plafond_euros"]) <= 5000
-        or not 0 < cents(c["plafond_livre_euros"]) <= 5000
+        or not 0 < cents(c["plafond_euros"]) <= PLAFOND_GLOBAL_CENTIMES
+        or not 0 < cents(c["plafond_livre_euros"]) <= PLAFOND_GLOBAL_CENTIMES
         or not 0 < cents(c["budget_jour"]) <= 500000
         or not 100 <= c["intervalle_ms"] <= 5000
         or not 1024 <= c["port"] <= 65535
@@ -140,7 +211,7 @@ def _config():
         or not 5 <= float(c.get("backoff_base_s", 30)) <= 900
         or type(c.get("cadence_adaptative", False)) is not bool
         or type(c.get("scan_adaptatif", True)) is not bool
-        or not 0 <= cents(c.get("seuil_autocop_euros", "0.00")) <= 5000
+        or not 0 <= cents(c.get("seuil_autocop_euros", "0.00")) <= PLAFOND_GLOBAL_CENTIMES
         or type(c.get("niches_actives", ["ddr5"])) is not list
         or not c.get("niches_actives")
         or any(str(x).strip().lower() not in ("ddr5", "iphone") for x in c.get("niches_actives"))
@@ -154,6 +225,8 @@ def _config():
         or not 0 <= float(c.get("cooldown_checkout_s", 180)) <= 3600
         or not 0 <= int(c.get("max_checkouts_par_heure", 2)) <= 10
         or not 0 <= int(c.get("max_checkouts_par_jour", 2)) <= 10
+        or type(c.get("vision_antipiege", True)) is not bool
+        or not 0 <= int(c.get("max_tentatives_autocop_jour", 6)) <= 30
     ):
         raise ValueError("Configuration invalide")
     c["avis_vendeur_min"] = avis_min
@@ -192,6 +265,8 @@ def _config():
         c["cooldown_checkout_s"] = float(c.get("cooldown_checkout_s", 180))
         c["max_checkouts_par_heure"] = int(c.get("max_checkouts_par_heure", 2))
         c["max_checkouts_par_jour"] = int(c.get("max_checkouts_par_jour", 2))
+        c["max_tentatives_autocop_jour"] = int(c.get("max_tentatives_autocop_jour", 6))
+        c["vision_antipiege"] = bool(c.get("vision_antipiege", True))
     except (TypeError, ValueError):
         raise ValueError("Configuration invalide")
     return c
@@ -491,7 +566,8 @@ def database(root):
 
 def ingest(root, d, cfg, start=None):
     start = start or time.perf_counter()
-    x = analyse(d, cfg)
+    cfg_analyse = dict(cfg or {}, _root=str(root))
+    x = analyse(d, cfg_analyse)
     if x["motif"] == "Prix hors budget" and cfg.get("autocop"):
         import pilote
         state = pilote.charger(root)

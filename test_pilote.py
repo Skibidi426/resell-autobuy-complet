@@ -25,7 +25,18 @@ class Pilote(unittest.TestCase):
 
     def test_correspond(self):
         regle = pilote.analyser_reference("ddr5 ram 16go en dessous de 70€")
-        ok = dict(titre="Barrette RAM DDR5 16 Go", description="testée", go=16, format="DIMM", prix=6900)
+        ok = dict(
+            titre="Barrette RAM DDR5 16 Go",
+            description="testée",
+            go=16,
+            format="DIMM",
+            prix=6900,
+            vendeur="alice_fiable",
+            note_vendeur=4.9,
+            nb_avis=80,
+            nb_ventes=120,
+            anciennete_jours=800,
+        )
         self.assertTrue(pilote.correspond(ok, regle, pilote.budget_centimes({"budget_euros": 100})))
         # trop cher pour la règle
         cher = dict(ok, prix=7100)
