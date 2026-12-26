@@ -1256,6 +1256,8 @@ $('rv-studio').onclick = () => {
    Onglet Réparation (/api/reparations/opportunites, POST /simuler)
    ===================================================================== */
 const RP = { source: 'tout', pannes: new Set(['ecran_casse']), pret: false };
+const MENTION_URSSAF_ZERO = 'Marge avant URSSAF (taux à 0 % — à configurer)';
+function mentionUrssaf(taux, sinon) { return Number(taux || 0) <= 0 ? MENTION_URSSAF_ZERO : sinon; }
 const RISQUE_TONE = { faible: 'ok', moyen: 'warn', eleve: 'bad' };
 function detecterModeleTelephone(x) {
   if (!x) return '';
@@ -1313,7 +1315,7 @@ function renderReparation(p) {
     tile('À réparer', num(k.nb_telephones), 'téléphones uniquement'),
     tile('Budget nécessaire', eur(k.budget_total_eur), 'achat + pièces + frais'),
     tile('Temps estimé', k.temps_total_minutes ? (num(k.temps_total_heures) + ' h') : '—', num(k.temps_total_minutes) + ' min au total'),
-    tile('Bénéfice net possible', signeE(k.benefice_net_cumule_eur), 'URSSAF ' + pct((p.taux_urssaf || 0) * 100), { cls: tone(k.benefice_net_cumule_eur) }),
+    tile('Bénéfice net possible', signeE(k.benefice_net_cumule_eur), mentionUrssaf(p.taux_urssaf, 'URSSAF ' + pct((p.taux_urssaf || 0) * 100)), { cls: tone(k.benefice_net_cumule_eur) }),
     tile('Risque faible', num(risque.faible), 'score < 35'),
     tile('Risque moyen', num(risque.moyen), 'score 35–64'),
     tile('Risque élevé', num(risque.eleve), num(k.nb_a_eviter) + ' à éviter', { cls: risque.eleve ? 'neg' : '' })
@@ -1332,7 +1334,7 @@ function renderReparation(p) {
     h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null, badgeDonneur(x)),
     h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
     h('td', {}, h('div', { class: 'rp-pannes' }, (x.pannes_libelles || []).map(l => badge(l, 'neutral')))),
-    h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur)),
+    h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur), h('div', {}, h('small', { class: 'muted', text: 'pièces ' + eur(x.cout_pieces_eur) + ' · ' + (x.source_cout_pieces === 'reel' ? 'réel' : 'estimé') }))),
     h('td', { class: 'num', title: 'Prix d’achat maximum pour garder ' + eur(x.benefice_net_cible_eur == null ? 40 : x.benefice_net_cible_eur) + ' de bénéfice net' }, x.prix_max_a_payer_eur == null ? '—' : eur(x.prix_max_a_payer_eur)),
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
@@ -1434,7 +1436,7 @@ function simulerReparation() {
           h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') })),
           h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
           h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
-          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
+          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) + (Number(r.taux_urssaf || 0) <= 0 ? ' · Marge avant URSSAF (taux à 0 % — à configurer)' : '') }))
         )
       ];
       blocs.push(outilsAnnonce(r.modele, 'iphone', Math.round(r.prix_revente_eur * 100),
@@ -2293,7 +2295,7 @@ function renderFiscalite(r) {
     tile('CA encaissé', eur(r.ca_encaisse_eur), num(r.nb_ventes) + ' vente(s) · montant encaissé, pas la marge'),
     tile('Cotisations URSSAF', eur(r.total_urssaf_eur), tauxTxt + ' · configurable'),
     tile('Coûts & frais', eur(couts), 'achat ' + eurE(r.cout_achat_eur) + ' · pièces ' + eurE(r.cout_pieces_eur) + ' · port ' + eurE(r.frais_port_emballage_eur)),
-    tile('Bénéfice net-net', signeE(r.benefice_net_net_eur), 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
+    tile('Bénéfice net-net', signeE(r.benefice_net_net_eur), Number(r.taux_cotisations || r.taux_urssaf || 0) <= 0 ? 'Marge avant URSSAF (taux à 0 % — à configurer)' : 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
   );
   const plafonds = [['Micro-BIC marchandises', r.plafond_micro_bic], ['Franchise en base de TVA', r.seuil_franchise_tva]].filter(x => x[1]);
   let pire = ['Sous le seuil', 'ok', 0];
@@ -2988,6 +2990,24 @@ function formaterEurosFloat(v) {
   return Number(v).toFixed(2).replace('.', ',') + ' €';
 }
 
+function formaterCentimes(cts) {
+  if (cts === null || cts === undefined || !isFinite(Number(cts))) return '—';
+  const n = Math.trunc(Number(cts));
+  const abs = Math.abs(n);
+  return (n < 0 ? '-' : '') + Math.floor(abs / 100) + ',' + String(abs % 100).padStart(2, '0') + ' €';
+}
+
+function ligneDiagnosticReparation(a) {
+  const d = a && a.diagnostic_reparation && typeof a.diagnostic_reparation === 'object' ? a.diagnostic_reparation : a;
+  if (!d || (d.exclu_reparation === undefined && d.est_pepite_reparation === undefined)) return null;
+  if (d.exclu_reparation) {
+    const raisons = Array.isArray(d.raisons_exclusion_libelles) && d.raisons_exclusion_libelles.length ? ' : ' + d.raisons_exclusion_libelles.join(', ') : '';
+    return h('div', { class: 'flux-defauts flux-reparation exclu', text: 'Exclu réparation' + raisons });
+  }
+  const pannes = Array.isArray(d.pannes_libelles) && d.pannes_libelles.length ? d.pannes_libelles.join(', ') : 'aucune panne détectée';
+  return h('div', { class: 'flux-defauts flux-reparation', text: 'Pannes : ' + pannes + ' · pièces estimées ' + formaterCentimes(d.cout_pieces_estime_cts) + ' · tout compris ' + formaterCentimes(d.cout_total_estime_cts) + ' · marge nette estimée ' + formaterCentimes(d.marge_nette_estimee_cts) });
+}
+
 function creerCarteFlux(a, estNouveau) {
   const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
 
@@ -3047,9 +3067,17 @@ function creerCarteFlux(a, estNouveau) {
   if (a.donneur_pieces) {
     metrics.append(h('span', { class: 'badge info', text: 'Donneur pièces' }));
   }
+  if (a.niche === 'iphone' && a.exclu_reparation) {
+    badgesTop.append(h('span', { class: 'badge bad', text: 'Exclu' }));
+  } else if (a.niche === 'iphone' && a.est_pepite_reparation) {
+    badgesTop.append(h('span', { class: 'badge ok', text: 'Pépite réparation' }));
+  }
   if (metrics.childNodes.length) body.append(metrics);
 
-  if (Array.isArray(a.defauts) && a.defauts.length) {
+  const diagReparation = a.niche === 'iphone' ? ligneDiagnosticReparation(a) : null;
+  if (diagReparation) {
+    body.append(diagReparation);
+  } else if (Array.isArray(a.defauts) && a.defauts.length) {
     body.append(h('div', { class: 'flux-defauts', text: 'Pannes : ' + a.defauts.join(', ') }));
   }
   if (!a.admissible && a.raison_rejet) {

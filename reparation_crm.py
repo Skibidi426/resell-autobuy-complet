@@ -1466,6 +1466,83 @@ def pieces_a_commander_depuis_fiches(fiches, root=None):
     return liste_pieces_a_commander(besoins, root=root)
 
 
+def _pieces_reelles_par_deal(root):
+    """{id du deal: coût réel des pièces du carnet d'atelier, en centimes}.
+
+    Vide si l'atelier (table pieces_posees) n'est pas encore présent.
+    """
+    if root is None:
+        return {}
+    chemin = Path(root) / "crm.sqlite"
+    if not chemin.is_file():
+        return {}
+    reels = {}
+    try:
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(f"file:{chemin.as_posix()}?mode=ro", uri=True, timeout=5)) as db:
+            tables = {x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "pieces_posees" not in tables:
+                return {}
+            for deal_id, total in db.execute(
+                "SELECT deal_id, SUM(cout_cts) FROM pieces_posees GROUP BY deal_id"
+            ):
+                reels[int(deal_id)] = int(total or 0)
+    except Exception:
+        return {}
+    return reels
+
+
+def _cts(valeur):
+    return int(round(float(valeur or 0) * 100))
+
+
+def appliquer_couts_pieces_reels(fiches, root):
+    """Pour les téléphones du stock dont le carnet d'atelier a des pièces posées,
+    remplace le coût pièces estimé (grille) par le coût réel, en centimes entiers.
+    Indique source_cout_pieces = reel ou estime.
+    """
+    reels = _pieces_reelles_par_deal(root)
+    for fiche in fiches or []:
+        estime_cts = _cts(fiche.get("cout_pieces_eur"))
+        fiche["cout_pieces_estime_cts"] = estime_cts
+        fiche["source_cout_pieces"] = "estime"
+        fiche["cout_pieces_retenu_cts"] = estime_cts
+        ident = fiche.get("id")
+        if fiche.get("source") != "stock" or not reels:
+            continue
+        try:
+            ident = int(ident)
+        except (TypeError, ValueError):
+            continue
+        if ident not in reels:
+            continue
+        reel_cts = reels[ident]
+        fiche["source_cout_pieces"] = "reel"
+        fiche["cout_pieces_reel_cts"] = reel_cts
+        fiche["cout_pieces_retenu_cts"] = reel_cts
+        ecart = reel_cts - estime_cts
+        fiche["cout_pieces_eur"] = _arrondi(reel_cts / 100.0)
+        total_cts = _cts(fiche.get("cout_total_eur")) + ecart
+        fiche["cout_total_eur"] = _arrondi(total_cts / 100.0)
+        if fiche.get("benefice_net_eur") is not None:
+            benef_cts = _cts(fiche.get("benefice_net_eur")) - ecart
+            fiche["benefice_net_eur"] = _arrondi(benef_cts / 100.0)
+            investi = float(fiche.get("cout_total_eur") or 0)
+            fiche["marge_nette_pct"] = _arrondi(benef_cts / 100.0 / investi * 100.0, 2) if investi else 0.0
+            heures = float(fiche.get("temps_heures") or 0)
+            if heures:
+                fiche["euro_par_heure"] = _arrondi(benef_cts / 100.0 / heures, 2)
+    return fiches
+
+
+def _mention_urssaf(taux):
+    from recap_reparation import mention_marge_urssaf
+
+    return mention_marge_urssaf(taux)
+
+
 def collecter_opportunites(root, cfg=None, query=None):
     """Liste filtrée des téléphones à réparer (annonces + stock atelier)."""
     filtres = _valider_query(query)
@@ -1570,6 +1647,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                 )
             )
 
+    appliquer_couts_pieces_reels(fiches, root)
     if filtres["modele"]:
         fiches = [f for f in fiches if f.get("modele") == filtres["modele"]]
     if filtres["risque_max"]:
@@ -1596,6 +1674,8 @@ def collecter_opportunites(root, cfg=None, query=None):
         historique=filtres["historique"],
         taux_urssaf=float(taux),
         taux_urssaf_pct=_arrondi(float(taux) * 100.0, 4),
+        mention_marge_urssaf=_mention_urssaf(taux),
+        urssaf_a_configurer=float(taux) <= 0,
         kpis=kpis,
         nb=len(fiches),
         opportunites=fiches,
