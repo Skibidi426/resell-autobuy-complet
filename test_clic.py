@@ -182,8 +182,8 @@ class Clic(unittest.IsolatedAsyncioTestCase):
             html = ARTICLE.replace("40,00", "41,00")
             await b.callback(self.i)
             self.assertIn("diffère", self.i.followup.send.call_args.args[0])
-            # Le checkout direct est tenté d'abord (URL directe), puis repli sur la fiche.
-            self.assertEqual(paths[0], url_checkout_directe(D["url"]))
+            # Par défaut, ouverture directe de la fiche (sans détour par purchase_items).
+            self.assertEqual(paths[0], D["url"])
             self.assertEqual([u for u in paths if "/items/" in u], [D["url"]])
             html = ARTICLE
             for cart in (paiement("50,01", "7,51"), paiement(ident=41)):
