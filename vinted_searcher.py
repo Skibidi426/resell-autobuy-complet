@@ -1248,6 +1248,7 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
     """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
     vus = _deja_vus(root) if vus is None else vus
     depos = 0
+    connus = 0
     catalogue = lire_catalogue_page(page, cfg, query=query or prochaine_requete(cfg))
     pause = float(cfg.get("intervalle_recherche_s", 25))
     for item in catalogue:
@@ -1256,9 +1257,11 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
         ident = str(item["id"])
         prix_cat = item.get("prix") or ""
         if ident in vus and not doit_revoir(root, ident, prix_cat):
+            connus += 1
             continue
         if not doit_revoir(root, ident, prix_cat) and ident not in vus:
             # SQLite a déjà l'ID (redémarrage) sans baisse de prix.
+            connus += 1
             vus.add(ident)
             continue
         if catalogue_junk(item.get("titre"), item.get("texte") or item.get("description")):
@@ -1322,7 +1325,10 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
     try:
         import crm
 
-        crm.noter_sante(root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)")
+        crm.noter_sante(
+            root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)",
+            extra=dict(catalogue=len(catalogue), connus=connus, depots=depos),
+        )
     except Exception:
         pass
     try:
