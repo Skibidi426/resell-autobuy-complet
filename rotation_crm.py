@@ -2,7 +2,7 @@
 from collections import defaultdict
 import time
 
-from crm import cout_total_cts, marge_realisee_cts
+from crm import cout_total_cts
 
 
 def mediane(valeurs):
@@ -11,7 +11,7 @@ def mediane(valeurs):
     return (valeurs[(n-1)//2] + valeurs[n//2]) // 2 if n else None
 
 
-def rotation(lignes, maintenant=None):
+def rotation(lignes, maintenant=None, *, couts=None):
     maintenant = time.time() if maintenant is None else maintenant
     groupes = defaultdict(list)
     ventes = defaultdict(list)
@@ -25,7 +25,7 @@ def rotation(lignes, maintenant=None):
         delais, prix, marges = [], [], []
         rendements = []
         for x in articles:
-            cout = cout_total_cts(x)
+            cout = cout_total_cts(x) if couts is None else couts[x["id"]]
             debut = x.get("created_at")
             if x["statut"] != "vendu":
                 stock += cout
@@ -33,9 +33,11 @@ def rotation(lignes, maintenant=None):
                     dormants.append(dict(titre=x["titre"], jours=int((maintenant-debut)/86400)))
                 continue
             reel = x.get("prix_revente_reel_cts")
-            if reel is None:
+            if reel in (None, ""):
+                # Sans prix réel, les fonds restent immobilisés comme dans Trésorerie.
+                stock += cout
                 continue
-            marge = marge_realisee_cts(x)
+            marge = reel - cout
             prix.append(reel)
             marges.append(marge)
             cle = " ".join(x["titre"].lower().split())

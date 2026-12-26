@@ -255,6 +255,12 @@ class Http(BaseDb):
         code, treso = self.req("GET", "/api/tresorerie/resume")
         self.assertEqual(code, 200)
         self.assertEqual(treso["cash_en_transit_cts"], 14000)
+        code, rotation = self.req("GET", "/api/crm/rotation")
+        self.assertEqual(code, 200)
+        for cle, montant in rotation["tresorerie"].items():
+            self.assertEqual(montant, treso[cle], cle)
+        self.assertEqual(rotation["bilan"][0]["ventes"], 1)
+        self.assertEqual(rotation["bilan"][0]["prix"], 14000)
         # conflit : version périmée
         code, rep = self.req("PATCH", f"/api/ventes/{ident}/expedition",
                              {"statut": "livre", "version": v["version"], "empreinte": v["empreinte"]})

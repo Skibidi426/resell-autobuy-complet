@@ -709,12 +709,21 @@ function afficherRotation(r) {
   $('dormants').textContent = r?.dormants.length ? 'En stock depuis 30 jours ou plus · ' +
     r.dormants.map(x => x.titre + ' (' + x.jours + ' j)').join(' · ') : '';
   const fonds = $('fonds');
+  const t = r?.tresorerie;
+  fonds.placeholder = t ? euro(t.capital_initial_cts) : 'Indisponible';
   fonds.oninput = () => {
-    const capital = euros(fonds.value);
-    const stock = lignes.reduce((a, x) => a + x.stock, 0);
-    const gains = lignes.reduce((a, x) => a + x.resultat, 0);
-    $('liquidites').textContent = r ? 'Immobilisé ' + euro(stock) + ' · Disponible estimé ' +
-      (capital != null && capital >= 0 ? euro(Math.round(capital * 100) + gains - stock) : '—') : 'Rotation indisponible';
+    const zone = $('liquidites');
+    if (!t) { zone.textContent = 'Rotation indisponible'; return; }
+    const simulation = fonds.value.trim() !== '';
+    const capital = simulation ? eurosEnCts(fonds.value) : t.capital_initial_cts;
+    if (!Number.isSafeInteger(capital)) { zone.textContent = 'Capital invalide'; return; }
+    const disponible = t.cash_disponible_cts + capital - t.capital_initial_cts;
+    const budget = simulation ? Math.max(0, disponible - t.reserve_securite_cts) : t.budget_prochain_achat_cts;
+    const origine = simulation ? 'Simulation' : t.source_reglages === 'defaut' ? 'Capital par défaut' : 'Trésorerie';
+    zone.textContent = origine + ' · Immobilisé ' + euro(t.immobilise_total_cts) +
+      ' · En attente de paiement ' + euro(t.cash_en_transit_cts) +
+      ' · Disponible ' + euro(disponible) + ' · Après réserve ' + euro(budget) +
+      (t.nb_vendus_sans_prix ? ' · Ventes sans prix à compléter : ' + t.nb_vendus_sans_prix : '');
   };
   fonds.oninput();
 }

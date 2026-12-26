@@ -439,9 +439,9 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         q = self._qs()
         if chemin == "/api/crm/rotation":
-            from rotation_crm import rotation
+            from tresorerie_resell import resume_rotation
 
-            return self.reply(rotation(crm.lister_inventaire(s.root)))
+            return self.reply(resume_rotation(s.root, s.cfg))
         if chemin == "/api/crm/overview":
             return self.reply(crm.overview(s.root, s.cfg))
         if chemin == "/api/crm/reglages":

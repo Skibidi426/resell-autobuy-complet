@@ -9,7 +9,7 @@ def test_rotation():
     r = rotation([vendu, dict(vendu, titre="kit ddr4", prix_revente_reel_cts=900),
                   dict(vendu, prix_revente_reel_cts=None), dict(article, statut="annule"),
                   dict(article, statut="recu")], 31*j)
-    assert r["bilan"] == [dict(niche="ddr4", stock=1000, ventes=2, prix=1050,
+    assert r["bilan"] == [dict(niche="ddr4", stock=2000, ventes=2, prix=1050,
                                marge=50, resultat=100, delai=2, roi=2.5)]
     assert r["argus"] == [dict(niche="ddr4", titre="kit ddr4", prix=1050, nombre=2)]
     assert r["dormants"][0]["jours"] == 30
