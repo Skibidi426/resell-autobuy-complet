@@ -457,21 +457,24 @@ def _vide_totaux():
         cout_achat_cts=0,
         cout_pieces_cts=0,
         frais_cts=0,
+        cotis_par_vente_cts=0,
     )
 
 
-def _ajouter(totaux, item):
+def _ajouter(totaux, item, taux=0.0):
     totaux["nb_ventes"] += 1
     totaux["ca_cts"] += ca_cts(item)
     totaux["cout_achat_cts"] += cout_achat_cts(item)
     totaux["cout_pieces_cts"] += cout_pieces_cts(item)
     totaux["frais_cts"] += frais_port_emballage_cts(item)
+    # Arrondi au centime vente par vente, comme la trésorerie et le livre de police.
+    totaux["cotis_par_vente_cts"] += int(round(ca_cts(item) * float(taux)))
 
 
 def _finaliser(totaux, acre=False, versement_liberatoire=False, taux=TAUX_URSSAF_DEFAUT):
     ca = int(totaux.get("ca_cts") or 0)
     taux = float(taux)
-    cotis = int(round(ca * taux))
+    cotis = int(totaux.get("cotis_par_vente_cts") or 0)
     vl = int(round(ca * TAUX_VERSEMENT_LIBERATOIRE)) if versement_liberatoire else 0
     urssaf = cotis + vl
     achat = int(totaux.get("cout_achat_cts") or 0)
@@ -542,12 +545,12 @@ def calculer_fiscalite(
     par_mois = {}
     par_niche = {n: _vide_totaux() for n in NICHES}
     for op in lignes:
-        _ajouter(totaux, op)
+        _ajouter(totaux, op, taux)
         mois = _mois_de(op)
         par_mois.setdefault(mois, _vide_totaux())
-        _ajouter(par_mois[mois], op)
+        _ajouter(par_mois[mois], op, taux)
         niche = niche_fiscale(op)
-        _ajouter(par_niche[niche], op)
+        _ajouter(par_niche[niche], op, taux)
 
     resume = _finaliser(
         totaux, acre=acre, versement_liberatoire=versement_liberatoire, taux=taux

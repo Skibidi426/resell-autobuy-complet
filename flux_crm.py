@@ -437,6 +437,7 @@ def payload_reglages(root: Path, cfg: dict) -> dict:
         "autocop": _lire_autocop_crm(root, cfg),
         "plafond_euros": plafond_art,
         "plafond_livre_euros": plafond_liv,
+        "budget_jour": reglages.budget_jour_centimes(root, cfg) / 100,
         "max_autocops_par_jour": int(cfg.get("max_autocops_par_jour", 2)),
         "source_annonces": str(cfg.get("source_annonces") or "dossier"),
         "format_ram": "tous" if fmt == "any" else fmt,
@@ -466,8 +467,8 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
             pv = float(str(raw_p).replace(",", ".").strip())
         except (ValueError, TypeError):
             raise ValueError("plafond_euros invalide.")
-        if not math.isfinite(pv) or not (1 <= pv <= 5000):
-            raise ValueError("plafond_euros doit être entre 1 et 5000 €.")
+        if not math.isfinite(pv) or not (1 <= pv <= 50) or round(pv, 2) != pv:
+            raise ValueError("Plafond livré : entre 1 et 50 €, au centime près.")
         maj_reglages["plafond_livre_euros"] = f"{pv:.2f}"
         maj_reglages["plafond_euros"] = f"{pv:.2f}"
 

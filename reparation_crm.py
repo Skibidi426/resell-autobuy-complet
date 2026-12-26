@@ -871,7 +871,14 @@ def _prechauffer_analyses(items):
         debut = time.perf_counter()
         _analyser_lot(lots[1])
         lots = lots[2:]
-        if (time.perf_counter() - debut) * len(lots) <= _BUDGET_SEQUENTIEL_S:
+        # Sous Windows, lancer puis fermer quatre interpréteurs prend plusieurs
+        # secondes. Pour les fiches courtes, finir localement évite ce coût
+        # même si l'étalonnage a été ralenti par une autre tâche.
+        court = os.name == "nt" and sum(
+            len(str(v)) for item in candidats for v in _texte_analyse(item)[:2]
+        ) <= 32000
+        estimation = (time.perf_counter() - debut) * len(lots)
+        if estimation <= _BUDGET_SEQUENTIEL_S * (2 if court else 1):
             for lot in lots:
                 _analyser_lot(lot)
             return

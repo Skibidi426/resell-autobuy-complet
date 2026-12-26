@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -336,14 +337,44 @@ def relais_autorise(texte_page, liste):
     return False
 
 
-def latest(root, item, reserve=False, total_centimes=None, auto=None):
+REGLES_V1 = {"ddr5-16go-pepite": 4200, "ddr5-16go-autobuy": 5000, "ddr5-32go-pepite": 5000}
+
+
+def _autorisation_v1(db, root, item, total, regle):
+    """Dernier contrôle, dans la transaction de réservation, sur le journal historique."""
+    from searcher import config
+    from plateformes import est_url_vinted
+    from regles_autocop import lire_pause_urgence_securite, trouver
+    if (type(total) is not int or total <= 0 or regle not in REGLES_V1
+            or not est_url_vinted(item.get("url")) or item.get("niche") != "ddr5"
+            or (root / "STOP").exists() or (root / "PAUSE").exists()):
+        return False
+    cfg = config()
+    if not permitted(cfg) or not cfg.get("autocop") or lire_pause_urgence_securite(root)[0]:
+        return False
+    courante = trouver(root, regle)
+    if not courante or not courante.get("actif") or courante.get("mode") != "autocop":
+        return False
+    if total > min(REGLES_V1[regle], plafond_livre_centimes(cfg), cents(courante["prix_max_livre"])):
+        return False
+    debut = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+    n, connus, depense = db.execute(
+        "SELECT count(*), count(total_centimes), coalesce(sum(total_centimes),0) FROM orders WHERE ts>=?",
+        (debut,),
+    ).fetchone()
+    return (n == connus and n < min(2, cfg["max_autocops_par_jour"])
+            and depense + total <= min(5000, cents(cfg["budget_jour"])))
+
+
+def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=None, *, simulation=False):
     """Marque/réserve une annonce.
 
-    reserve=False : simple vérification de fraîcheur (aucune écriture d'ordre).
+    simulation=True : réservation locale indépendante des ordres réels.
+    reserve=False : simple vérification de fraîcheur hors simulation.
     reserve=True  : enregistre l'ordre avec total RÉEL en centimes + mode auto
                     (migration additive idempotente, même transaction)."""
     with database(root) as db:
-        db.execute("BEGIN IMMEDIATE" if reserve else "BEGIN")
+        db.execute("BEGIN IMMEDIATE" if reserve or simulation else "BEGIN")
         db.execute(
             "CREATE TABLE IF NOT EXISTS orders("
             "url TEXT PRIMARY KEY, version INTEGER, ts REAL, "
@@ -388,6 +419,16 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
             return False
         if db.execute("SELECT 1 FROM orders WHERE url=?", (item["url"],)).fetchone():
             return False
+        if simulation:
+            _table_simulations(db)
+            return db.execute(
+                "INSERT INTO achats_simules(annonce, donnees, total_centimes, etat) "
+                "VALUES(?,?,?,'en_cours') ON CONFLICT(annonce) DO NOTHING",
+                (id_annonce_vinted(item["url"]), json.dumps(item), total_centimes),
+            ).rowcount == 1
+        if reserve and os.environ.get("RESELL_REEL_V1") == "1":
+            if not auto or not _autorisation_v1(db, root, item, total_centimes, regle_v1):
+                return False
         if reserve and auto:
             import pilote as P
             state = P.charger(root)
@@ -416,8 +457,49 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
     return True
 
 
+def simulation_active(cfg):
+    return cfg.get("dry_run") is not False or os.environ.get("RESELL_SIMULATION_V1") == "1"
+
+
 def permitted(cfg):
-    return cfg["dry_run"] is False and cfg.get("autorisation_plateforme") is True
+    return not simulation_active(cfg) and cfg.get("autorisation_plateforme") is True
+
+
+def _table_simulations(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS achats_simules("
+        "annonce TEXT PRIMARY KEY NOT NULL, donnees TEXT NOT NULL, "
+        "total_centimes INTEGER NOT NULL, etat TEXT NOT NULL)"
+    )
+
+
+def reprendre_simulations(root, annonce=None):
+    """Sérialiser les reprises, y compris entre processus Discord."""
+    import crm
+
+    with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        _table_simulations(db)
+        lignes = db.execute(
+            "SELECT annonce, donnees, total_centimes FROM achats_simules "
+            "WHERE etat='en_cours' AND (? IS NULL OR annonce=?)", (annonce, annonce)
+        ).fetchall()
+        for ident, donnees, total in lignes:
+            # Après un crash entre les deux commits, le CRM retrouve la même URL.
+            crm.enregistrer_achat(root, json.loads(donnees), total)
+            db.execute("UPDATE achats_simules SET etat='termine' WHERE annonce=?", (ident,))
+
+
+def _simuler(root, x, auto):
+    try:
+        total = x["prix"] + cents(x.get("port", 0)) + cents(x.get("protection", x.get("frais", 0)))
+    except ValueError:
+        return "Simulation refusée, frais invalides."
+    reserve = latest(root, x, auto=auto, simulation=True, total_centimes=total)
+    reprendre_simulations(root, id_annonce_vinted(x["url"]))
+    if not reserve:
+        return "Annonce expirée, modifiée ou déjà traitée."
+    return f"Simulation uniquement. Stock enregistré pour {total / 100:.2f} € livré. Aucun paiement."
 
 
 class Achat:
@@ -825,7 +907,7 @@ class Achat:
             return None
         if not eligible_autocop_seuil(x, self.cfg):
             return None
-        if not self.cfg.get("dry_run", True):
+        if not simulation_active(self.cfg):
             from securite_vinted import autoriser_autocop_journalier, noter_tentative_autocop
 
             garde = autoriser_autocop_journalier(self.root, self.cfg, x)
@@ -1065,12 +1147,14 @@ class Achat:
         if self.lock.locked() or self.pending:
             return "Une commande est déjà en cours. Aucun ordre en attente."
         async with self.lock:
-            if not self.valid(x) or not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto):
+            valide = self.valid(x)
+            if valide and simulation_active(self.cfg):
+                resultat = await asyncio.to_thread(_simuler, self.root, x, self.mode_auto)
+                self._journaliser_checkout(x, "simulation", resultat)
+                return resultat
+            if not valide or not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto):
                 self._journaliser_checkout(x, "abort", "Annonce expirée, modifiée ou déjà traitée.")
                 return "Annonce expirée, modifiée ou déjà traitée."
-            if self.cfg["dry_run"]:
-                self._journaliser_checkout(x, "simulation", "Simulation uniquement. Aucun accès à Vinted ni achat.")
-                return "Simulation uniquement. Aucun accès à Vinted ni achat."
             from securite_vinted import autoriser_checkout_reel, pause_humaine
 
             garde = autoriser_checkout_reel(self.root, x, self.cfg)
@@ -1194,6 +1278,8 @@ class Achat:
             self.pending = False
 
     async def checkout(self, x):
+        if os.environ.get("RESELL_SIMULATION_V1") == "1":
+            return "Simulation verrouillée. Aucun paiement."
         p = self.page
         self._paiement_engage = False
         try:
@@ -1495,7 +1581,7 @@ class Achat:
         if motif_pause:
             return motif_pause
         # Benchmark / simulation stricte : bouton Payer prêt, on s'arrête AVANT tout clic.
-        if self.arret_avant_payer or self.cfg.get("dry_run", True):
+        if self.arret_avant_payer or simulation_active(self.cfg):
             pret = False
             try:
                 pret = bool(await p.evaluate(BOUTON_PAYER_PRET))
@@ -1508,10 +1594,18 @@ class Achat:
                 f"Simulation : bouton Payer prêt ({total / 100:.2f} € livré). "
                 "Arrêt avant paiement, aucun clic Payer."
             )
+        options = {}
+        if os.environ.get("RESELL_REEL_V1") == "1":
+            regle = getattr(self, "regle_auto", None) or {}
+            if not self.mode_auto or not regle.get("programmable"):
+                return "Resell V1 : seules les trois règles DDR5 confirmées sont autorisées."
+            options["regle_v1"] = regle.get("id")
         if not await asyncio.to_thread(
-            latest, self.root, x, True, total, self.mode_auto
+            latest, self.root, x, True, total, self.mode_auto, **options
         ) or not self.valid(x, checkout=True):
             return "Ordre bloqué ou déjà enregistré."
+        if self.arret_avant_payer or simulation_active(self.cfg):
+            return "Simulation verrouillée. Aucun paiement."
         try:
             import crm
 
@@ -1522,6 +1616,8 @@ class Achat:
         self._chrono(t_detect, mode, t_nav, time.perf_counter())
         # Engagé AVANT le clic : si la page navigue aussitôt, la réponse se perd
         # alors que le paiement est parti. Seul un refus explicite libère le moteur.
+        if self.arret_avant_payer or simulation_active(self.cfg):
+            return "Simulation verrouillée. Aucun paiement."
         self._paiement_engage = True
         if (
             await p.evaluate(CONTROLE, {**args, "attendu": total, "payer": True})

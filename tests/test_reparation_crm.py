@@ -669,6 +669,7 @@ class ExactitudeEtPerformance(unittest.TestCase):
         self.assertEqual(avec_stock["kpis"], live["kpis"])
 
     def test_volume_realiste_repond_vite_et_peu_de_requetes(self):
+        from unittest.mock import patch
         from niches import analyse_iphone
         from searcher import config
         import searcher
@@ -717,7 +718,13 @@ class ExactitudeEtPerformance(unittest.TestCase):
                     (item["url"], json.dumps(item, ensure_ascii=False), float(i), 12.0),
                 )
         with crm.database(self.root) as db:
+            # 100 variantes de modèle, couleur, capacité et prix, chacune
+            # proposée par quatre vendeurs distincts avec des URL propres.
+            couleurs = ("bleu", "rose", "vert", "minuit", "rouge")
             for i in range(1, 401):
+                modele = (12, 13)[i % 2]
+                stockage = (128, 256)[i // 2 % 2]
+                couleur = couleurs[i // 4 % 5]
                 db.execute(
                     """INSERT INTO flux_annonces(
                         niche,titre,prix_cts,go,euro_par_go,score,vendeur,decision,raison,
@@ -725,12 +732,12 @@ class ExactitudeEtPerformance(unittest.TestCase):
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         "iphone",
-                        f"iPhone 13 écran cassé flux #{i}",
-                        13500,
+                        f"iPhone {modele} {stockage} Go {couleur} écran cassé",
+                        11000 + (i // 20 % 5) * 500,
                         0,
                         0,
                         "",
-                        "v",
+                        f"vendeur-{i}",
                         "deal",
                         "Écran cassé, iCloud débloqué",
                         10,
@@ -760,9 +767,14 @@ class ExactitudeEtPerformance(unittest.TestCase):
         vider_cache_analyse()
         import time
 
-        debut = time.perf_counter()
-        payload = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
-        froid = time.perf_counter() - debut
+        # Contrôler le volume avant la pagination, même en cas de réutilisation
+        # d'une analyse. La collecte démarre toujours avec le cache vide.
+        with patch.object(reparation_crm, "_trier", wraps=reparation_crm._trier) as tri:
+            debut = time.perf_counter()
+            payload = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
+            froid = time.perf_counter() - debut
+        urls = {fiche["url"] for fiche in tri.call_args.args[0]}
+        self.assertTrue({f"https://www.vinted.fr/items/{10000+i}" for i in range(1, 401)} <= urls)
         self.assertTrue(payload["ok"])
         self.assertGreater(payload["nb"], 0)
         self.assertLess(froid, 4.0, f"réponse froide trop lente: {froid:.3f}s")

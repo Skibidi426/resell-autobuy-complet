@@ -4241,6 +4241,7 @@ async function chargerReglagesCrm() {
     $('reg-dry-run').value = r.dry_run ? 'true' : 'false';
     $('reg-source').value = r.source_annonces || 'dossier';
     $('reg-plafond').value = String(r.plafond_livre_euros ?? r.plafond_euros ?? 50);
+    $('reg-limites').textContent = `AutoCop DDR5 Vinted · budget du jour : ${eurFmt.format(r.budget_jour)}. La limite la plus basse entre la règle et le plafond livré s’applique.`;
     $('reg-max-autocops').value = String(r.max_autocops_par_jour ?? 2);
     $('reg-format-ram').value = r.format_ram || 'tous';
     const niches = Array.isArray(r.niches_actives) ? r.niches_actives : ['ddr5'];
@@ -4281,7 +4282,44 @@ function initAlertesFlux() {
   window.addEventListener('pagehide', fermerFlux);
 }
 
+function initValidationLeboncoin() {
+  const bouton = $('lbc-valider');
+  if (!bouton) return;
+  let minuterie, version = 0;
+  async function actualiser(lancer = false) {
+    clearTimeout(minuterie);
+    const requete = ++version;
+    if (lancer) bouton.disabled = true;
+    try {
+      const etat = lancer
+        ? await api('api/leboncoin/validation', {})
+        : await api('api/leboncoin/etat');
+      if (requete !== version) return;
+      if (!lancer) {
+        $('lbc-etat').textContent = 'Leboncoin · ' + etat.statut;
+        const date = etat.derniere_validation_ts;
+        $('lbc-date').textContent = 'Dernière validation · ' +
+          (date ? new Date(date * 1000).toLocaleString('fr-FR') : 'aucune enregistrée');
+      }
+      bouton.disabled = etat.validation_en_cours;
+      $('lbc-message').textContent = etat.validation_en_cours
+        ? 'Terminez la validation dans Edge.'
+        : etat.code_validation ? 'Validation non confirmée. Réessayez.' : '';
+    } catch (e) {
+      if (requete !== version) return;
+      bouton.disabled = false;
+      if (!lancer) $('lbc-etat').textContent = 'État Leboncoin indisponible';
+      $('lbc-message').textContent = '';
+      if (lancer) toast(e.message);
+    }
+    minuterie = setTimeout(() => actualiser(), bouton.disabled ? 2000 : 15000);
+  }
+  bouton.onclick = () => actualiser(true);
+  actualiser();
+}
+
 function initFluxEtReglages() {
+  initValidationLeboncoin();
   const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5'), $('flux-f-ddr4')];
   boutons.forEach(btn => {
     if (!btn) return;
@@ -4315,6 +4353,7 @@ function initFluxEtReglages() {
         msg.className = 'reg-msg bad';
         return;
       }
+      if (!$('reg-plafond').reportValidity()) return;
       saveBtn.disabled = true;
       msg.textContent = 'Enregistrement…';
       msg.className = 'reg-msg';

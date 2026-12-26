@@ -188,9 +188,46 @@ def marge_latente_cts(item):
 
 
 def _entier(valeur, defaut=0):
-    if valeur in (None, ""):
+    """Centimes entiers (ou ``defaut`` si None/""). Refuse booléens, décimaux et non-nombres."""
+    if valeur is None or valeur == "":
         return defaut
-    return int(valeur)
+    if type(valeur) is int:
+        n = valeur
+    elif isinstance(valeur, float):
+        if not valeur.is_integer():
+            raise _erreur_deal("Montant invalide", 400)
+        n = int(valeur)
+    elif isinstance(valeur, str):
+        texte = valeur.strip()
+        if "_" in texte or len(texte) > 20 or not (texte.isascii() and texte.lstrip("+-").isdigit()):
+            raise _erreur_deal("Montant invalide", 400)
+        try:
+            n = int(texte)
+        except ValueError:
+            raise _erreur_deal("Montant invalide", 400)
+    else:
+        raise _erreur_deal("Montant invalide", 400)
+    if not -(2**63) <= n < 2**63:
+        raise _erreur_deal("Montant invalide", 400)
+    return n
+
+
+def _ident_inventaire(ident):
+    """Identifiant positif strict : True ne doit jamais viser le deal #1."""
+    if type(ident) is int:
+        n = ident
+    elif (
+        isinstance(ident, str)
+        and len(ident.strip()) <= 19
+        and ident.strip().isascii()
+        and ident.strip().isdigit()
+    ):
+        n = int(ident.strip())
+    else:
+        raise _erreur_deal("Identifiant invalide", 400)
+    if not 0 < n < 2**63:
+        raise _erreur_deal("Identifiant invalide", 400)
+    return n
 
 
 def _texte(valeur, maxi=250):
@@ -199,17 +236,19 @@ def _texte(valeur, maxi=250):
 
 def valider_deal(data, partiel=False):
     if not isinstance(data, dict):
-        raise ValueError("Deal invalide")
+        raise _erreur_deal("Deal invalide", 400)
     out = {}
     if not partiel or "niche" in data:
-        niche = str(data.get("niche") or "ddr5").strip().lower()
+        # Défaut seulement si la clé est absente : "" ou None ne réinitialisent pas la niche.
+        brut = data.get("niche", "ddr5")
+        niche = brut.strip().lower() if isinstance(brut, str) else ""
         if niche not in NICHES_OK:
-            raise ValueError("Niche inconnue")
+            raise _erreur_deal("Niche inconnue", 400)
         out["niche"] = niche
     if not partiel or "titre" in data:
         titre = _texte(data.get("titre"), 250)
         if not titre:
-            raise ValueError("Titre requis")
+            raise _erreur_deal("Titre requis", 400)
         out["titre"] = titre
     if "url" in data or not partiel:
         out["url"] = _texte(data.get("url"), 200)
@@ -225,12 +264,14 @@ def valider_deal(data, partiel=False):
         if cle in data or not partiel:
             n = _entier(data.get(cle), 0 if cle != "prix_revente_reel_cts" else None)
             if n is not None and n < 0:
-                raise ValueError("Montant négatif")
+                raise _erreur_deal("Montant négatif", 400)
             out[cle] = n
     if not partiel or "statut" in data:
-        statut = str(data.get("statut") or "achete").strip()
+        # Défaut seulement si la clé est absente : "" ou None ne remet pas un vendu à « achete ».
+        brut = data.get("statut", "achete")
+        statut = brut.strip() if isinstance(brut, str) else ""
         if statut not in STATUTS:
-            raise ValueError("Statut inconnu")
+            raise _erreur_deal("Statut inconnu", 400)
         out["statut"] = statut
     if "notes" in data or not partiel:
         out["notes"] = _texte(data.get("notes"), 2000)
@@ -401,36 +442,54 @@ def ecrire_deal(db, actuel, propre, maintenant):
     return db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
 
 
+_CLES_CALCULEES_DEAL = frozenset(
+    {"cout_total_cts", "marge_realisee_cts", "marge_latente_cts", "plateforme_vente_libelle"}
+)
+
+
 def empreinte_deal(item):
-    '''Empreinte d'un deal seul (hors carnet) : contrôle de concurrence des éditions du stock.'''
+    '''Empreinte d'un deal seul (hors carnet) : contrôle de concurrence des éditions du stock.
+
+    Ignore les champs calculés ajoutés par ``enrichir_deal`` : l'empreinte d'une fiche
+    renvoyée par l'API est identique à celle de la ligne SQLite relue sous verrou.
+    '''
     import hashlib
     import json as _json
 
-    return hashlib.sha256(_json.dumps(dict(item), sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    brut = {cle: val for cle, val in dict(item).items() if cle not in _CLES_CALCULEES_DEAL}
+    return hashlib.sha256(_json.dumps(brut, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def modifier_inventaire(root, ident, data):
+    ident = _ident_inventaire(ident)
     propre = valider_deal(data, partiel=True)
     if isinstance(data, dict):
         propre.update(valider_identite(data))
     if not propre:
-        raise ValueError("Aucun champ")
+        raise _erreur_deal("Aucun champ", 400)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
-        actuel = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
+        actuel = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
         if not actuel:
-            raise ValueError("Deal introuvable")
-        # Contrôle optimiste facultatif : s'il est fourni, version (et empreinte) doivent correspondre.
-        if isinstance(data, dict) and data.get("version") not in (None, ""):
-            try:
-                version = int(data.get("version"))
-            except (TypeError, ValueError):
-                raise _erreur_deal("Version invalide", 400)
-            if version != int(actuel["version"] or 0):
-                raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
+            raise _erreur_deal("Deal introuvable", 404)
+        # Contrôle optimiste facultatif : chaque jeton fourni (version ou empreinte) doit correspondre.
+        if isinstance(data, dict):
+            brut_version = data.get("version")
+            if brut_version not in (None, ""):
+                if isinstance(brut_version, bool) or (
+                    isinstance(brut_version, float) and not brut_version.is_integer()
+                ):
+                    raise _erreur_deal("Version invalide", 400)
+                try:
+                    version = int(brut_version)
+                except (TypeError, ValueError, OverflowError):
+                    raise _erreur_deal("Version invalide", 400)
+                if version != int(actuel["version"] or 0):
+                    raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
             attendue = data.get("empreinte")
-            if attendue not in (None, "") and attendue != empreinte_deal(actuel):
-                raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
+            if attendue not in (None, ""):
+                if not isinstance(attendue, str) or attendue != empreinte_deal(actuel):
+                    raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
         if "imei" in propre:
             statut_final = propre.get("statut", actuel["statut"])
             if statut_final not in ("vendu", "annule"):
@@ -442,22 +501,23 @@ def modifier_inventaire(root, ident, data):
         if (
             "cout_reparation_cts" in propre
             and cout != actuel["cout_reparation_cts"]
-            and db.execute("SELECT 1 FROM pieces_posees WHERE deal_id=?", (int(ident),)).fetchone()
+            and db.execute("SELECT 1 FROM pieces_posees WHERE deal_id=?", (ident,)).fetchone()
         ):
-            raise ValueError("Coût de réparation calculé par le carnet de pièces : modifie les pièces")
+            raise _erreur_deal("Coût de réparation calculé par le carnet de pièces : modifie les pièces", 400)
         row = ecrire_deal(db, actuel, propre, _maintenant())
     return enrichir_deal(_row(row))
 
 
 def supprimer_inventaire(root, ident):
+    ident = _ident_inventaire(ident)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
-        cur = db.execute("DELETE FROM inventaire WHERE id=?", (int(ident),))
+        cur = db.execute("DELETE FROM inventaire WHERE id=?", (ident,))
         if cur.rowcount != 1:
-            raise ValueError("Deal introuvable")
+            raise _erreur_deal("Deal introuvable", 404)
         # Même transaction : SQLite peut redonner cet id au prochain deal.
-        db.execute("DELETE FROM pieces_posees WHERE deal_id=?", (int(ident),))
-    return {"deleted": True, "id": int(ident)}
+        db.execute("DELETE FROM pieces_posees WHERE deal_id=?", (ident,))
+    return {"deleted": True, "id": ident}
 
 
 def enrichir_deal(item):

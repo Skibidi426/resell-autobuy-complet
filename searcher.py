@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -140,7 +141,15 @@ def format_accepte(fmt, cfg):
 
 def config():
     try:
-        return _config()
+        cfg = _config()
+        if os.environ.get("RESELL_SIMULATION_V1") == "1":
+            # Conserver le verrou dans les workers et à chaque relecture à chaud.
+            collecte = os.environ.get("RESELL_COLLECTE_V1") == "1"
+            cfg.update(dry_run=True, autorisation_plateforme=False, autocop=False,
+                       leboncoin_actif=collecte)
+            if not collecte:
+                cfg["source_annonces"] = "dossier"
+        return cfg
     except (KeyError, TypeError) as exc:
         # Clé manquante ou mauvais type : même traitement qu'une valeur refusée,
         # sinon une faute de frappe dans config.toml arrête la surveillance.
@@ -167,10 +176,24 @@ def _lire_toml_config(chemin):
 
 
 def _config():
-    c = _lire_toml_config(ROOT / "config.toml")
+    reel = os.environ.get("RESELL_REEL_V1") == "1"
+    projet = ROOT.parent / "Resell-Autobuy" if reel else ROOT
+    c = _lire_toml_config(projet / "config.toml")
     from reglages import fusionner
 
+    if reel:
+        c = fusionner(c, fichier=projet / "reglages.json")
+        if c.get("dry_run") is not False or c.get("autorisation_plateforme") is not True:
+            raise ValueError("Mode réel non autorisé par la configuration principale.")
+        if (projet / "local" / "reglages_crm.json").exists():
+            import fichiers
+            choix = fichiers.lire_json(projet / "local" / "reglages_crm.json")
+            c["autocop"] = c.get("autocop") is True and choix.get("autocop") is True
     c = fusionner(c)
+    if reel:
+        c["leboncoin_actif"] = False  # Ne jamais réinitialiser la pause HTTP de la collecte.
+        c["max_autocops_par_jour"] = min(2, c.get("max_autocops_par_jour", 2))
+        c["max_checkouts_par_jour"] = min(2, c.get("max_checkouts_par_jour", 2))
     c.setdefault("format_ram", "any")
     c.setdefault("plafond_livre_euros", c.get("plafond_euros"))
     c.setdefault("source_annonces", "dossier")
