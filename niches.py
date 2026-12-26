@@ -27,6 +27,7 @@ COUTS_IPHONE = {
 MODELES_IPHONE = tuple(COUTS_IPHONE)
 
 REQUETES = {
+    "ddr4": ["ddr4 sodimm 16go", "ddr4 sodimm 32go", "ddr4 dimm 2x8", "ddr4 dimm 2x16"],
     "ddr5": [
         "ddr5 16go",
         "ram ddr5",
@@ -63,6 +64,9 @@ RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)
 
 HARD_IPHONE = re.compile(
     r"\b(?:"
+    r"bloque (?:chez |sur )?(?:operateur|orange|sfr|bouygues|free)|simlocke|"
+    r"face ?id (?:hs|casse|ko|ne (?:fonctionne|marche) (?:pas|plus))|sans face ?id|"
+    r"contrefacon|replique|clone|faux iphone|"
     r"icloud|compte apple bloque|apple id bloque|bloque icloud|"
     r"mdm|imei(?:\s+)?(?:blackliste|bloque)|liste noire|"
     r"carte mere(?:\s+)?(?:hs|morte|hs\b)|motherboard|"
@@ -77,6 +81,7 @@ ACCESSOIRE = re.compile(
     re.I,
 )
 PANNES = (
+    ("lentille", re.compile(r"\b(?:lentille (?:de (?:la )?)?(?:camera |photo )?|vitre (?:de (?:la )?)?camera )(?:cassee|fissuree)\b", re.I)),
     ("ecran", re.compile(r"\b(?:ecran(?:\s+)?(?:casse|hs|fissure)|vitre avant cassee|screen cracked)\b", re.I)),
     ("dos", re.compile(r"\b(?:vitre arriere|dos(?:\s+)?(?:casse|hs|fissure)|back glass)\b", re.I)),
     # Le qualificatif est obligatoire : « batterie 91% » n'est pas une panne.
@@ -190,6 +195,7 @@ PANNE_VERS_DEFAUT = {
     "ecran": "ecran_casse",
     "dos": "dos_casse",
     "batterie": "batterie_faible",
+    "lentille": "camera_hs",
 }
 
 
@@ -257,6 +263,12 @@ def _juger_description(item, fiche, cfg):
     if lecture.get("a_lire") or lecture.get("verdict") == "doute":
         passages = lecture.get("a_lire") or [x["extrait"] for x in lecture.get("doutes") or []]
         item["raison_downgrade"] = "À lire : " + " / ".join(f"« {p} »" for p in passages[:2])
+
+
+def analyse_ddr4(d, cfg):
+    from searcher import analyser_ram
+
+    return analyser_ram(d, cfg, "ddr4")
 
 
 def analyse_ddr5(d, cfg):
@@ -338,6 +350,10 @@ def analyse_iphone(d, cfg):
             marge_cts=int(round(marge * 100)),
             score_affaire="EXCELLENTE" if marge >= 70 else ("BONNE" if marge >= 40 else "CORRECTE"),
         )
+        if pannes:
+            # Provision de départ pour le port et les frais, à confirmer sur la fiche.
+            provision = max(0, int(cfg.get("provision_iphone_cts", 1500)))
+            item["budget_reparation_cts"] = item["prix"] + item["cout_piece_cts"] + provision
         if item["prix"] > plafond:
             item["motif"] = "Prix hors budget"
         elif not pannes:
@@ -345,6 +361,8 @@ def analyse_iphone(d, cfg):
             # l'annonce ; les presets réparables l'écartent plus tard. iCloud / HS
             # restent bloqués plus haut.
             item["profil_iphone"] = "propre"
+        elif item["budget_reparation_cts"] > int(cfg.get("budget_reparation_cts", 23000)):
+            item["motif"] = "Hors budget avec pièces et provision de frais"
         elif marge <= 0:
             item["motif"] = "Marge nette insuffisante"
         else:
@@ -391,7 +409,11 @@ def analyser(d, cfg, ddr5=None):
         item = ddr5 if ddr5 is not None else analyse_ddr5(d, cfg)
         item.setdefault("niche", "ddr5")
         return item
+    if "ddr4" in actives and re.search(r"\bddr[ -]?4\b", str(d.get("titre")) + " " + str(d.get("description")), re.I):
+        return analyse_ddr4(d, cfg)
     candidats = []
+    if "ddr4" in actives:
+        candidats.append(analyse_ddr4(d, cfg))
     if "ddr5" in actives:
         candidats.append(ddr5 if ddr5 is not None else analyse_ddr5(d, cfg))
     iphone = None
@@ -424,6 +446,13 @@ REGISTRE: dict[str, dict[str, Any]] = {
         description="Barrettes DDR5 16/32 Go, logique historique inchangée.",
         requetes=REQUETES["ddr5"],
         analyser=analyse_ddr5,
+        modeles=[],
+    ),
+    "ddr4": dict(
+        nom="DDR4",
+        description="SO-DIMM 16/32 Go ou DIMM 2×8/2×16 Go, vérification manuelle.",
+        requetes=REQUETES["ddr4"],
+        analyser=analyse_ddr4,
         modeles=[],
     ),
     "iphone": dict(

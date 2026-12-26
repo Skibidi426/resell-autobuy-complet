@@ -118,6 +118,7 @@
           <button type="button" class="flux-pill is-phone on" data-niche="iphone" id="flux-f-iphone">Téléphones (iPhone)</button>
           <button type="button" class="flux-pill" data-niche="tous" id="flux-f-tous">Tous</button>
           <button type="button" class="flux-pill" data-niche="ddr5" id="flux-f-ddr5">DDR5</button>
+          <button type="button" class="flux-pill" data-niche="ddr4" id="flux-f-ddr4">DDR4</button>
           <label class="check flux-adm"><input type="checkbox" id="flux-f-admissibles"> Admissibles uniquement</label>
           <span class="muted flux-count" id="flux-compteur"></span>
         </div>
@@ -154,6 +155,7 @@
               <div class="reg-checks">
                 <label class="check"><input type="checkbox" id="reg-niche-iphone"> iPhone</label>
                 <label class="check"><input type="checkbox" id="reg-niche-ddr5" checked> DDR5</label>
+                <label class="check"><input type="checkbox" id="reg-niche-ddr4"> DDR4</label>
               </div>
             </div>
           </div>
@@ -640,7 +642,7 @@
       <input type="hidden" name="id">
       <div class="form-grid">
         <label class="field span-2"><span>Titre</span><input name="titre" required maxlength="250"></label>
-        <label class="field"><span>Niche</span><select name="niche"><option>ddr5</option><option>iphone</option></select></label>
+        <label class="field"><span>Niche</span><select name="niche"><option>ddr5</option><option>ddr4</option><option>iphone</option></select></label>
         <label class="field"><span>Statut</span><select name="statut"></select></label>
         <label class="field"><span>URL de la fiche</span><input name="url" maxlength="200"></label>
         <label class="field"><span>Vendeur</span><input name="vendeur" maxlength="80"></label>

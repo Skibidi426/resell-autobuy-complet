@@ -235,7 +235,7 @@ def _config():
         or not 0 <= cents(c.get("seuil_autocop_euros", "0.00")) <= PLAFOND_GLOBAL_CENTIMES
         or type(c.get("niches_actives", ["ddr5"])) is not list
         or not c.get("niches_actives")
-        or any(str(x).strip().lower() not in ("ddr5", "iphone") for x in c.get("niches_actives"))
+        or any(str(x).strip().lower() not in ("ddr5", "iphone", "ddr4") for x in c.get("niches_actives"))
         or type(c.get("requetes_pepites", [])) is not list
         or any(
             type(x) is not str or not x.strip() or len(x) > 80
@@ -568,6 +568,10 @@ def mot_exclu_present(mot, texte):
 
 
 def analyse_ddr5(d, cfg):
+    return analyser_ram(d, cfg, "ddr5")
+
+
+def analyser_ram(d, cfg, generation):
     if not isinstance(d, dict) or any(
         not isinstance(d.get(k), str) or not d[k].strip() or len(d[k]) > n
         for k, n in (("titre", 250), ("description", 5000))
@@ -589,6 +593,9 @@ def analyse_ddr5(d, cfg):
     if type(item["disponible"]) is not bool:
         raise ValueError("Disponibilité requise")
     t = clean(item["titre"] + " " + item["description"])
+    ddr4 = generation == "ddr4"
+    # En DDR4, laisser passer uniquement les mentions de cette génération.
+    controle = re.sub(r"\b(?:ddr[ -]?4|pc4)\b", " ", t) if ddr4 else t
     plafond_article = plafond_article_centimes(cfg)
     exclus = [
         clean(m)
@@ -606,7 +613,9 @@ def analyse_ddr5(d, cfg):
         item["motif"] = vendeur_motif
     elif any(mot_exclu_present(mot, t) for mot in exclus):
         item["motif"] = "Mot exclu"
-    elif not re.search(r"\bddr[ -]?5\b", t) or BAD.search(t):
+    elif BAD.search(controle) or (ddr4 and re.search(r"\b(?:ddr[ -]?5|pc5)\b", t)):
+        item["motif"] = "Type, état ou pertinence"
+    elif not re.search(r"\bddr[ -]?4\b" if ddr4 else r"\bddr[ -]?5\b", t):
         item["motif"] = "Type, état ou pertinence"
     else:
         fmt = inferer_format(t)
@@ -614,6 +623,10 @@ def analyse_ddr5(d, cfg):
         item.update(format=fmt or "", go=total if valid else 0, kit=kit)
         if fmt is None or not format_accepte(fmt or "", cfg):
             item["motif"] = "Format absent, ambigu ou exclu"
+        elif ddr4 and (fmt, kit) not in {
+            ("SO-DIMM", "16"), ("SO-DIMM", "32"), ("DIMM", "2x8"), ("DIMM", "2x16")
+        }:
+            item["motif"] = "Kit DDR4 hors cible"
         elif not valid or total not in cfg["capacites"]:
             item["motif"] = "Capacité ambiguë ou exclue"
     if item["go"]:
@@ -626,7 +639,9 @@ def analyse_ddr5(d, cfg):
         item["avis_vendeur"] = avis
     if note is not None and note != "":
         item["note_vendeur"] = note
-    item["niche"] = "ddr5"
+    item["niche"] = generation
+    if ddr4:
+        item["blocage_autocop"] = True
     attacher_photos(item, d)
     try:
         from score_vendeur import attacher_evaluation
@@ -638,7 +653,7 @@ def analyse_ddr5(d, cfg):
         try:
             from lecture_description import lire
 
-            lecture = lire(item["titre"], item["description"], "ddr5")
+            lecture = lire(item["titre"], item["description"], generation)
             if not isinstance(lecture, dict):
                 raise ValueError("Lecture de description invalide")
             verdict = lecture.get("verdict")
