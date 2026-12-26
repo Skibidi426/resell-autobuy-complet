@@ -319,6 +319,8 @@ def _lire_autocop_crm(root: Path, cfg: dict) -> bool:
 
 def payload_reglages(root: Path, cfg: dict) -> dict:
     """Lit les réglages live (parité Discord) sans exposer aucun secret."""
+    simulation = bool(cfg.get("dry_run", True))
+    cfg = dict(cfg)
     try:
         reglages.relire(cfg)
     except Exception:
@@ -328,7 +330,7 @@ def payload_reglages(root: Path, cfg: dict) -> dict:
     fmt = str(cfg.get("format_ram") or "any").strip().lower()
     return {
         "ok": True,
-        "dry_run": bool(cfg.get("dry_run", True)),
+        "dry_run": simulation,
         "autocop": _lire_autocop_crm(root, cfg),
         "plafond_euros": plafond_art,
         "plafond_livre_euros": plafond_liv,

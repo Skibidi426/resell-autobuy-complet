@@ -157,7 +157,7 @@ class Ecrans(unittest.TestCase):
         import etat_ci
 
         def scenario(page):
-            page.wait_for_function("document.querySelector('#ci-texte').textContent.includes('rouges')")
+            page.locator("#ci-texte", has_text="rouges").wait_for()
             self.assertTrue(page.is_visible("#ci-rouge"))
             self.assertIn("Ne mets pas le bot à jour", page.inner_text("#ci-rouge"))
             self.assertEqual(page.get_attribute("#ci-texte a", "href"), "https://github.com/a/b/actions/runs/1")
