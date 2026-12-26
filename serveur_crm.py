@@ -39,6 +39,9 @@ par `fournisseurs_pieces`.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 from horaires_scan import planning_actif
@@ -747,9 +750,33 @@ def _repondre_erreur(handler, exc):
     return True
 
 
+_verrou_validation_lbc = threading.Lock()
+
+
+def _validation_lbc(server, lancer=False):
+    with _verrou_validation_lbc:
+        processus = getattr(server, "validation_lbc", None)
+        code = processus.poll() if processus is not None else None
+        en_cours = processus is not None and code is None
+        if lancer and not en_cours:
+            script = Path(__file__).resolve().with_name("leboncoin_searcher.py")
+            server.validation_lbc = subprocess.Popen(
+                [sys.executable, str(script), "--validation", "--root", str(Path(server.root).resolve())],
+                cwd=script.parent,
+            )
+            en_cours, code = True, None
+        return {"validation_en_cours": en_cours, "code_validation": code}
+
+
 def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
+    if chemin == "/api/leboncoin/etat":
+        from leboncoin_searcher import etat_crm
+
+        validation = _validation_lbc(handler.server)
+        handler.reply({**etat_crm(racine, handler.server.cfg), **validation})
+        return True
     q = handler._qs()
     if chemin == "/api/argus/resume":
         import argus_vinted
@@ -1056,6 +1083,14 @@ def routes_post(handler, chemin, data):
 
 def _routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
+    if chemin == "/api/leboncoin/validation":
+        try:
+            validation = _validation_lbc(handler.server, lancer=True)
+        except OSError:
+            handler.reply({"error": "Impossible de lancer la validation Leboncoin."}, 503)
+        else:
+            handler.reply(validation, 202)
+        return True
     if chemin == "/api/annonce/lecture":
         handler.reply(payload_lecture_annonce(data, handler.server.cfg))
         return True
