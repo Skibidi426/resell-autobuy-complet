@@ -13,3 +13,4 @@ Go (`opencode-go/kimi-k3.2-flash`) : deux envois confirmés.
 - GUIDE01 accepté : `b755194`, simulation et source dossier vérifiées.
 - OFF01 accepté : `3789127`, versions strictes et transitions persistantes. Le Lead a complété la propagation des changements de disponibilité à prix constant et vérifié la migration.
 - PERF01 terminé par le Lead : le profilage montre des délais de fermeture du pool Windows. Les lots courts privilégient maintenant le traitement local, sans changement des limites de validation.
+- RUN01 : quota Go épuisé, prise en charge locale. Les réglages effectifs du dossier initial sélectionnaient le mode réel. Démarrage V1 isolé avec verrou simulation, sans moteur de paiement. Les scripts racine visent le worktree V1.

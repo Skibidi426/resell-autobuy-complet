@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -140,7 +141,12 @@ def format_accepte(fmt, cfg):
 
 def config():
     try:
-        return _config()
+        cfg = _config()
+        if os.environ.get("RESELL_SIMULATION_V1") == "1":
+            # Conserver le verrou dans les workers et à chaque relecture à chaud.
+            cfg.update(dry_run=True, autorisation_plateforme=False, autocop=False,
+                       source_annonces="dossier", leboncoin_actif=False)
+        return cfg
     except (KeyError, TypeError) as exc:
         # Clé manquante ou mauvais type : même traitement qu'une valeur refusée,
         # sinon une faute de frappe dans config.toml arrête la surveillance.

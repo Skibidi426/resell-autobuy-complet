@@ -10,5 +10,6 @@
 | OFF01 | P0 | Kimi | AUD01 | Import vers suivi des offres et contrôle des versions |
 | PERF01 | P0 | Kimi Go | AUD01 | Temps de réponse des opportunités de réparation |
 | FIN01 | P0 | Lead | LBC01, CRM01, INT01, GUIDE01, OFF01, PERF01 | Revue, intégration, régressions, guide et commit |
+| RUN01 | P0 | Lead | FIN01 | V1 Windows isolée, commandes, démarrage et arrêt vérifiés |
 
 Voir REPORTS pour les décisions et STATUS pour la reprise.

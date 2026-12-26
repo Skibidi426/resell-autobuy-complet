@@ -1,4 +1,18 @@
-# Démarrage du CRM local sous Windows
+# Resell V1.0 sous Windows
+
+Installation locale : `C:\Users\rocke\Documents\Resell-V1.0`. Les cinq fichiers batch existent aussi dans `Resell-Autobuy` et ciblent cette installation. Utiliser Python du PATH avec les dépendances du projet.
+
+- `Lancer-Resell.bat` ouvre http://127.0.0.1:47832 après démarrage du CRM, du worker dossier et de Discord. `Lancer-Resell.bat --local` démarre sans Discord si le service est arrêté.
+- `Statut-Resell.bat` et `Diagnostic-Resell.bat` vérifient le service et les bases.
+- `Arreter-Resell.bat` demande l'arrêt de tous les composants V1. `Redemarrer-Resell.bat` attend la fermeture puis relance.
+
+Le lanceur force la simulation à chaque chargement. Stock, offres et comptabilité sont séparés dans `Resell-V1.0\simulation`. Aucun historique de production n'est importé. Les identifiants Discord restent dans le coffre Windows. Si le bot est indisponible, le CRM reste utilisable ; vérifier le statut puis redémarrer.
+
+Les annonces admissibles importées après connexion peuvent déclencher un **vrai message Discord** marqué simulation dans le salon privé `autop`. Pour tester sans message, arrêter puis lancer avec `--local`. Les commandes déjà publiées sont rattachées localement. Le lanceur ne réinstalle pas les anciens panneaux et n'envoie pas de MP. Ne pas lancer simultanément le bot historique.
+
+Depuis `Resell-V1.0`, importer un fichier autorisé avec `python -X utf8 leboncoin_searcher.py --fichier "C:\chemin\page.html" --root .\simulation`. Les autres fiches JSON compatibles vont dans `simulation\entree`. Aucun collecteur marchand en ligne n'est lancé.
+
+## Installation manuelle de test du CRM seul
 
 Cette procédure utilise uniquement `simulation/`, avec des annonces de test. Elle ne lance ni Discord, ni moteur d'achat, ni producteur Vinted, ni le watchdog de relance `surveiller_resell.py`.
 
