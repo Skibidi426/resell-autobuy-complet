@@ -332,6 +332,54 @@ def test_page_inconnue_n_est_jamais_zero_annonce():
     assert not isinstance(refus.value, L.FormatInattendu)
 
 
+def test_entrees_malformees_ne_font_pas_perdre_les_valides():
+    html = page(
+        None, "cassé", ["liste"],
+        ad(101, attributes=[{"key": ["rating_score"], "value": "5"}, None, "x"]),
+        ad(102, attributes=[
+            {"key": "rating_score", "value": True},
+            {"key": "rating_count", "value": True},
+        ]),
+        ad(103, attributes=[
+            {"key": "rating_score", "value": 10**400},
+            {"key": "rating_count", "value": "7"},
+        ]),
+        ad(
+            104,
+            list_id=" ", ad_id=104,
+            subject=" \t", title="RAM DDR5 16 Go SO-DIMM",
+            body="  ", description="Barrette testée, fonctionne parfaitement.",
+            location={"city": ["Paris"], "city_label": "Évreux", "zipcode": 27000},
+            owner={"name": ["Camille"]},
+        ),
+        ad(105, subject={"texte": "iPhone 13"}, title="RAM DDR5 16 Go SO-DIMM", body=["iCloud"]),
+    )
+    annonces = L.extraire_annonces(html)
+    par_id = {a["id"]: a for a in annonces}
+    assert set(par_id) == {"101", "102", "103", "104", "105"}
+    assert par_id["101"]["note_vendeur"] is None
+    assert par_id["102"]["note_vendeur"] is None and par_id["102"]["avis_vendeur"] is None
+    assert par_id["103"]["note_vendeur"] is None and par_id["103"]["avis_vendeur"] == 7
+
+    assert L.lire_annonce(ad(106, attributes=[{"key": "rating_count", "value": float("inf")}]))[
+        "avis_vendeur"
+    ] is None
+
+    a104 = par_id["104"]
+    assert (a104["titre"], a104["description"]) == (
+        "RAM DDR5 16 Go SO-DIMM", "Barrette testée, fonctionne parfaitement."
+    )
+    assert (a104["localisation"], a104["vendeur"]) == ("Évreux 27000", "")
+    assert (par_id["105"]["titre"], par_id["105"]["description"]) == ("RAM DDR5 16 Go SO-DIMM", "")
+
+    # La fiche normalisée traverse les vrais filtres hors ligne, toujours en achat manuel.
+    x = searcher.analyse(L.fiche_vers_json(a104), cfg(niches_actives=["ddr5"]))
+    assert (x["motif"], x["niche"], x["localisation"]) == ("", "ddr5", "Évreux 27000")
+    assert x["blocage_autocop"] is True and x["mode_achat"] == "manuel"
+    with pytest.raises(L.FormatInattendu):
+        L.extraire_annonces(["pas", "du", "texte"])
+
+
 # ------------------------------------------------------------------ Dépôt
 
 
@@ -361,6 +409,35 @@ def test_annonce_sans_prix_reste_a_revoir(root):
     assert L.deposer(root, L.extraire_annonces(page(ad(price_cents=None, price=None)))) == 0
     assert L.prix_vu(root, 2345678901) == (False, None)
     assert L.deposer(root, L.extraire_annonces(page(ad()))) == 1
+
+
+def test_depot_entrees_malformees_et_doublons_du_lot(root):
+    base = L.lire_annonce(ad())
+    for mauvaise in (None, [], "x"):
+        with pytest.raises(ValueError):
+            L.fiche_vers_json(mauvaise)
+    for champ, valeur in (("description", 42), ("titre", ["DDR5"]), ("disponible", "false")):
+        with pytest.raises(ValueError):
+            L.fiche_vers_json(dict(base, **{champ: valeur}))
+    assert L.fiche_vers_json(dict(base, description="   "))["description"] == "Description à lire sur le site."
+    muettes = L.fiche_vers_json(dict(base, note_vendeur=float("nan"), avis_vendeur=True))
+    assert "note_vendeur" not in muettes and "avis_vendeur" not in muettes
+
+    # Sous-lot isolé : les entrées non-dictionnaire et le doublon de prix ne comptent pas double.
+    lot = root / "lot"
+    assert L.deposer(lot, [None, "x", {}, base, dict(base)]) == 1
+    assert len(list((lot / "entree").glob("*.json"))) == 1
+    # Un doublon plus cher ne masque pas une baisse présente dans le même lot.
+    assert L.deposer(lot, [dict(base, prix_centimes=4500), dict(base, prix_centimes=3500)]) == 1
+    assert L.prix_vu(lot, base["id"]) == (True, 3500)
+
+    sans_prix = L.lire_annonce(ad(price_cents=None, price=None))
+    depot = root / "principal"
+    assert L.deposer(depot, [None, sans_prix, dict(base, description="  "), base]) == 1
+    assert L.deposer(depot, [base]) == 0  # dédoublonnage persistant inchangé
+    searcher.scan(depot, cfg())
+    assert not list((depot / "entree").glob("*.erreur"))
+    assert len(list((depot / "entree").glob("*.traite"))) == 1
 
 
 def test_depot_jusqu_au_flux_crm(root):
@@ -401,6 +478,31 @@ def test_import_fichier_sans_reseau_ni_activation(root, tmp_path, capsys):
     assert "leboncoin" not in crm.lire_sante(root)  # aucun voyant ajouté
     source.write_text(PAGE_BLOCAGE, encoding="utf-8")
     assert L.main(["--fichier", str(source), "--root", str(root)]) == L.CODE_ERREUR
+
+
+def test_import_manuel_doublon_sans_prix_stable(root, tmp_path):
+    source = tmp_path / "page.html"
+    source.write_text(page(
+        ad(price_cents=None, price=None),
+        ad(2345678903, minutes=30),
+        ad(price_cents=3800, price=[38]),
+    ), encoding="utf-8")
+    assert L.importer_fichier(root, source) == (2, 2)
+    assert L.importer_fichier(root, source) == (2, 0)
+    assert len(list((root / "entree").glob("*.json"))) == 2
+
+    searcher.scan(root, cfg())
+    assert not list((root / "entree").glob("*.erreur"))
+    assert len(list((root / "entree").glob("*.traite"))) == 2
+    with searcher.database(root) as db:
+        lignes = [json.loads(r[0]) for r in db.execute("SELECT data FROM events")]
+    assert {x["url"]: x["prix"] for x in lignes} == {
+        URL: 3800,
+        "https://www.leboncoin.fr/ad/informatique/2345678903": 4000,
+    }
+    for x in lignes:
+        assert x["plateforme"] == "leboncoin" and x["mode_achat"] == "manuel"
+        assert x["blocage_autocop"] is True
 
 
 # ------------------------------------------------------------------ Verrou anti-achat

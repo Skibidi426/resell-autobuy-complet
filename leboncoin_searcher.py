@@ -119,6 +119,18 @@ def _bloc(valeur):
     return valeur if isinstance(valeur, dict) else {}
 
 
+def _texte(valeur):
+    return valeur if isinstance(valeur, str) else ""
+
+
+def _premier_texte(*valeurs):
+    for valeur in valeurs:
+        texte = _texte(valeur).strip()
+        if texte:
+            return texte
+    return ""
+
+
 def _est_annonce(valeur):
     return isinstance(valeur, dict) and any(valeur.get(k) for k in ("list_id", "ad_id"))
 
@@ -194,19 +206,23 @@ def _avis_vendeur(ad):
     """(note sur 5, nombre d'avis) si la page les donne. Note 0..1 ramenée sur 5."""
     valeurs = {}
     for attribut in ad.get("attributes") if isinstance(ad.get("attributes"), list) else []:
-        if isinstance(attribut, dict):
-            valeurs[attribut.get("key")] = attribut.get("value")
+        if isinstance(attribut, dict) and isinstance(attribut.get("key"), str):
+            valeurs[attribut["key"]] = attribut.get("value")
     note = nombre = None
-    try:
-        brut = float(valeurs.get("rating_score"))
-        if 0 <= brut <= 5:
-            note = round(brut * 5, 1) if brut <= 1 else round(brut, 1)
-    except (TypeError, ValueError):
-        pass
-    try:
-        nombre = max(0, int(valeurs.get("rating_count")))
-    except (TypeError, ValueError):
-        pass
+    note_brute = valeurs.get("rating_score")
+    if type(note_brute) in (int, float, str):  # type() exclut bool
+        try:
+            brut = float(note_brute)
+            if 0 <= brut <= 5:
+                note = round(brut * 5, 1) if brut <= 1 else round(brut, 1)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    avis_brut = valeurs.get("rating_count")
+    if type(avis_brut) in (int, float, str):  # type() exclut bool
+        try:
+            nombre = max(0, int(avis_brut))
+        except (TypeError, ValueError, OverflowError):
+            pass
     return note, nombre
 
 
@@ -214,27 +230,38 @@ def lire_annonce(ad):
     """Annonce normalisée, ou None sans ID, titre ou URL sûre."""
     if not isinstance(ad, dict):
         return None
-    ident = str(ad.get("list_id") or ad.get("ad_id") or "").strip()
-    titre = " ".join(str(ad.get("subject") or ad.get("title") or "").split())
+    ident = ""
+    for brut_id in (ad.get("list_id"), ad.get("ad_id")):
+        if type(brut_id) is int and brut_id > 0:
+            brut_id = str(brut_id)
+        elif isinstance(brut_id, str):
+            brut_id = brut_id.strip()
+        else:
+            continue
+        if brut_id.isascii() and brut_id.isdigit() and brut_id.lstrip("0"):
+            ident = brut_id
+            break
+    titre = " ".join(_premier_texte(ad.get("subject"), ad.get("title")).split())
     try:
-        url = canonical_leboncoin(urljoin(SITE, str(ad.get("url") or "")))
+        url = canonical_leboncoin(urljoin(SITE, _texte(ad.get("url"))))
     except ValueError:
         return None
     if not titre or url.rsplit("/", 1)[1] != ident:
         return None
     lieu = _bloc(ad.get("location"))
-    ville = str(lieu.get("city") or lieu.get("city_label") or "").strip()
-    code = str(lieu.get("zipcode") or "").strip()
+    ville = _premier_texte(lieu.get("city"), lieu.get("city_label"))
+    code_brut = lieu.get("zipcode")
+    code = str(code_brut) if type(code_brut) is int and code_brut > 0 else _premier_texte(code_brut)
     note, avis = _avis_vendeur(ad)
     return dict(
         id=ident,
         url=url,
         titre=titre,
-        description=str(ad.get("body") or ad.get("description") or "").strip(),
+        description=_premier_texte(ad.get("body"), ad.get("description")),
         prix_centimes=_prix_centimes(ad),
         disponible=str(ad.get("status") or "active").strip().lower() == "active",
         photos=_photos(ad),
-        vendeur=" ".join(str(_bloc(ad.get("owner")).get("name") or "").split()),
+        vendeur=" ".join(_texte(_bloc(ad.get("owner")).get("name")).split()),
         note_vendeur=note,
         avis_vendeur=avis,
         localisation=texte_localisation(ville if code in ville else f"{ville} {code}"),
@@ -248,7 +275,10 @@ def extraire_annonces(contenu):
     Lève RefusLeboncoin sur une page de blocage, FormatInattendu si les données
     ne sont pas reconnues : « 0 annonce » ne doit jamais masquer une panne.
     """
-    texte = contenu or ""
+    if isinstance(contenu, bytes):
+        texte = contenu.decode("utf-8-sig", "replace")
+    else:
+        texte = _texte(contenu)
     m = RE_NEXT_DATA.search(texte)
     brut = m.group(1) if m else (texte if texte.lstrip().startswith("{") else "")
     ads = None
@@ -265,7 +295,12 @@ def extraire_annonces(contenu):
     for ad in ads:
         annonce = lire_annonce(ad)
         if annonce:
-            annonces.setdefault(annonce["id"], annonce)
+            ident = annonce["id"]
+            ancienne = annonces.get(ident)
+            if ancienne is None or (
+                ancienne["prix_centimes"] is None and annonce["prix_centimes"] is not None
+            ):
+                annonces[ident] = annonce
     if ads and not annonces:
         raise FormatInattendu("annonces présentes mais illisibles")
     # Les annonces mises en avant cassent l'ordre du site : on retrie par date.
@@ -274,9 +309,16 @@ def extraire_annonces(contenu):
 
 def fiche_vers_json(annonce):
     """Contrat JSON lu par searcher.ingest. ValueError si la fiche est inutilisable."""
+    if not isinstance(annonce, dict):
+        raise ValueError("Fiche incomplète")
     prix = annonce.get("prix_centimes")
-    titre = str(annonce.get("titre") or "").strip()[:250]
-    if type(prix) is not int or prix <= 0 or not titre:
+    titre = _texte(annonce.get("titre")).strip()[:250]
+    brut_description = annonce.get("description")
+    if brut_description is not None and not isinstance(brut_description, str):
+        raise ValueError("Fiche incomplète")
+    description = (brut_description or "").strip() or "Description à lire sur le site."
+    disponible = annonce.get("disponible", True)
+    if type(prix) is not int or prix <= 0 or not titre or type(disponible) is not bool:
         raise ValueError("Fiche incomplète")
     texte_prix = f"{prix // 100}.{prix % 100:02d}"
     cents(texte_prix)
@@ -284,19 +326,23 @@ def fiche_vers_json(annonce):
         "url": canonical_leboncoin(annonce.get("url")),
         "plateforme": LEBONCOIN,
         "titre": titre,
-        "description": (annonce.get("description") or "Description à lire sur le site.")[:5000],
-        "disponible": bool(annonce.get("disponible", True)),
+        "description": description[:5000],
+        "disponible": disponible,
         "prix": texte_prix,
     }
-    if annonce.get("vendeur"):
-        payload["vendeur"] = str(annonce["vendeur"])[:80]
-    for cle in ("avis_vendeur", "note_vendeur"):
-        if annonce.get(cle) is not None:
-            payload[cle] = annonce[cle]
+    vendeur = _texte(annonce.get("vendeur")).strip()
+    if vendeur:
+        payload["vendeur"] = vendeur[:80]
+    note, avis = annonce.get("note_vendeur"), annonce.get("avis_vendeur")
+    if type(note) in (int, float) and 0 <= note <= 5:
+        payload["note_vendeur"] = note
+    if type(avis) is int and avis >= 0:
+        payload["avis_vendeur"] = avis
     lieu = texte_localisation(annonce.get("localisation"))
     if lieu:
         payload["localisation"] = lieu
-    photos = photos_leboncoin(annonce.get("photos"))
+    sources = annonce.get("photos")
+    photos = photos_leboncoin(sources if isinstance(sources, (list, tuple)) else [])
     payload["photo"] = photos[0] if photos else ""
     if photos:
         payload["photos"] = photos
@@ -387,27 +433,39 @@ def deposer(root, annonces, age_max=AGE_MAX_S, maximum=MAX_DEPOTS_PASSE, mainten
     """
     maintenant = time.time() if maintenant is None else maintenant
     retenues = []
-    for annonce in annonces:
-        prix = annonce["prix_centimes"]
-        vue, ancien = prix_vu(root, annonce["id"])
-        if vue and not (prix and ancien and prix < ancien):
+    vus_lot = set()
+    for annonce in annonces or []:
+        if not isinstance(annonce, dict):
+            continue
+        brut_id = annonce.get("id")
+        if isinstance(brut_id, bool) or not isinstance(brut_id, (str, int)):
+            continue
+        ident = str(brut_id).strip()
+        if not ident or ident in vus_lot:
             continue
         try:
             payload = fiche_vers_json(annonce)
         except ValueError:
-            continue  # sans prix : pas mémorisée, le vendeur peut encore le compléter
-        publie = annonce["publie_ts"]
-        if not vue and age_max is not None and publie and maintenant - publie > age_max:
-            marquer_vu(root, annonce["id"], prix)
+            continue  # sans prix ou fiche invalide : pas mémorisée
+        prix = annonce["prix_centimes"]
+        vue, ancien = prix_vu(root, ident)
+        if vue and not (prix and ancien and prix < ancien):
             continue
-        retenues.append((annonce, payload))
+        publie = annonce.get("publie_ts")
+        if isinstance(publie, bool) or not isinstance(publie, (int, float)):
+            publie = None
+        if not vue and age_max is not None and publie and maintenant - publie > age_max:
+            marquer_vu(root, ident, prix)
+            continue
+        vus_lot.add(ident)
+        retenues.append((ident, prix, payload))
         if maximum is not None and len(retenues) >= maximum:
             break  # le reste n'est pas mémorisé : il passera la fois suivante
     # Les plus récentes sont gardées, mais écrites en dernier : le flux du CRM
     # affiche d'abord le dernier événement importé.
-    for annonce, payload in reversed(retenues):
+    for ident, prix, payload in reversed(retenues):
         ecrire_annonce(root, payload)
-        marquer_vu(root, annonce["id"], annonce["prix_centimes"])
+        marquer_vu(root, ident, prix)
     return len(retenues)
 
 
