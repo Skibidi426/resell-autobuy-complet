@@ -355,21 +355,22 @@ class Commandes(Base):
             brouillon = self.commande(studio_revente, "revente", "brouillon", Path(dossier))
             vrai = studio_revente.creer_brouillon_vinted
 
-            def lent(*a, **k):
-                time.sleep(0.4)
-                return dict(vrai(*a, **k), ia_info="IA non utilisée : réponse trop lente.")
+            avance = threading.Event()
 
             async def scenario():
-                tache = asyncio.create_task(brouillon(i, "DDR5 16 Go DIMM"))
-                tics = 0
-                while not tache.done():
-                    await asyncio.sleep(0.02)
-                    tics += 1
-                await tache
-                return tics
+                boucle = asyncio.get_running_loop()
 
-            with patch.object(studio_revente, "creer_brouillon_vinted", lent):
-                self.assertGreater(asyncio.run(scenario()), 5)
+                def lent(*a, **k):
+                    self.assertEqual(ordre, ["defer"])
+                    boucle.call_soon_threadsafe(avance.set)
+                    self.assertTrue(avance.wait(5), "Boucle bloquée pendant le brouillon")
+                    return dict(vrai(*a, **k), ia_info="IA non utilisée : réponse trop lente.")
+
+                with patch.object(studio_revente, "creer_brouillon_vinted", lent):
+                    await brouillon(i, "DDR5 16 Go DIMM")
+
+            asyncio.run(scenario())
+            self.assertTrue(avance.is_set())
             self.assertEqual(ordre, ["defer", "reponse"])
             self.assertIn("trop lente", i.followup.send.await_args.args[0])
             self.assertTrue(i.followup.send.await_args.kwargs["ephemeral"])
