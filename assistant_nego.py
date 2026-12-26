@@ -29,6 +29,7 @@ from diagnostic_reparation import (
     estimer_cout_pieces_cts,
     estimer_frais_cts,
     estimer_malus_revente_cts,
+    sources_pieces,
 )
 from recap_reparation import euros_cts, mention_marge_urssaf
 
@@ -365,6 +366,18 @@ def _analyse_ram(titre: str, description: str, generation: str) -> dict:
     return dict(go=go, kit=kit or "", format=fmt, exclusions=exclusions, generation=generation)
 
 
+def _couts_fournisseurs(root) -> dict:
+    """Vrais coûts de pièces du CRM ; vide sans base, et la grille fixe s'applique."""
+    if root is None:
+        return {}
+    try:
+        from fournisseurs_pieces import couts_reels
+
+        return couts_reels(root)
+    except Exception:
+        return {}
+
+
 def calculer_plan_nego(
     titre: str = "",
     description: str = "",
@@ -452,6 +465,7 @@ def calculer_plan_nego(
             return _refus("Capacité de RAM non reconnue : impossible d'estimer un prix rentable.", base)
         pieces = 0
     else:
+        couts = _couts_fournisseurs(root)
         diag = diagnostiquer_annonce_iphone(
             texte_titre,
             description,
@@ -460,13 +474,14 @@ def calculer_plan_nego(
             plateforme=plateforme,
             plafond_total_cts=budget,
             marge_min_cts=marge_cible,
+            couts_reels=couts,
         )
         pannes_retenues = list(diag["pannes"])
-        pieces = int(diag["cout_pieces_estime_cts"])
+        pieces, detail = int(diag["cout_pieces_estime_cts"]), diag["detail_pieces_cts"]
         revente = int(diag["prix_revente_estime_cts"])
         if pannes_explicites is not None and not diag["exclu"]:
             pannes_retenues = pannes_explicites
-            pieces, _detail = estimer_cout_pieces_cts(diag["modele"], pannes_retenues)
+            pieces, detail = estimer_cout_pieces_cts(diag["modele"], pannes_retenues, couts)
             brut = int(diag["prix_revente_brut_cts"])
             revente = max(0, brut - estimer_malus_revente_cts(brut, pannes_retenues))
         base.update(
@@ -476,6 +491,8 @@ def calculer_plan_nego(
             pannes_libelles=[LIBELLES_PANNES[p] for p in pannes_retenues],
             cout_pieces_centimes=pieces,
             score_confiance=diag["score_confiance"],
+            # Pour toi seul : le fournisseur n'entre dans aucun message au vendeur.
+            **sources_pieces(diag["modele"], detail, couts),
         )
         if diag["exclu"]:
             raisons = ", ".join(diag["raisons_exclusion_libelles"]) or "annonce exclue"
@@ -729,11 +746,14 @@ def embed_nego(plan: dict):
         pannes = "RAM " + str(plan.get("ram_go") or "") + " Go"
     else:
         pannes = ", ".join(plan.get("pannes_libelles") or []) or "aucune panne détectée"
+    # Nom de fournisseur saisi à la main : ni mise en forme, ni lien déguisé.
+    source = escape_markdown(str(plan.get("source_pieces_libelle") or "").replace("](", "] ("))
+    source = f" · {source}" if source else ""
     carte.add_field(
         name="🔎 Diagnostic",
         value=(
             f"Pannes : {pannes}\n"
-            f"Pièces estimées : {plan.get('cout_pieces_texte')}\n"
+            f"Pièces estimées : {plan.get('cout_pieces_texte')}{source}\n"
             f"Frais estimés : {euros_cts(plan.get('frais_annonce_centimes'))}"
         )[:1024],
         inline=False,

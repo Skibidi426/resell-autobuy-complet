@@ -19,6 +19,7 @@ from pathlib import Path
 
 import couts_reparation
 import filtre_iphone
+from diagnostic_reparation import resumer_sources
 from fiscalite_resell import TAUX_URSSAF_DEFAUT, resoudre_taux_urssaf, valider_taux_urssaf
 
 _CACHE_ANALYSE = {}
@@ -185,6 +186,29 @@ def _plafond_achat(revente, pieces, taux, cible, annexes=None):
     return max(0, plafond)
 
 
+def _couts_fournisseurs(root):
+    """Vrais coûts de pièces du carnet des fournisseurs ; vide sans base, et la grille s'applique."""
+    if root is None:
+        return {}
+    try:
+        from fournisseurs_pieces import couts_reels
+
+        return couts_reels(root)
+    except Exception:
+        return {}
+
+
+def _chiffrer_pieces(nom, pannes, couts_reels=None):
+    """(centimes, sources) des pièces : tarif fournisseur réel si connu, sinon grille, pièce par pièce."""
+    lignes = []
+    for panne in pannes:
+        reel = (couts_reels or {}).get((nom, couts_reparation._DEFAUT_PIECE.get(panne)))
+        cts = reel["cout_cts"] if reel else int(round(couts_reparation.prix_piece(nom, panne) * 100))
+        if cts:
+            lignes.append((LIBELLES_PANNES.get(panne, panne), cts, reel))
+    return sum(cts for _, cts, _ in lignes), resumer_sources(lignes)
+
+
 def prix_max_a_payer(
     modele,
     pannes,
@@ -192,12 +216,14 @@ def prix_max_a_payer(
     prix_revente=None,
     taux_urssaf=None,
     stockage_go=0,
+    couts_reels=None,
 ):
     """Prix d'achat maximum (€, entier, jamais négatif) pour garder le bénéfice net cible.
 
     Par défaut la revente est la cote PRUDENTE du modèle (``filtre_iphone.prix_revente``),
     les pièces celles de la grille unique, les frais Vinted (5 % + 0,70 €) et le
     port (4,99 €) ceux de ``calculer_fiche``, l'URSSAF au taux donné (0 % sinon).
+    ``couts_reels`` remplace la grille pour chaque pièce qui a un tarif fournisseur.
     Le résultat est arrondi vers le bas : on ne dépasse jamais le plafond.
     """
     nom = couts_reparation.normaliser_modele(modele)
@@ -216,7 +242,7 @@ def prix_max_a_payer(
         if taux_urssaf in (None, "")
         else valider_taux_urssaf(taux_urssaf)
     )
-    pieces = couts_reparation.cout_pieces(nom, pannes)
+    pieces = _chiffrer_pieces(nom, pannes, couts_reels)[0] / 100
     return _plafond_achat(revente, pieces, taux, cible)
 
 
@@ -553,11 +579,13 @@ def calculer_fiche(
     url="",
     historique=False,
     texte_identite=None,
+    couts_reels=None,
 ):
     """Calcule coût, temps, risque et bénéfice net d'un téléphone.
 
     ``texte`` peut contenir des notes privées (pannes, iCloud) : la capacité, donc la
-    cote, se lit alors dans ``texte_identite``.
+    cote, se lit alors dans ``texte_identite``. ``couts_reels`` : vrais coûts des fournisseurs,
+    la grille fixe s'appliquant à chaque pièce sans tarif.
     """
     nom = couts_reparation.normaliser_modele(modele)
     pannes = normaliser_pannes(pannes)
@@ -599,7 +627,8 @@ def calculer_fiche(
         if taux_urssaf in (None, "")
         else valider_taux_urssaf(taux_urssaf)
     )
-    pieces = couts_reparation.cout_pieces(nom, pannes)
+    pieces_cts, sources = _chiffrer_pieces(nom, pannes, couts_reels)
+    pieces = pieces_cts / 100
     details, rupture = _detail_pieces(nom, pannes, stock_index or {})
     minutes = _minutes(pannes)
     heures = minutes / 60.0
@@ -668,6 +697,7 @@ def calculer_fiche(
             BENEFICE_NET_CIBLE,
             None if frais_annexes in (None, "") else annexes,
         ),
+        **sources,
         **risque,
     )
 
@@ -1268,6 +1298,7 @@ def _fiche_depuis_item(
     stock_index,
     diagnostic=None,
     historique=False,
+    couts_reels=None,
 ):
     if not isinstance(item, dict):
         return None
@@ -1321,6 +1352,7 @@ def _fiche_depuis_item(
             statut=statut,
             url=item.get("url") or "",
             historique=hist,
+            couts_reels=couts_reels,
         )
     except ValueError:
         return None
@@ -1599,6 +1631,7 @@ def collecter_opportunites(root, cfg=None, query=None):
     filtres = _valider_query(query)
     taux = resoudre_taux_urssaf(root=root, cfg=cfg, taux=filtres["taux_urssaf"])
     stock_index = _stock_pieces_index(root)
+    couts_reels = _couts_fournisseurs(root)
     diagnostics = _charger_diagnostics(root)
     diags_rattaches = set()
 
@@ -1647,6 +1680,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                     stock_index=stock_index,
                     diagnostic=diag,
                     historique=filtres["historique"],
+                    couts_reels=couts_reels,
                 )
             )
         if filtres["historique"] or True:
@@ -1677,6 +1711,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                         stock_index=stock_index,
                         diagnostic=diag,
                         historique=filtres["historique"],
+                        couts_reels=couts_reels,
                     )
                 )
 
@@ -1691,6 +1726,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                     taux=taux,
                     stock_index=stock_index,
                     historique=filtres["historique"],
+                    couts_reels=couts_reels,
                 )
             )
         for item in flux:
@@ -1703,6 +1739,7 @@ def collecter_opportunites(root, cfg=None, query=None):
                     taux=taux,
                     stock_index=stock_index,
                     historique=filtres["historique"],
+                    couts_reels=couts_reels,
                 )
             )
 
@@ -1798,6 +1835,7 @@ def payload_simuler(data, root=None, cfg=None):
         stockage_go=data.get("stockage_go") or 0,
         source="simulateur",
         titre=data.get("titre") or str(modele),
+        couts_reels=_couts_fournisseurs(root),
     )
     fiche["ok"] = True
     return fiche

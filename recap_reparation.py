@@ -225,24 +225,34 @@ def telephones_bloques(telephones, maintenant) -> list:
     return [b for _, b in sorted(bloques, key=lambda x: (-x[0], x[1]["id"]))]
 
 
-def _colis_en_retard(telephones, carnets, tarifs, aujourdhui) -> list:
-    """Colis attendus depuis plus longtemps que le délai réel moyen du fournisseur.
+def delais_attendus(pieces, tarifs) -> dict:
+    """{clé du fournisseur: (délai en jours, observé)}.
 
-    Sans livraison passée, le plus long délai annoncé dans ses tarifs. Sans l'un ni l'autre,
-    aucune alerte : rien ne dit que le colis est en retard.
+    Le délai réel moyen ; sans livraison passée, le plus long délai annoncé dans ses tarifs.
     """
-    from atelier_crm import cle_fournisseur, delais_reels, piece_attendue
+    from atelier_crm import cle_fournisseur, delais_reels
 
-    reels = delais_reels(p for pieces in carnets.values() for p in pieces)
-    annonces = {}
+    delais = {}
     for t in tarifs:
         cle = cle_fournisseur(t["fournisseur"])
-        annonces[cle] = max(annonces.get(cle, 0), int(t["delai_jours"] or 0))
+        delais[cle] = (max(delais.get(cle, (0,))[0], int(t["delai_jours"] or 0)), False)
+    delais.update((cle, (jours, True)) for cle, (jours, _) in delais_reels(pieces).items())
+    return delais
+
+
+def _colis_en_retard(telephones, carnets, tarifs, aujourdhui) -> list:
+    """Colis attendus depuis plus longtemps que ``delais_attendus``.
+
+    Fournisseur au délai inconnu : aucune alerte, rien ne dit que le colis est en retard.
+    """
+    from atelier_crm import cle_fournisseur, piece_attendue
+
+    delais = delais_attendus([p for pieces in carnets.values() for p in pieces], tarifs)
     colis = {}
     for d in telephones:
         for p in carnets.get(d["id"], ()):
             cle = cle_fournisseur(p["fournisseur"])
-            delai = reels[cle][0] if cle in reels else annonces.get(cle)
+            delai, observe = delais.get(cle, (None, False))
             if not cle or delai is None or not piece_attendue(p, d):
                 continue
             try:
@@ -254,7 +264,7 @@ def _colis_en_retard(telephones, carnets, tarifs, aujourdhui) -> list:
             lot = colis.setdefault(
                 p["commande"] or (cle, p["date"]),
                 dict(fournisseur=str(p["fournisseur"])[:80], jours=jours, delai_jours=delai,
-                     delai_observe=cle in reels, nb_pieces=0, telephones=[]),
+                     delai_observe=observe, nb_pieces=0, telephones=[]),
             )
             lot["nb_pieces"] += 1
             if d["id"] not in [t["id"] for t in lot["telephones"]]:
@@ -507,6 +517,19 @@ def embed_reparation(recap):
         inline=False,
     )
     carte.add_field(name="🧰 Atelier", value=texte_atelier(recap.get("atelier")), inline=False)
+    return carte
+
+
+def embed_point_matin(atelier):
+    """Embed du point atelier du matin (point_matin) : l'état de l'atelier et ses alertes."""
+    from style_discord import embed_systeme
+
+    carte = embed_systeme(
+        "☀️ Point atelier du matin",
+        f"{int(atelier['alertes']['nb'])} alerte(s) à traiter aujourd'hui.",
+        niche="systeme",
+    )
+    carte.add_field(name="🧰 Atelier", value=texte_atelier(atelier), inline=False)
     return carte
 
 

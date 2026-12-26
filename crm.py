@@ -48,7 +48,7 @@ SCHEMA = {
         fournisseur TEXT, cout_cts INTEGER NOT NULL, note TEXT, date TEXT,
         created_at REAL, recue_le TEXT, garantie_jours INTEGER,
         etat_sav TEXT, panne_le TEXT, panne_motif TEXT, rembourse_cts INTEGER,
-        port_cts INTEGER, commande TEXT)""",
+        port_cts INTEGER, commande TEXT, recue_at REAL)""",
     # Contrôle qualité avant vente : pas de ligne = point non contrôlé (atelier_crm).
     # Aucun texte libre ici : l'annonce lit cette table.
     "qc_points": """CREATE TABLE IF NOT EXISTS qc_points(
@@ -121,6 +121,8 @@ COLONNES = dict(
         # Part de port déjà comprise dans cout_cts, NULL = inconnue. ``commande`` : empreinte
         # de la commande passée depuis le panier, NULL = pièce saisie à la main.
         port_cts="INTEGER", commande="TEXT",
+        # Instant d'une réception notée le jour même, NULL sinon : ``recue_le`` n'a pas d'heure.
+        recue_at="REAL",
     ),
 )
 

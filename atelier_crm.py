@@ -65,8 +65,12 @@ MOTIFS_PANNE = {
     "micro_hp_hs": "Micro ou haut-parleur en panne",
     "camera_hs": "Caméra en panne",
     "casse_livraison": "Cassée à la livraison",
+    "manquante_colis": "Manquante dans le colis",
     "autre_defaut": "Autre défaut",
 }
+# Seuls motifs proposés à l'ouverture d'un colis. Une pièce manquante n'est jamais arrivée.
+MANQUANTE = "manquante_colis"
+MOTIFS_RECEPTION = ("casse_livraison", MANQUANTE)
 GARANTIE_MAX_J = 3650
 
 # Contrôle qualité avant vente, dans l'ordre d'affichage et de l'annonce.
@@ -254,8 +258,12 @@ def pose_at(piece):
 
     L'ajout au carnet, sauf pour une pièce commandée depuis le panier : elle y entre avant
     d'arriver, un contrôle fait entre-temps porte sur le téléphone pas encore réparé.
+    Une réception notée le jour même garde son heure (``recue_at``) : un contrôle du matin
+    ne vaut pas pour la pièce arrivée l'après-midi.
     """
     ajout = float(piece["created_at"] or 0)
+    if piece["recue_le"] and piece["recue_at"]:
+        return max(ajout, float(piece["recue_at"]))
     return max(ajout, _horodatage(piece["recue_le"])) if piece["commande"] and piece["recue_le"] else ajout
 
 
@@ -673,6 +681,27 @@ def retirer_piece(root, data, cfg=None, maintenant=None):
     return _ecrire(root, cfg, data, action, maintenant)
 
 
+def date_reception(valeur, commandee_le, maintenant):
+    """(jour, instant) d'une réception : ni avant la commande, ni dans le futur.
+
+    L'instant n'est connu que pour une réception notée le jour même.
+    """
+    jour, aujourdhui = _jour(valeur, maintenant), date.fromtimestamp(maintenant).isoformat()
+    if jour < (commandee_le or ""):
+        raise ValueError("Réception avant la commande : corrige la date")
+    if jour > aujourdhui:
+        raise ValueError("Réception dans le futur : corrige la date")
+    return jour, maintenant if jour == aujourdhui else None
+
+
+def pieces_au_complet(item, pieces):
+    """Plus aucun colis attendu, et chaque pièce en panne a sa remplaçante déjà arrivée."""
+    if any(piece_attendue(p, item) for p in pieces):
+        return False
+    en_service = {p["type"] for p in pieces if etat_sav(p) == "ok"}
+    return bool(en_service) and all(p["type"] in en_service for p in pieces)
+
+
 def recevoir_piece(root, data, cfg=None, maintenant=None):
     """POST …/atelier/piece/recue. Date de réception, ou son annulation (``recue`` faux)."""
 
@@ -681,14 +710,15 @@ def recevoir_piece(root, data, cfg=None, maintenant=None):
         if type(recue) is not bool:
             raise ValueError("Réception invalide")
         piece = _piece(pieces, data)
-        jour = None
-        if recue:
-            jour = _jour(data.get("date"), maintenant)
-            if jour < (piece["date"] or ""):
-                raise ValueError("Réception avant la commande : corrige la date")
-            if jour > date.fromtimestamp(maintenant).isoformat():
-                raise ValueError("Réception dans le futur : corrige la date")
-        db.execute("UPDATE pieces_posees SET recue_le=? WHERE id=? AND deal_id=?", (jour, piece["id"], item["id"]))
+        jour, instant = date_reception(data.get("date"), piece["date"], maintenant) if recue else (None, None)
+        if jour and piece["recue_le"] == jour:
+            instant = piece["recue_at"]  # déjà notée ce jour-là : l'heure d'arrivée ne bouge pas
+        elif not (en_chemin(piece) or piece_attendue(piece, item)):
+            instant = None  # déjà posée : la noter reçue après coup ne périme aucun contrôle
+        db.execute(
+            "UPDATE pieces_posees SET recue_le=?, recue_at=? WHERE id=? AND deal_id=?",
+            (jour, instant, piece["id"], item["id"]),
+        )
         return {}
 
     return _ecrire(root, cfg, data, action, maintenant)
