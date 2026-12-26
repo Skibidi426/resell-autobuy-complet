@@ -103,8 +103,8 @@ class Migration(Base):
         inventaire, piece = self.sql("SELECT * FROM inventaire"), self.sql("SELECT * FROM pieces_posees")[0]
         self.assertEqual(self.tel(7)["pieces"][0]["recue_le"], None)
         self.assertEqual(self.sql("SELECT * FROM inventaire"), inventaire)
-        # Réception, garantie, état SAV, date et motif de panne, remboursement, port, commande : vides.
-        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece + (None,) * 8])
+        # Réception (jour et heure), garantie, état SAV, date et motif de panne, remboursement, port, commande : vides.
+        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece + (None,) * 9])
 
     def test_rejouable_et_sans_ecriture_une_fois_faite(self):
         self.deal()

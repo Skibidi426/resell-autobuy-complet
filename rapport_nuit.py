@@ -909,6 +909,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
         enregistrer_commande_nego(client, owner_getter, root_getter, cfg_getter, guild)
     except Exception:
         pass
+    try:
+        import point_matin
+
+        point_matin.demarrer(client, owner_getter, root_getter, cfg_getter)
+    except Exception:
+        pass
     if tree.get_command("bilan", guild=guild) is not None:
         return tree
 

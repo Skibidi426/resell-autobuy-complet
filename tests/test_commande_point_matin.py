@@ -65,7 +65,7 @@ class Migration(Base):
         p = self.tel(7)["pieces"][0]
         self.assertEqual((p["cout_cts"], p["port_cts"], p["commande"]), (5000, None, None))
         migrees = self.colonnes()
-        self.assertEqual(migrees[-2:], ["port_cts", "commande"])
+        self.assertEqual(migrees[-3:], ["port_cts", "commande", "recue_at"])
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute(crm.SCHEMA["pieces_posees"])
             self.assertEqual([x[1] for x in db.execute("PRAGMA table_info(pieces_posees)")], migrees)

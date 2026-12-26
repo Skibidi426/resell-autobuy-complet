@@ -1299,7 +1299,7 @@ function queryReparation() {
 async function loadReparation() {
   // L'atelier s'affiche dès qu'il est lu, sans attendre l'analyse des annonces.
   const [data] = await settle([
-    api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier()
+    api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier(), chargerColis()
   ], 'reparation');
   if (!data) return;
   renderReparation(data);
@@ -1308,6 +1308,10 @@ async function loadReparation() {
 }
 // Le bénéfice part de la revente retenue ; la cote marché est là pour comparer.
 const coteReparation = x => 'revente ' + eur(x.prix_revente_eur) + (x.cote_marche_eur ? ' · marché ' + eur(x.cote_marche_eur) : '');
+// D'où vient le coût des pièces ; le port est à part, il n'est pas déduit du prix max.
+const sourcePieces = x => x.source_pieces_libelle || '';
+const portPieces = x => x.port_pieces_max_cts ? 'port non compté : jusqu’à ' + euro(x.port_pieces_max_cts) + ' en plus' : '';
+const detailPieces = x => (x.detail_cout_pieces || []).map(d => d.libelle + ' ' + euro(d.cout_cts) + ' (' + (d.fournisseur || 'grille') + ')').join(' · ');
 function renderReparation(p) {
   p = p || {};
   const k = p.kpis || {}, risque = k.risque || {};
@@ -1334,7 +1338,8 @@ function renderReparation(p) {
     h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null, badgeDonneur(x)),
     h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
     h('td', {}, h('div', { class: 'rp-pannes' }, (x.pannes_libelles || []).map(l => badge(l, 'neutral')))),
-    h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur), h('div', {}, h('small', { class: 'muted', text: 'pièces ' + eur(x.cout_pieces_eur) + ' · ' + (x.source_cout_pieces === 'reel' ? 'réel' : 'estimé') }))),
+    h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur), h('div', {}, h('small', { class: 'muted', text: 'pièces ' + eur(x.cout_pieces_eur) + ' · ' + (x.source_cout_pieces === 'reel' ? 'réel' : 'estimé') })),
+      x.source_cout_pieces !== 'reel' && sourcePieces(x) ? h('div', {}, h('small', { class: 'muted', title: [detailPieces(x), portPieces(x)].filter(Boolean).join(' · '), text: sourcePieces(x) })) : null),
     h('td', { class: 'num', title: 'Prix d’achat maximum pour garder ' + eur(x.benefice_net_cible_eur == null ? 40 : x.benefice_net_cible_eur) + ' de bénéfice net' }, x.prix_max_a_payer_eur == null ? '—' : eur(x.prix_max_a_payer_eur)),
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
@@ -1548,7 +1553,9 @@ function simulerReparation() {
       const r = await api('api/reparations/simuler', corps);
       const blocs = [
         h('div', { class: 'rp-sim-grid' },
-          h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') })),
+          h('div', {}, h('span', { text: 'Coût total investi' }), h('b', { text: eur(r.cout_total_eur) }), h('small', { class: 'muted', text: 'pièces ' + eur(r.cout_pieces_eur) + (r.pieces_en_stock ? ' · en stock' : ' · à commander') }),
+            sourcePieces(r) ? h('small', { class: 'muted', text: [sourcePieces(r), detailPieces(r), portPieces(r)].filter(Boolean).join(' · ') }) : null),
+          h('div', {}, h('span', { text: 'Prix d’achat maximum' }), h('b', { text: eur(r.prix_max_a_payer_eur) }), h('small', { class: 'muted', text: 'pour garder ' + eur(r.benefice_net_cible_eur) + ' net' })),
           h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
           h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
           h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) + (Number(r.taux_urssaf || 0) <= 0 ? ' · Marge avant URSSAF (taux à 0 % — à configurer)' : '') }))
@@ -1669,6 +1676,96 @@ function renderAlertes(a) {
     h('div', {}, liste.slice(0, 3).map(vue).map(x => h('button', { type: 'button', class: 'btn ghost sm', text: x.texte,
       on: { click: () => { const t = telAtelier(x.id); if (t) ouvrirAtelier(t, 'pieces'); } } })),
     liste.length > 3 ? h('small', { class: 'muted', text: 'et ' + num(liste.length - 3) + ' autre(s)' }) : null)))));
+}
+/* Colis en attente (/api/reparations/fournisseurs/commandes-en-cours) : tout le colis se reçoit d'un clic. */
+const URL_COLIS = 'api/reparations/fournisseurs/commandes-en-cours';
+const CL = { data: null, vu: '', saisie: new Map(), lecture: 0, envoi: false }; // saisie : clé du colis → date et pièces signalées
+function saisieColis(c) {
+  if (!CL.saisie.has(c.cle)) CL.saisie.set(c.cle, { date: '', motifs: new Map() });
+  return CL.saisie.get(c.cle);
+}
+async function chargerColis() {
+  const n = ++CL.lecture;
+  let p;
+  try { p = await api(URL_COLIS); }
+  catch (err) {
+    if (n !== CL.lecture || CL.envoi) return;
+    CL.vu = '';
+    $('at-colis').hidden = false;
+    $('at-colis').replaceChildren(empty('Colis en attente illisibles : ' + err.message));
+    return;
+  }
+  if (n !== CL.lecture || CL.envoi) return; // la vue est relue après l'envoi
+  for (const cle of [...CL.saisie.keys()]) if (!p.colis.some(c => c.cle === cle)) CL.saisie.delete(cle);
+  CL.data = p;
+  const vu = JSON.stringify(p);
+  if (vu === CL.vu) return; // rien de neuf : la saisie en cours garde le curseur
+  CL.vu = vu;
+  renderColis();
+}
+function pieceColis(p, c) {
+  const s = saisieColis(c), tel = c.telephones.find(t => t.id === p.deal_id) || {};
+  const motif = h('select', { hidden: !s.motifs.has(p.id), disabled: CL.envoi, 'aria-label': 'Problème sur ' + p.libelle, on: { change: () => s.motifs.set(p.id, motif.value) } },
+    CL.data.motifs.map(m => h('option', { value: m.cle, text: m.libelle })));
+  if (s.motifs.has(p.id)) motif.value = s.motifs.get(p.id);
+  return h('li', { dataset: { piece: String(p.id) } },
+    h('div', {}, h('b', { text: p.libelle }), h('small', { class: 'muted', text: '#' + p.deal_id + ' ' + (tel.titre || '') })),
+    h('label', {}, h('input', { type: 'checkbox', checked: s.motifs.has(p.id), disabled: CL.envoi, on: { change: e => {
+      motif.hidden = !e.currentTarget.checked;
+      if (e.currentTarget.checked) s.motifs.set(p.id, motif.value); else s.motifs.delete(p.id);
+    } } }), 'Cassée / manquante'),
+    motif);
+}
+function carteColis(c) {
+  const s = saisieColis(c);
+  const attente = c.jours === null ? 'date de commande inconnue' : 'commandé il y a ' + num(c.jours) + ' j'
+    + (c.delai_jours === null ? '' : ' · délai ' + (c.delai_observe ? 'observé ' : 'annoncé ') + num(c.delai_jours) + ' j');
+  return h('section', { class: 'at-lot', dataset: { colis: c.cle } },
+    h('div', { class: 'pn-tete' },
+      h('strong', { text: c.fournisseur }),
+      h('small', { class: 'muted', text: num(c.nb_pieces) + ' pièce(s) · ' + attente }),
+      c.retard_jours > 0 ? badge('En retard de ' + num(c.retard_jours) + ' j', 'warn') : null,
+      h('input', { type: 'date', value: s.date || CL.data.aujourdhui, min: c.commande_le || null, max: CL.data.aujourdhui, disabled: CL.envoi,
+        'aria-label': 'Date de réception du colis ' + c.fournisseur, on: { change: e => { s.date = e.currentTarget.value; } } }),
+      h('button', { type: 'button', class: 'btn primary sm', dataset: { action: 'recevoir' }, disabled: CL.envoi,
+        title: 'Note toutes les pièces reçues ; un téléphone complet passe en réparation', on: { click: () => recevoirColis(c) } }, icon('check'), 'Colis reçu')),
+    h('ul', { class: 'at-carnet' }, c.pieces.map(p => pieceColis(p, c))));
+}
+function renderColis() {
+  const colis = CL.data.colis;
+  $('at-colis').hidden = !colis.length;
+  $('at-colis').replaceChildren(h('h3', { text: 'Colis en attente' }), ...colis.map(carteColis));
+}
+/** Le serveur vérifie tout sous verrou ; renvoyer la même réception ne l'écrit jamais deux fois. */
+async function recevoirColis(c) {
+  if (CL.envoi) return;
+  const s = saisieColis(c), affiche = x => JSON.stringify({ ...x, version: 0, empreinte: '' });
+  CL.envoi = true;
+  renderColis();
+  try {
+    if (AT.qcEnvoi) await AT.qcEnvoi;
+    // Une coche du contrôle change la fiche du téléphone, pas le colis : on repart de la version à jour si l'écran dit toujours vrai.
+    const lu = (await api(URL_COLIS)).colis.find(x => x.cle === c.cle);
+    if (lu && affiche(lu) !== affiche(c)) throw Error('Colis modifié entre-temps : il vient d’être rechargé, vérifie-le');
+    const x = lu || c, corps = { cle: x.cle, version: x.version, empreinte: x.empreinte,
+      anomalies: x.pieces.filter(p => s.motifs.has(p.id)).map(p => ({ piece_id: p.id, motif: s.motifs.get(p.id) })) };
+    if (s.date) corps.date = s.date;
+    const r = await api('api/reparations/fournisseurs/commandes/recevoir', corps, 'POST', 20000);
+    CL.data.colis = CL.data.colis.filter(y => y.cle !== c.cle);
+    toast(r.deja ? 'Colis ' + r.fournisseur + ' déjà enregistré' : [
+      'Colis ' + r.fournisseur + ' : ' + num(r.nb_recues) + ' pièce(s) reçue(s)',
+      r.nb_anomalies ? num(r.nb_anomalies) + ' à recommander' : '',
+      ...r.avances.map(t => t.titre + ' → En réparation'),
+      ...r.en_attente.map(t => t.titre + ' : ' + t.raison)
+    ].filter(Boolean).join(' · '), 9000);
+  } catch (err) { toast(err.message); }
+  finally {
+    CL.envoi = false;
+    CL.vu = '';
+    renderColis();
+    if ($('at-fournisseurs').open) chargerTarifs(); // le délai réel du fournisseur a pu changer
+    loadView(true);
+  }
 }
 /** Pièces en panne ou renvoyées, vendus compris : celles que le fournisseur doit encore rembourser d'abord. */
 function renderSav(p) {
@@ -3912,7 +4009,8 @@ function initFluxEtReglages() {
    ===================================================================== */
 const NEGO = { demande: null, plan: null };
 const NEGO_TONES = { deja_pepite: 'ok', negociable: 'accent', trop_cher: 'warn', a_eviter: 'bad' };
-const NEGO_PANNES = ['ecran', 'vitre_arriere', 'batterie', 'chassis', 'face_id', 'camera', 'connecteur_charge'];
+// Panne de l'onglet Réparation → panne connue de la négociation.
+const NEGO_PANNES = { ecran_casse: 'ecran', batterie_faible: 'batterie', dos_casse: 'vitre_arriere', connecteur_charge: 'connecteur_charge', camera_hs: 'camera', face_id_hs: 'face_id' };
 
 function negoDialogue() {
   let d = $('nego-modal');
@@ -3963,6 +4061,7 @@ function rendreNego(plan) {
   const stats = h('div', { class: 'nego-stats' },
     negoLigne('Pannes détectées', pannes),
     negoLigne('Coût pièces estimé', plan.cout_pieces_texte || '—'),
+    sourcePieces(plan) ? negoLigne('Source du coût des pièces', sourcePieces(plan)) : null,
     negoLigne('Plafond rentable', plan.prix_max_rentable_texte, 'accent'),
     negoLigne("Offre d'ouverture", plan.offre_ouverture_texte, 'pos'),
     negoLigne("Contre-offre max", plan.contre_offre_max_texte),
@@ -3977,6 +4076,7 @@ function rendreNego(plan) {
     stats,
     h('p', { class: 'muted nego-mention', text: plan.mention_marge_urssaf || '' }),
   ];
+  if (detailPieces(plan)) enfants.push(h('p', { class: 'muted nego-mention', text: 'Pièces : ' + [detailPieces(plan), portPieces(plan)].filter(Boolean).join(' · ') }));
   (plan.messages || []).forEach(msg => {
     const zone = h('textarea', { class: 'nego-texte', rows: 3, readonly: true, 'aria-label': msg.libelle });
     zone.value = msg.texte;
@@ -4034,8 +4134,9 @@ function demandeNegoFlux(a) {
 function demandeNegoReparation(x) {
   const d = { titre: String(x.titre || x.modele || '').slice(0, 300), niche: 'iphone' };
   if (x.modele) d.modele = String(x.modele).slice(0, 60);
-  const pannes = (Array.isArray(x.pannes) ? x.pannes : []).filter(p => NEGO_PANNES.includes(p));
-  if (pannes.length) d.pannes = pannes;
+  const pannes = (Array.isArray(x.pannes) ? x.pannes : []).map(p => NEGO_PANNES[p]);
+  // Une panne sans équivalent : rien n'est envoyé, le serveur relit l'annonce plutôt que d'en oublier une.
+  if (pannes.length && pannes.every(Boolean)) d.pannes = pannes;
   d.plateforme = /leboncoin/i.test(String(x.url || '')) ? 'leboncoin' : 'vinted';
   if (x.url && /^https:\/\/(www\.)?(vinted\.fr|leboncoin\.fr)\//.test(x.url)) d.url = x.url;
   d.prix_annonce_euros = String(x.prix_achat_eur);
