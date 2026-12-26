@@ -1,4 +1,4 @@
-"""Atelier de réparation : étapes, carnet de pièces, coût réel et annonce de revente.
+"""Atelier de réparation : étapes, pièces, contrôle qualité, coût réel et annonce de revente.
 
 Les statuts de ``crm.STATUTS`` ne changent pas : les étapes « Pièce commandée » et
 « Testé » sont notées à part (``inventaire.etape``) et le statut l'emporte toujours.
@@ -46,6 +46,32 @@ ETATS_PIECES = {
     "occasion": "d'occasion",
 }
 
+# Contrôle qualité avant vente, dans l'ordre d'affichage et de l'annonce.
+POINTS_QC = {
+    "true_tone": "True Tone",
+    "biometrie": "Face ID / Touch ID",
+    "tactile": "Tactile et affichage",
+    "batterie": "Batterie et santé",
+    "cameras": "Caméras avant et arrière",
+    "audio": "Micros et haut-parleurs",
+    "reseau": "Wi-Fi, 4G et Bluetooth",
+    "charge": "Charge et connecteur",
+    "boutons": "Boutons physiques",
+    "icloud": "Réinitialisé, iCloud désactivé",
+}
+# Sans eux, « En vente » demande une confirmation explicite ; iCloud en demande une de plus.
+POINTS_CRITIQUES = ("icloud", "tactile", "charge")
+# Poser une pièce oblige à revérifier ce qu'elle touche. Jamais iCloud : aucune pièce n'y change rien.
+POINTS_A_REVOIR = {
+    "ecran": ("true_tone", "biometrie", "tactile", "cameras", "audio"),
+    "batterie": ("batterie",),
+    "vitre_arriere": ("cameras", "charge"),
+    "chassis": tuple(p for p in POINTS_QC if p != "icloud"),
+    "connecteur_charge": ("audio", "charge"),
+    "camera": ("cameras",),
+    "autre": (),
+}
+
 MONTANT_MAX_CTS = 1_000_000  # 10 000 € : au-delà, c'est une erreur de saisie
 BLOCAGE_S = 7 * 86400
 VENDUS_AFFICHES = 10
@@ -53,6 +79,45 @@ ARGUS_MIN = 5
 TITRE_MAX = 80
 
 _TITRE_PIECE = {"ecran": "écran neuf", "batterie": "batterie neuve"}
+# Seuls textes que le contrôle qualité peut ajouter à l'annonce : des constantes.
+_QC_BON = {
+    "true_tone": "True Tone OK",
+    "biometrie": "Face ID / Touch ID OK",
+    "tactile": "écran et tactile OK",
+    "batterie": "batterie OK",
+    "cameras": "caméras avant et arrière OK",
+    "audio": "micros et haut-parleurs OK",
+    "reseau": "Wi-Fi, réseau mobile et Bluetooth OK",
+    "charge": "charge OK",
+    "boutons": "boutons OK",
+    "icloud": "réinitialisé et iCloud désactivé",
+}
+_QC_DEFAUT = {
+    "true_tone": "True Tone absent",
+    "biometrie": "Face ID / Touch ID hors service",
+    "tactile": "défaut d'écran ou de tactile",
+    "batterie": "batterie à remplacer",
+    "cameras": "défaut sur une caméra",
+    "audio": "défaut de micro ou de haut-parleur",
+    "reseau": "défaut Wi-Fi, réseau mobile ou Bluetooth",
+    "charge": "défaut de charge ou de connecteur",
+    "boutons": "un bouton répond mal",
+    "icloud": "iCloud encore actif",
+}
+_QC_A_CONFIRMER = {"icloud": "iCloud désactivé", "tactile": "écran et tactile", "charge": "charge et connecteur"}
+# Points équivalents du contrôle 14 points (diagnostic_iphone).
+_QC_DIAGNOSTIC = {
+    "true_tone": ("true_tone",),
+    "biometrie": ("face_id",),
+    "tactile": ("ecran_tactile",),
+    "batterie": ("batterie_ok",),
+    "cameras": ("cameras",),
+    "audio": ("micros_hp",),
+    "reseau": ("reseau_sim", "wifi_bt"),
+    "charge": ("charge_port",),
+    "boutons": ("boutons",),
+    "icloud": ("icloud_off",),
+}
 _COSMETIQUE = {
     "excellent": "comme neuf, sans marque visible",
     "tres_bon": "très bon, micro-traces d'usage",
@@ -128,10 +193,41 @@ def etape_de(item):
     return statut if statut in ("en_vente", "vendu") else ""
 
 
-def empreinte(item, pieces):
-    """SHA-256 du deal et de son carnet : change à la moindre modification."""
-    contenu = json.dumps([dict(item), [dict(p) for p in pieces]], sort_keys=True, ensure_ascii=False)
+def empreinte(item, pieces, qc=()):
+    """SHA-256 du deal, de son carnet et de son contrôle : change à la moindre modification."""
+    blocs = [dict(item), [dict(p) for p in pieces]]
+    if qc:
+        blocs.append([dict(ligne) for ligne in qc])
+    contenu = json.dumps(blocs, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
+
+
+def vue_qc(lignes, pieces):
+    """Contrôle qualité d'un téléphone : état de chaque point, score et critiques manquants.
+
+    Un point contrôlé avant l'ajout au carnet d'une pièce qui le touche est « a_revoir ».
+    Rien n'est réécrit : retirer la pièce rend au point son état.
+    """
+    lignes = {ligne["point"]: ligne for ligne in lignes}
+    points = {}
+    for cle in POINTS_QC:
+        ligne = lignes.get(cle)
+        if ligne is None:
+            points[cle] = dict(etat="", valeur=None, controle_at=None)
+            continue
+        depasse = any(
+            cle in POINTS_A_REVOIR.get(p["type"], ()) and p["created_at"] > ligne["controle_at"] for p in pieces
+        )
+        points[cle] = dict(
+            etat="a_revoir" if depasse else "valide" if ligne["ok"] else "defaut",
+            valeur=ligne["valeur"],
+            controle_at=ligne["controle_at"],
+        )
+    return dict(
+        points=points,
+        score=sum(p["etat"] == "valide" for p in points.values()),
+        critiques_manquants=[c for c in POINTS_CRITIQUES if points[c]["etat"] != "valide"],
+    )
 
 
 def cotisations_cts(vente, taux):
@@ -179,8 +275,8 @@ def _vente(item, etape, modele):
     return None, ""
 
 
-def fiche(item, pieces, taux, maintenant):
-    """Vue d'un téléphone : étape, carnet, coûts réel et estimé, marge nette, blocage."""
+def fiche(item, pieces, taux, maintenant, qc=()):
+    """Vue d'un téléphone : étape, carnet, contrôle, coûts réel et estimé, marge nette, blocage."""
     item, pieces = dict(item), [dict(p) for p in pieces]
     etape, modele = etape_de(item), _modele(item)
     base = int(item["prix_achat_cts"] or 0) + int(item["frais_vinted_cts"] or 0)
@@ -206,6 +302,7 @@ def fiche(item, pieces, taux, maintenant):
         jours=int(ecoule // 86400),
         bloque=etape in ETAPES_ATELIER and ecoule > BLOCAGE_S,
         pieces=pieces,
+        qc=vue_qc(qc, pieces),
         achat_frais_cts=base,
         pieces_cts=sum(p["cout_cts"] for p in pieces),
         revient_cts=revient,
@@ -219,7 +316,7 @@ def fiche(item, pieces, taux, maintenant):
         marge_nette_cts=None if vente is None else vente - revient - cotisations,
         seuil_cts=seuil_cts(revient, taux),
         version=int(item["version"] or 0),
-        empreinte=empreinte(item, pieces),
+        empreinte=empreinte(item, pieces, qc),
     )
 
 
@@ -227,19 +324,26 @@ def _carnet(db, ident):
     return db.execute("SELECT * FROM pieces_posees WHERE deal_id=? ORDER BY id", (ident,)).fetchall()
 
 
+def _controle(db, ident):
+    return db.execute("SELECT * FROM qc_points WHERE deal_id=? ORDER BY point", (ident,)).fetchall()
+
+
 def payload_atelier(root, cfg=None, maintenant=None):
     """GET /api/reparations/atelier : téléphones achetés, les bloqués d'abord."""
     maintenant = time.time() if maintenant is None else float(maintenant)
     taux = resoudre_taux_urssaf(root=root, cfg=cfg)
     with crm.database(root) as db:
-        # Une seule lecture cohérente : l'empreinte couvre le deal et ses pièces.
+        # Une seule lecture cohérente : l'empreinte couvre le deal, ses pièces et son contrôle.
         db.execute("BEGIN")
         deals = db.execute("SELECT * FROM inventaire WHERE statut<>'annule' ORDER BY id DESC").fetchall()
         carnets = {}
         for piece in db.execute("SELECT * FROM pieces_posees ORDER BY id"):
             carnets.setdefault(piece["deal_id"], []).append(piece)
+        controles = {}
+        for point in db.execute("SELECT * FROM qc_points ORDER BY deal_id,point"):
+            controles.setdefault(point["deal_id"], []).append(point)
     fiches = [
-        fiche(d, carnets.get(d["id"], ()), taux, maintenant)
+        fiche(d, carnets.get(d["id"], ()), taux, maintenant, controles.get(d["id"], ()))
         for d in deals
         if etape_de(d) and reparation_crm.est_telephone(dict(d))
     ]
@@ -254,6 +358,7 @@ def payload_atelier(root, cfg=None, maintenant=None):
         etapes=[dict(cle=c, libelle=l) for c, l in ETAPES],
         types=[dict(cle=c, libelle=l) for c, l in TYPES_PIECES.items()],
         etats=[dict(cle=c, libelle=l) for c, l in ETATS_PIECES.items()],
+        points_qc=[dict(cle=c, libelle=l, critique=c in POINTS_CRITIQUES) for c, l in POINTS_QC.items()],
         taux_urssaf=float(taux),
         nb_atelier=sum(f["etape"] in ETAPES_ATELIER for f in fiches),
         nb_bloques=sum(f["bloque"] for f in fiches),
@@ -276,7 +381,7 @@ def _relire(db, data):
     if item is None:
         raise _erreur("Téléphone introuvable", 404)
     pieces = _carnet(db, ident)
-    if version != int(item["version"] or 0) or attendue != empreinte(item, pieces):
+    if version != int(item["version"] or 0) or attendue != empreinte(item, pieces, _controle(db, ident)):
         raise _erreur("Fiche modifiée entre-temps : elle vient d'être rechargée, recommence", 409)
     if not etape_de(item):
         raise ValueError("Deal annulé")
@@ -295,12 +400,34 @@ def _ecrire(root, cfg, data, action, maintenant):
         item, pieces = _relire(db, data)
         propre = action(db, item, pieces, maintenant)
         item = crm.ecrire_deal(db, item, propre, maintenant)
-        vue = fiche(item, _carnet(db, item["id"]), taux, maintenant)
+        vue = fiche(item, _carnet(db, item["id"]), taux, maintenant, _controle(db, item["id"]))
     return dict(ok=True, telephone=vue)
 
 
+def _exiger_controle(data, manquants):
+    """« En vente » avec un point critique manquant : jamais sans l'avoir dit exactement.
+
+    ``confirmation_qc`` liste les points critiques acceptés tels quels : partielle ou
+    périmée, elle est refusée. Sans iCloud, ``confirmation_icloud`` doit aussi être vrai.
+    """
+    confirmes, icloud = data.get("confirmation_qc"), data.get("confirmation_icloud")
+    if confirmes is not None and not (
+        isinstance(confirmes, list) and all(isinstance(c, str) and c in POINTS_CRITIQUES for c in confirmes)
+    ):
+        raise ValueError("Confirmation du contrôle qualité invalide")
+    if icloud is not None and type(icloud) is not bool:
+        raise ValueError("Confirmation iCloud invalide")
+    if not manquants:
+        return
+    if sorted(confirmes or ()) != sorted(manquants):
+        noms = ", ".join(POINTS_QC[c] for c in manquants)
+        raise _erreur(f"Points critiques à valider ou à confirmer : {noms}", 409)
+    if "icloud" in manquants and icloud is not True:
+        raise _erreur("iCloud non vérifié : cette mise en vente demande sa propre confirmation", 409)
+
+
 def changer_etape(root, data, cfg=None, maintenant=None):
-    """POST …/atelier/etape. « Vendu » exige le prix réel, strictement positif."""
+    """POST …/atelier/etape. « Vendu » exige le prix réel, « En vente » le contrôle critique."""
 
     def action(db, item, pieces, maintenant):
         etape = _choix(data.get("etape"), LIBELLES_ETAPES, "Étape")
@@ -309,6 +436,8 @@ def changer_etape(root, data, cfg=None, maintenant=None):
         sans_prix = etape == "vendu" and not item["prix_revente_reel_cts"]
         if etape == etape_de(item) and not sans_prix:
             raise ValueError("Le téléphone est déjà à cette étape")
+        if etape == "en_vente":
+            _exiger_controle(data, vue_qc(_controle(db, item["id"]), pieces)["critiques_manquants"])
         statut = etape
         if etape in ("achete", "piece_commandee"):
             # « En transit » et « Reçu » restent tels quels : l'étape ne les efface pas.
@@ -373,6 +502,60 @@ def retirer_piece(root, data, cfg=None, maintenant=None):
     return _ecrire(root, cfg, data, action, maintenant)
 
 
+def recevoir_piece(root, data, cfg=None, maintenant=None):
+    """POST …/atelier/piece/recue. Date de réception, ou son annulation (``recue`` faux)."""
+
+    def action(db, item, pieces, maintenant):
+        piece_id, recue = _ident(data.get("piece_id"), "Pièce"), data.get("recue")
+        if type(recue) is not bool:
+            raise ValueError("Réception invalide")
+        piece = next((p for p in pieces if p["id"] == piece_id), None)
+        if piece is None:
+            raise _erreur("Pièce introuvable", 404)
+        jour = None
+        if recue:
+            jour = _jour(data.get("date"), maintenant)
+            if jour < (piece["date"] or ""):
+                raise ValueError("Réception avant la commande : corrige la date")
+            if jour > date.fromtimestamp(maintenant).isoformat():
+                raise ValueError("Réception dans le futur : corrige la date")
+        db.execute("UPDATE pieces_posees SET recue_le=? WHERE id=? AND deal_id=?", (jour, piece_id, item["id"]))
+        return {}
+
+    return _ecrire(root, cfg, data, action, maintenant)
+
+
+def noter_qc(root, data, cfg=None, maintenant=None):
+    """POST …/atelier/qc. ``points`` : vrai = validé, faux = défaut, null = non contrôlé.
+
+    Plusieurs points par envoi : le tableau regroupe les clics rapides.
+    """
+
+    def action(db, item, pieces, maintenant):
+        points, pct = data.get("points"), data.get("batterie_pct")
+        if not isinstance(points, dict) or not points:
+            raise ValueError("Points de contrôle requis")
+        for cle, etat in points.items():
+            _choix(cle, POINTS_QC, "Point de contrôle")
+            if etat is not None and type(etat) is not bool:
+                raise ValueError("État du point de contrôle invalide")
+        if pct is not None:
+            _entier(pct, "Santé de la batterie (0 à 100 %)", 0, 100)
+            if points.get("batterie") is None:
+                raise ValueError("La santé de la batterie va avec le point Batterie")
+        for cle, etat in points.items():
+            if etat is None:
+                db.execute("DELETE FROM qc_points WHERE deal_id=? AND point=?", (item["id"], cle))
+                continue
+            db.execute(
+                "INSERT OR REPLACE INTO qc_points(deal_id,point,ok,valeur,controle_at) VALUES(?,?,?,?,?)",
+                (item["id"], cle, int(etat), pct if cle == "batterie" else None, maintenant),
+            )
+        return {}
+
+    return _ecrire(root, cfg, data, action, maintenant)
+
+
 def pieces_deja_prevues(root):
     """{id du deal: types au carnet}, ou None à la place des types si le téléphone est testé."""
     if root is None or not (Path(root) / "crm.sqlite").is_file():
@@ -428,9 +611,13 @@ def prix_conseille(root, modele, stockage):
 def annonce(root, ident, cfg=None):
     """GET …/atelier/annonce : textes Vinted et Leboncoin, sans IA.
 
-    N'y entrent que le modèle, le carnet et le dernier contrôle. Ni les notes, ni le titre
-    saisi, ni un prix d'achat n'y sont recopiés ; ce qui manque va dans ``a_confirmer``.
+    N'y entrent que le modèle, le carnet et les derniers contrôles. Ni les notes, ni le titre
+    saisi, ni un fournisseur, ni un prix d'achat n'y sont recopiés ; ce qui manque va dans
+    ``a_confirmer``. Contrôle qualité et diagnostic 14 points : le plus récent l'emporte,
+    point par point.
     """
+    from diagnostic_iphone import DEFAUTS_ANNONCE, LIBELLES_POINTS, POINTS_BLOQUANTS
+
     texte_ident = str(ident or "")
     if not (texte_ident.isascii() and texte_ident.isdigit()):
         raise ValueError("Identifiant invalide")
@@ -439,6 +626,7 @@ def annonce(root, ident, cfg=None):
         db.execute("BEGIN")
         item = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
         pieces = [dict(p) for p in _carnet(db, ident)]
+        qc = _controle(db, ident)
     if item is None:
         raise _erreur("Téléphone introuvable", 404)
     item = dict(item)
@@ -448,7 +636,7 @@ def annonce(root, ident, cfg=None):
         raise ValueError("Annonce disponible à partir de l'étape « Testé »")
 
     taux = resoudre_taux_urssaf(root=root, cfg=cfg)
-    vue = fiche(item, pieces, taux, time.time())
+    vue = fiche(item, pieces, taux, time.time(), qc)
     modele = vue["modele"]
     stockage = filtre_iphone.detecter_stockage(item["titre"] or "")
     diag = _diagnostic(root, item, modele)
@@ -464,23 +652,64 @@ def annonce(root, ident, cfg=None):
     controle = diag
     if diag and pieces and _horodatage(diag["controle_at"]) < max(p["created_at"] for p in pieces):
         controle = None
-        a_confirmer.append("contrôle à refaire (le dernier date d'avant la réparation)")
-    controle_ok = controle is None or controle["statut"] == "pret_revente"
+        if vue["qc"]["critiques_manquants"]:
+            a_confirmer.append("contrôle à refaire (le dernier date d'avant la réparation)")
+    diag_at = _horodatage(controle["controle_at"]) if controle else 0.0
+    # Points du contrôle qualité qui font foi : à jour, et pas plus vieux que le diagnostic.
+    points = {
+        cle: p
+        for cle, p in vue["qc"]["points"].items()
+        if p["etat"] in ("valide", "defaut") and p["controle_at"] >= diag_at
+    }
+    couverts = {d for cle in points for d in _QC_DIAGNOSTIC[cle]}
+    # Le reste du diagnostic, sans ce que le contrôle qualité a revu depuis.
+    reste = {cle: bon for cle, bon in (controle["points"] if controle else {}).items() if cle not in couverts}
+
+    def verifie(cle):
+        if cle in points:
+            return points[cle]["etat"] == "valide"
+        return bool(controle) and all(reste.get(d) for d in _QC_DIAGNOSTIC[cle])
+
+    bloquants = [d for d in POINTS_BLOQUANTS if reste.get(d) is False]
+    bloquants += [c for c, p in points.items() if p["etat"] == "defaut" and POINTS_BLOQUANTS & set(_QC_DIAGNOSTIC[c])]
+    controle_ok = not bloquants
     if not controle_ok:
         a_confirmer.append("dernier contrôle « à reprendre » : refais-le avant de publier")
     batterie_posee = max((p["created_at"] for p in pieces if p["type"] == "batterie"), default=0)
-    if diag and diag.get("batterie_pct") and _horodatage(diag["controle_at"]) >= batterie_posee:
-        details.append(f"Santé de la batterie : {int(diag['batterie_pct'])} %")
+    diag_batterie_at = _horodatage(diag["controle_at"]) if diag else 0.0
+    mesure = vue["qc"]["points"]["batterie"]
+    sante = None
+    if (
+        mesure["valeur"] is not None
+        and mesure["etat"] != "a_revoir"
+        and (mesure["controle_at"] >= diag_batterie_at or diag_batterie_at < batterie_posee)
+    ):
+        sante = int(mesure["valeur"])
+    elif diag and diag.get("batterie_pct") and diag_batterie_at >= batterie_posee:
+        sante = int(diag["batterie_pct"])
     elif diag and batterie_posee:
         a_confirmer.append("santé de la batterie (changée depuis le dernier contrôle)")
     else:
         a_confirmer.append("santé de la batterie (aucun contrôle enregistré)")
+    batterie_ko = points["batterie"]["etat"] == "defaut" if "batterie" in points else reste.get("batterie_ok") is False
+    if sante is not None:
+        # Le défaut se lit avec le pourcentage, pas plusieurs lignes plus bas.
+        details.append(f"Santé de la batterie : {sante} %" + (", " + _QC_DEFAUT["batterie"] if batterie_ko else ""))
     if controle:
         details.append(f"État extérieur : {_COSMETIQUE.get(controle['etat_cosmetique'], 'à préciser')}")
-        if controle["points"].get("icloud_off"):
+        if reste.get("icloud_off"):
             details.append("iCloud et Localiser désactivés")
     else:
-        a_confirmer += ["état extérieur", "iCloud désactivé"]
+        a_confirmer.append("état extérieur")
+    bons = [
+        _QC_BON[cle]
+        for cle, p in points.items()
+        # La santé en % est déjà écrite plus haut.
+        if p["etat"] == "valide" and not (cle == "batterie" and p["valeur"] is not None)
+    ]
+    if bons:
+        details.append("Contrôlé avant vente : " + ", ".join(bons) + ".")
+    a_confirmer += [_QC_A_CONFIRMER[cle] for cle in POINTS_CRITIQUES if not verifie(cle)]
 
     # Joints et visserie comptent dans le coût, pas dans l'argumentaire.
     posees = list(dict.fromkeys((p["type"], p["etat"]) for p in pieces if p["type"] != "autre"))
@@ -489,16 +718,16 @@ def annonce(root, ident, cfg=None):
         details += [f"- {TYPES_PIECES[t]} : pièce {ETATS_PIECES[e]}" for t, e in posees]
     else:
         a_confirmer.append("pièces remplacées (carnet vide)")
-    if controle:
-        from diagnostic_iphone import DEFAUTS_ANNONCE, LIBELLES_POINTS, POINTS_BLOQUANTS
-
-        rates = [
-            DEFAUTS_ANNONCE.get(cle) or f"{LIBELLES_POINTS[cle]} : non conforme"
-            for cle, bon in controle["points"].items()
-            if not bon and (cle in DEFAUTS_ANNONCE or cle in POINTS_BLOQUANTS)
-        ]
-        if rates:
-            details.append("À savoir : " + ", ".join(rates))
+    rates = [_QC_DEFAUT[cle] for cle, p in points.items() if p["etat"] == "defaut"]
+    rates += [
+        DEFAUTS_ANNONCE.get(cle) or f"{LIBELLES_POINTS[cle]} : non conforme"
+        for cle, bon in reste.items()
+        if not bon and (cle in DEFAUTS_ANNONCE or cle in POINTS_BLOQUANTS)
+    ]
+    if sante is not None:
+        rates = [r for r in rates if r != _QC_DEFAUT["batterie"]]
+    if rates:
+        details.append("À savoir : " + ", ".join(rates))
 
     titre = nom
     neuves = [_TITRE_PIECE[t] for t, e in posees if t in _TITRE_PIECE and e != "occasion"]
@@ -512,9 +741,11 @@ def annonce(root, ident, cfg=None):
     if prix is None:
         prix, source = vue["vente_cts"], "estimation du deal" if vue["vente_cts"] else source
     marge = None if prix is None else prix - vue["revient_cts"] - cotisations_cts(prix, taux)
-    alerte = ""
+    alertes = []
+    if reste.get("icloud_off") is False or points.get("icloud", {}).get("etat") == "defaut":
+        alertes.append("iCloud encore actif : ne publie pas, l'acheteur ne pourrait pas utiliser le téléphone.")
     if marge is not None and marge < 0:
-        alerte = "À ce prix, tu vends à perte : le coût de revient et les cotisations ne sont pas couverts."
+        alertes.append("À ce prix, tu vends à perte : le coût de revient et les cotisations ne sont pas couverts.")
     return dict(
         ok=True,
         id=ident,
@@ -531,7 +762,7 @@ def annonce(root, ident, cfg=None):
         source_prix=source,
         marge_nette_cts=marge,
         seuil_cts=vue["seuil_cts"],
-        alerte=alerte,
+        alerte=" ".join(alertes),
         a_confirmer=a_confirmer,
         publication_auto=False,
     )
@@ -543,6 +774,8 @@ _POST = {
     "/api/reparations/atelier/etape": changer_etape,
     "/api/reparations/atelier/piece": ajouter_piece,
     "/api/reparations/atelier/piece/supprimer": retirer_piece,
+    "/api/reparations/atelier/piece/recue": recevoir_piece,
+    "/api/reparations/atelier/qc": noter_qc,
 }
 
 

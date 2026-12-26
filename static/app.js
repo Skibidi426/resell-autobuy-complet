@@ -1460,9 +1460,14 @@ if ($('rp-sim-achat')) $('rp-sim-achat').oninput = simulerReparation;
 if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
 
 /* =====================================================================
-   Atelier : étapes, carnet de pièces, vente et annonce (/api/reparations/atelier)
+   Atelier : étapes, carnet de pièces, contrôle qualité, vente et annonce (/api/reparations/atelier)
    ===================================================================== */
-const AT = { data: null, tel: null, annonce: null, site: 'vinted', occupe: false };
+const AT = {
+  data: null, tel: null, annonce: null, site: 'vinted', occupe: false,
+  tarifs: [], tarif: null, // carnet des fournisseurs, tarif en cours de modification
+  ecrits: new Map(), // id → dernière fiche écrite ici : une lecture partie avant ne la remplace pas
+  qcAttente: new Map(), qcVol: null, qcEnvoi: null // coches rapides : à envoyer, en cours d'envoi, envoi en cours
+};
 const libelleAt = (liste, cle) => (((AT.data || {})[liste] || []).find(x => x.cle === cle) || {}).libelle || cle;
 const VENTE_AT = { reelle: 'vente réelle', estimee: 'vente estimée', cote: 'vente estimée, cote prudente', manquante: 'prix de vente à saisir' };
 function etapeSuivante(t) {
@@ -1491,6 +1496,7 @@ function ligneAtelier(t) {
     h('div', { class: 'at-tete' },
       h('strong', { text: t.titre }),
       t.bloque ? h('span', { class: 'badge bad' }, icon('alert'), 'Bloqué depuis ' + t.jours + ' j') : null,
+      badgeQc(t),
       h('small', { class: 'muted', text: '#' + t.id + ' · étape ' + ilya(t.depuis) })),
     h('ol', { class: 'at-etapes' }, AT.data.etapes.map((e, i) => h('li', {
       class: i < rang ? 'fait' : i === rang ? 'ici' : '', 'aria-current': i === rang ? 'step' : null, text: e.libelle }))),
@@ -1499,11 +1505,17 @@ function ligneAtelier(t) {
       suite || sansPrix ? h('button', { type: 'button', class: 'btn primary sm', dataset: { action: 'suite' },
         text: sansPrix ? 'Saisir le prix de vente' : 'Passer à : ' + libelleAt('etapes', suite),
         on: { click: e => suite && suite !== 'vendu' ? avancerAtelier(t, suite, e.currentTarget) : ouvrirAtelier(t, 'vente') } }) : null,
+      t.etape === 'vendu' ? null : h('button', { type: 'button', class: 'btn sm', dataset: { action: 'qc' }, text: 'Contrôle ' + t.qc.score + '/10', on: { click: () => ouvrirAtelier(t, 'qc') } }),
       h('button', { type: 'button', class: 'btn sm', dataset: { action: 'pieces' }, text: 'Pièces (' + t.pieces.length + ')', on: { click: () => ouvrirAtelier(t, 'pieces') } }),
       t.etape === 'teste' || t.etape === 'en_vente'
         ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null));
 }
 function renderAtelier(p) {
+  // Une lecture partie avant la dernière écriture arrive parfois après elle.
+  p.telephones = p.telephones.map(x => {
+    const e = AT.ecrits.get(x.id);
+    return e && Date.now() - e.quand < 20000 && e.tel.version > x.version ? e.tel : x;
+  });
   AT.data = p;
   $('at-sub').textContent = num(p.nb_atelier) + ' en atelier · ' + euro(p.immobilise_cts) + ' immobilisés' +
     (p.nb_bloques ? ' · ' + num(p.nb_bloques) + ' bloqué(s) depuis plus de 7 jours' : '');
@@ -1513,53 +1525,189 @@ function renderAtelier(p) {
     if (!$(id).options.length) $(id).append(...liste.map(x => h('option', { value: x.cle, text: x.libelle })));
   }
 }
+const telAtelier = id => AT.data.telephones.find(x => x.id === id);
 /** Écrit puis relit. 409 : la fiche a changé ailleurs, on montre la version à jour sans rien rejouer. */
 async function ecrireAtelier(route, t, champs) {
+  if (route !== 'qc' && AT.qcEnvoi) {
+    // Les dernières coches partent d'abord, puis l'action avec la fiche qu'elles ont donnée.
+    if (!await AT.qcEnvoi) throw Error('Contrôle non enregistré : vérifie la fiche puis recommence');
+    t = telAtelier(t.id) || t;
+  }
   if (AT.occupe) return null;
   AT.occupe = true;
   try {
     const r = await api('api/reparations/atelier/' + route, { id: t.id, version: t.version, empreinte: t.empreinte, ...champs });
-    AT.tel = r.telephone;
+    AT.ecrits.set(t.id, { tel: r.telephone, quand: Date.now() });
+    AT.data.telephones = AT.data.telephones.map(x => x.id === t.id ? r.telephone : x);
+    // Le volet a pu passer à un autre téléphone pendant l'envoi.
+    if (!AT.tel || AT.tel.id === t.id) AT.tel = r.telephone;
     return r.telephone;
   } catch (err) {
     if (err.status === 409) {
       const p = await api('api/reparations/atelier').catch(() => null);
       if (p) {
+        AT.ecrits.delete(t.id);
         renderAtelier(p);
-        AT.tel = p.telephones.find(x => x.id === t.id) || AT.tel;
-        if ($('at-modal').open) dessinerPieces();
+        if (AT.tel && AT.tel.id === t.id) {
+          AT.tel = telAtelier(t.id) || AT.tel;
+          if ($('at-modal').open) { dessinerPieces(); dessinerQc(); }
+        }
       }
     }
     throw err;
-  } finally { AT.occupe = false; loadView(true); }
+  } finally {
+    AT.occupe = false;
+    // Une coche ne relance pas l'analyse des annonces : seule la liste de l'atelier est redessinée.
+    if (route === 'qc') renderAtelier(AT.data); else loadView(true);
+  }
 }
 async function avancerAtelier(t, etape, bouton) {
   bouton.disabled = true;
-  try { if (await ecrireAtelier('etape', t, { etape })) toast(t.titre + ' → ' + libelleAt('etapes', etape)); }
+  try { if (etape === 'en_vente' && await alerterQc(t)) bouton.disabled = false; else if (await ecrireAtelier('etape', t, { etape })) toast(t.titre + ' → ' + libelleAt('etapes', etape)); }
   catch (err) { toast(err.message); bouton.disabled = false; }
+}
+const jourFr = iso => (iso || '').split('-').reverse().join('/');
+/** Un clic à l'arrivée du colis : c'est lui qui donne le délai réel du fournisseur. */
+function boutonRecue(p) {
+  return h('button', { type: 'button', class: 'btn sm' + (p.recue_le ? ' on' : ''), 'aria-pressed': String(Boolean(p.recue_le)), title: p.recue_le ? 'Annuler la réception' : 'Pièce arrivée aujourd’hui', text: p.recue_le ? 'Reçue' : 'Reçue ?',
+    on: { click: async e => {
+      e.currentTarget.disabled = true;
+      try { if (await ecrireAtelier('piece/recue', AT.tel, { piece_id: p.id, recue: !p.recue_le })) chargerTarifs(); }
+      catch (err) { toast(err.message); }
+      dessinerPieces();
+    } } });
 }
 function dessinerPieces() {
   const t = AT.tel;
   $('at-titre').textContent = t.titre;
   $('at-etat').textContent = libelleAt('etapes', t.etape) + ' · coût de revient ' + euro(t.revient_cts) + (t.revient_reel ? '' : ' (estimé)');
   $('at-pieces').replaceChildren(t.pieces.length ? h('ul', { class: 'at-carnet' }, t.pieces.map(p => h('li', {},
-    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, (p.date || '').split('-').reverse().join('/'), p.note].filter(Boolean).join(' · ') })),
+    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, jourFr(p.date), p.recue_le ? 'reçue le ' + jourFr(p.recue_le) : '', p.note].filter(Boolean).join(' · ') })),
     h('span', { class: 'num', text: euro(p.cout_cts) }),
+    p.fournisseur ? boutonRecue(p) : null,
     boutonConfirm('Supprimer cette pièce', async () => {
       if (await ecrireAtelier('piece/supprimer', AT.tel, { piece_id: p.id })) { dessinerPieces(); toast('Pièce supprimée'); }
     })))) : empty('Carnet vide : note ici chaque pièce achetée pour ce téléphone.'));
   $('at-etape').replaceChildren(...AT.data.etapes.map(e => h('option', { value: e.cle, text: e.libelle })));
   $('at-etape').value = t.etape;
 }
+/* Contrôle qualité : dix points, trois états. Les critiques manquants s'affichent partout où le téléphone apparaît. */
+const nomQc = cle => libelleAt('points_qc', cle);
+function badgeQc(t) {
+  const m = t.qc.critiques_manquants;
+  if (!m.length || (t.etape !== 'teste' && t.etape !== 'en_vente')) return null;
+  return h('span', { class: 'badge bad', dataset: { qc: 'manque' }, title: 'À valider : ' + m.map(nomQc).join(', ') },
+    icon('alert'), m.includes('icloud') ? 'iCloud non vérifié' : 'QC critique incomplet');
+}
+/** État affiché : les clics pas encore enregistrés passent avant la fiche. */
+function etatQc(t, cle) {
+  const lots = [AT.qcAttente.get(t.id), AT.qcVol && AT.qcVol.id === t.id ? AT.qcVol.lot : null];
+  const lot = lots.find(l => l && cle in l.points);
+  return lot ? { true: 'valide', false: 'defaut', null: '' }[lot.points[cle]] : t.qc.points[cle].etat;
+}
+function boutonQc(cle, nom, texte, classe, etat, valeur) {
+  return h('button', { type: 'button', class: 'btn sm ' + classe, dataset: { etat }, 'aria-pressed': 'false', 'aria-label': nom + ' : ' + texte, text: texte,
+    on: { click: () => noterQc(cle, etatQc(AT.tel, cle) === etat ? null : valeur) } });
+}
+/** Les lignes sont créées une fois puis mises à jour sur place : le focus clavier ne se perd pas entre deux coches. */
+function dessinerQc() {
+  const t = AT.tel, boite = $('at-qc-points');
+  if (!boite.children.length) {
+    boite.append(...AT.data.points_qc.map(p => h('div', { class: 'at-qc', role: 'group', 'aria-label': p.libelle, dataset: { point: p.cle } },
+      h('div', {}, h('b', { text: p.libelle }), p.critique ? badge('Indispensable', 'info') : null, h('span', { class: 'badge warn', dataset: { revoir: '' }, text: 'À revérifier' })),
+      p.cle === 'batterie' ? h('label', {}, h('input', { id: 'at-qc-pct', inputmode: 'numeric', maxlength: '3', placeholder: '87', 'aria-label': 'Santé de la batterie en %',
+        on: { change: () => { const e = etatQc(AT.tel, 'batterie'); if (e === 'valide' || e === 'defaut') noterQc('batterie', e === 'valide'); } } }), '%') : null,
+      h('div', { class: 'at-qc-choix' }, boutonQc(p.cle, p.libelle, 'OK', 'bon', 'valide', true), boutonQc(p.cle, p.libelle, 'Défaut', 'mauvais', 'defaut', false)))));
+  }
+  const etats = AT.data.points_qc.map(p => [p.cle, etatQc(t, p.cle)]);
+  for (const [cle, etat] of etats) {
+    const ligne = boite.querySelector('[data-point="' + cle + '"]');
+    ligne.querySelector('[data-revoir]').hidden = etat !== 'a_revoir';
+    ligne.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.etat === etat)));
+  }
+  $('at-qc-score').textContent = etats.filter(([, etat]) => etat === 'valide').length + '/10';
+}
+function noterQc(cle, valeur) {
+  const t = AT.tel, lot = AT.qcAttente.get(t.id) || { points: {} };
+  if (cle === 'batterie') {
+    const pct = $('at-qc-pct').value.trim().replace(/\s*%$/, '');
+    delete lot.batterie_pct;
+    if (valeur !== null && pct) {
+      if (!/^\d{1,3}$/.test(pct) || Number(pct) > 100) { toast('Santé de la batterie : un nombre entier de 0 à 100'); $('at-qc-pct').focus(); return; }
+      lot.batterie_pct = Number(pct);
+    }
+  }
+  lot.points[cle] = valeur;
+  AT.qcAttente.set(t.id, lot);
+  dessinerQc();
+  if (!AT.qcEnvoi) AT.qcEnvoi = envoyerQc();
+}
+/** Un envoi à la fois, chacun avec la version et l'empreinte rendues par le précédent. Vrai si tout est enregistré. */
+async function envoyerQc() {
+  let tout = true;
+  while (AT.qcAttente.size) {
+    if (AT.occupe) { await new Promise(ok => setTimeout(ok, 40)); continue; }
+    const [id, lot] = AT.qcAttente.entries().next().value;
+    AT.qcAttente.delete(id);
+    AT.qcVol = { id, lot };
+    try { await ecrireAtelier('qc', telAtelier(id), lot); }
+    catch (err) { tout = false; AT.qcAttente.delete(id); toast(err.message); }
+    AT.qcVol = null;
+    if (AT.tel) dessinerQc();
+  }
+  AT.qcEnvoi = null;
+  return tout;
+}
+/** Ouvre l'alerte si un point critique manque ; faux si la mise en vente peut se faire. */
+async function alerterQc(t) {
+  if (AT.qcEnvoi) await AT.qcEnvoi;
+  t = telAtelier(t.id) || t;
+  if (!t.qc.critiques_manquants.length) return false;
+  ouvrirAtelier(t, 'alerte');
+  return true;
+}
+function dessinerAlerte() {
+  const m = AT.tel.qc.critiques_manquants;
+  $('at-alerte-points').replaceChildren(
+    h('b', { text: 'Contrôle incomplet : ne mets pas encore ce téléphone en vente.' }),
+    h('ul', {}, m.map(cle => h('li', { text: nomQc(cle) + ({ defaut: ' : défaut noté', a_revoir: ' : à revérifier depuis la dernière pièce' }[AT.tel.qc.points[cle].etat] || ' : non contrôlé') }))));
+  $('at-alerte-icloud').checked = false;
+  $('at-alerte-icloud-bloc').hidden = !m.includes('icloud');
+  $('at-alerte-forcer').disabled = m.includes('icloud');
+  $('at-alerte-erreur').textContent = '';
+}
+$('at-alerte-icloud').onchange = e => { $('at-alerte-forcer').disabled = !e.target.checked; };
+$('at-alerte-controle').onclick = () => ouvrirAtelier(AT.tel, 'qc');
+$('at-alerte-forcer').onclick = async () => {
+  const manquants = AT.tel.qc.critiques_manquants, bouton = $('at-alerte-forcer');
+  bouton.disabled = true;
+  try {
+    const t = await ecrireAtelier('etape', AT.tel, { etape: 'en_vente', confirmation_qc: manquants, confirmation_icloud: $('at-alerte-icloud').checked });
+    if (!t) { bouton.disabled = false; return; }
+    $('at-modal').close();
+    toast('En vente sans validation : ' + manquants.map(nomQc).join(', '));
+  } catch (err) { dessinerAlerte(); $('at-alerte-erreur').textContent = err.message; $('at-alerte-erreur').className = 'bad'; }
+};
 function ouvrirAtelier(t, pan) {
   AT.tel = t;
   dessinerPieces();
+  dessinerQc();
+  const mesure = t.qc.points.batterie;
+  $('at-qc-pct').value = mesure.valeur === null || mesure.etat === 'a_revoir' ? '' : String(mesure.valeur);
+  if (pan === 'alerte') dessinerAlerte();
+  $('at-pan-qc').hidden = pan !== 'qc';
+  $('at-pan-alerte').hidden = pan !== 'alerte';
+  const manquants = t.qc.critiques_manquants, autres = manquants.filter(c => c !== 'icloud').map(nomQc).join(', ');
+  $('at-vente-qc').hidden = !manquants.length;
+  $('at-vente-qc').textContent = [manquants.includes('icloud') ? 'iCloud non vérifié : l’acheteur pourrait recevoir un téléphone bloqué.' : '',
+    autres ? 'QC critique incomplet : ' + autres + '.' : ''].filter(Boolean).join(' ');
   $('at-pan-pieces').hidden = pan !== 'pieces';
   $('at-vente').hidden = pan !== 'vente';
   $('at-pan-annonce').hidden = pan !== 'annonce';
   for (const f of [$('at-form'), $('at-vente')]) { f.reset(); f.querySelector('output').textContent = ''; }
+  if (pan === 'pieces') { dessinerPuces(); chargerTarifs(); }
   if (!$('at-modal').open) $('at-modal').showModal();
-  const champ = { pieces: 'at-type', vente: 'at-prix' }[pan];
+  const champ = { pieces: 'at-type', vente: 'at-prix', alerte: 'at-alerte-controle' }[pan];
   if (champ) $(champ).focus();
 }
 /** Envoi d'un formulaire de l'atelier ; l'erreur reste affichée à côté du bouton. */
@@ -1589,10 +1737,77 @@ envoiAtelier($('at-vente'), async d => {
 $('at-etape').onchange = async () => {
   const etape = $('at-etape').value;
   if (etape === 'vendu') return ouvrirAtelier(AT.tel, 'vente');
-  try { if (await ecrireAtelier('etape', AT.tel, { etape })) toast('Étape : ' + libelleAt('etapes', etape)); }
+  try { if (etape === 'en_vente' && await alerterQc(AT.tel)) return; if (await ecrireAtelier('etape', AT.tel, { etape })) toast('Étape : ' + libelleAt('etapes', etape)); }
   catch (err) { toast(err.message); }
   dessinerPieces();
 };
+/* Carnet des fournisseurs (/api/reparations/fournisseurs) : tarifs saisis à la main, rien n'est commandé. */
+async function chargerTarifs() {
+  let p;
+  try { p = await api('api/reparations/fournisseurs'); } catch (err) { toast('Tarifs illisibles : ' + err.message); return; }
+  AT.tarifs = p.tarifs;
+  if (AT.tarif) AT.tarif = p.tarifs.find(x => x.id === AT.tarif.id) || null;
+  libellerTarif();
+  for (const [id, liste] of [['at-tf-modele', p.modeles.map(m => ({ cle: m, libelle: m }))], ['at-tf-type', p.types], ['at-tf-qualite', p.qualites]]) {
+    if (!$(id).options.length) $(id).append(...liste.map(x => h('option', { value: x.cle, text: x.libelle })));
+  }
+  $('at-tf-sub').textContent = p.tarifs.length ? num(p.tarifs.length) + ' tarif(s)' : 'tes vrais prix, repris en un clic dans une pièce';
+  const tb = $('at-tf-table').querySelector('tbody');
+  if (!p.tarifs.length) emptyRow(tb, 6, 'Aucun tarif : ajoute les pièces que tu commandes le plus.');
+  else tb.replaceChildren(...p.tarifs.map(t => h('tr', { dataset: { tarif: String(t.id) } },
+    h('td', { class: 'title', text: t.modele }),
+    h('td', {}, t.libelle, h('small', { class: 'muted', text: ' ' + libelleAt('etats', t.qualite) })),
+    h('td', { text: t.fournisseur }),
+    h('td', { class: 'num', text: euro(t.prix_cts) }),
+    h('td', { text: delaiTarif(t) }),
+    h('td', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn ghost sm', title: 'Modifier ce tarif', on: { click: () => modifierTarif(t) } }, icon('edit'), 'Modifier'),
+      boutonConfirm('Supprimer ce tarif', async () => { await ecrireTarif('supprimer', { id: t.id, version: t.version, empreinte: t.empreinte }); toast('Tarif supprimé'); })))));
+  dessinerPuces();
+}
+const delaiTarif = t => t.delai_jours + ' j annoncés' + (t.delai_reel_jours === null ? '' : ' · ' + num(t.delai_reel_jours) + ' j réels (' + t.nb_livraisons + (t.nb_livraisons > 1 ? ' livraisons)' : ' livraison)'));
+const enEuros = cts => Math.floor(cts / 100) + ',' + String(cts % 100).padStart(2, '0');
+/** Tarifs du téléphone ouvert, le moins cher d'abord : un clic remplit la pièce, tout reste modifiable. */
+function dessinerPuces() {
+  if (!AT.tel) return;
+  const liste = AT.tarifs.filter(t => t.modele === AT.tel.modele).sort((a, b) => a.prix_cts - b.prix_cts);
+  $('at-tarifs').replaceChildren(...liste.map(t => h('button', { type: 'button', class: 'chip', dataset: { tarif: String(t.id) }, title: libelleAt('etats', t.qualite) + ' · ' + delaiTarif(t),
+    on: { click: () => {
+      const f = $('at-form').elements;
+      f.type.value = t.type_piece; f.etat.value = t.qualite; f.cout.value = enEuros(t.prix_cts); f.fournisseur.value = t.fournisseur;
+      $('at-form').querySelector('button.primary').focus();
+    } } }, t.libelle + ' · ' + t.fournisseur, h('b', { text: euro(t.prix_cts) }))));
+}
+async function ecrireTarif(route, champs) {
+  try { return await api('api/reparations/fournisseurs/' + route, champs); }
+  finally { await chargerTarifs(); }
+}
+function modifierTarif(t) {
+  const f = $('at-tf-form');
+  AT.tarif = t;
+  f.reset(); f.querySelector('output').textContent = '';
+  if (t) {
+    for (const k of ['modele', 'type', 'qualite', 'fournisseur']) f.elements[k].value = t[k];
+    f.elements.prix.value = enEuros(t.prix_cts); f.elements.delai.value = String(t.delai_jours);
+    f.elements.prix.focus();
+  }
+  libellerTarif();
+}
+function libellerTarif() {
+  $('at-tf-envoi').textContent = AT.tarif ? 'Enregistrer la modification' : 'Ajouter le tarif';
+  $('at-tf-annuler').hidden = !AT.tarif;
+}
+$('at-tf-annuler').onclick = () => modifierTarif(null);
+$('at-fournisseurs').ontoggle = () => { if ($('at-fournisseurs').open) chargerTarifs(); };
+envoiAtelier($('at-tf-form'), async d => {
+  const { prix, delai, ...champs } = d, t = AT.tarif;
+  if (!/^\d{1,3}$/.test(delai.trim())) throw Error('Délai invalide : un nombre entier de jours');
+  await ecrireTarif('enregistrer', { ...champs, prix_cts: centimesOffre(prix), delai_jours: Number(delai), ...(t ? { id: t.id, version: t.version, empreinte: t.empreinte } : {}) });
+  // Même modèle pour la ligne suivante : on saisit souvent plusieurs pièces d'affilée.
+  modifierTarif(null);
+  $('at-tf-modele').value = champs.modele;
+  toast(t ? 'Tarif modifié' : 'Tarif ajouté');
+});
 async function ouvrirAnnonce(t, bouton) {
   bouton.disabled = true;
   try { AT.annonce = await api('api/reparations/atelier/annonce?id=' + t.id); ouvrirAtelier(t, 'annonce'); dessinerAnnonce(); }

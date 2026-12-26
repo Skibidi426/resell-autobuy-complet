@@ -28,6 +28,8 @@ from diagnostic_iphone import POINTS, enregistrer_diagnostic
 JOUR = 86400
 SECRET = "Ajout automatique, payé 80 € à Kevin"
 PIEGE = "<img src=x onerror=alert(1)>"
+# Mise en vente assumée sans contrôle qualité (l'alerte est testée dans test_qc_fournisseurs).
+SANS_CONTROLE = dict(confirmation_qc=["icloud", "tactile", "charge"], confirmation_icloud=True)
 
 # Schéma de l'inventaire tel qu'il était avant l'atelier.
 ANCIEN_INVENTAIRE = """CREATE TABLE inventaire(
@@ -65,6 +67,8 @@ class Base(unittest.TestCase):
         return A.ajouter_piece(self.root, corps)["telephone"]
 
     def etape(self, ident, etape, **champs):
+        if etape == "en_vente":
+            champs = {**SANS_CONTROLE, **champs}
         return A.changer_etape(self.root, self.corps(ident, etape=etape, **champs))["telephone"]
 
     def controle(self, ident, echecs=(), maintenant=None, **champs):
@@ -616,6 +620,8 @@ class Ecran(AvecServeur):
                 page.click("#at-close")
 
                 carte.locator('[data-action="suite"]').click()
+                page.check("#at-alerte-icloud")
+                page.click("#at-alerte-forcer")
                 carte.locator('li.ici', has_text="En vente").wait_for()
                 carte.locator('[data-action="suite"]').click()
                 page.fill("#at-prix", "199,90")
