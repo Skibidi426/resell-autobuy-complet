@@ -736,6 +736,8 @@ def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None
         s.autobuy_queue = autobuy_queue
         stop = root / "STOP"
         stop.unlink(missing_ok=True)
+        from crm import auditer_demarrage
+        auditer_demarrage(root)
         s.worker = mp.Process(target=run, args=(root, cfg))
         s.worker.start()
         if ready is not None:

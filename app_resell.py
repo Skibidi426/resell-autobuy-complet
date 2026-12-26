@@ -10,10 +10,79 @@ import tomllib
 import subprocess
 import sys
 import time
+import tempfile
 import urllib.request
 
 URL = "http://127.0.0.1:47832"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def projet_valide(base):
+    return all((base / name).is_file() for name in ("resell_v1.py", "config.toml"))
+
+
+def resoudre_base(lanceur=None):
+    """Le dossier explicite est prioritaire et ne doit jamais être ignoré."""
+    emplacement = lanceur or (sys.executable if getattr(sys, "frozen", False) else __file__)
+    dossier = Path(emplacement).resolve().parent
+    force = os.environ.get("RESELL_APP_BASE")
+    if force:
+        candidats = [Path(force).expanduser().resolve()]
+    else:
+        candidats = [dossier]
+        if dossier.name.casefold() == "dist":
+            candidats.append(dossier.parent)
+        candidats += [dossier.parent / "Resell-V1.0", Path.home() / "Documents" / "Resell-V1.0"]
+    for base in candidats:
+        if projet_valide(base):
+            return base
+    raise RuntimeError("Projet Resell introuvable. Vérifiez resell_v1.py et config.toml "
+                       "dans " + str(candidats[0]) + " ou définissez RESELL_APP_BASE.")
+
+
+def raccourci_bureau(exe):
+    """Utilise le Bureau Windows réel, y compris si celui-ci est redirigé."""
+    commande = r"""
+$ErrorActionPreference = 'Stop'
+$bureau = [Environment]::GetFolderPath('DesktopDirectory')
+if (-not $bureau) { throw 'Bureau inaccessible' }
+$lien = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $bureau 'Resell.lnk'))
+$lien.TargetPath = $env:RESELL_CIBLE
+$lien.WorkingDirectory = Split-Path -LiteralPath $env:RESELL_CIBLE
+$lien.Arguments = ''
+$lien.IconLocation = $env:RESELL_CIBLE + ',0'
+$lien.Description = 'Resell CRM'
+$lien.Save()
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", commande],
+                   env=dict(os.environ, RESELL_CIBLE=str(exe)), check=True)
+
+
+def installer():
+    """Copie le binaire compilé dans la V1 existante, sans lancer le CRM."""
+    source = Path(__file__).resolve().parent / "dist" / "Resell.exe"
+    projet = source.parent.parent
+    if os.environ.get("RESELL_APP_BASE"):
+        base = resoudre_base(source)
+    else:
+        bases = (projet.parent / "Resell-V1.0", Path.home() / "Documents" / "Resell-V1.0")
+        base = next((p for p in bases if projet_valide(p)), None)
+        if base is None:
+            raise RuntimeError("Resell-V1.0 introuvable. Définissez RESELL_APP_BASE.")
+    if not source.is_file() or source.stat().st_size == 0:
+        raise RuntimeError("Compilation manquante ou vide.")
+    destination = base / "Resell.exe"
+    with tempfile.NamedTemporaryFile(dir=base, prefix=".Resell-", delete=False) as fichier:
+        temporaire = Path(fichier.name)
+    try:
+        shutil.copyfile(source, temporaire)
+        temporaire.replace(destination)
+    except PermissionError as exc:
+        raise RuntimeError("Fermez Resell.exe et vérifiez les droits sur le dossier V1.") from exc
+    finally:
+        temporaire.unlink(missing_ok=True)
+    raccourci_bureau(destination)
+    print("Resell installé sur le Bureau. Application :", destination)
 
 
 @contextmanager
@@ -37,7 +106,7 @@ def demarrer(base, local):
             test.bind(("127.0.0.1", port))
         except OSError:
             raise RuntimeError(f"Port {port} déjà occupé par une autre instance. "
-                               "Fermez-la ou utilisez un autre dossier/port.") from None
+                               "Fermez le service existant puis relancez Resell.") from None
     if (base / "simulation" / "reel-actif").exists():
         raise RuntimeError("Mode réel actif. Démarrage refusé.")
     frozen = getattr(sys, "frozen", False)
@@ -121,7 +190,7 @@ def fenetre(essai):
 def lancer(base, local=False, essai=False):
     with instance_unique() as unique:
         if not unique:
-            return
+            raise RuntimeError("Resell est déjà ouvert. Revenez à la fenêtre existante.")
         root = base / "simulation"
         process = demarrer(base, local or essai)
         try:
@@ -131,23 +200,22 @@ def lancer(base, local=False, essai=False):
             arreter(root, process)
 
 
-if __name__ == "__main__":
-    # RESELL_APP_BASE : autre dossier projet (ex. copie de test avec données temporaires).
-    base = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-    if base.name.lower() == "dist":
-        base = base.parent
-    if os.environ.get("RESELL_APP_BASE"):
-        base = Path(os.environ["RESELL_APP_BASE"]).resolve()
+def main():
+    global URL
+    base = None
     try:
+        base = resoudre_base()
         port = int(tomllib.loads((base / "config.toml").read_text("utf-8-sig")).get("port", 47832))
-    except (OSError, ValueError):
-        port = 47832
-    globals()["URL"] = f"http://127.0.0.1:{port}"
-    try:
+        URL = f"http://127.0.0.1:{port}"
         lancer(base, "--local" in sys.argv, "--test-local" in sys.argv)
     except Exception as exc:
-        if "--test-local" in sys.argv:
+        if "--test-local" in sys.argv and base is not None:
             (base / "test-local.log").write_text(repr(exc), encoding="utf8")
         else:
             ctypes.windll.user32.MessageBoxW(None, str(exc), "Resell", 16)
-        sys.exit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

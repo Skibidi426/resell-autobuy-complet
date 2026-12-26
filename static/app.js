@@ -408,6 +408,59 @@ async function settle(promises, vue) {
   if (rate && vue) S.erreur[vue] = S.erreur[vue] || rate.reason;
   return r.map(x => x.status === 'fulfilled' ? x.value : null);
 }
+let numeroAudit = 0;
+async function auditReparations() {
+  const num = ++numeroAudit;
+  let zone = $('audit-reparations');
+  if (!zone) {
+    zone = h('div', { id: 'audit-reparations', 'aria-live': 'polite' });
+    $('health').after(zone);
+  }
+  try {
+    const audit = await api('api/stock/audit-reparations');
+    if (num !== numeroAudit) return;
+    const signature = JSON.stringify(audit.ecarts);
+    if (zone.dataset.audit === signature) return;
+    zone.dataset.audit = signature;
+    zone.replaceChildren();
+    if (!audit.nombre) return;
+    zone.append(badge('Écarts de réparation · ' + audit.nombre, 'warn'));
+    for (const e of audit.ecarts) {
+      const bouton = h('button', { type: 'button', class: 'btn ghost sm', text: 'Recalculer' });
+      const ligne = h('div', { class: 'small' },
+        h('p', { text: '#' + e.id + ' · ' + e.titre }),
+        h('p', { text: 'Stock ' + euro(e.cout_cts) + ' · Pièces nettes ' + euro(e.pieces_cts) +
+          ' · Écart ' + euro(e.ecart_cts) }), bouton);
+      let attente;
+      bouton.onclick = async () => {
+        if (!attente) {
+          bouton.textContent = 'Confirmer le coût de ' + euro(e.pieces_cts);
+          attente = setTimeout(() => { attente = null; bouton.textContent = 'Recalculer'; }, 8000);
+          return;
+        }
+        clearTimeout(attente);
+        bouton.disabled = true;
+        try {
+          const resultat = await api('api/stock/corriger-reparation',
+            { id: e.id, confirmer: true, empreinte: e.empreinte, pieces_cts: e.pieces_cts });
+          toast(resultat.corrige ? 'Coût corrigé et journalisé' : 'Coût déjà à jour');
+          S.bilanAt = 0;
+          await loadCockpit();
+        } catch (err) {
+          toast(err.message);
+          delete zone.dataset.audit;
+          await auditReparations();
+        }
+      };
+      zone.append(ligne);
+    }
+  } catch (err) {
+    if (num !== numeroAudit) return;
+    delete zone.dataset.audit;
+    zone.replaceChildren(badge('Contrôle des réparations indisponible', 'warn'));
+  }
+}
+
 async function loadCockpit() {
   const [o, sante, kan, alertes, regles, sec] = await settle([
     api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles'), api('api/securite/vinted')
@@ -419,6 +472,7 @@ async function loadCockpit() {
     $('nav-alertes').textContent = recentes ? String(recentes) : '';
   }
   if (o) { renderKpis(o, sante); renderBudget(o); }
+  void auditReparations();
   renderSante(o, sante, regles);
   if (kan) renderPipeline(kan, $('pipeline'));
   if (Date.now() - S.bilanAt > 30000) {
