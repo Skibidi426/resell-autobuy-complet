@@ -2714,15 +2714,82 @@ function masquerErreurFiscalite() {
   box.hidden = true;
   box.textContent = '';
 }
+/* Trésorerie & runway (/api/tresorerie/resume) : cash libre, prochain achat, immobilisé, objectif. */
+const TR = { reglages: null };
+const ctsE = c => (c === null || c === undefined || isNaN(Number(c))) ? '—' : eur(Number(c) / 100);
+function eurosEnCts(v) {
+  const n = euros(v);
+  if (n === null || !isFinite(n) || n < 0) return null;
+  return Math.round(n * 100);
+}
+async function loadTresorerie() {
+  if (!$('tr-kpis')) return;
+  try {
+    const r = await api('api/tresorerie/resume');
+    $('tr-erreur').hidden = true;
+    renderTresorerie(r);
+  } catch (e) {
+    $('tr-erreur').hidden = false;
+    $('tr-erreur').textContent = 'Trésorerie impossible à lire : ' + ((e && e.message) || 'serveur indisponible') + '.';
+    $('tr-kpis').replaceChildren();
+  }
+}
+function renderTresorerie(r) {
+  TR.reglages = { version: r.version, empreinte: r.empreinte };
+  const immo = Number(r.immobilise_total_cts) || 0;
+  $('tr-kpis').replaceChildren(
+    tile('Cash libre', ctsE(r.cash_disponible_cts), r.cash_negatif ? 'Négatif : capital initial sous-évalué ou dépenses non saisies' : 'capital initial ' + ctsE(r.capital_initial_cts) + ' + ventes nettes ' + ctsE(r.ventes_nettes_cts) + ' − stock non vendu', { cls: r.cash_negatif ? 'bad' : '' }),
+    tile('Budget max prochain achat', ctsE(r.budget_prochain_achat_cts), 'cash libre − réserve ' + ctsE(r.reserve_securite_cts)),
+    tile('Capital immobilisé', ctsE(immo), 'atelier ' + ctsE(r.immobilise_atelier_cts) + ' · en vente ' + ctsE(r.immobilise_en_vente_cts) + ' · RAM ' + ctsE(r.immobilise_ram_cts) + ' · SAV en attente ' + ctsE(r.sav_en_attente_cts)),
+    tile('Progression objectif', pct(r.progression_pct), 'valeur actuelle ' + ctsE(r.valeur_totale_cts) + ' / ' + ctsE(r.objectif_cts), { meter: Math.max(0, Math.min(1, (Number(r.progression_pct) || 0) / 100)) })
+  );
+  const cycles = r.cycles_restants_estimes;
+  const txtCycles = cycles === 0 ? 'Objectif atteint' : cycles === null || cycles === undefined ? 'Non estimable (marge moyenne nulle ou négative)' : '≈ ' + cycles + ' cycle(s) restant(s)';
+  $('tr-source').textContent = r.mention_source_projection || '';
+  const badgeEl = $('tr-prog-badge');
+  badgeEl.textContent = pct(r.progression_pct);
+  badgeEl.className = 'badge ' + (Number(r.progression_pct) >= 100 ? 'ok' : 'info');
+  $('tr-meter-bar').style.width = Math.max(0, Math.min(100, Number(r.progression_pct) || 0)).toFixed(1) + '%';
+  const lignes = [
+    ['Cycles restants estimés', txtCycles],
+    ['Marge par cycle utilisée', ctsE(r.marge_cycle_utilisee_cts)],
+    ['Délai moyen de vente', r.delai_moyen_jours === null || r.delai_moyen_jours === undefined ? '—' : String(r.delai_moyen_jours).replace('.', ',') + ' j'],
+    ['Ventes nettes (après frais et URSSAF)', ctsE(r.ventes_nettes_cts)],
+    ['SAV en attente', ctsE(r.sav_en_attente_cts) + ' (déjà dans le stock)'],
+  ];
+  $('tr-detail').replaceChildren(...lignes.map(([k, v]) => h('div', {}, h('span', { text: k }), h('b', { text: v }))));
+  $('tr-urssaf').textContent = r.mention_marge_urssaf || '';
+  const actif = document.activeElement;
+  for (const [id, cle] of [['tr-capital', 'capital_initial_cts'], ['tr-objectif', 'objectif_cts'], ['tr-reserve', 'reserve_securite_cts']]) {
+    if ($(id) && actif !== $(id)) $(id).value = String((Number(r[cle]) || 0) / 100).replace('.', ',');
+  }
+  $('tr-etat').textContent = r.source_reglages === 'enregistre' ? 'Réglages enregistrés' : 'Valeurs par défaut (230 € → 1 000 €)';
+}
+if ($('tr-sauver')) $('tr-sauver').onclick = async () => {
+  const capital = eurosEnCts($('tr-capital').value), objectif = eurosEnCts($('tr-objectif').value), reserve = eurosEnCts($('tr-reserve').value);
+  if (capital === null || objectif === null || reserve === null || objectif <= 0) return toast('Montants invalides : euros positifs, objectif supérieur à 0');
+  if (!TR.reglages) return toast('Trésorerie pas encore chargée');
+  try {
+    await api('api/tresorerie/reglages', { capital_initial_cts: capital, objectif_cts: objectif, reserve_securite_cts: reserve, version: TR.reglages.version, empreinte: TR.reglages.empreinte });
+    toast('Réglages de trésorerie enregistrés');
+    loadTresorerie();
+  } catch (err) { toast(err.message); if (err.status === 409) loadTresorerie(); }
+};
+if ($('livre-police-csv')) $('livre-police-csv').onclick = () => {
+  const d = new Date(), jour = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  telecharger('/api/compta/livre-police.csv', 'livre-police-indicatif-' + jour + '.csv');
+};
+
 async function loadExport() {
   // Un clic pendant le chargement est ignoré par loadView : on relit tant que les filtres ont bougé.
   try {
     for (let essai = 0; essai < 3; essai++) {
       const q = fiscQ(), r = await api('api/fiscalite/resume?' + q);
-      if (q === fiscQ()) { masquerErreurFiscalite(); return renderFiscalite(r); }
+      if (q === fiscQ()) { masquerErreurFiscalite(); await loadTresorerie(); return renderFiscalite(r); }
     }
   } catch (e) {
     afficherErreurFiscalite(e);
+    await loadTresorerie();
     throw e;
   }
 }

@@ -553,6 +553,26 @@
     <div class="card"><div class="card-head"><div class="card-title"><h2>Plafonds micro-BIC &amp; TVA</h2><span class="muted" id="fisc-annee"></span></div><span class="badge" id="fisc-etat"></span></div><div id="fisc-plafonds" class="gauges"></div></div>
     <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Ventilation par niche</h2><span class="muted" id="fisc-taux"></span></div></div><div class="table-wrap"><table class="table" id="fisc-niches"><thead><tr><th>Niche</th><th class="num">Ventes</th><th class="num">CA encaissé</th><th class="num">URSSAF</th><th class="num">Coûts</th><th class="num">Net-net</th><th class="num">Marge</th></tr></thead><tbody></tbody></table></div></div>
   </div>
+  <h3 class="section-title" id="tresorerie">Trésorerie &amp; Prochain achat</h3>
+  <div class="banner" id="tr-erreur" role="alert" hidden></div>
+  <div class="kpis" id="tr-kpis"></div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Progression vers l'objectif</h2><span class="muted" id="tr-source"></span></div><span class="badge" id="tr-prog-badge"></span></div>
+      <div class="meter" id="tr-meter"><i id="tr-meter-bar"></i></div>
+      <div id="tr-detail" class="dl"></div>
+      <p class="gauge-note" id="tr-urssaf"></p>
+    </div>
+    <div class="card">
+      <div class="card-head"><div class="card-title"><h2>Réglages de trésorerie</h2><span class="muted">montants en euros</span></div></div>
+      <div class="form-grid three">
+        <label class="field"><span>Capital initial (€)</span><input id="tr-capital" inputmode="decimal" placeholder="230"></label>
+        <label class="field"><span>Objectif (€)</span><input id="tr-objectif" inputmode="decimal" placeholder="1000"></label>
+        <label class="field"><span>Réserve de sécurité (€)</span><input id="tr-reserve" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <div class="actions"><button type="button" class="btn primary" id="tr-sauver">Enregistrer</button><span class="muted hint" id="tr-etat"></span></div>
+    </div>
+  </div>
   <h3 class="section-title">Exports comptables</h3>
   <div class="grid-3">
     <div class="card export-card">
@@ -572,6 +592,13 @@
       <h2>Synthèse imprimable</h2>
       <p class="muted">Rapport HTML style facture : profit net, ROI, détail par mois.</p>
       <button type="button" class="btn" id="compta-html"><svg class="ico"><use href="#i-external"/></svg>Ouvrir la synthèse</button>
+    </div>
+    <div class="card export-card">
+      <svg class="ico lg"><use href="#i-receipt"/></svg>
+      <h2>Livre de police indicatif</h2>
+      <p class="muted">CSV UTF-8 « ; » des achats et ventes du CRM, sans les notes internes.</p>
+      <button type="button" class="btn" id="livre-police-csv"><svg class="ico"><use href="#i-download"/></svg>Exporter Livre de police (CSV)</button>
+      <p class="muted hint">Export indicatif pour suivi — vérifier le format réglementaire exact auprès de la préfecture / d'un comptable.</p>
     </div>
   </div>
 </section>
