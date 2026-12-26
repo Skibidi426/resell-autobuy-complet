@@ -125,17 +125,43 @@ CARTE_VISIBLE = r"""() => {
  });
 }"""
 
+# Bouton Acheter hydraté (React onClick présent sur Next.js) et état en cours.
+BOUTON_ACHETER_HYDRATE = r"""() => {
+ const b=document.querySelector('button[data-testid="item-buy-button"]');
+ if(!b||!b.checkVisibility()||b.matches(':disabled,[aria-disabled=true]')) return false;
+ if(!document.querySelector('script[src*="/_next/"]')) return true;
+ return Object.keys(b).some(k=>k.startsWith('__reactProps')&&typeof b[k]?.onClick==='function');
+}"""
+
+BOUTON_ACHETER_EN_COURS = r"""() => {
+ const b=document.querySelector('button[data-testid="item-buy-button"]');
+ return !b || b.matches(':disabled,[aria-disabled=true]');
+}"""
+
 # Point relais : liste blanche. Correspondance réelle après normalisation
-# (accents, casse, ponctuation). Un préfixe de 12 caractères ne suffit plus.
+# (accents, casse, ponctuation) OU couple (enseigne + adresse/rue normalisée)
+# lorsque l'entrée utilise un séparateur (—, –, -, |, ,).
 RELAIS_OK = r"""liste=>{
  const n=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
  const compact=s=>n(s).replace(/ /g,'');
+ const motDans=(hay,needle)=>(' '+hay+' ').includes(' '+needle+' ');
+ const generiques=new Set(['point','relais','locker','magasin','boutique','supermarche','hypermarche','le','la','les','de','du','des','d','l']);
  const brut=document.body ? document.body.innerText : '';
  const t=n(brut), tc=compact(brut);
  return liste.some(x=>{
-  const k=n(String(x));
+  const s=String(x||'');
+  const k=n(s);
   if(!k || k.length<8) return false;
-  return t.includes(k) || tc.includes(compact(k));
+  if(t.includes(k) || tc.includes(compact(k))) return true;
+  const parts=s.split(/\s*(?:—|–|\||,)\s*|\s+-\s+|-(?=\s*\d)/).map(p=>n(p)).filter(Boolean);
+  if(parts.length<2) return false;
+  const idxRue=parts.findIndex(p=>p.length>=8 && /\b\d+[a-z]?\s+[a-z]{2,}(?:\s+[a-z0-9]+)+/.test(p));
+  if(idxRue<0) return false;
+  const rue=parts[idxRue];
+  const avant=parts.filter((_,i)=>i!==idxRue)[0]||'';
+  const enseigne=avant.split(' ').find(w=>w.length>=3 && !generiques.has(w))||'';
+  if(!enseigne) return false;
+  return motDans(t,rue) && motDans(t,enseigne);
  });
 }"""
 
@@ -168,7 +194,8 @@ HOTES_VINTED = frozenset(
     for tld in ("fr", "be", "es", "it", "de", "nl", "lu", "at", "pt", "pl", "cz", "lt", "sk", "hu", "ro", "se", "dk", "fi", "gr", "hr", "co.uk", "com")
 )
 MOTIF_ID_ANNONCE = re.compile(r"^/items/(\d{1,20})(?:-[^/]*)?/?$")
-DELAI_CHECKOUT_DIRECT_S = 3.5
+DELAI_CHECKOUT_DIRECT_S = 1.5
+HOTES_VINTED_ACHAT = frozenset({"www.vinted.fr", "vinted.fr"})
 TYPES_RESSOURCES_BLOQUEES = frozenset({"image", "media", "font"})
 DOMAINES_TRACEURS = (
     "google-analytics.com",
@@ -200,6 +227,17 @@ def id_annonce_vinted(url_annonce):
         return None
     m = MOTIF_ID_ANNONCE.match(u.path)
     return m.group(1) if m else None
+
+
+def url_vinted_achat_valide(url_annonce):
+    """True uniquement pour une URL d'annonce canonique Vinted FR (/items/<id>...)."""
+    try:
+        u = urlsplit(str(url_annonce or "").strip())
+    except ValueError:
+        return False
+    if u.scheme != "https" or (u.hostname or "").lower() not in HOTES_VINTED_ACHAT:
+        return False
+    return bool(MOTIF_ID_ANNONCE.match(u.path))
 
 
 def url_checkout_directe(url_annonce):
@@ -255,15 +293,45 @@ def normaliser_relais(s):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_MOTS_GENERIQUES_RELAIS = frozenset({
+    "point", "relais", "locker", "magasin", "boutique",
+    "supermarche", "hypermarche", "le", "la", "les", "de", "du", "des", "d", "l",
+})
+_SEPARATEUR_RELAIS = re.compile(r"\s*(?:—|–|\||,)\s*|\s+-\s+|-(?=\s*\d)")
+_MOTIF_RUE_RELAIS = re.compile(r"\b\d+[a-z]?\s+[a-z]{2,}(?:\s+[a-z0-9]+)+")
+
+
 def relais_autorise(texte_page, liste):
-    """True seulement si une entrée normalisée complète apparaît dans la page."""
+    """True si une entrée normalisée complète OU le couple (enseigne + rue) apparaît."""
     page = normaliser_relais(texte_page)
     compact_page = page.replace(" ", "")
+    page_bornee = f" {page} "
     for brut in liste or []:
-        k = normaliser_relais(brut)
+        s = str(brut or "")
+        k = normaliser_relais(s)
         if not k or len(k) < 8:
             continue
         if k in page or k.replace(" ", "") in compact_page:
+            return True
+        parts = [normaliser_relais(part) for part in _SEPARATEUR_RELAIS.split(s)]
+        parts = [part for part in parts if part]
+        if len(parts) < 2:
+            continue
+        idx_rue = next(
+            (i for i, part in enumerate(parts) if len(part) >= 8 and _MOTIF_RUE_RELAIS.search(part)),
+            -1,
+        )
+        if idx_rue < 0:
+            continue
+        rue = parts[idx_rue]
+        avant = next((part for i, part in enumerate(parts) if i != idx_rue), "")
+        enseigne = next(
+            (w for w in avant.split() if len(w) >= 3 and w not in _MOTS_GENERIQUES_RELAIS),
+            "",
+        )
+        if not enseigne:
+            continue
+        if f" {rue} " in page_bornee and f" {enseigne} " in page_bornee:
             return True
     return False
 
@@ -991,6 +1059,9 @@ class Achat:
         return True, ""
 
     async def execute(self, x):
+        url_annonce = x.get("url") if isinstance(x, dict) else None
+        if not url_vinted_achat_valide(url_annonce):
+            return "URL hors Vinted refusée. Aucun accès navigateur ni achat."
         if self.lock.locked() or self.pending:
             return "Une commande est déjà en cours. Aucun ordre en attente."
         async with self.lock:
@@ -1082,7 +1153,11 @@ class Achat:
         defi = await self.defi_visible(p)
         if defi:
             return "defi:" + defi
-        args = dict(id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=x.get("titre"))
+        args = dict(
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=x.get("titre"),
+            # Lecture seule du benchmark : autorise un checkout sans lien /items/, jamais un paiement.
+            simulation=bool(self.arret_avant_payer or self.cfg.get("dry_run", True)),
+        )
         fin = time.monotonic() + DELAI_CHECKOUT_DIRECT_S
         while time.monotonic() < fin:
             if not CHECKOUT.match(getattr(p, "url", "") or ""):
@@ -1100,6 +1175,9 @@ class Achat:
 
         Ne clique JAMAIS sur Payer, n'enregistre aucun ordre, quel que soit dry_run.
         """
+        url_annonce = x.get("url") if isinstance(x, dict) else None
+        if not url_vinted_achat_valide(url_annonce):
+            return "URL hors Vinted refusée. Aucun accès navigateur ni achat."
         page = await self.assurer_page()
         if page is None:
             return "Fenêtre Edge d'achat indisponible."
@@ -1139,15 +1217,18 @@ class Achat:
         if p is None or p.is_closed() or urlsplit(p.url).path.startswith(("/checkout", "/payment")):
             return "Vérifie la fenêtre Edge avant tout achat."
         self.annonce_en_cours = x
-        ident = x["url"].rsplit("/", 1)[1]
+        ident = id_annonce_vinted(x["url"]) or x["url"].rsplit("/", 1)[1].split("-", 1)[0]
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
         from securite_vinted import detecter_signal_antibot, pause_humaine, signaler_pause_antibot
 
+        if hasattr(p, "route"):
+            await self.alleger_onglet_checkout(p)
+
         mode = "repli"
         direct = None
         if (
-            self.cfg.get("checkout_direct", True)
+            self.cfg.get("checkout_direct", False)
             and hasattr(p, "route")
             and url_checkout_directe(x.get("url"))
             and isinstance(x.get("prix"), int)
@@ -1180,15 +1261,9 @@ class Achat:
             self._t_checkout = time.perf_counter()
             return await self._checkout_recapitulatif(x, p, ident, None, cap_livre, t_detect, t_nav, mode)
 
-        # Repli : fiche classique puis clic « Acheter ».
-        if urlsplit(p.url).path.startswith(("/checkout", "/payment")):
-            try:
-                await p.goto("https://www.vinted.fr/", wait_until="domcontentloaded", timeout=7000)
-            except Exception:
-                return "Vérifie la fenêtre Edge avant tout achat."
-
+        # Repli : fiche classique puis clic « Acheter » (sans détour inutile par /).
         await pause_humaine("ui")
-        response = await p.goto(x["url"], wait_until="domcontentloaded", timeout=7000)
+        response = await p.goto(x["url"], wait_until="domcontentloaded", timeout=15000)
         statut = getattr(response, "status", None) if response else None
         signal = detecter_signal_antibot(statut=statut)
         if signal:
@@ -1207,8 +1282,12 @@ class Achat:
             )
             return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         f = await (
-            await p.wait_for_function(READY, arg=ident, polling=20, timeout=4000)
+            await p.wait_for_function(READY, arg=ident, polling=20, timeout=8000)
         ).json_value()
+        try:
+            await p.wait_for_function(BOUTON_ACHETER_HYDRATE, polling=50, timeout=12000)
+        except Exception:
+            pass
         protege = cents(f["protege"]) if f.get("protege") else None
         if (
             f["titre"] != x["titre"]
@@ -1234,14 +1313,17 @@ class Achat:
         # Titre / prix / état validés : clic Acheter immédiat pour réserver.
         if not await p.evaluate(VERIFY, dict(id=ident, snapshot=f)):
             return "Fiche non vérifiable."
-        # Checkout : même onglet ou nouvel onglet. Réaction rapide.
+        # Checkout : même onglet ou nouvel onglet. Réaction rapide + relance
+        # propre du clic « Acheter » (jamais Payer) si le bouton n'était pas encore hydraté.
         checkout_page = None
+        dernier_clic = time.monotonic()
+        relances_clic = 0
         try:
-            await p.wait_for_url(CHECKOUT, wait_until="commit", timeout=8000)
+            await p.wait_for_url(CHECKOUT, wait_until="commit", timeout=4000)
             checkout_page = p
         except Exception:
             ctx = getattr(self, "pw_context", None)
-            fin = time.monotonic() + ATTENTE_CHECKOUT_S  # ouverture déjà vue à ~70 s
+            fin = time.monotonic() + ATTENTE_CHECKOUT_S  # ouverture déjà vue à ~40-70 s
             for i in range(2400):
                 if time.monotonic() > fin:
                     break
@@ -1261,8 +1343,32 @@ class Achat:
                             break
                     if checkout_page:
                         break
-                if i % 40 == 39 and p.is_closed():
-                    break
+                if (
+                    relances_clic < 2
+                    and time.monotonic() - dernier_clic >= 2.5
+                    and "/items/" in (getattr(p, "url", "") or "")
+                ):
+                    try:
+                        en_cours = bool(await p.evaluate(BOUTON_ACHETER_EN_COURS))
+                    except Exception:
+                        en_cours = True
+                    if not en_cours:
+                        try:
+                            if await p.evaluate(VERIFY, dict(id=ident, snapshot=f)):
+                                relances_clic += 1
+                                dernier_clic = time.monotonic()
+                        except Exception:
+                            pass
+                if i % 60 == 59:
+                    if p.is_closed():
+                        break
+                    defi_attente = await self.defi_visible(p)
+                    if defi_attente:
+                        signaler_pause_antibot(self.root, f"Pause anti-ban : {defi_attente}", self.cfg)
+                        await self.alerter_urgence(
+                            f"URGENT · {defi_attente.upper()} détecté avant récapitulatif. Validation manuelle requise. Aucun contournement."
+                        )
+                        return "Vérification anti-bot ou bancaire. Pause. Aucun paiement."
         if not checkout_page:
             return "Le récapitulatif ne s'est pas ouvert. Aucun paiement."
         p = checkout_page
@@ -1289,7 +1395,9 @@ class Achat:
             except Exception:
                 pass
         args = dict(
-            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=(f["titre"] if f else x.get("titre"))
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=(f["titre"] if f else x.get("titre")),
+            # Lecture seule du benchmark : autorise un checkout sans lien /items/, jamais un paiement.
+            simulation=bool(self.arret_avant_payer or self.cfg.get("dry_run", True)),
         )
         # Total stable : lectures rapprochées (0,08 s) bornées à 20 s de rendu.
         # Limite en temps réel : sur un PC chargé, une lecture prend plus de 0,1 s.

@@ -8,11 +8,15 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from achat import (
+    BOUTON_ACHETER_EN_COURS,
+    BOUTON_ACHETER_HYDRATE,
     BOUTON_PAYER_PRET,
     Achat,
     id_annonce_vinted,
+    relais_autorise,
     ressource_a_bloquer,
     url_checkout_directe,
+    url_vinted_achat_valide,
 )
 from searcher import config, database, ingest
 from test_vinted_perf import ITEM, FakeBuyPage, FakeContext, FakeResp
@@ -119,7 +123,9 @@ class ParcoursDirect(unittest.TestCase):
         self.x = dict(json.loads(data), id=ident, ts=ts)
 
     def commander(self, page, simulation=False, **cfg):
-        moteur = Achat(self.root, dict(self.cfg, **cfg), page)
+        options = dict(self.cfg, checkout_direct=True)
+        options.update(cfg)
+        moteur = Achat(self.root, options, page)
         moteur.pw_context = FakeContext([page])
         moteur.notifier = AsyncMock()
 
@@ -189,7 +195,7 @@ class ParcoursDirect(unittest.TestCase):
 
     def test_dry_run_appel_checkout_direct_ne_paie_pas(self):
         page = PageDirecte(direct_ok=True)
-        moteur = Achat(self.root, dict(self.cfg, dry_run=True), page)
+        moteur = Achat(self.root, dict(self.cfg, dry_run=True, checkout_direct=True), page)
         moteur.pw_context = FakeContext([page])
         moteur.notifier = AsyncMock()
         r = asyncio.run(moteur.checkout(self.x))
@@ -201,6 +207,152 @@ class ParcoursDirect(unittest.TestCase):
         moteur, r = self.commander(page, simulation=True)
         self.assertIn("non prêt", r)
         self.assertEqual(page.clics_payer, 0)
+
+
+
+
+class GardeUrlNonVinted(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = dict(config(), dry_run=False, autorisation_plateforme=True)
+
+    def test_url_vinted_achat_valide(self):
+        self.assertTrue(url_vinted_achat_valide("https://www.vinted.fr/items/1234567890"))
+        self.assertTrue(url_vinted_achat_valide("https://www.vinted.fr/items/1234567890-ram-ddr5"))
+        self.assertTrue(url_vinted_achat_valide("https://vinted.fr/items/1234567890"))
+        for bad in (
+            "https://www.leboncoin.fr/ad/ordinateurs/1234567890",
+            "https://www.vinted.be/items/1234567890",
+            "https://www.vinted.fr/catalog?search_text=ddr5",
+            "http://www.vinted.fr/items/1234567890",
+            "https://vinted.fr.evil.com/items/1234567890",
+            "",
+            None,
+        ):
+            with self.subTest(url=bad):
+                self.assertFalse(url_vinted_achat_valide(bad))
+
+    def test_execute_refuse_leboncoin_sans_ouvrir_navigateur(self):
+        moteur = Achat(self.root, self.cfg, page=None)
+        moteur.assurer_page = AsyncMock(side_effect=AssertionError("Edge ne doit jamais être ouvert"))
+        x = dict(ITEM, url="https://www.leboncoin.fr/ad/ordinateurs/1234567890", id=1, ts=10**12)
+        res = asyncio.run(moteur.execute(x))
+        self.assertIn("hors Vinted", res)
+        moteur.assurer_page.assert_not_called()
+
+    def test_simulation_refuse_leboncoin_sans_ouvrir_navigateur(self):
+        moteur = Achat(self.root, self.cfg, page=None)
+        moteur.assurer_page = AsyncMock(side_effect=AssertionError("Edge ne doit jamais être ouvert"))
+        x = dict(ITEM, url="https://www.leboncoin.fr/ad/ordinateurs/1234567890", id=1, ts=10**12)
+        res = asyncio.run(moteur.simuler_jusqu_au_paiement(x))
+        self.assertIn("hors Vinted", res)
+        moteur.assurer_page.assert_not_called()
+
+
+class MatchingPointRelais(unittest.TestCase):
+    LISTE = ["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"]
+
+    def test_intermarche_val_dhazey_matche_aubevoye(self):
+        texte = "Détails de la livraison\nVinted Go\nIntermarché | 19 rue Charles de Gaulle, 27940, Aubevoye"
+        self.assertTrue(relais_autorise(texte, self.LISTE))
+
+    def test_autre_rue_vernon_refuse(self):
+        texte = "Détails de la livraison\nIntermarché | 42 avenue de Paris, 27200, Vernon"
+        self.assertFalse(relais_autorise(texte, self.LISTE))
+
+    def test_autre_enseigne_meme_rue_refuse(self):
+        texte = "Détails de la livraison\nCarrefour | 19 rue Charles de Gaulle, 27940, Aubevoye"
+        self.assertFalse(relais_autorise(texte, self.LISTE))
+
+    def test_autre_numero_rue_refuse(self):
+        texte = "Détails de la livraison\nIntermarché | 119 rue Charles de Gaulle, 27940, Aubevoye"
+        self.assertFalse(relais_autorise(texte, self.LISTE))
+
+    def test_separateurs_alternatives(self):
+        texte = "Intermarché | 19 rue Charles de Gaulle, 27940, Aubevoye"
+        for entree in (
+            "Intermarché Le Val d'Hazey - 19 rue Charles de Gaulle",
+            "Intermarché Le Val d'Hazey, 19 rue Charles de Gaulle",
+            "Intermarché Le Val d'Hazey | 19 rue Charles de Gaulle",
+        ):
+            with self.subTest(entree=entree):
+                self.assertTrue(relais_autorise(texte, [entree]))
+
+
+class FiabiliteOuvertureCheckout(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = dict(
+            config(),
+            dry_run=True,
+            autorisation_plateforme=True,
+            point_relais=["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"],
+        )
+        item_slug = dict(ITEM, url="https://www.vinted.fr/items/42424242-ram-ddr5-16-go")
+        ingest(self.root, item_slug, self.cfg)
+        with database(self.root) as db:
+            ident, data, ts = db.execute("SELECT id,data,ts FROM events").fetchone()
+        self.x = dict(json.loads(data), id=ident, ts=ts)
+
+    def test_defaut_passe_directement_par_la_fiche_et_id_numerique(self):
+        page = PageDirecte(direct_ok=True)
+        seen_ids = []
+        orig_eval = page.evaluate
+
+        async def spy_eval(script, arg=None):
+            if isinstance(arg, dict) and "id" in arg:
+                seen_ids.append(arg["id"])
+            return await orig_eval(script, arg)
+
+        page.evaluate = spy_eval
+        moteur = Achat(self.root, dict(self.cfg), page)
+        moteur.pw_context = FakeContext([page])
+        moteur.notifier = AsyncMock()
+        r = asyncio.run(moteur.simuler_jusqu_au_paiement(self.x))
+        self.assertIn("bouton Payer prêt", r)
+        self.assertEqual(page.clics_payer, 0)
+        self.assertEqual(page.gotos, [self.x["url"]])
+        self.assertNotIn(url_checkout_directe(self.x["url"]), page.gotos)
+        self.assertEqual(page.routes, ["**/*"])
+        self.assertTrue(seen_ids and all(i == "42424242" for i in seen_ids))
+
+    def test_hydratation_attendue_et_relance_clic_acheter_si_non_declenche(self):
+        class PageRelance(PageDirecte):
+            def __init__(self):
+                super().__init__(direct_ok=False)
+                self.wait_scripts = []
+                self.verify_calls = 0
+
+            async def wait_for_function(self, script, *args, **kwargs):
+                self.wait_scripts.append(script)
+                return await super().wait_for_function(script, *args, **kwargs)
+
+            async def wait_for_url(self, *args, **kwargs):
+                raise TimeoutError("pas encore ouvert")
+
+            async def evaluate(self, script, arg=None):
+                if script == BOUTON_ACHETER_EN_COURS:
+                    return self.verify_calls >= 2
+                if isinstance(script, str) and "item-buy-button" in script and "b.click" in script:
+                    self.verify_calls += 1
+                    if self.verify_calls >= 2:
+                        self.url = "https://www.vinted.fr/checkout?purchase_id=ok"
+                    return True
+                return await super().evaluate(script, arg)
+
+        page = PageRelance()
+        moteur = Achat(self.root, dict(self.cfg), page)
+        moteur.pw_context = FakeContext([page])
+        moteur.notifier = AsyncMock()
+        r = asyncio.run(moteur.simuler_jusqu_au_paiement(self.x))
+        self.assertIn("bouton Payer prêt", r)
+        self.assertEqual(page.clics_payer, 0)
+        self.assertIn(BOUTON_ACHETER_HYDRATE, page.wait_scripts)
+        self.assertEqual(page.verify_calls, 2)
 
 
 if __name__ == "__main__":
