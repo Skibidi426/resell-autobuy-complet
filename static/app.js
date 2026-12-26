@@ -694,12 +694,59 @@ for (const s of STATUTS) {
 $('s-statut').onchange = () => loadView(true);
 if ($('s-reparer')) $('s-reparer').onchange = () => loadView(true);
 let dragId = null;
+function afficherRotation(r) {
+  S.argus = r?.argus || [];
+  const lignes = r?.bilan || [];
+  const afficher = (v, unite) => v == null ? '—' : num(v) + unite;
+  const montant = v => v == null ? '—' : euro(v);
+  $('rotation').replaceChildren(...lignes.map(x => h('tr', {},
+    [x.niche.toUpperCase(), euro(x.stock), x.ventes, afficher(x.delai, ' j'),
+     afficher(x.roi, ' %'), montant(x.prix), montant(x.marge)].map(v => el('td', v)))));
+  $('dormants').textContent = r?.dormants.length ? 'En stock depuis 30 jours ou plus · ' +
+    r.dormants.map(x => x.titre + ' (' + x.jours + ' j)').join(' · ') : '';
+  const fonds = $('fonds');
+  fonds.oninput = () => {
+    const capital = euros(fonds.value);
+    const stock = lignes.reduce((a, x) => a + x.stock, 0);
+    const gains = lignes.reduce((a, x) => a + x.resultat, 0);
+    $('liquidites').textContent = r ? 'Immobilisé ' + euro(stock) + ' · Disponible estimé ' +
+      (capital != null && capital >= 0 ? euro(Math.round(capital * 100) + gains - stock) : '—') : 'Rotation indisponible';
+  };
+  fonds.oninput();
+}
+
+function outilsAnnonce(titre, niche, prix, marge, source, defauts = []) {
+  const sortie = h('div');
+  const generer = plateforme => {
+    const nom = titre.trim().replace(/\s+/g, ' ');
+    const objet = nom.toLowerCase().includes(niche) ? nom : niche.toUpperCase() + ' ' + nom;
+    const etat = niche === 'iphone' ? 'Batterie, écran et Face ID : [tests à indiquer].' :
+      'Format, capacité et fréquence : [à préciser].';
+    const texte = [objet.slice(0, 80), '', 'Je vends ' + objet + '.', etat,
+      defauts.length ? 'Points à vérifier avant vente : ' + defauts.join(', ') + '.' : 'État et défauts : [à compléter].',
+      plateforme === 'Vinted' ? 'Écrivez-moi sur Vinted pour toute question.' :
+        'Contact via la messagerie Leboncoin. Remise ou livraison à convenir.'].join('\n');
+    const champ = h('textarea', { rows: 7, 'aria-label': 'Brouillon ' + plateforme });
+    champ.value = texte;
+    sortie.replaceChildren(h('label', { class: 'field' }, plateforme + ' · À relire avant publication', champ),
+      h('button', { type: 'button', class: 'btn sm', text: 'Copier le texte', on: { click: async () => {
+        try { await navigator.clipboard.writeText(champ.value); toast('Texte copié'); }
+        catch { champ.select(); toast('Utilise Ctrl+C'); }
+      } } }));
+  };
+  return h('div', {}, h('p', { class: 'muted', text: prix > 0 ?
+    source + ' · ' + euro(prix) + ' · Marge estimée ' + (Number.isFinite(marge) ? signe(marge) : '—') : 'Prix à vérifier' }),
+    ['Vinted', 'Leboncoin'].map(p => h('button', { type: 'button', class: 'btn ghost sm',
+      text: 'Brouillon ' + p, on: { click: () => generer(p) } })), sortie);
+}
+
 async function loadStock() {
-  let [rows, o, kan, rp, sc, rh] = await settle([
+  let [rows, o, kan, rp, sc, rh, rotation] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
     api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
-    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire')
+    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire'), api('api/crm/rotation')
   ], 'stock');
+  afficherRotation(rotation);
   renderRentabilite(rh);
   const veille = renderVeilleStock(rp);
   renderSuiviColis(sc, rows || S.inventaire);
@@ -960,6 +1007,12 @@ function apercuDeal() {
   const reel = euros(f.elements.prix_revente_reel_cts.value);
   const rev = reel !== null && !isNaN(reel) ? reel : v('prix_revente_estime_cts');
   const marge = rev - cout;
+  const titre = f.elements.titre.value.trim(), niche = f.elements.niche.value;
+  const ref = S.argus?.find(x => x.niche === niche && x.titre === titre.toLowerCase().replace(/\s+/g, ' '));
+  const prix = ref?.prix ?? Math.round(v('prix_revente_estime_cts') * 100);
+  $('annonce-stock').replaceChildren();
+  if (titre) $('annonce-stock').append(outilsAnnonce(titre, niche, prix, prix - Math.round(cout * 100),
+    ref ? 'Argus · ' + ref.nombre + ' vente(s) de même titre' : 'Estimation saisie'));
   $('deal-preview').replaceChildren('Coût total ', h('b', { text: eur(cout) }), h('br'), 'Marge ', h('b', { class: tone(marge), text: signeE(marge) }), cout ? ' · ROI ' + pct(marge / cout * 100) : '');
 }
 $('deal-form').addEventListener('input', apercuDeal);
@@ -1338,6 +1391,8 @@ function simulerReparation() {
           h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
         )
       ];
+      blocs.push(outilsAnnonce(r.modele, 'iphone', Math.round(r.prix_revente_eur * 100),
+        r.benefice_net_eur == null ? null : Math.round(r.benefice_net_eur * 100), 'Simulation après cotisations', r.pannes_libelles));
       if (r.a_eviter) blocs.push(h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }));
       blocs.push(h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f }))));
       out.replaceChildren(...blocs);
