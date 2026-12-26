@@ -706,7 +706,7 @@ def test_argus_et_bilan_ignorent_leboncoin(root):
 def test_requetes_des_niches_actives_seulement():
     assert {n for n, _ in L.recherches(cfg(niches_actives=["ddr5"]))} == {"ddr5"}
     toutes = L.recherches(cfg())
-    assert len(toutes) == 7 and [n for n, _ in toutes[:4]] == ["ddr5", "iphone", "ddr5", "iphone"]
+    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) > sum(n != "iphone" for n, _ in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr5", "ram ddr5")
     assert url == "https://www.leboncoin.fr/recherche?text=ram+ddr5&price=10-50&sort=time&order=desc"
 
@@ -721,7 +721,8 @@ def test_recherche_ddr4_seulement_si_active():
     seule = L.recherches(cfg(niches_actives=["ddr4"]))
     assert seule == [("ddr4", "ddr4 sodimm"), ("ddr4", "ram ddr4")]
     toutes = L.recherches(cfg(niches_actives=["ddr5", "ddr4", "iphone"]))
-    assert len(toutes) == 9 and {n for n, _ in toutes[:3]} == {"ddr5", "ddr4", "iphone"}
+    assert {n for n, _ in toutes} == {"ddr5", "ddr4", "iphone"}
+    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) >= 5
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr4", "ddr4 sodimm")
     assert url == "https://www.leboncoin.fr/recherche?text=ddr4+sodimm&price=10-50&sort=time&order=desc"
     # Plafond sous le prix minimum : la fourchette reste valide.
@@ -741,8 +742,8 @@ def test_annonce_ddr4_deposee_sans_achat_automatique(root):
 def test_debit_poli():
     jour = [L.intervalle(15.0) for _ in range(200)]
     nuit = [L.intervalle(3.0) for _ in range(200)]
-    assert 90 <= min(jour) and max(jour) <= 150 and len(set(jour)) > 100
-    assert 270 <= min(nuit) and max(nuit) <= 450
+    assert 60 <= min(jour) and max(jour) <= 120 and len(set(jour)) > 100
+    assert 60 <= min(nuit) and max(nuit) <= 120
 
 
 @pytest.mark.parametrize("valeur, attendu", [
@@ -810,7 +811,10 @@ def test_refus_met_en_pause_sans_insister(root, reponse, options, motif):
     sante = crm.lire_sante(root)["leboncoin"]
     assert sante["statut"] == "ko" and motif in sante["detail"]
     assert "leboncoin" in crm.lister_alertes(root)[0]["composant"]
-    assert not (root / "alertes_vinted.jsonl").exists()
+    if motif in ("HTTP 403", "anti-bot", "CAPTCHA"):
+        assert (root / "alertes_vinted.jsonl").exists()  # Discord prévenu : validation requise
+    else:
+        assert not (root / "alertes_vinted.jsonl").exists()
     # La pause est en base : un nouveau lancement ne lit rien.
     assert L.attente_due(root) > 14 * 60
     assert L.une_fois(root, cfg(), p.ouvrir)[0] == L.CODE_PAUSE and len(p.demandes) == 1
@@ -823,7 +827,7 @@ def test_retry_after_prolonge_la_pause(root):
 
 
 def test_trois_refus_arretent_jusqu_a_reprise_humaine(root, capsys):
-    p = FaussePage(*[(403, "")] * 3, (200, page(ad())))
+    p = FaussePage(*[(429, "")] * 3, (200, page(ad())))
     attentes = []
     for _ in range(3):
         L.maj_etat(root, reprise_ts=0, dernier_appel_ts=0)
@@ -904,13 +908,21 @@ def test_boucle_pause_reprise_et_stop(root, monkeypatch):
 def test_boucle_s_arrete_si_desactivee_ou_refusee_trois_fois(root, monkeypatch):
     p = FaussePage(*[(403, "")] * 5)
     monkeypatch.setattr(L, "attente_due", lambda *_: 0.0)
-    assert L.boucle(root, cfg(), p.ouvrir, charger=cfg)[0] == L.CODE_PAUSE
-    assert len(p.demandes) == 3
-    assert "reprise manuelle" in crm.lire_sante(root)["leboncoin"]["detail"]
-    L.maj_etat(root, arret=0)
+
+    def dormir(_):
+        # Un 403 exige une validation manuelle : la boucle attend sans relire.
+        if L.lire_etat(root)["validation_requise"]:
+            (root / "STOP").touch()
+
+    assert L.boucle(root, cfg(), p.ouvrir, dormir, charger=cfg)[0] == L.CODE_OK
+    assert len(p.demandes) == 1
+    assert L.lire_etat(root)["validation_requise"] == 1
+    assert "validation requise" in crm.lire_sante(root)["leboncoin"]["detail"]
+    (root / "STOP").unlink()
+    L.maj_etat(root, arret=0, validation_requise=0)
     inactif = dict(cfg(), leboncoin_actif=False)
     assert L.boucle(root, cfg(), p.ouvrir, charger=lambda: inactif)[0] == L.CODE_DESACTIVE
-    assert len(p.demandes) == 3
+    assert len(p.demandes) == 1  # désactivé : aucune lecture
 
 
 def test_un_seul_chercheur_a_la_fois(root):
@@ -971,3 +983,83 @@ def test_edge_reel_sur_page_locale(tmp_path, root, monkeypatch):
     assert entrees(root)[0]["localisation"] == "Évreux 27000"
     assert sum("/recherche?" in u for u in demandes) == 1
     assert (tmp_path / "Resell-Autobuy" / "Edge-Leboncoin").is_dir()
+
+# ------------------------------------------------------------------ Session validée (LBC-03)
+
+
+class PageValidation(FaussePage):
+    def __init__(self, html, fermee_apres=None):
+        super().__init__()
+        self.html = html
+        self.url = "https://www.leboncoin.fr/recherche?text=iphone"
+        self.fermee_apres = fermee_apres
+        self.lectures = 0
+
+    def goto(self, url, **_):
+        self.demandes.append(url)
+        return FausseReponse(200)
+
+    def is_closed(self):
+        self.lectures += 1
+        return self.fermee_apres is not None and self.lectures > self.fermee_apres
+
+    @contextmanager
+    def ouvrir(self):
+        yield self
+
+
+def _alertes(root):
+    chemin = root / "alertes_vinted.jsonl"
+    if not chemin.is_file():
+        return []
+    return [json.loads(l) for l in chemin.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def test_403_exige_validation_et_previent_discord_une_fois(root):
+    p = FaussePage((403, ""), (200, page(ad())))
+    code, message = L.une_fois(root, cfg(), p.ouvrir)
+    assert code == L.CODE_PAUSE
+    etat = L.lire_etat(root)
+    assert etat["validation_requise"] == 1 and etat["arret"] == 1
+    assert "validation requise" in crm.lire_sante(root)["leboncoin"]["detail"]
+    alertes = _alertes(root)
+    assert len(alertes) == 1 and "validation requise" in alertes[0]["texte"]
+    # Rien ne reprend avant une nouvelle validation, même si la pause est écoulée.
+    L.maj_etat(root, reprise_ts=0, dernier_appel_ts=0)
+    code, message = L.une_fois(root, cfg(), p.ouvrir)
+    assert code == L.CODE_PAUSE and "Validation requise" in message
+    assert len(p.demandes) == 1
+    assert L.main(["--reprendre", "--root", str(root)]) == L.CODE_PAUSE
+    assert L.lire_etat(root)["validation_requise"] == 1
+    assert len(_alertes(root)) == 1
+
+
+def test_captcha_affiche_exige_validation(root):
+    p = FaussePage((200, page(ad())), captcha=True)
+    L.une_fois(root, cfg(), p.ouvrir)
+    assert L.lire_etat(root)["validation_requise"] == 1
+
+
+def test_validation_manuelle_relance_la_collecte(root):
+    L.une_fois(root, cfg(), FaussePage((403, "")).ouvrir)
+    assert L.lire_etat(root)["validation_requise"] == 1
+    fermee = PageValidation("<html>Please enable JS and disable any ad blocker</html>", fermee_apres=2)
+    assert L.valider_session(root, fermee.ouvrir, dormir=lambda _: None) == L.CODE_PAUSE
+    assert L.lire_etat(root)["validation_requise"] == 1
+    ok = PageValidation(page(ad_iphone()))
+    assert L.valider_session(root, ok.ouvrir, dormir=lambda _: None) == L.CODE_OK
+    etat = L.lire_etat(root)
+    assert etat["validation_requise"] == 0 and etat["arret"] == 0
+    L.maj_etat(root, dernier_appel_ts=0)
+    suite = FaussePage((200, page(ad_iphone())))
+    assert L.une_fois(root, cfg(), suite.ouvrir)[0] == L.CODE_OK
+    assert "iphone" in suite.demandes[0]
+
+
+def test_quota_horaire(root):
+    maintenant = time.time()
+    for i in range(L.MAX_PAGES_HEURE):
+        L.noter_acces(root, maintenant - 100 - i)
+    assert L.attente_quota(root, maintenant) > 3000
+    assert L.attente_due(root, maintenant) > 3000
+    assert L.attente_quota(root, maintenant + 3600) == 0

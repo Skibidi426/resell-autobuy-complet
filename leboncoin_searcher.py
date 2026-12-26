@@ -26,6 +26,15 @@ lecture en ligne reste donc désactivée par défaut (`leboncoin_actif = false`)
     python leboncoin_searcher.py --once                une seule page, puis fin
     python leboncoin_searcher.py --loop                boucle (le bot doit tourner)
     python leboncoin_searcher.py --reprendre           lève l'arrêt après 3 refus
+    python leboncoin_searcher.py --validation          ouvre Edge visible sur le profil
+                                                       dédié : vous résolvez le CAPTCHA
+                                                       à la main, puis fermez la fenêtre
+
+Session validée : après un 403 ou un CAPTCHA, la collecte s'arrête en « validation
+requise » et prévient Discord (file d'alertes existante). Seule une validation
+manuelle réussie (--validation, page de recherche lisible) la relance. La collecte
+lit une page toutes les 60 à 120 s, jamais en parallèle, au plus 30 pages par heure,
+en priorité les recherches iPhone.
 """
 from __future__ import annotations
 
@@ -74,7 +83,8 @@ REQUETES = {
 # Écarte coques et câbles dès la recherche, sans lire davantage de pages.
 PRIX_MIN_EUROS = {"ddr5": 10, "ddr4": 10, "iphone": 20}
 
-INTERVALLE_S = (90.0, 150.0)
+INTERVALLE_S = (60.0, 120.0)
+MAX_PAGES_HEURE = 30
 FACTEUR_NUIT = 3.0
 AGE_MAX_S = 2 * 3600
 MAX_DEPOTS_PASSE = 10
@@ -85,6 +95,7 @@ REFUS_AVANT_ARRET = 3
 BATTEMENT_S = 60.0
 MAX_FICHIER_OCTETS = 20_000_000
 IMPORT_MANUEL = "Import manuel : python leboncoin_searcher.py --fichier page.html"
+VALIDATION_CMD = "Ouvrir Leboncoin pour validation : python leboncoin_searcher.py --validation"
 
 CODE_OK, CODE_ERREUR, CODE_DESACTIVE, CODE_PAUSE, CODE_DEJA_LANCE = 0, 1, 2, 3, 4
 
@@ -374,13 +385,17 @@ def _base(root):
             "rotation INTEGER NOT NULL DEFAULT 0)"
         )
         db.execute("INSERT OR IGNORE INTO leboncoin_etat(id) VALUES(1)")
+        if not any(c[1] == "validation_requise" for c in db.execute("PRAGMA table_info(leboncoin_etat)")):
+            db.execute(
+                "ALTER TABLE leboncoin_etat ADD COLUMN validation_requise INTEGER NOT NULL DEFAULT 0"
+            )
         # L'écriture précédente sérialise la migration des anciennes bases.
         if not any(c[1] == "disponible" for c in db.execute("PRAGMA table_info(leboncoin_vus)")):
             db.execute("ALTER TABLE leboncoin_vus ADD COLUMN disponible INTEGER NOT NULL DEFAULT 1")
         yield db
 
 
-CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation")
+CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation", "validation_requise")
 
 
 def lire_etat(root):
@@ -496,16 +511,30 @@ def importer_fichier(root, chemin):
 
 
 def recherches(cfg):
-    """[(niche, texte), …] des niches actives, niches entrelacées."""
+    """[(niche, texte), …] des niches actives, iPhone en priorité (deux fois sur trois)."""
     from niches import niches_actives
 
-    listes = [[(n, q) for q in REQUETES[n]] for n in niches_actives(cfg) if n in REQUETES]
-    return [
+    actives = [n for n in niches_actives(cfg) if n in REQUETES]
+    iphone = [("iphone", q) for q in REQUETES["iphone"]] if "iphone" in actives else []
+    autres_listes = [[(n, q) for q in REQUETES[n]] for n in actives if n != "iphone"]
+    autres = [
         liste[i]
-        for i in range(max(map(len, listes), default=0))
-        for liste in listes
+        for i in range(max(map(len, autres_listes), default=0))
+        for liste in autres_listes
         if i < len(liste)
     ]
+    if not iphone or not autres:
+        return iphone or autres
+    sortie, ia = [], 0
+    for i, item in enumerate(iphone):
+        sortie.append(item)
+        if i % 2 == 1:
+            sortie.append(autres[ia % len(autres)])
+            ia += 1
+    while ia < len(autres):
+        sortie.append(autres[ia])
+        ia += 1
+    return sortie
 
 
 def url_recherche(cfg, niche, texte):
@@ -521,9 +550,8 @@ def url_recherche(cfg, niche, texte):
 
 
 def intervalle(maintenant=None, rng=random):
-    """90 à 150 s au hasard, trois fois plus la nuit."""
-    delai = rng.uniform(*INTERVALLE_S)
-    return delai * FACTEUR_NUIT if horaires_scan.plage_horaire(maintenant) == "nuit" else delai
+    """60 à 120 s au hasard, de jour comme de nuit."""
+    return rng.uniform(*INTERVALLE_S)
 
 
 def lire_retry_after(valeur, maintenant=None):
@@ -586,19 +614,26 @@ def verifier_isolation(profil=None):
 
 
 @contextmanager
-def ouvrir_navigateur():
-    """Edge ordinaire, sans masquer l'automatisation ni changer le User-Agent."""
+def ouvrir_navigateur(visible=False):
+    """Edge ordinaire, sans masquer l'automatisation ni changer le User-Agent.
+
+    La collecte utilise le profil dédié en fenêtre visible réduite : la session
+    validée à la main l'a été dans ce même Edge visible.
+    """
     from playwright.sync_api import sync_playwright
 
     profil = verifier_isolation()
     profil.mkdir(parents=True, exist_ok=True)
+    args = ["--no-first-run", "--no-default-browser-check"]
+    if not visible:
+        args.append("--start-minimized")
     options = dict(
         user_data_dir=str(profil),
-        headless=True,
+        headless=False,
         locale="fr-FR",
         timezone_id="Europe/Paris",
         viewport={"width": 1280, "height": 900},
-        args=["--no-first-run", "--no-default-browser-check"],
+        args=args,
     )
     canal = canal_navigateur()
     if canal:
@@ -614,14 +649,42 @@ def ouvrir_navigateur():
 # ---------------------------------------------------------------- Passe et boucle
 
 
+def _fichier_cadence(root):
+    return Path(root) / "leboncoin_cadence.json"
+
+
+def _acces_recents(root, maintenant):
+    try:
+        valeurs = json.loads(_fichier_cadence(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return sorted(float(t) for t in valeurs if isinstance(t, (int, float)) and maintenant - float(t) < 3600)
+
+
+def noter_acces(root, maintenant=None):
+    maintenant = time.time() if maintenant is None else maintenant
+    recents = _acces_recents(root, maintenant) + [maintenant]
+    _fichier_cadence(root).write_text(json.dumps(recents[-MAX_PAGES_HEURE * 2:]), encoding="utf-8")
+
+
+def attente_quota(root, maintenant=None):
+    """Secondes avant qu'une place se libère si MAX_PAGES_HEURE pages ont été lues dans l'heure."""
+    maintenant = time.time() if maintenant is None else maintenant
+    recents = _acces_recents(root, maintenant)
+    if len(recents) < MAX_PAGES_HEURE:
+        return 0.0
+    return max(0.0, recents[-MAX_PAGES_HEURE] + 3600 - maintenant)
+
+
 def attente_due(root, maintenant=None):
-    """Secondes à attendre avant le prochain accès : refus en cours ou débit minimal."""
+    """Secondes à attendre avant le prochain accès : refus, débit minimal ou quota horaire."""
     maintenant = time.time() if maintenant is None else maintenant
     etat = lire_etat(root)
+    quota = attente_quota(root, maintenant)
     # Une horloge reculée ne doit pas bloquer des jours entiers.
     debit = min(INTERVALLE_S[0], etat["dernier_appel_ts"] + INTERVALLE_S[0] - maintenant)
     refus = min(float(RETRY_AFTER_MAX_S), etat["reprise_ts"] - maintenant)
-    return max(0.0, debit, refus)
+    return max(0.0, debit, refus, quota)
 
 
 def noter_refus(root, exc):
@@ -632,9 +695,18 @@ def noter_refus(root, exc):
     )
     arret = refus >= REFUS_AVANT_ARRET
     motif = str(exc)[:200]
-    maj_etat(root, refus=refus, reprise_ts=time.time() + delai, arret=int(arret), motif=motif)
+    texte = motif.lower()
+    validation = ("403" in texte or "captcha" in texte or "anti-bot" in texte
+                  or "vérification" in texte) and not isinstance(exc, FormatInattendu)
+    deja = bool(lire_etat(root)["validation_requise"])
+    if validation:
+        arret = True
+    maj_etat(root, refus=refus, reprise_ts=time.time() + delai, arret=int(arret), motif=motif,
+             validation_requise=int(validation or deja))
     detail = f"{motif} · pause {delai / 60:.0f} min"
-    if arret:
+    if validation or deja:
+        detail = f"validation requise · {motif} · {VALIDATION_CMD}"
+    elif arret:
         detail += f" · {refus} refus de suite, reprise manuelle requise (--reprendre)"
     detail += f" · {IMPORT_MANUEL}"
     noter_sante(root, "ko", detail)
@@ -646,6 +718,19 @@ def noter_refus(root, exc):
         crm.noter_alerte(root, "Leboncoin · " + detail, type_="bloque", composant=COMPOSANT)
     except Exception as erreur:
         log.warning("Alerte Leboncoin non enregistrée (%s)", type(erreur).__name__)
+    if validation and not deja:
+        try:
+            from vinted_searcher import deposer_alerte_ipc
+
+            # File d'alertes lue par Discord : aucun envoi direct depuis le chercheur.
+            deposer_alerte_ipc(root, f"Leboncoin · validation requise · {detail}. "
+                               "La collecte est en pause. " + VALIDATION_CMD)
+            import crm
+
+            # deposer_alerte_ipc note l'alerte comme « searcher » : garder la dernière au nom de Leboncoin.
+            crm.noter_alerte(root, "Leboncoin · " + detail, type_="bloque", composant=COMPOSANT)
+        except Exception as erreur:
+            log.warning("Notification Leboncoin non déposée (%s)", type(erreur).__name__)
     return delai
 
 
@@ -654,7 +739,10 @@ def passe(root, cfg, page):
     liste = recherches(cfg)
     if not liste:
         return 0
+    if lire_etat(root)["validation_requise"]:
+        raise RefusLeboncoin("validation requise")
     rotation = int(lire_etat(root)["rotation"])
+    noter_acces(root)
     # Écrit AVANT l'accès : un plantage ne permet pas de relire aussitôt.
     maj_etat(root, rotation=rotation + 1, dernier_appel_ts=time.time())
     niche, texte = liste[rotation % len(liste)]
@@ -690,6 +778,8 @@ def _refus_de_depart(root, cfg):
         return CODE_DESACTIVE, "Leboncoin désactivé (leboncoin_actif = false dans config.toml)."
     if (root / "STOP").exists():
         return CODE_PAUSE, "Bot arrêté (STOP) : lance-le d'abord, c'est lui qui importe les fiches."
+    if lire_etat(root)["validation_requise"]:
+        return CODE_PAUSE, f"Validation requise ({lire_etat(root)['motif']}). {VALIDATION_CMD}"
     if lire_etat(root)["arret"]:
         return CODE_PAUSE, (
             f"Arrêt après {REFUS_AVANT_ARRET} refus de suite ({lire_etat(root)['motif']}). "
@@ -730,6 +820,12 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
     try:
         while True:
             etat = lire_etat(root)
+            if etat["validation_requise"]:
+                statut = "ko"
+                detail = f"validation requise : {etat['motif']} · {VALIDATION_CMD}"
+                if not _attendre(root, 15.0, statut, detail, dormir):
+                    return CODE_OK, "Arrêt demandé (STOP)."
+                continue
             if etat["arret"]:
                 return _refus_de_depart(root, cfg)
             if etat["reprise_ts"] > time.time():
@@ -788,6 +884,56 @@ def verrou(root):
         yield  # la fermeture du fichier libère le verrou
 
 
+def page_validee(page):
+    """True si la page affichée est une recherche lisible, sans CAPTCHA ni blocage."""
+    try:
+        arrivee = urlsplit(page.url)
+        if arrivee.netloc.lower() not in HOTES_ANNONCE_LEBONCOIN:
+            return False
+        if page.evaluate(CAPTCHA_VISIBLE):
+            return False
+        extraire_annonces(page.content())
+        return True
+    except Exception:
+        return False
+
+
+def valider_session(root, ouvrir=None, dormir=time.sleep):
+    """Ouvre Edge visible sur le profil dédié. L'utilisateur résout le CAPTCHA lui-même.
+
+    La validation n'est enregistrée que si une page de recherche devient lisible.
+    Fermer la fenêtre sans page lisible laisse « validation requise ».
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    url = f"{SITE}/recherche?" + urlencode({"text": "iphone", "sort": "time", "order": "desc"})
+    valide = False
+    try:
+        with (ouvrir or (lambda: ouvrir_navigateur(visible=True)))() as page:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            while True:
+                try:
+                    if page.is_closed():
+                        break
+                except Exception:
+                    break
+                if page_validee(page):
+                    valide = True
+                    break
+                dormir(2.0)
+    except Exception as exc:
+        print(f"Validation impossible ({type(exc).__name__}). Fermez Edge s'il utilise déjà ce profil.")
+        return CODE_ERREUR
+    if not valide:
+        noter_sante(root, "ko", f"validation requise · {VALIDATION_CMD}")
+        print("Validation non confirmée : aucune page de recherche lisible. La collecte reste en pause.")
+        return CODE_PAUSE
+    maj_etat(root, validation_requise=0, arret=0, refus=0, reprise_ts=0, motif="")
+    noter_sante(root, "ok", "session validée à la main")
+    print("Session Leboncoin validée. La collecte peut reprendre.")
+    return CODE_OK
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Chercheur Leboncoin (achat manuel uniquement).",
@@ -797,6 +943,8 @@ def main(argv=None):
     action.add_argument("--once", action="store_true", help="lire une seule page puis finir")
     action.add_argument("--loop", action="store_true", help="lire en boucle, poliment")
     action.add_argument("--reprendre", action="store_true", help="lever l'arrêt après 3 refus")
+    action.add_argument("--validation", action="store_true",
+                        help="ouvrir Edge visible pour résoudre le CAPTCHA à la main")
     parser.add_argument("--root", help="dossier de données (défaut : simulation/ ou local/)")
     args = parser.parse_args(argv)
     try:
@@ -815,7 +963,12 @@ def main(argv=None):
             return CODE_ERREUR
         print(f"{lues} annonce(s) lue(s), {depots} fiche(s) déposée(s) dans {root / 'entree'}.")
         return CODE_OK
+    if args.validation:
+        return valider_session(root)
     if args.reprendre:
+        if lire_etat(root)["validation_requise"]:
+            print(f"Validation requise : --reprendre ne relance pas la collecte. {VALIDATION_CMD}")
+            return CODE_PAUSE
         # La pause en cours reste due, et le compteur garde la pause suivante longue.
         maj_etat(root, arret=0)
         print(f"Arrêt levé. Prochain accès possible dans {attente_due(root):.0f} s.")
