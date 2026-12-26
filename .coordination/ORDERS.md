@@ -7,4 +7,6 @@ Base 1857260, après AUD01. Uniquement données inventées et temporaires, sans 
 
 - GUIDE01 P1 après AUD01 : `../Resell-guide`, branche `livraison/guide`. Kimi rédige uniquement `DEMARRAGE-CRM.md` : Windows, simulation isolée, dossier sans producteur externe ni watchdog, import fichier, URL et arrêt. Vérifier options par lecture et `python -m pytest test_crm.py -q`.
 
+- OFF01 P0 après AUD01, à la suite de GUIDE01 : Kimi, `../Resell-kimi-offres` sur `livraison/kimi-offres`. Seuls `offres_leboncoin.py` et `tests/test_offres_leboncoin.py`. Vérifier import HTML fictif → scan → suivi : vendeur, prix en centimes, déduplication et retrait d’une annonce remplacée indisponible. Refuser les versions booléennes ou flottantes sans mutation et conserver les transitions valides. Corriger les défauts reproduits dans ce périmètre et signaler les autres. `tmp_path`, simulation, aucun envoi. `python -m pytest tests/test_offres_leboncoin.py tests/test_leboncoin_searcher.py --tb=short`.
+
 Synchronisation : les agents renvoient SHA, tests et limites par session. Seul le Lead écrit les sept fichiers à la racine, puis les copie et les versionne dans `../Resell-validation` sur `livraison/integration`. Les agents attendent une décision avant toute reprise. Aucun push.
