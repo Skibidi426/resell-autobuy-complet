@@ -112,6 +112,12 @@
           <button type="button" class="flux-pill on" data-filtre="tout" aria-pressed="true">Tout</button>
           <button type="button" class="flux-pill" data-filtre="reparation" aria-pressed="false">Réparation iPhone</button>
           <button type="button" class="flux-pill" data-filtre="ram" aria-pressed="false">RAM DDR4/DDR5</button>
+          <div class="flux-bar pepites-tri" id="pepites-tri" role="group" aria-label="Tri des pépites du jour">
+            <span class="muted">Tri</span>
+            <button type="button" class="flux-pill" data-tri="score" aria-pressed="false">Score</button>
+            <button type="button" class="flux-pill on" data-tri="marge" aria-pressed="true">Marge</button>
+            <button type="button" class="flux-pill" data-tri="horaire" aria-pressed="false">€/h</button>
+          </div>
           <label class="check"><input type="checkbox" id="pepites-cash"> <span id="pepites-cash-label">Dans mon cash libre</span></label>
         </div>
         <button type="button" class="btn ghost sm" id="pepites-refresh">Actualiser</button>
@@ -411,7 +417,7 @@
     <label class="field inline"><span>Risque max</span><select id="rp-risque"><option value="">Tous</option><option value="faible">Faible</option><option value="moyen">Moyen</option><option value="eleve">Élevé</option></select></label>
     <label class="field inline"><span>Bénéfice min (€)</span><input id="rp-benefice" class="w-num" inputmode="decimal" placeholder="0"></label>
     <label class="field inline"><span>Temps max (min)</span><input id="rp-temps" class="w-num" inputmode="numeric" placeholder="120"></label>
-    <label class="field inline"><span>Tri</span><select id="rp-tri"><option value="benefice_net">Bénéfice net</option><option value="euro_heure">€/h</option><option value="risque">Risque</option><option value="cout_total">Coût total</option></select></label>
+    <label class="field inline"><span>Tri</span><select id="rp-tri"><option value="benefice_net">Bénéfice net</option><option value="euro_heure">€/h</option><option value="score">Score</option><option value="risque">Risque</option><option value="cout_total">Coût total</option></select></label>
     <label class="check"><input type="checkbox" id="rp-hist"> Voir l'historique vendu / archivé</label>
   </div>
   <div class="card flush">
@@ -793,6 +799,7 @@
       </div>
       <div class="at-actions"><button class="btn sm">Enregistrer l'IMEI et la plateforme</button><output></output></div>
     </form>
+    <details id="at-guide" class="at-guide" hidden></details>
     <div id="at-pan-pieces">
       <div id="at-pieces"></div>
       <form id="at-suivi" autocomplete="off" hidden>

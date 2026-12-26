@@ -514,7 +514,7 @@ def diagnostiquer_annonce_iphone(
         and score >= int(score_min)
     )
 
-    return {
+    resultat = {
         "modele": modele,
         "stockage_go": stockage_go,
         "batterie_pct": batterie_pct,
@@ -541,6 +541,11 @@ def diagnostiquer_annonce_iphone(
         "est_pepite_reparation": est_pepite,
         **({} if couts_reels is None else sources_pieces(modele, detail_pieces_cts, couts_reels)),
     }
+    # Ajout : temps estimé, difficulté, rentabilité horaire et guide (ouverture mutualisée).
+    from guides_reparation import enrichir as _enrichir_guide
+
+    _enrichir_guide(resultat, pannes, marge_nette_cts)
+    return resultat
 
 
 def attacher_diagnostic_reparation(
@@ -570,4 +575,8 @@ def attacher_diagnostic_reparation(
     annonce["marge_nette_estimee_cts"] = diag["marge_nette_estimee_cts"]
     annonce["est_pepite_reparation"] = diag["est_pepite_reparation"]
     annonce["exclu_reparation"] = diag["exclu"]
+    annonce["temps_estime_min"] = diag.get("temps_estime_min", 0)
+    annonce["difficulte"] = diag.get("difficulte", "facile")
+    annonce["rentabilite_horaire_cts"] = diag.get("rentabilite_horaire_cts", 0)
+    annonce["guide"] = diag.get("guide") or {"outils": [], "vigilances": [], "resume_court": ""}
     return annonce

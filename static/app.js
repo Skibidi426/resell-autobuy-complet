@@ -1371,7 +1371,7 @@ function renderReparation(p) {
     h('td', { class: 'num', title: (x.prix_achat_inconnu || x.prix_achat_eur == null ? "Prix d'achat inconnu" : 'Achat ' + eur(x.prix_achat_eur)) + ' · pièces ' + eur(x.cout_pieces_eur) + (x.pieces_en_stock ? ' · pièces en stock' : ' · pièces à commander') }, eur(x.cout_total_eur), h('div', {}, h('small', { class: 'muted', text: 'pièces ' + eur(x.cout_pieces_eur) + ' · ' + (x.source_cout_pieces === 'reel' ? 'réel' : 'estimé') })),
       x.source_cout_pieces !== 'reel' && sourcePieces(x) ? h('div', {}, h('small', { class: 'muted', title: [detailPieces(x), portPieces(x)].filter(Boolean).join(' · '), text: sourcePieces(x) })) : null),
     h('td', { class: 'num', title: 'Prix d’achat maximum pour garder ' + eur(x.benefice_net_cible_eur == null ? 40 : x.benefice_net_cible_eur) + ' de bénéfice net' }, x.prix_max_a_payer_eur == null ? '—' : eur(x.prix_max_a_payer_eur)),
-    h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
+    h('td', { class: 'num' }, num(x.temps_minutes) + ' min', badgePastilleTemps(x) ? h('div', { class: 'rp-pastille' }, badgePastilleTemps(x)) : null),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
     h('td', { class: 'num ' + tone(x.benefice_net_eur), title: coteReparation(x) }, x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur), h('div', {}, h('small', { class: 'muted', text: coteReparation(x) }))),
     h('td', { class: 'num', text: eur(x.euro_par_heure) }),
@@ -1874,6 +1874,27 @@ function dessinerPieces() {
     })))) : empty('Carnet vide : note ici chaque pièce achetée pour ce téléphone.'));
   $('at-etape').replaceChildren(...AT.data.etapes.map(e => h('option', { value: e.cle, text: e.libelle })));
   $('at-etape').value = t.etape;
+  dessinerGuideAtelier(t);
+}
+/** Bloc pliable « Guide rapide & outils » : rendu texte uniquement, jamais repris dans l'annonce. */
+function dessinerGuideAtelier(t) {
+  const bloc = $('at-guide');
+  if (!bloc) return;
+  const g = t && t.guide;
+  if (!g || !t.temps_estime_min) { bloc.hidden = true; bloc.replaceChildren(); return; }
+  bloc.hidden = false;
+  const outils = Array.isArray(g.outils) ? g.outils : [];
+  const vigilances = Array.isArray(g.vigilances) ? g.vigilances : [];
+  const horaire = Number.isInteger(g.rentabilite_horaire_cts) && g.rentabilite_horaire_cts > 0
+    ? Math.round(g.rentabilite_horaire_cts / 100) + ' €/h' : '';
+  bloc.replaceChildren(
+    h('summary', { text: 'Guide rapide & outils · ' + (t.pastille_temps || g.resume_court || '') }),
+    h('p', { class: 'muted', text: 'Temps estimé : ~' + num(t.temps_estime_min) + ' min (ouverture et fermeture comprises une seule fois) · Difficulté : '
+      + (g.difficulte_libelle || t.difficulte_libelle || '') + (horaire ? ' · Rentabilité horaire estimée : ' + horaire : '')
+      + ' · Calculé depuis ' + (g.source === 'pieces' ? 'les pièces du carnet' : 'les pannes détectées') }),
+    outils.length ? h('div', {}, h('b', { text: 'Outils requis' }), h('ul', { class: 'at-guide-liste' }, outils.map(o => h('li', { text: o })))) : null,
+    vigilances.length ? h('div', {}, h('b', { text: 'Points de vigilance' }), h('ul', { class: 'at-guide-liste' }, vigilances.map(v => h('li', { text: v })))) : null
+  );
 }
 /* Suivi d'une pièce : panne, retour, remboursement, garantie. Rien de tout cela n'entre dans l'annonce. */
 const ECHANGEE = 'echangee';
@@ -4390,7 +4411,7 @@ setInterval(() => loadView(false), 5000);
 })();
 
 /* ---- Radar unifié « Pépites du jour » (lecture seule) ---- */
-const PEPITES = { filtre: 'tout', cashOnly: false, donnees: null, chargement: false };
+const PEPITES = { filtre: 'tout', cashOnly: false, tri: '', donnees: null, chargement: false };
 
 function urlHttpSure(u) {
   return typeof u === 'string' && /^https?:\/\/[^\s<>"'\\]+$/i.test(u) ? u : '';
@@ -4445,6 +4466,14 @@ function badgeRisquePepite(p) {
   return badge('Vigilance' + (motif ? ' · ' + motif : ''), 'warn');
 }
 
+/** Pastille sobre « ~40 min · 90 €/h · Facile » (réparation iPhone uniquement). */
+function badgePastilleTemps(p) {
+  const txt = p && typeof p.pastille_temps === 'string' ? p.pastille_temps : '';
+  if (!txt) return null;
+  const outils = p.guide && Array.isArray(p.guide.outils) ? p.guide.outils.join(', ') : '';
+  return h('span', { class: 'badge neutral pastille-temps', title: outils ? 'Outils : ' + outils : null, text: txt });
+}
+
 function lignePepite(p) {
   const badges = h('div', { class: 'pepite-badges' },
     badge('#' + p.rang, 'neutral'),
@@ -4453,7 +4482,8 @@ function lignePepite(p) {
     p.financable_cash
       ? badge('Finançable cash libre', 'ok')
       : badge('Hors cash libre (manque ' + formaterCentimes(p.manque_cash_cts || 0) + ')', 'warn'),
-    badgeRisquePepite(p));
+    badgeRisquePepite(p),
+    badgePastilleTemps(p));
   const chiffres = h('div', { class: 'pepite-chiffres' },
     h('span', {}, h('small', { class: 'muted', text: 'Prix affiché' }), h('b', { text: formaterCentimes(p.prix_annonce_cts) })),
     h('span', {}, h('small', { class: 'muted', text: 'Tout compris' }), h('b', { text: formaterCentimes(p.cout_total_cts) })),
@@ -4482,6 +4512,11 @@ function rendrePepites() {
   const entete = $('pepites-budget');
   if (!liste) return;
   const d = PEPITES.donnees;
+  document.querySelectorAll('#pepites-tri [data-tri]').forEach(b => {
+    const on = b.dataset.tri === (PEPITES.tri || 'marge');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   document.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => {
     const on = b.dataset.filtre === PEPITES.filtre;
     b.classList.toggle('on', on);
@@ -4503,7 +4538,8 @@ async function chargerPepites() {
   if (!$('pepites-liste') || PEPITES.chargement) return;
   PEPITES.chargement = true;
   try {
-    const q = 'api/radar/pepites?filtre=' + encodeURIComponent(PEPITES.filtre) + '&cash_only=' + (PEPITES.cashOnly ? '1' : '0') + '&limite=10';
+    const q = 'api/radar/pepites?filtre=' + encodeURIComponent(PEPITES.filtre) + '&cash_only=' + (PEPITES.cashOnly ? '1' : '0') + '&limite=10'
+      + (PEPITES.tri ? '&tri=' + encodeURIComponent(PEPITES.tri) : '');
     PEPITES.donnees = await api(q);
   } catch (e) {
     PEPITES.donnees = { pepites: [], budget_prochain_achat_cts: 0, erreur: true };
@@ -4518,6 +4554,10 @@ function initPepites() {
   if (!bloc) return;
   bloc.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => b.addEventListener('click', () => {
     PEPITES.filtre = b.dataset.filtre;
+    chargerPepites();
+  }));
+  bloc.querySelectorAll('#pepites-tri [data-tri]').forEach(b => b.addEventListener('click', () => {
+    PEPITES.tri = b.dataset.tri;
     chargerPepites();
   }));
   const cash = $('pepites-cash');
