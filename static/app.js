@@ -2985,7 +2985,7 @@ async function chargerReglagesCrm() {
   } catch (e) { /* ignore */ }
 }
 
-function initFluxEtReglages() {
+function initAlertesFlux() {
   $('flux-son').onchange = async function () {
     if (!this.checked) return;
     try {
@@ -3000,6 +3000,9 @@ function initFluxEtReglages() {
     toast('Notifications non autorisées');
   };
   window.addEventListener('pagehide', fermerFlux);
+}
+
+function initFluxEtReglages() {
   const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5')];
   boutons.forEach(btn => {
     if (!btn) return;
@@ -3066,6 +3069,7 @@ function initFluxEtReglages() {
   setInterval(() => chargerFluxDelta(false), 1000);
 }
 
+initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();
