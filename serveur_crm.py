@@ -283,6 +283,13 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     cockpit = traiter_get_cockpit(chemin, root, cfg, query)
     if cockpit is not None:
         return cockpit
+    if chemin == "/api/tresorerie/resume":
+        from tresorerie_resell import resume_tresorerie
+
+        return resume_tresorerie(root, cfg=cfg), 200
+    if chemin == "/api/compta/livre-police.csv":
+        # CSV servi par routes_get (Content-Disposition dédié), pas en JSON.
+        return None
     if chemin == "/api/fiscalite/resume":
         from fiscalite_resell import payload_resume
 
@@ -549,6 +556,10 @@ def traiter_post(chemin, data, root, cfg=None):
         return {}, 404
     if chemin.startswith("/api/negociation/"):
         return {}, 404
+    if chemin == "/api/tresorerie/reglages":
+        from tresorerie_resell import enregistrer_reglages
+
+        return enregistrer_reglages(root, data), 200
     if chemin == "/api/fiscalite/taux":
         from fiscalite_resell import enregistrer_taux_urssaf
 
@@ -747,6 +758,20 @@ def _routes_get(handler, chemin):
         import couts_reparation
 
         handler.reply(couts_reparation.couts_publics())
+        return True
+    if chemin == "/api/tresorerie/resume":
+        from tresorerie_resell import resume_tresorerie
+
+        handler.reply(resume_tresorerie(racine, cfg=handler.server.cfg))
+        return True
+    if chemin == "/api/compta/livre-police.csv":
+        from tresorerie_resell import livre_police_csv, nom_fichier_livre
+
+        handler.reply(
+            livre_police_csv(racine, cfg=handler.server.cfg).encode("utf-8"),
+            content_type="text/csv; charset=utf-8",
+            entetes={"Content-Disposition": f'attachment; filename="{nom_fichier_livre()}"'},
+        )
         return True
     if chemin == "/api/fiscalite/resume":
         from fiscalite_resell import payload_resume
@@ -1019,6 +1044,11 @@ def _routes_post(handler, chemin, data):
         return True
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)
+        return True
+    if chemin == "/api/tresorerie/reglages":
+        from tresorerie_resell import enregistrer_reglages
+
+        handler.reply(enregistrer_reglages(handler.server.root, data))
         return True
     if chemin == "/api/fiscalite/taux":
         from fiscalite_resell import enregistrer_taux_urssaf

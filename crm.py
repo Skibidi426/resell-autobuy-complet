@@ -70,6 +70,15 @@ SCHEMA = {
         frais_port_cts INTEGER NOT NULL, franco_cts INTEGER NOT NULL DEFAULT 0,
         garantie_jours INTEGER, created_at REAL, updated_at REAL,
         version INTEGER NOT NULL DEFAULT 0)""",
+    # Réglages de trésorerie (tresorerie_resell) : une seule ligne, id = 1.
+    "tresorerie_reglages": """CREATE TABLE IF NOT EXISTS tresorerie_reglages(
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        capital_initial_cts INTEGER NOT NULL,
+        objectif_cts INTEGER NOT NULL,
+        reserve_securite_cts INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        empreinte TEXT NOT NULL,
+        updated_at REAL)""",
     "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
         id INTEGER PRIMARY KEY,
         niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,

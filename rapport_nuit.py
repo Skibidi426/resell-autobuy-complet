@@ -910,6 +910,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     except Exception:
         pass
     try:
+        from tresorerie_resell import enregistrer_commande_tresorerie
+
+        enregistrer_commande_tresorerie(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
+    try:
         import point_matin
 
         point_matin.demarrer(client, owner_getter, root_getter, cfg_getter)
