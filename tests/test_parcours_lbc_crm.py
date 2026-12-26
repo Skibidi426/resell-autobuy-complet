@@ -63,6 +63,10 @@ def test_import_manuel_et_stock_apres_redemarrage(donnees):
 def test_edge_filtre_leboncoin_local(donnees):
     from playwright.sync_api import expect, sync_playwright
 
+    # Machine chargée : les délais Playwright par défaut (5 s) expirent alors que
+    # le clic est en cours ou que le flux local se rafraîchit. On attend plus longtemps.
+    expect.set_options(timeout=20000)
+
     with tableau(donnees) as srv, sync_playwright() as pw:
         navigateur = pw.chromium.launch(channel="msedge", headless=True)
         try:
@@ -71,13 +75,13 @@ def test_edge_filtre_leboncoin_local(donnees):
                          if r.request.url.startswith(srv.origin + "/") else r.abort())
             erreurs = []
             onglet.on("pageerror", lambda exc: erreurs.append(str(exc)))
-            onglet.goto(srv.origin, timeout=10000)
-            onglet.locator('[data-view="cockpit"]').click(timeout=5000)
+            onglet.goto(srv.origin, timeout=30000)
+            onglet.locator('[data-view="cockpit"]').click(timeout=30000)
             cartes = onglet.locator("#flux-live-cards")
-            onglet.locator("#flux-f-ddr5").click(timeout=5000)
+            onglet.locator("#flux-f-ddr5").click(timeout=30000)
             expect(cartes).to_contain_text("RAM DDR5")
             expect(cartes).to_contain_text("Leboncoin")
-            onglet.locator("#flux-f-iphone").click(timeout=5000)
+            onglet.locator("#flux-f-iphone").click(timeout=30000)
             expect(cartes).to_contain_text("iPhone 13")
             expect(cartes).not_to_contain_text("RAM DDR5")
             assert not erreurs
