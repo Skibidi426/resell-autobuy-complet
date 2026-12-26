@@ -609,6 +609,33 @@ def test_requetes_des_niches_actives_seulement():
     assert url == "https://www.leboncoin.fr/recherche?text=ram+ddr5&price=10-50&sort=time&order=desc"
 
 
+def test_chaque_niche_cherchee_a_un_prix_minimum():
+    # Une niche sans prix minimum arrêterait le chercheur sur une KeyError.
+    assert set(L.REQUETES) == set(L.PRIX_MIN_EUROS)
+
+
+def test_recherche_ddr4_seulement_si_active():
+    assert "ddr4" not in {n for n, _ in L.recherches(cfg())}
+    seule = L.recherches(cfg(niches_actives=["ddr4"]))
+    assert seule == [("ddr4", "ddr4 sodimm"), ("ddr4", "ram ddr4")]
+    toutes = L.recherches(cfg(niches_actives=["ddr5", "ddr4", "iphone"]))
+    assert len(toutes) == 9 and {n for n, _ in toutes[:3]} == {"ddr5", "ddr4", "iphone"}
+    url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr4", "ddr4 sodimm")
+    assert url == "https://www.leboncoin.fr/recherche?text=ddr4+sodimm&price=10-50&sort=time&order=desc"
+    # Plafond sous le prix minimum : la fourchette reste valide.
+    assert "price=5-5&" in L.url_recherche(cfg(plafond_euros="5.00"), "ddr4", "ram ddr4")
+
+
+def test_annonce_ddr4_deposee_sans_achat_automatique(root):
+    config = cfg(niches_actives=["ddr4"], format_ram="tous", capacites=[16, 32])
+    p = FaussePage((200, page(ad(subject="RAM DDR4 16 Go SO-DIMM", price=[25], price_cents=2500))))
+    code, _ = L.une_fois(root, config, p.ouvrir)
+    assert code == L.CODE_OK and "ddr4" in p.demandes[0]
+    x = importer(root, entrees(root)[0], config)
+    assert x["niche"] == "ddr4" and x["plateforme"] == "leboncoin"
+    assert not x["motif"] and x["blocage_autocop"] is True
+
+
 def test_debit_poli():
     jour = [L.intervalle(15.0) for _ in range(200)]
     nuit = [L.intervalle(3.0) for _ in range(200)]
