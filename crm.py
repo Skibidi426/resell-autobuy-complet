@@ -41,7 +41,9 @@ SCHEMA = {
         prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
         created_at REAL, updated_at REAL, vendu_at REAL,
         etape TEXT, etape_at REAL, cout_estime_cts INTEGER, version INTEGER,
-        imei TEXT DEFAULT '', plateforme_vente TEXT DEFAULT '')""",
+        imei TEXT DEFAULT '', plateforme_vente TEXT DEFAULT '',
+        statut_expedition TEXT, expedie_le TEXT, livre_le TEXT, encaisse_le TEXT,
+        numero_suivi TEXT)""",
     # Carnet de l'atelier : pièces réellement achetées, par téléphone (atelier_crm).
     "pieces_posees": """CREATE TABLE IF NOT EXISTS pieces_posees(
         id INTEGER PRIMARY KEY,
@@ -116,6 +118,9 @@ COLONNES = dict(
         cout_estime_cts="INTEGER", version="INTEGER",
         # Suivi IMEI (15 chiffres, cle de Luhn) et plateforme ou l'appareil a ete vendu.
         imei="TEXT DEFAULT ''", plateforme_vente="TEXT DEFAULT ''",
+        # Suivi d'expédition des ventes (suivi_ventes) : NULL = vente historique, comptée encaissée.
+        statut_expedition="TEXT", expedie_le="TEXT", livre_le="TEXT", encaisse_le="TEXT",
+        numero_suivi="TEXT",
     ),
     # etat_sav NULL = « ok ». Aucun texte libre dans ces colonnes : le motif vient d'une liste.
     pieces_posees=dict(

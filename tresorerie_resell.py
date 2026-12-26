@@ -205,6 +205,7 @@ def resume_tresorerie(root, cfg=None, maintenant=None):
 
     ventes_nettes = encaisse = cotis_total = 0
     atelier = en_vente = ram = sav = depenses_stock = 0
+    cash_en_transit = nb_ventes_en_transit = 0
     marges, delais = [], []
     nb_vendus_sans_prix = 0
     for d in deals:
@@ -225,6 +226,11 @@ def resume_tresorerie(root, cfg=None, maintenant=None):
             marge = vente - cout - cotis
             ventes_nettes += marge
             encaisse += vente
+            # Vente suivie pas encore encaissée : l'argent est encore chez Vinted/Leboncoin.
+            # NULL, vide ou « encaisse » : vente historique, elle reste dans le cash libre.
+            if str(d.get("statut_expedition") or "").strip().lower() in ("a_expedier", "en_transit", "livre"):
+                cash_en_transit += vente
+                nb_ventes_en_transit += 1
             cotis_total += cotis
             marges.append(marge)
             debut, fin = d.get("created_at"), d.get("vendu_at") or d.get("updated_at")
@@ -243,10 +249,11 @@ def resume_tresorerie(root, cfg=None, maintenant=None):
                 sav += max(0, int(p.get("cout_cts") or 0) - int(p.get("rembourse_cts") or 0))
 
     capital = reglages["capital_initial_cts"]
-    cash = capital + ventes_nettes - depenses_stock
+    cash = capital + ventes_nettes - depenses_stock - cash_en_transit
     budget = max(0, cash - reglages["reserve_securite_cts"])
     immobilise = atelier + en_vente + ram
-    valeur = cash + immobilise
+    # Le cash en transit reste une valeur possédée : il ne sort pas de la valeur totale.
+    valeur = cash + immobilise + cash_en_transit
     objectif = reglages["objectif_cts"]
 
     nb = len(marges)
@@ -291,6 +298,8 @@ def resume_tresorerie(root, cfg=None, maintenant=None):
         immobilise_total_cts=immobilise,
         cash_disponible_cts=cash,
         cash_negatif=cash < 0,
+        cash_en_transit_cts=cash_en_transit,
+        nb_ventes_en_transit=nb_ventes_en_transit,
         budget_prochain_achat_cts=budget,
         valeur_totale_cts=valeur,
         nb_ventes_reelles=nb,
@@ -317,6 +326,7 @@ def resume_tresorerie(root, cfg=None, maintenant=None):
             valeur_totale=euros_cts(valeur),
             objectif=euros_cts(objectif),
             capital_initial=euros_cts(capital),
+            cash_en_transit=euros_cts(cash_en_transit),
         ),
         note_sav="SAV en attente : déjà compté dans le stock, remboursé plus tard par le fournisseur (non ajouté au total).",
         genere_at=maintenant,
@@ -343,6 +353,13 @@ def embed_tresorerie(resume):
         cash += "\n⚠️ Cash négatif : capital initial sous-évalué ou dépenses non saisies."
     carte.add_field(name="Cash libre", value=cash, inline=True)
     carte.add_field(name="Budget max prochain achat", value=lib["budget_prochain_achat"], inline=True)
+    if int(r.get("cash_en_transit_cts") or 0) > 0:
+        nb_transit = int(r.get("nb_ventes_en_transit") or 0)
+        carte.add_field(
+            name="En transit",
+            value=f"{lib.get('cash_en_transit') or euros_cts(r['cash_en_transit_cts'])} · {nb_transit} vente(s) pas encore encaissée(s) (Vinted/LBC)",
+            inline=True,
+        )
     carte.add_field(
         name="Capital immobilisé",
         value=(

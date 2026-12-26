@@ -783,6 +783,14 @@ def _routes_get(handler, chemin):
 
         handler.reply(resume_tresorerie(racine, cfg=handler.server.cfg))
         return True
+    if chemin == "/api/ventes/suivi":
+        from suivi_ventes import lire_suivi
+
+        handler.reply(lire_suivi(racine))
+        return True
+    if chemin.startswith("/api/ventes/"):
+        handler.reply({"error": "Route inconnue"}, 404)
+        return True
     if chemin == "/api/compta/livre-police.csv":
         from tresorerie_resell import livre_police_csv, nom_fichier_livre
 
@@ -1012,6 +1020,18 @@ def routes_post(handler, chemin, data):
 
     Les autres ValueError remontent : le Handler les répond déjà en 400.
     """
+    if handler.command == "PATCH" and chemin.startswith("/api/ventes/"):
+        from suivi_ventes import modifier_expedition
+
+        morceaux = chemin.strip("/").split("/")
+        if len(morceaux) != 4 or morceaux[1] != "ventes" or morceaux[3] != "expedition" or not morceaux[2].isdigit():
+            handler.reply({"error": "Route inconnue"}, 404)
+            return True
+        try:
+            handler.reply(modifier_expedition(handler.server.root, morceaux[2], data))
+        except ValueError as exc:
+            handler.reply({"error": str(exc)[:160]}, getattr(exc, "code_http", 400))
+        return True
     if handler.command == "PATCH" and chemin.startswith("/api/nego/"):
         from assistant_nego import ErreurNego
         from pipeline_nego import modifier_suivi

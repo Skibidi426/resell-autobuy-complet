@@ -578,12 +578,20 @@ def embed_point_matin(atelier):
     """Embed du point atelier du matin (point_matin) : l'état de l'atelier et ses alertes."""
     from style_discord import embed_systeme
 
+    alertes_ventes = list(atelier.get("alertes_ventes") or [])
+    nb = int(atelier["alertes"]["nb"]) + len(alertes_ventes)
     carte = embed_systeme(
         "☀️ Point atelier du matin",
-        f"{int(atelier['alertes']['nb'])} alerte(s) à traiter aujourd'hui.",
+        f"{nb} alerte(s) à traiter aujourd'hui.",
         niche="systeme",
     )
     carte.add_field(name="🧰 Atelier", value=texte_atelier(atelier), inline=False)
+    if alertes_ventes:
+        from suivi_ventes import lignes_alertes_discord
+
+        lignes = lignes_alertes_discord(alertes_ventes)
+        if lignes:
+            carte.add_field(name="📦 Ventes & colis", value="\n".join(lignes)[:1024], inline=False)
     ajouter_message_sav(carte, atelier)
     return carte
 

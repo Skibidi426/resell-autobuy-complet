@@ -100,7 +100,13 @@ async def verifier(root, cfg, maintenant, envoyer) -> str:
     if atelier.get("alertes") is None:
         # Pas de base : rien à surveiller. Une base illisible n'est pas « aucune alerte » : on réessaie.
         return "lecture_impossible" if (root / "crm.sqlite").is_file() else "sans_base"
-    if not atelier["alertes"]["nb"]:
+    try:
+        from suivi_ventes import alertes_suivi
+
+        atelier["alertes_ventes"] = await asyncio.to_thread(alertes_suivi, root, instant)
+    except Exception:
+        atelier["alertes_ventes"] = []
+    if not atelier["alertes"]["nb"] and not atelier["alertes_ventes"]:
         ecrire_json(chemin, dict(jour=jour, statut="calme"))
         return "calme"
 

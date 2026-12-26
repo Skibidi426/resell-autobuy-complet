@@ -617,6 +617,13 @@
       <div class="actions"><button type="button" class="btn primary" id="tr-sauver">Enregistrer</button><span class="muted hint" id="tr-etat"></span></div>
     </div>
   </div>
+  <div class="card" id="ventes-transit">
+    <div class="card-head"><div class="card-title"><h2>Ventes &amp; Colis en transit</h2><span class="muted" id="vt-resume"></span></div><span class="badge" id="vt-badge"></span></div>
+    <div class="banner" id="vt-erreur" role="alert" hidden></div>
+    <div id="vt-alertes" class="vt-alertes"></div>
+    <div id="vt-liste" class="vt-liste"></div>
+    <p class="gauge-note">Une vente suivie (à expédier, en transit, livrée) reste hors du cash libre tant qu'elle n'est pas marquée encaissée. Les ventes plus anciennes, sans suivi, restent comptées encaissées. Aucun message n'est envoyé à l'acheteur.</p>
+  </div>
   <h3 class="section-title">Exports comptables</h3>
   <div class="grid-3">
     <div class="card export-card">
