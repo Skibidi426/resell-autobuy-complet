@@ -747,8 +747,18 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
         sante_session=sante["session"],
         regles_autocop=_regles_resume(root),
         **_recap_reparation(root, depuis_ts, cfg, maintenant),
+        negos=_resume_negos(root, maintenant),
     )
 
+
+def _resume_negos(root, maintenant=None):
+    """Négos actives / à relancer (lecture seule, tolérant si la base manque)."""
+    try:
+        from pipeline_nego import resume_negos
+
+        return resume_negos(root, maintenant=maintenant)
+    except Exception:
+        return dict(disponible=False, actives=0, a_relancer=0, meilleure=None)
 
 def _recap_reparation(root, depuis_ts, cfg, maintenant):
     """Pépites réparation de la fenêtre + état de l'atelier (lecture seule)."""
@@ -866,6 +876,12 @@ def formater_bilan_discord(bilan):
             inline=False,
         )
         carte.add_field(name="🧰 Atelier", value=texte_atelier(b.get("atelier")), inline=False)
+    except Exception:
+        pass
+    try:
+        from pipeline_nego import texte_resume_negos
+
+        carte.add_field(name="🤝 Mes négos", value=texte_resume_negos(b.get("negos")), inline=False)
     except Exception:
         pass
     return carte

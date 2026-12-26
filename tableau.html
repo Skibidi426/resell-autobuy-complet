@@ -77,6 +77,7 @@
     <p class="nav-label">Système</p>
     <button type="button" class="nav" data-view="alertes"><svg class="ico"><use href="#i-pulse"/></svg><span>Santé &amp; alertes</span><em class="nav-count bad" id="nav-alertes"></em></button>
     <button type="button" class="nav" data-view="vendeurs"><svg class="ico"><use href="#i-users"/></svg><span>Vendeurs</span></button>
+    <button type="button" class="nav" data-view="negos"><svg class="ico"><use href="#i-journal"/></svg><span>Mes Négos</span></button>
   </nav>
   <div class="side-foot">
     <div class="env" id="env"><span class="dot" id="env-dot"></span><span id="env-txt">Connexion…</span></div>
@@ -617,6 +618,12 @@
   <div class="card"><div class="card-head"><div class="card-title"><h2>Journal d'alertes</h2></div></div><div id="alertes" class="timeline"></div></div>
 </section>
 
+<!-- ============ MES NÉGOS ============ -->
+<section class="view" id="view-negos" data-title="Mes Négos" hidden>
+  <p class="muted">Suivi local des négociations préparées. Aucun message n'est envoyé automatiquement : copie la relance ou la réponse, puis colle-la toi-même.</p>
+  <div class="kpis" id="negos-kpis"></div>
+  <div class="negos-liste" id="negos-liste"></div>
+</section>
 <!-- ============ VENDEURS ============ -->
 <section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>
   <div class="kpis" id="vd-kpis"></div>

@@ -887,6 +887,14 @@ def _routes_get(handler, chemin):
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)
         return True
+    if chemin == "/api/nego/suivi":
+        from pipeline_nego import lister_suivi
+
+        handler.reply(lister_suivi(racine, inclure_archivees=str(q.get("archivees") or "") in ("1", "true", "oui")))
+        return True
+    if chemin.startswith("/api/nego/"):
+        handler.reply({}, 404)
+        return True
     return False
 
 
@@ -950,6 +958,19 @@ def routes_post(handler, chemin, data):
 
     Les autres ValueError remontent : le Handler les répond déjà en 400.
     """
+    if handler.command == "PATCH" and chemin.startswith("/api/nego/"):
+        from assistant_nego import ErreurNego
+        from pipeline_nego import modifier_suivi
+
+        try:
+            morceaux = chemin.strip("/").split("/")
+            if len(morceaux) != 4 or morceaux[2] != "suivi":
+                handler.reply({}, 404)
+                return True
+            handler.reply(modifier_suivi(handler.server.root, morceaux[3], data))
+        except ErreurNego as exc:
+            handler.reply({"error": str(exc)[:160]}, getattr(exc, "code_http", 400))
+        return True
     if handler.command != "POST":
         handler.reply({"error": "Méthode non autorisée"}, 405)
         return True
@@ -1067,6 +1088,14 @@ def _routes_post(handler, chemin, data):
     if chemin == "/api/nego/calculer":
         from assistant_nego import payload_calculer
 
+        if isinstance(data, dict) and (
+            data.get("contre_offre_vendeur_centimes") not in (None, "")
+            or data.get("contre_offre_vendeur_euros") not in (None, "")
+        ):
+            from pipeline_nego import verdict_depuis_payload
+
+            handler.reply(verdict_depuis_payload(data, root=handler.server.root, cfg=handler.server.cfg))
+            return True
         handler.reply(payload_calculer(data, root=handler.server.root, cfg=handler.server.cfg))
         return True
     if chemin == "/api/nego/suivi":
@@ -1075,6 +1104,19 @@ def _routes_post(handler, chemin, data):
         if not isinstance(data, dict):
             raise ValueError("Corps JSON attendu")
         handler.reply(suivi_nego(handler.server.root, data if data.get("enregistrer") else None))
+        return True
+    if chemin.startswith("/api/nego/suivi/") and chemin.endswith("/convertir"):
+        from assistant_nego import ErreurNego
+        from pipeline_nego import convertir_en_stock
+
+        morceaux = chemin.strip("/").split("/")
+        if len(morceaux) != 5 or morceaux[2] != "suivi":
+            handler.reply({}, 404)
+            return True
+        try:
+            handler.reply(convertir_en_stock(handler.server.root, morceaux[3], data))
+        except ErreurNego as exc:
+            handler.reply({"error": str(exc)[:160]}, getattr(exc, "code_http", 400))
         return True
     if chemin.startswith("/api/nego/"):
         handler.reply({}, 404)
