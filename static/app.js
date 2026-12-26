@@ -2351,6 +2351,13 @@ async function loadNiches() {
    ===================================================================== */
 async function loadSysteme(force) {
   const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')], 'alertes');
+  const profils = $('sys-profils');
+  try {
+    const lignes = await api('api/crm/profils');
+    profils.hidden = !lignes.length;
+    profils.replaceChildren(el('h2', 'Profils · quotas du jour'), ...lignes.map(x =>
+      el('p', x.nom + ' · ' + x.sante + ' · ' + x.utilise + ' / ' + x.quota)));
+  } catch { profils.hidden = false; profils.textContent = 'Profils indisponibles'; }
   renderSecuriteSysteme(sec);
   // Vue live (5 s) : la liste des backups recalcule chaque SHA-256, on la relit au plus toutes les 60 s.
   if (force || Date.now() - GARDE.at > 60000) chargerGarde().catch(() => {});
