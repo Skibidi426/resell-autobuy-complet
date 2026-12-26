@@ -1130,3 +1130,14 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .pepite-chiffres small { font-size: 11px; }
 .pepite-details { font-size: 12px; }
 @media (max-width: 720px) { .pepite { flex-direction: column; } }
+.pepite.risque-ambre { border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--border)); }
+.pepite.risque-rouge { border-color: color-mix(in srgb, var(--bad, #dc2626) 70%, var(--border)); }
+.nego-risque { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-md, 10px); border: 1px solid var(--border); background: var(--surface); }
+.nego-risque-rouge { border-color: color-mix(in srgb, var(--bad, #dc2626) 70%, var(--border)); background: color-mix(in srgb, var(--bad, #dc2626) 8%, var(--surface)); }
+.nego-risque-ambre { border-color: color-mix(in srgb, var(--warn, #d97706) 60%, var(--border)); background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--surface)); }
+.nego-risque-titre { font-size: 13px; }
+.nego-risque-rouge .nego-risque-titre { color: var(--bad, #dc2626); }
+.nego-risque-ambre .nego-risque-titre { color: var(--warn, #b45309); }
+.nego-risque-verdict { margin: 0; font-weight: 600; }
+.nego-risque-signaux { margin: 0; padding-left: 18px; font-size: 13px; }
+.nego-risque-actions { display: flex; gap: 8px; }
