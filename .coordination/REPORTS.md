@@ -7,3 +7,4 @@ Go (`opencode-go/kimi-k3.2-flash`) : deux envois confirmés.
 - OFF01 : transmission confirmée dans la même session, en file après GUIDE01.
 - LBC01 : `087e269`, 114 tests annoncés. Revue du diff : normalisation des champs vendeur, types et doublons ; aucun changement du transport. Intégration de contrôle `8e79157`.
 - Décision LBC01 : accepté après revue et 118 tests réussis, dont le double import et les filtres Edge. Le format réel du site reste hors validation.
+- PERF01 : lancement confirmé `ses_d4cc92db1ffeKXKU2nxu551y3x`.
