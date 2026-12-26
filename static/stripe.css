@@ -1179,3 +1179,17 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .at-ac-photos ol { margin: 4px 0 0; padding-left: 20px; }
 .at-ac-photos li { font-size: 13px; }
 @media (max-width: 640px) { .at-ac-paliers { grid-template-columns: 1fr; } }
+/* Ventes & colis en transit (suivi_ventes) */
+#ventes-transit { margin-top: 16px; }
+.vt-alertes { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.vt-alerte { padding: 8px 10px; border-radius: 8px; font-size: 13px; border: 1px solid transparent; }
+.vt-alerte.rouge { background: rgba(220, 53, 69, .10); border-color: rgba(220, 53, 69, .35); }
+.vt-alerte.orange { background: rgba(245, 158, 11, .12); border-color: rgba(245, 158, 11, .40); }
+.vt-liste { display: flex; flex-direction: column; gap: 8px; }
+.vt-ligne { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--border, #e6e8eb); border-radius: 10px; }
+.vt-ligne.retard-rouge { border-color: rgba(220, 53, 69, .55); }
+.vt-ligne.retard-orange { border-color: rgba(245, 158, 11, .65); }
+.vt-infos { flex: 1 1 240px; min-width: 0; }
+.vt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vt-suivi { width: 150px; max-width: 100%; }
+.vt-vide { margin: 4px 0; }

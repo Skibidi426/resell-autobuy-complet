@@ -3188,6 +3188,7 @@ function renderTresorerie(r) {
     ['Délai moyen de vente', r.delai_moyen_jours === null || r.delai_moyen_jours === undefined ? '—' : String(r.delai_moyen_jours).replace('.', ',') + ' j'],
     ['Ventes nettes (après frais et URSSAF)', ctsE(r.ventes_nettes_cts)],
     ['SAV en attente', ctsE(r.sav_en_attente_cts) + ' (déjà dans le stock)'],
+    ...(Number(r.cash_en_transit_cts) > 0 ? [['En transit (Vinted/LBC)', ctsE(r.cash_en_transit_cts) + ' · ' + (Number(r.nb_ventes_en_transit) || 0) + ' vente(s) pas encore encaissée(s)']] : []),
   ];
   $('tr-detail').replaceChildren(...lignes.map(([k, v]) => h('div', {}, h('span', { text: k }), h('b', { text: v }))));
   $('tr-urssaf').textContent = r.mention_marge_urssaf || '';
@@ -3217,11 +3218,12 @@ async function loadExport() {
   try {
     for (let essai = 0; essai < 3; essai++) {
       const q = fiscQ(), r = await api('api/fiscalite/resume?' + q);
-      if (q === fiscQ()) { masquerErreurFiscalite(); await loadTresorerie(); return renderFiscalite(r); }
+      if (q === fiscQ()) { masquerErreurFiscalite(); await loadTresorerie(); await loadSuiviVentes(); return renderFiscalite(r); }
     }
   } catch (e) {
     afficherErreurFiscalite(e);
     await loadTresorerie();
+    await loadSuiviVentes();
     throw e;
   }
 }
@@ -4771,6 +4773,113 @@ function initPepites() {
   if (refreshBtn) refreshBtn.addEventListener('click', () => chargerPepites());
   chargerPepites();
   setInterval(() => { if (!document.hidden) chargerPepites(); }, 30000);
+}
+
+
+/* Ventes & colis en transit (suivi_ventes) : cash bloqué chez Vinted/Leboncoin, actions 1 clic. */
+const VT_LIBELLES = { a_expedier: 'À expédier', en_transit: 'En transit', livre: 'Livré', encaisse: 'Encaissé' };
+function vtJours(j) { return j === null || j === undefined ? '' : String(j).replace('.', ',') + ' j'; }
+async function vtMaj(v, statut, numero) {
+  const corps = { statut: statut, version: v.version, empreinte: v.empreinte };
+  if (numero !== undefined) corps.numero_suivi = numero;
+  await api('api/ventes/' + encodeURIComponent(v.id) + '/expedition', corps, 'PATCH');
+}
+function vtLigne(v, suivie) {
+  const alertes = Array.isArray(v.alertes) ? v.alertes : [];
+  const niveau = alertes.some(a => a.niveau === 'rouge') ? 'rouge' : alertes.length ? 'orange' : '';
+  const plat = v.plateforme_vente === 'leboncoin' ? 'Leboncoin' : v.plateforme_vente === 'vinted' ? 'Vinted' : '';
+  const details = [
+    ctsE(v.montant_cts),
+    plat,
+    v.jours_depuis_vente !== null && v.jours_depuis_vente !== undefined ? 'vendu il y a ' + vtJours(v.jours_depuis_vente) : '',
+    v.statut_expedition === 'livre' && v.jours_depuis_livraison !== null && v.jours_depuis_livraison !== undefined ? 'livré depuis ' + vtJours(v.jours_depuis_livraison) : '',
+    v.numero_suivi ? 'suivi ' + v.numero_suivi : '',
+  ].filter(Boolean).join(' · ');
+  const ligne = h('div', { class: 'vt-ligne' + (niveau ? ' retard-' + niveau : '') });
+  const infos = h('div', { class: 'vt-infos' },
+    h('b', { text: v.titre || ('Vente #' + v.id) }), ' ',
+    badge(suivie ? (VT_LIBELLES[v.statut_expedition] || v.statut_expedition) : 'Suivi non démarré', suivie ? (v.statut_expedition === 'livre' ? 'ok' : 'info') : 'neutral'),
+    niveau ? h('span', {}, ' ', badge(niveau === 'rouge' ? 'À expédier en retard' : 'Encaissement en attente', niveau === 'rouge' ? 'bad' : 'warn')) : null,
+    h('div', { class: 'muted small', text: details }));
+  for (const a of alertes) infos.append(h('div', { class: 'small', text: a.texte || '' }));
+  const actions = h('div', { class: 'vt-actions' });
+  const champ = h('input', { class: 'vt-suivi', type: 'text', maxlength: 64, placeholder: 'N° de suivi', 'aria-label': 'Numéro de suivi', value: v.numero_suivi || '' });
+  actions.append(champ);
+  const boutons = suivie
+    ? [['en_transit', 'Expédié'], ['livre', 'Livré'], ['encaisse', 'Encaissé']]
+    : [['a_expedier', 'Suivre (à expédier)']];
+  const sortie = h('output', { class: 'muted small' });
+  for (const [code, lib] of boutons) {
+    if (suivie && code === v.statut_expedition) continue;
+    const b = h('button', { type: 'button', class: 'btn sm' + (code === 'encaisse' ? ' primary' : ''), text: lib });
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        const num = champ.value.trim();
+        await vtMaj(v, code, num !== (v.numero_suivi || '') ? num : undefined);
+        toast('« ' + (v.titre || 'Vente') + ' » → ' + (VT_LIBELLES[code] || code));
+        await loadSuiviVentes();
+        await loadTresorerie();
+      } catch (e) {
+        b.disabled = false;
+        sortie.textContent = e.status === 409 ? 'Vente modifiée ailleurs : liste rechargée.' : (e.message || 'Modification impossible');
+        if (e.status === 409) await loadSuiviVentes();
+      }
+    });
+    actions.append(b);
+  }
+  if (suivie) {
+    const garder = h('button', { type: 'button', class: 'btn sm ghost', text: 'Enregistrer le n°' });
+    garder.addEventListener('click', async () => {
+      garder.disabled = true;
+      try {
+        await vtMaj(v, v.statut_expedition, champ.value.trim());
+        toast('Numéro de suivi enregistré');
+        await loadSuiviVentes();
+      } catch (e) {
+        garder.disabled = false;
+        sortie.textContent = e.status === 409 ? 'Vente modifiée ailleurs : liste rechargée.' : (e.message || 'Enregistrement impossible');
+        if (e.status === 409) await loadSuiviVentes();
+      }
+    });
+    actions.append(garder);
+  }
+  actions.append(sortie);
+  ligne.append(infos, actions);
+  return ligne;
+}
+function renderSuiviVentes(r) {
+  const liste = $('vt-liste'), zone = $('vt-alertes');
+  if (!liste || !zone) return;
+  const ventes = Array.isArray(r.ventes) ? r.ventes : [];
+  const aSuivre = Array.isArray(r.ventes_a_suivre) ? r.ventes_a_suivre : [];
+  const alertes = Array.isArray(r.alertes) ? r.alertes : [];
+  $('vt-resume').textContent = 'En transit (Vinted/LBC) : ' + ctsE(r.montant_en_transit_cts)
+    + ' · à expédier ' + (Number(r.nb_a_expedier) || 0)
+    + ' · en transit ' + (Number(r.nb_en_transit) || 0)
+    + ' · livrées ' + (Number(r.nb_livres) || 0);
+  const b = $('vt-badge');
+  b.textContent = alertes.length ? alertes.length + ' alerte(s)' : 'À jour';
+  b.className = 'badge ' + (alertes.some(a => a.niveau === 'rouge') ? 'bad' : alertes.length ? 'warn' : 'ok');
+  zone.replaceChildren(...alertes.map(a => h('div', { class: 'vt-alerte ' + (a.niveau === 'rouge' ? 'rouge' : 'orange'), text: (a.titre ? a.titre + ' — ' : '') + (a.texte || '') })));
+  const noeuds = ventes.map(v => vtLigne(v, true));
+  if (aSuivre.length) {
+    noeuds.push(h('p', { class: 'muted small vt-vide', text: 'Ventes récentes sans suivi (comptées encaissées tant que le suivi n’est pas démarré) :' }));
+    for (const v of aSuivre) noeuds.push(vtLigne(v, false));
+  }
+  if (!noeuds.length) noeuds.push(h('p', { class: 'muted vt-vide', text: 'Aucun colis en transit.' }));
+  liste.replaceChildren(...noeuds);
+}
+async function loadSuiviVentes() {
+  if (!$('vt-liste')) return;
+  try {
+    const r = await api('api/ventes/suivi');
+    $('vt-erreur').hidden = true;
+    renderSuiviVentes(r);
+  } catch (e) {
+    $('vt-erreur').hidden = false;
+    $('vt-erreur').textContent = 'Suivi des ventes impossible à lire : ' + ((e && e.message) || 'serveur indisponible') + '.';
+  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
