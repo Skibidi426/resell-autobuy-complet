@@ -1500,15 +1500,18 @@ def pieces_a_commander_depuis_fiches(fiches, root=None, avec_sav=False):
             # Le stock distingue écran LCD et OLED, pas le carnet.
             if not piece or ("ecran" if piece.startswith("ecran_") else piece) in carnet:
                 continue
-            besoins.append((fiche.get("modele"), piece))
-            vus.add((fiche.get("id"), piece))
+            ident = fiche.get("id")
+            # Un diagnostic sans deal a un identifiant en texte : aucun carnet où noter sa pièce.
+            telephone = ident if type(ident) is int else None
+            besoins.append(dict(modele=fiche.get("modele"), piece=piece, telephone=telephone))
+            vus.add((ident, piece))
     if avec_sav:
         for ident, (modele, types) in a_remplacer.items():
             for type_ in sorted(types):
                 # Châssis et visserie n'existent pas dans le stock : ils restent au bloc SAV.
                 piece = _type_ecran(modele) if type_ == "ecran" else type_
                 if ident not in donneurs and (ident, piece) not in vus:
-                    besoins.append((modele, piece))
+                    besoins.append(dict(modele=modele, piece=piece, telephone=ident))
     return liste_pieces_a_commander(besoins, root=root)
 
 

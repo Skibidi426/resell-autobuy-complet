@@ -90,7 +90,7 @@ class Migration(Base):
         p = self.tel(7)["pieces"][0]
         self.assertEqual((p["etat_sav"], p["garantie_restante"], p["cout_net_cts"], p["remboursable"]), ("ok", None, 5000, False))
         self.assertEqual(self.sql("SELECT * FROM inventaire"), deal)
-        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece[0] + (None,) * 5])
+        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece[0] + (None,) * 7])
         self.assertEqual(self.sql("SELECT * FROM tarifs_pieces"), tarif)
         self.assertEqual(self.sql("SELECT count(*) FROM fournisseurs"), [(0,)])
         self.assertEqual(self.sav(7, 3, "defectueuse", panne_motif="ecran_noir")["pieces"][0]["etat_sav"], "defectueuse")

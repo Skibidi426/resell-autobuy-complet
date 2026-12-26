@@ -348,6 +348,7 @@
 <section class="view" id="view-reparation" data-title="Réparation" hidden>
   <div class="card flush" id="at-card">
     <div class="card-head pad"><div class="card-title"><h2>Atelier</h2><span class="muted" id="at-sub">téléphones achetés, de la commande des pièces à la vente</span></div><button type="button" class="btn sm" id="at-ajouter"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un téléphone</button></div>
+    <div id="at-alertes" hidden></div>
     <div id="at-sav" hidden></div>
     <div id="at-liste"></div>
     <div class="at-plus"><button type="button" class="btn sm" id="at-vendus" hidden>Voir tous les vendus</button></div>
@@ -365,6 +366,9 @@
         </div>
         <div class="at-actions"><button class="btn primary" id="at-tf-envoi">Ajouter le tarif</button><button type="button" class="btn" id="at-tf-annuler" hidden>Annuler</button><output></output></div>
       </form>
+      <h3>Grille fixe contre coût réel</h3>
+      <p class="muted" id="at-cg-sub"></p>
+      <div class="table-wrap"><table class="table" id="at-cg-table"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Grille</th><th class="num">Coût réel</th><th class="num">Écart</th><th></th></tr></thead><tbody></tbody></table></div>
       <h3>Port, garantie et fiabilité</h3>
       <p class="muted">Sans port renseigné, les prix d'un fournisseur comptent comme livrés. Une fois renseigné, saisis ses prix hors port.</p>
       <div class="table-wrap"><table class="table" id="at-fr-table"><thead><tr><th>Fournisseur</th><th>Port</th><th>Garantie</th><th>Délai réel</th><th>Pannes</th><th class="num">Coût réel par pièce</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -745,7 +749,7 @@
           <label class="field"><span>Garantie (jours)</span><input name="garantie" inputmode="numeric" maxlength="4" placeholder="Vide : pas connue"></label>
           <label class="field" data-panne><span>Motif de la panne</span><select name="motif" id="at-suivi-motif"></select></label>
           <label class="field" data-panne><span>Panne constatée le</span><input name="jour" type="date"></label>
-          <label class="field" data-rembourse><span>Montant remboursé (€)</span><input name="rembourse" inputmode="decimal" placeholder="Vide : tout le coût"></label>
+          <label class="field" data-rembourse><span>Montant remboursé (€)</span><input name="rembourse" inputmode="decimal" placeholder="Vide : prix hors port"></label>
         </div>
         <p class="muted" id="at-suivi-aide"></p>
         <div class="at-actions"><button class="btn primary">Enregistrer le suivi</button><button type="button" class="btn" id="at-suivi-fermer">Annuler</button><output></output></div>
