@@ -95,7 +95,7 @@ class Migration(Base):
         for _ in range(2):
             t = self.tel(7)
         self.assertEqual((t["etape"], t["version"], t["jours"], t["pieces"]), ("en_reparation", 0, 3, []))
-        self.assertEqual(self.sql("SELECT * FROM inventaire")[0], avant + (None,) * 4)
+        self.assertEqual(self.sql("SELECT * FROM inventaire")[0], avant + (None,) * 4 + ("", ""))  # + imei, plateforme_vente
         index = self.sql("SELECT name FROM sqlite_master WHERE type='index'")
         self.assertIn(("idx_pieces_posees_deal_id",), index)
 

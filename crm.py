@@ -40,7 +40,8 @@ SCHEMA = {
         cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
         prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
         created_at REAL, updated_at REAL, vendu_at REAL,
-        etape TEXT, etape_at REAL, cout_estime_cts INTEGER, version INTEGER)""",
+        etape TEXT, etape_at REAL, cout_estime_cts INTEGER, version INTEGER,
+        imei TEXT DEFAULT '', plateforme_vente TEXT DEFAULT '')""",
     # Carnet de l'atelier : pièces réellement achetées, par téléphone (atelier_crm).
     "pieces_posees": """CREATE TABLE IF NOT EXISTS pieces_posees(
         id INTEGER PRIMARY KEY,
@@ -113,6 +114,8 @@ COLONNES = dict(
     inventaire=dict(
         vendu_at="REAL", etape="TEXT", etape_at="REAL",
         cout_estime_cts="INTEGER", version="INTEGER",
+        # Suivi IMEI (15 chiffres, cle de Luhn) et plateforme ou l'appareil a ete vendu.
+        imei="TEXT DEFAULT ''", plateforme_vente="TEXT DEFAULT ''",
     ),
     # etat_sav NULL = « ok ». Aucun texte libre dans ces colonnes : le motif vient d'une liste.
     pieces_posees=dict(
@@ -229,10 +232,106 @@ def valider_deal(data, partiel=False):
     return out
 
 
+MESSAGE_IMEI = "IMEI invalide : 15 chiffres requis et clé de contrôle Luhn valide"
+PLATEFORMES_VENTE = ("", "vinted", "leboncoin", "backmarket", "main_propre", "autre")
+LIBELLES_PLATEFORME_VENTE = {
+    "vinted": "Vinted",
+    "leboncoin": "Leboncoin",
+    "backmarket": "Back Market",
+    "main_propre": "Main propre",
+    "autre": "Autre",
+}
+
+
+def _erreur_deal(message, code):
+    exc = ValueError(message)
+    exc.code_http = code
+    return exc
+
+
+def luhn_valide(chiffres):
+    total = 0
+    for i, ch in enumerate(reversed(chiffres)):
+        n = ord(ch) - 48
+        if i % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def normaliser_imei(valeur):
+    """IMEI nettoyé des espaces et tirets ; '' si vide. ValueError 400 sinon."""
+    if valeur is None:
+        return ""
+    if isinstance(valeur, bool) or not isinstance(valeur, (str, int)):
+        raise _erreur_deal(MESSAGE_IMEI, 400)
+    texte = str(valeur)
+    for sep in (" ", "	", " ", " ", "-", "‐", "‑", "–"):
+        texte = texte.replace(sep, "")
+    if texte == "":
+        return ""
+    if len(texte) != 15 or not (texte.isascii() and texte.isdigit()) or not luhn_valide(texte):
+        raise _erreur_deal(MESSAGE_IMEI, 400)
+    return texte
+
+
+def normaliser_plateforme_vente(valeur):
+    if valeur is None:
+        return ""
+    if not isinstance(valeur, str):
+        raise _erreur_deal("Plateforme de vente inconnue", 400)
+    texte = valeur.strip().lower().replace(" ", "_")
+    if texte not in PLATEFORMES_VENTE:
+        raise _erreur_deal(
+            "Plateforme de vente inconnue : choisis Vinted, Leboncoin, Back Market, main propre ou autre", 400
+        )
+    return texte
+
+
+def libelle_plateforme_vente(valeur):
+    return LIBELLES_PLATEFORME_VENTE.get(str(valeur or "").strip().lower(), "")
+
+
+def valider_identite(data):
+    """Champs IMEI / plateforme de vente présents dans data, déjà validés."""
+    out = {}
+    if "imei" in data:
+        out["imei"] = normaliser_imei(data.get("imei"))
+    if "plateforme_vente" in data:
+        out["plateforme_vente"] = normaliser_plateforme_vente(data.get("plateforme_vente"))
+    return out
+
+
+def _imei_de(ligne):
+    try:
+        return ligne["imei"] or ""
+    except (IndexError, KeyError):
+        return ""
+
+
+def verifier_imei_unique(db, imei, ident=None):
+    """409 si un autre appareil actif (ni vendu, ni annulé) porte déjà cet IMEI. Sous BEGIN IMMEDIATE."""
+    if not imei:
+        return
+    for ligne in db.execute(
+        "SELECT id, imei, statut FROM inventaire WHERE COALESCE(imei, '') <> '' AND statut NOT IN ('vendu', 'annule')"
+    ):
+        if ident is not None and int(ligne["id"]) == int(ident):
+            continue
+        if (ligne["imei"] or "") == imei:
+            raise _erreur_deal("IMEI déjà enregistré sur l'appareil actif #%s du stock" % ligne["id"], 409)
+
+
 def ajouter_inventaire(root, data):
     propre = valider_deal(data)
+    if isinstance(data, dict):
+        propre.update(valider_identite(data))
     maintenant = _maintenant()
     with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        verifier_imei_unique(db, propre.get("imei") or "")
         cur = db.execute(
             """INSERT INTO inventaire(
                 niche,titre,url,vendeur,prix_achat_cts,frais_vinted_cts,
@@ -257,6 +356,11 @@ def ajouter_inventaire(root, data):
             ),
         )
         ident = cur.lastrowid
+        if propre.get("imei") or propre.get("plateforme_vente"):
+            db.execute(
+                "UPDATE inventaire SET imei=?, plateforme_vente=? WHERE id=?",
+                (propre.get("imei") or "", propre.get("plateforme_vente") or "", ident),
+            )
         # SQLite réutilise l'id d'un deal supprimé : une ancienne version du CRM a pu
         # y laisser des pièces, le nouveau deal n'en hérite jamais.
         db.execute("DELETE FROM pieces_posees WHERE deal_id=?", (ident,))
@@ -292,8 +396,18 @@ def ecrire_deal(db, actuel, propre, maintenant):
     return db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
 
 
+def empreinte_deal(item):
+    '''Empreinte d'un deal seul (hors carnet) : contrôle de concurrence des éditions du stock.'''
+    import hashlib
+    import json as _json
+
+    return hashlib.sha256(_json.dumps(dict(item), sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def modifier_inventaire(root, ident, data):
     propre = valider_deal(data, partiel=True)
+    if isinstance(data, dict):
+        propre.update(valider_identite(data))
     if not propre:
         raise ValueError("Aucun champ")
     with database(root) as db:
@@ -301,6 +415,24 @@ def modifier_inventaire(root, ident, data):
         actuel = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
         if not actuel:
             raise ValueError("Deal introuvable")
+        # Contrôle optimiste facultatif : s'il est fourni, version (et empreinte) doivent correspondre.
+        if isinstance(data, dict) and data.get("version") not in (None, ""):
+            try:
+                version = int(data.get("version"))
+            except (TypeError, ValueError):
+                raise _erreur_deal("Version invalide", 400)
+            if version != int(actuel["version"] or 0):
+                raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
+            attendue = data.get("empreinte")
+            if attendue not in (None, "") and attendue != empreinte_deal(actuel):
+                raise _erreur_deal("Fiche modifiée entre-temps : recharge-la puis recommence", 409)
+        if "imei" in propre:
+            statut_final = propre.get("statut", actuel["statut"])
+            if statut_final not in ("vendu", "annule"):
+                verifier_imei_unique(db, propre["imei"], ident)
+        elif propre.get("statut") not in (None, "vendu", "annule") and actuel["statut"] in ("vendu", "annule"):
+            # Réactivation : l'IMEI redevient actif, il ne doit pas doubler un autre appareil actif.
+            verifier_imei_unique(db, _imei_de(actuel), ident)
         cout = propre.get("cout_reparation_cts")
         if (
             "cout_reparation_cts" in propre
@@ -327,6 +459,9 @@ def enrichir_deal(item):
     if not item:
         return item
     item = dict(item)
+    item["imei"] = item.get("imei") or ""
+    item["plateforme_vente"] = item.get("plateforme_vente") or ""
+    item["plateforme_vente_libelle"] = libelle_plateforme_vente(item["plateforme_vente"])
     item["cout_total_cts"] = cout_total_cts(item)
     item["marge_realisee_cts"] = marge_realisee_cts(item)
     item["marge_latente_cts"] = marge_latente_cts(item)
@@ -343,9 +478,13 @@ def lister_inventaire(root, niche=None, statut=None, q=None):
         sql += " AND statut=?"
         args.append(str(statut))
     if q:
-        sql += " AND (titre LIKE ? OR vendeur LIKE ? OR notes LIKE ?)"
-        like = f"%{q}%"
-        args.extend([like, like, like])
+        sql += " AND (titre LIKE ? OR vendeur LIKE ? OR notes LIKE ? OR COALESCE(imei, '') LIKE ?)"
+        like = "%" + str(q) + "%"
+        args.extend([like, like, like, like])
+        compact = "".join(c for c in str(q) if c not in " -	")
+        if compact and compact != str(q) and compact.isdigit():
+            sql = sql[:-1] + " OR COALESCE(imei, '') LIKE ?)"
+            args.append("%" + compact + "%")
     sql += " ORDER BY id DESC"
     with database(root) as db:
         rows = db.execute(sql, args).fetchall()

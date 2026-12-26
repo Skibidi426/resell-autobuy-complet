@@ -1102,6 +1102,8 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .nego-refus { font-weight: 600; }
 .nego-mention { font-size: 12px; margin: 0; }
 .nego-cell { white-space: nowrap; }
+.nego-cash { display: flex; flex-wrap: wrap; gap: 6px; }
+.at-identite { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 
 /* Mes Negos (Boucle nuit 4) */
 .negos-liste { display: grid; gap: 12px; }

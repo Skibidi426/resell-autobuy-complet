@@ -427,6 +427,10 @@ def fiche(item, pieces, taux, maintenant, qc=()):
         seuil_cts=seuil_cts(revient, taux),
         version=int(item["version"] or 0),
         empreinte=empreinte(item, pieces, qc),
+        # Suivi interne : jamais recopié dans l'annonce de revente.
+        imei=item.get("imei") or "",
+        plateforme_vente=item.get("plateforme_vente") or "",
+        plateforme_vente_libelle=crm.libelle_plateforme_vente(item.get("plateforme_vente")),
     )
 
 
@@ -611,6 +615,13 @@ def changer_etape(root, data, cfg=None, maintenant=None):
         )
         if prix is not None:
             propre["prix_revente_reel_cts"] = prix
+        # Vente : la plateforme de vente peut être notée en même temps (liste fermée).
+        if "plateforme_vente" in data:
+            propre["plateforme_vente"] = crm.normaliser_plateforme_vente(data.get("plateforme_vente"))
+        if "imei" in data:
+            propre["imei"] = crm.normaliser_imei(data.get("imei"))
+            if statut not in ("vendu", "annule"):
+                crm.verifier_imei_unique(db, propre["imei"], item["id"])
         return propre
 
     return _ecrire(root, cfg, data, action, maintenant)

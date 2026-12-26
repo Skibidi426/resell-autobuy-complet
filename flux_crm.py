@@ -315,6 +315,31 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
     return fiche
 
 
+def _tresorerie_flux(root, annonces):
+    """Badge « Finançable cash libre » par annonce du flux live. Lecture seule, tolérant."""
+    try:
+        from tresorerie_resell import resume_tresorerie
+
+        budget = int(resume_tresorerie(root)["budget_prochain_achat_cts"])
+    except Exception:
+        return None
+    for fiche in annonces:
+        try:
+            prix = fiche.get("prix_total") or fiche.get("prix") or 0
+            cts = int(round(float(prix) * 100))
+        except (TypeError, ValueError):
+            continue
+        if cts <= 0:
+            continue
+        fiche["tresorerie"] = dict(
+            budget_prochain_achat_cts=budget,
+            prix_cts=cts,
+            financable=cts <= budget,
+            manque_cts=max(0, cts - budget),
+        )
+    return dict(budget_prochain_achat_cts=budget)
+
+
 def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> dict:
     """Endpoint delta ultra-rapide directement sur SQLite events."""
     q = query or {}
@@ -360,6 +385,7 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         if len(annonces) >= limit:
             break
 
+    tresorerie = _tresorerie_flux(root, annonces)
     return {
         "ok": True,
         "dernier_id": dernier_id,
@@ -367,6 +393,7 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         "dry_run": bool(cfg.get("dry_run", True)),
         "source_annonces": str(cfg.get("source_annonces") or "dossier"),
         "annonces": annonces,
+        "tresorerie": tresorerie,
     }
 
 

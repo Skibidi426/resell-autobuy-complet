@@ -1140,9 +1140,15 @@ def _routes_post(handler, chemin, data):
         ):
             from pipeline_nego import verdict_depuis_payload
 
-            handler.reply(verdict_depuis_payload(data, root=handler.server.root, cfg=handler.server.cfg))
+            plan = verdict_depuis_payload(data, root=handler.server.root, cfg=handler.server.cfg)
+            if isinstance(plan, dict):
+                plan["tresorerie"] = indicateur_tresorerie(handler.server.root, plan)
+            handler.reply(plan)
             return True
-        handler.reply(payload_calculer(data, root=handler.server.root, cfg=handler.server.cfg))
+        plan = payload_calculer(data, root=handler.server.root, cfg=handler.server.cfg)
+        if isinstance(plan, dict):
+            plan["tresorerie"] = indicateur_tresorerie(handler.server.root, plan)
+        handler.reply(plan)
         return True
     if chemin == "/api/nego/suivi":
         from assistant_nego import suivi_nego
@@ -1186,3 +1192,101 @@ def _routes_post(handler, chemin, data):
     return True
 
 
+
+
+# ------------------------------------------------------------------ Corps des requêtes refusées
+
+LIMITE_CORPS = 65536
+LIMITE_CORPS_PHOTO = 8_000_000
+DRAIN_ATTENTE_S = 2.0
+
+
+def drainer_corps_borne(handler):
+    """Lit et jette le corps non lu d'une requête refusée tôt (403, 413, 400...).
+
+    Sous Windows, fermer un socket alors que des octets reçus n'ont pas été lus envoie un
+    RST : le client voit « ConnectionAbortedError: [WinError 10053] » au lieu de la réponse.
+    Le drainage est borné : seulement si Content-Length est connu et ne dépasse pas la limite
+    déjà appliquée à la route (jamais illimité, jamais de corps chunked). Au-delà, ou si le
+    client n'envoie pas tout dans le délai, la connexion est simplement fermée ensuite.
+    """
+    if getattr(handler, "_corps_draine", False):
+        return
+    handler._corps_draine = True
+    if getattr(handler, "_corps_lu", False):
+        return
+    if getattr(handler, "command", None) not in ("POST", "PATCH", "PUT", "DELETE"):
+        return
+    entetes = getattr(handler, "headers", None)
+    if entetes is None:
+        return
+    if "chunked" in str(entetes.get("Transfer-Encoding") or "").lower():
+        handler.close_connection = True
+        return
+    brut = entetes.get("Content-Length")
+    if brut in (None, ""):
+        return
+    try:
+        taille = int(str(brut).strip())
+    except (TypeError, ValueError):
+        handler.close_connection = True
+        return
+    if taille <= 0:
+        return
+    chemin = str(getattr(handler, "path", "") or "").split("?", 1)[0]
+    limite = LIMITE_CORPS_PHOTO if chemin == "/api/revente/photo" else LIMITE_CORPS
+    if taille > limite:
+        # Corps trop gros : on ne le lit pas (protection contre les corps volumineux).
+        handler.close_connection = True
+        return
+    connexion = getattr(handler, "connection", None)
+    ancien = None
+    try:
+        if connexion is not None:
+            ancien = connexion.gettimeout()
+            connexion.settimeout(DRAIN_ATTENTE_S)
+        reste = taille
+        while reste > 0:
+            bloc = handler.rfile.read(min(reste, 65536))
+            if not bloc:
+                break
+            reste -= len(bloc)
+        if reste > 0:
+            handler.close_connection = True
+    except (OSError, ValueError, AttributeError):
+        handler.close_connection = True
+    finally:
+        handler._corps_lu = True
+        try:
+            if connexion is not None:
+                connexion.settimeout(ancien)
+        except OSError:
+            pass
+
+
+def indicateur_tresorerie(root, plan):
+    """Petit objet « Finançable cash libre » pour un plan de négociation. Lecture seule.
+
+    Tolérant : base, table ou réglages absents donnent le budget par défaut (230 €).
+    """
+    from tresorerie_resell import resume_tresorerie
+
+    try:
+        budget = int(resume_tresorerie(root)["budget_prochain_achat_cts"]) if root is not None else None
+    except Exception:
+        budget = None
+    if budget is None:
+        return None
+    offre = plan.get("offre_ouverture_centimes") if isinstance(plan, dict) else None
+    plafond = plan.get("prix_max_rentable_centimes") if isinstance(plan, dict) else None
+    offre = int(offre) if isinstance(offre, int) and not isinstance(offre, bool) else None
+    plafond = int(plafond) if isinstance(plafond, int) and not isinstance(plafond, bool) else None
+    return dict(
+        budget_prochain_achat_cts=budget,
+        financable_offre=offre is not None and offre <= budget,
+        financable_plafond=plafond is not None and plafond <= budget,
+        manque_offre_cts=max(0, offre - budget) if offre is not None else None,
+        manque_plafond_cts=max(0, plafond - budget) if plafond is not None else None,
+        offre_ouverture_cts=offre,
+        prix_max_rentable_cts=plafond,
+    )
