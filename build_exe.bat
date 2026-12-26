@@ -2,6 +2,7 @@
 setlocal
 cd /d "%~dp0" || exit /b 1
 set "PYINSTALLER_CONFIG_DIR=%CD%\build\cache"
+python -c "import webview, PyInstaller" 2>nul || set "PYTHONPATH=%CD%\build\outils"
 python -c "import webview, PyInstaller" || exit /b 1
 python -m PyInstaller --noconfirm --onefile --windowed --name Resell --icon "%CD%\resell.ico" --specpath build --collect-all webview --hidden-import clr app_resell.py
 if errorlevel 1 exit /b 1

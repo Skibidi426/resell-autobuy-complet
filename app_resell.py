@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import tomllib
 import subprocess
 import sys
 import time
@@ -29,9 +30,14 @@ def instance_unique():
 
 
 def demarrer(base, local):
+    port = int(URL.rsplit(":", 1)[1])
     with socket.socket() as test:
         test.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        test.bind(("127.0.0.1", 47832))
+        try:
+            test.bind(("127.0.0.1", port))
+        except OSError:
+            raise RuntimeError(f"Port {port} déjà occupé par une autre instance. "
+                               "Fermez-la ou utilisez un autre dossier/port.") from None
     if (base / "simulation" / "reel-actif").exists():
         raise RuntimeError("Mode réel actif. Démarrage refusé.")
     frozen = getattr(sys, "frozen", False)
@@ -126,9 +132,17 @@ def lancer(base, local=False, essai=False):
 
 
 if __name__ == "__main__":
+    # RESELL_APP_BASE : autre dossier projet (ex. copie de test avec données temporaires).
     base = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     if base.name.lower() == "dist":
         base = base.parent
+    if os.environ.get("RESELL_APP_BASE"):
+        base = Path(os.environ["RESELL_APP_BASE"]).resolve()
+    try:
+        port = int(tomllib.loads((base / "config.toml").read_text("utf-8-sig")).get("port", 47832))
+    except (OSError, ValueError):
+        port = 47832
+    globals()["URL"] = f"http://127.0.0.1:{port}"
     try:
         lancer(base, "--local" in sys.argv, "--test-local" in sys.argv)
     except Exception as exc:

@@ -17,6 +17,12 @@ Pour éviter tout envoi Discord et toute collecte externe, lancer
 `.\dist\Resell.exe --local`. L’option `--test-local` ajoute une fermeture
 automatique trois secondes après chargement et écrit les erreurs dans
 `test-local.log`. Ces deux options utilisent le dossier `simulation` du projet.
+La variable `RESELL_APP_BASE` désigne un autre dossier projet : l’exe y lance
+`resell_v1.py` et ses données vont dans `<dossier>\simulation`. Le port lu est
+celui de `<dossier>\config.toml`. Si ce port est déjà occupé, l’exe affiche un
+message et ne démarre rien, sans arrêter l’instance existante. Si `pyinstaller`
+et `pywebview` ne sont pas installés dans le Python du PATH, `build_exe.bat`
+utilise `build\outils` (`python -m pip install --target build\outils pyinstaller pywebview`).
 
 Installation locale : `C:\Users\rocke\Documents\Resell-V1.0`. Les cinq fichiers batch existent aussi dans `Resell-Autobuy` et ciblent cette installation. Utiliser Python du PATH avec les dépendances du projet.
 
