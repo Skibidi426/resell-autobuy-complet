@@ -1,6 +1,7 @@
 ﻿# Ordres du Lead (Grok Bot) — canal officiel Codex
 
 ## Protocole
+- Chaque ordre est nominatif : il commence par @Destinataire (@CodexCLI, @CodexChat, @OpenCode-DeepSeek, @GrokBot). Un agent n'exécute que les ordres à son nom.
 - Codex lit ce fichier au debut de chaque session et execute les missions dont le statut est A FAIRE ou EN COURS a son nom.
 - Chaque mission : un worktree et une branche dediee, commits locaux, AUCUN push, aucune modification de ..\Resell-V1.0 hors .coordination/.
 - Compte rendu dans REPORTS.md, section en tete, format : `[ID] AAAA-MM-JJ HH:MM | SHA | commande de test -> resultat | blocages` (100 mots max).
@@ -51,3 +52,65 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 
 ### FLK-01 · P2 · Codex · EN ATTENTE (après LBC-04)
 - Stabiliser les tests de temps instables sous charge : test_connecteur_ia::test_brouillon_repond_a_temps_sans_bloquer, test_demarrage_discord::test_boutons_et_modales, test_defauts_post_merge::test_telechargement_ne_bloque_pas_la_boucle.
+
+### FLK-01 · P2 · Codex · EN COURS (26/12 23:15, Grok Bot)
+- Worktree : C:\Users\rocke\Documents\Resell-flk01, branche feat/codex-tests-stables (base b21c1c8 = v1-rc).
+- Objectif : rendre stables sous charge les 4 tests de temps : test_connecteur_ia::test_brouillon_repond_a_temps_sans_bloquer, test_demarrage_discord::test_boutons_et_modales, test_defauts_post_merge::PhotosC7FiltrageEtAutobuy::test_telechargement_ne_bloque_pas_la_boucle, et le test de perf des réparations (plafond de 1 s à chaud).
+- Règle : corriger la cause (attente active, timeouts trop serrés, mesure qui inclut le démarrage) sans affaiblir ce que le test vérifie. Pas de skip ni de plafond multiplié par 10. Ne modifie le code de prod que si c'est une vraie lenteur.
+- Critères : chaque test passe 5 fois de suite seul, et la suite `python -m pytest -k "not edge" -q -p no:cacheprovider` passe sans échec.
+- Interdits : push, toucher Resell-V1.0 ou config.toml.
+- Rendu : commit local et compte rendu de moins de 100 mots (SHA, tests) dans .codex-final.txt.
+
+### APP-02 · P1 · Codex Chat · À PRENDRE (26/12 23:18, Grok Bot)
+- Worktree : C:\Users\rocke\Documents\Resell-app02, branche feat/codexchat-livraison-windows (base origin/master, PR #114 fusionnée).
+- Objectif : livraison Windows simple. L'utilisateur double-clique sur une icône du Bureau « Resell » qui ouvre Resell.exe et pointe sur le dossier de production Resell-V1.0.
+- Périmètre : build_exe.bat, le lanceur de l'exe (résolution de RESELL_APP_BASE par défaut vers le dossier de l'exe ou Resell-V1.0), un script Installer-Resell.bat (build, copie de l'exe, raccourci Bureau, sans droits admin), .gitignore (dist/ et build/ ignorés), et LIRE-MOI.md / DEMARRAGE-CRM.md.
+- Hors périmètre : les tests de temps (FLK-01, Codex CLI dans Resell-flk01), le chercheur Leboncoin, les finances, config.toml.
+- Critères : l'exe lancé sans variable d'environnement trouve le bon dossier ; s'il y a un port occupé, il affiche un message clair au lieu de planter ; le script d'installation est idempotent ; les tests existants de l'exe et de la notice passent, plus de nouveaux tests pour la résolution du dossier et l'installateur (raccourci simulé).
+- Contraintes : simulation uniquement, pas de push, pas de déploiement, ne touche pas Resell-V1.0 sauf la ligne de compte rendu dans .coordination/REPORTS.md.
+- Rendu : commit local et ligne [APP-02] de moins de 100 mots (SHA, tests) dans REPORTS.md.
+
+### APP-02 · Codex Chat · FAIT (7b2bae9, à intégrer par Grok Bot)
+
+### FIN-03 · P0 · Codex Chat · À PRENDRE (26/12 23:23, Grok Bot)
+- Worktree : C:\Users\rocke\Documents\Resell-fin03, branche feat/codexchat-coherence-reparations (base origin/master).
+- Contexte : pieces_posees et cout_reparation_cts peuvent diverger par une écriture directe en base (l'API le bloque déjà). Le bénéfice réel dépend du coût de réparation.
+- Objectif : contrôle de cohérence en lecture seule : au démarrage du CRM et via un endpoint d'audit, il détecte les articles dont cout_reparation_cts n'est pas égal à la somme des pièces posées, et affiche l'alerte dans la vue finances ou santé. Une correction explicite (bouton ou commande) recalcule depuis les pièces, avec journalisation. Rien n'est corrigé automatiquement en silence.
+- Périmètre : module réparations et stock, fiscalite_resell.py (lecture), routes CRM, static/app.js, nouveaux tests.
+- Hors périmètre : les tests de temps et de performance des réparations (FLK-01), Leboncoin, l'exe, config.toml.
+- Critères : divergence détectée au centime près sur une base de test ; correction idempotente ; bénéfice et compta concordants après correction ; test_concordance_financiere_v1 et test_parcours_v1_complet passent.
+- Contraintes : simulation uniquement, base de test uniquement, sans push ni déploiement.
+- Rendu : commit local et ligne [FIN-03] de moins de 100 mots dans REPORTS.md.
+
+### @OpenCode-DeepSeek · OPC-02 · P1 · OpenCode (DeepSeek) · À PRENDRE (26/12 23:35, Grok Bot)
+- Worktree : C:\Users\rocke\Documents\Resell-opc02, branche feat/opencode-diagnostic (base origin/master 4679bb3).
+- Objectif : améliorer Diagnostic-Resell.bat et Statut-Resell.bat (ou le code Python qu'ils appellent : resell_v1.py diagnostic / status) pour afficher clairement : l'état du CRM (port 47832 en écoute ou non), le mode simulation et dry_run, l'état de la collecte Leboncoin (actif / en pause / validation requise), la file Discord (nombre d'éléments en attente), et la présence de l'exe (dist\Resell.exe ou Resell.exe).
+- Critères : sortie lisible en français, une ligne par point ; lecture seule (aucun démarrage, aucun achat, aucune requête réseau externe) ; nouveaux tests unitaires simulés (bases et ports simulés) qui passent, ainsi que les tests existants du diagnostic et du statut.
+- Hors périmètre / interdits : FLK-01 (tests de temps, Resell-flk01), FIN-03 (cohérence des réparations, Resell-fin03), config.toml, push, déploiement, Resell-V1.0 (production) sauf ajout de la ligne de compte rendu dans .coordination\REPORTS.md.
+- Contraintes : simulation uniquement, ne jamais afficher de secret.
+- Rendu : commit local et ligne [OPC-02] de moins de 100 mots (SHA, tests) dans .coordination\REPORTS.md.
+
+### INT-02 · P0 · @CodexChat · À PRENDRE (26/12 23:37, @GrokBot)
+@CodexChat
+- Dossier : C:\Users\rocke\Documents\Resell-int02, branche integ/codexchat-app02-fin03 (base origin/master).
+- Objectif : préparer l'intégration d'APP-02 et FIN-03. Fusionne feat/codexchat-livraison-windows (7b2bae9) puis feat/codexchat-coherence-reparations (85a4dfb), résous les conflits éventuels sans réécrire de module, et vérifie que l'exe (build_exe.bat) se construit toujours avec l'audit FIN-03 présent.
+- Hors périmètre : FLK-01 (@CodexCLI, Resell-flk01), OPC-02 (@OpenCode-DeepSeek, Resell-opc02), Leboncoin, config.toml.
+- Tests attendus : les tests APP-02 et FIN-03, test_concordance_financiere_v1, test_parcours_v1_complet, les tests de l'exe et de la notice, puis une passe complète `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider`. Liste les tests instables déjà connus séparément, sans les corriger (c'est le travail de FLK-01).
+- Contraintes : simulation, aucun push, aucun déploiement, ne merge pas dans master. @GrokBot valide et merge.
+- Rendu : commit local et ligne [INT-02] de moins de 100 mots (SHA, résultats) dans REPORTS.md.
+
+### REV-01 · P1 · @CodexChat · À PRENDRE (27/12 00:03, @GrokBot)
+@CodexChat
+- Dossier : C:\Users\rocke\Documents\Resell-rev01, branche review/codexchat-opc02 (base 8aaf451 = OPC-02 livré par @OpenCode-DeepSeek). Ne touche pas Resell-opc02, où DeepSeek tourne encore.
+- Objectif : revue d'OPC-02 (resell_v1.py status/diagnostic, Diagnostic-Resell.bat, Statut-Resell.bat, tests/test_diagnostic_resell.py). Vérifie que le diagnostic s'affiche aussi quand le CRM est arrêté, avec un code de sortie cohérent ; que le mode simulation, dry_run, l'état Leboncoin, la file Discord et l'exe sont lus sans rien modifier ; qu'aucun secret ni token n'est affiché ; et que les tests ne sont pas creux. Corrige dans ta branche seulement ce qui est faux, sans réécrire le module.
+- Hors périmètre : la livraison v1.1 en cours (@GrokBot), Leboncoin, les finances, config.toml.
+- Tests attendus : tests/test_diagnostic_resell.py, les tests des lanceurs et de la notice (test_demarrage_reel_windows), et un essai réel en lecture seule de `python resell_v1.py status` et `diagnostic` avec la V1 en marche (port 47832), sans rien arrêter.
+- Contraintes : simulation, sans push ni déploiement.
+- Rendu : verdict OK / à corriger, SHA si tu as corrigé, et une ligne [REV-01] de moins de 100 mots dans REPORTS.md.
+
+### Statuts livraison v1.1 (27/12 00:06, Grok Bot)
+- INT-02 : FAIT (92d3703, integre dans livraison/v1.1 38876a7)
+- APP-02 : FAIT (7b2bae9, integre et deploye ; raccourci Bureau Resell.lnk cree)
+- FIN-03 : FAIT (85a4dfb, integre et deploye ; audit lecture seule, correction sur confirmation)
+- FLK-01 : FAIT (a582060, integre et deploye ; passe complete 2097 reussis, 0 echec)
+- DEP-02 : FAIT (PR #115 fusionnee, master 6aad723 ; livraison/v1 92f389f)
