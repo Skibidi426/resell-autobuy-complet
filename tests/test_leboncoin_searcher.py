@@ -768,6 +768,33 @@ def test_passe_reussie_note_la_sante(root):
     assert code == L.CODE_PAUSE and "Trop tôt" in message and len(p.demandes) == 1
 
 
+# Réponse /recherche observée en lecture seule, réduite aux marqueurs publics.
+# Aucun identifiant de vérification ni cookie conservé.
+REFUS_REEL = (
+    403,
+    "<title>leboncoin.fr</title><p>Please enable JS and disable any ad blocker</p>"
+    "<script>var dd={'host':'captcha-delivery.com'}</script>",
+    {"content-type": "text/html;charset=utf-8"},
+)
+
+
+@pytest.mark.parametrize("reponse, verification", [
+    (REFUS_REEL, True),
+    ((403, "Forbidden", {"retry-after": "7200"}), False),
+])
+def test_diagnostic_403_et_import_manuel_crm(root, reponse, verification):
+    p = FaussePage(reponse)
+    assert L.une_fois(root, cfg(), p.ouvrir)[0] == L.CODE_PAUSE
+    assert len(p.demandes) == 1
+    for detail in (crm.lire_sante(root)["leboncoin"]["detail"],
+                   crm.lister_alertes(root)[0]["texte"]):
+        assert "HTTP 403" in detail and "accès refusé" in detail
+        assert ("anti-bot" in detail) == verification
+        assert "python leboncoin_searcher.py --fichier page.html" in detail
+    if not verification:
+        assert L.attente_due(root) > 7100
+
+
 @pytest.mark.parametrize("reponse, options, motif", [
     ((403, PAGE_BLOCAGE), {}, "HTTP 403"),
     ((429, ""), {}, "HTTP 429"),

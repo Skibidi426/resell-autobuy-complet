@@ -9,6 +9,10 @@ FORMAT À CONFIRMER : la structure lue ici (`__NEXT_DATA__`, `searchData.ads`,
 (`sort`, `order`, `price`) n'ont pas encore été vérifiés sur une page réelle.
 Pour vérifier sans aucun accès automatique : enregistrer une page de recherche
 depuis son navigateur, puis `python leboncoin_searcher.py --fichier page.html`.
+Un HTTP 403 seul ne permet pas d'identifier la cause du refus. Le CRM signale
+une vérification anti-bot uniquement si la réponse en porte les marqueurs.
+Edge gère ses en-têtes et cookies dans le profil persistant Edge-Leboncoin.
+En cas de blocage, enregistrer la page de résultats après vérification manuelle.
 
 Aucun contournement anti-bot : pas de résolution de CAPTCHA, pas de User-Agent
 modifié, pas de compte. Au premier refus (403, 429, page de blocage), le
@@ -80,6 +84,7 @@ RETRY_AFTER_MAX_S = 24 * 3600
 REFUS_AVANT_ARRET = 3
 BATTEMENT_S = 60.0
 MAX_FICHIER_OCTETS = 20_000_000
+IMPORT_MANUEL = "Import manuel : python leboncoin_searcher.py --fichier page.html"
 
 CODE_OK, CODE_ERREUR, CODE_DESACTIVE, CODE_PAUSE, CODE_DEJA_LANCE = 0, 1, 2, 3, 4
 
@@ -540,7 +545,17 @@ def lire_page(page, url):
     statut = reponse.status if reponse is not None else None
     if statut in (401, 403, 405, 429):
         entetes = reponse.headers or {}
-        raise RefusLeboncoin(f"HTTP {statut}", lire_retry_after(entetes.get("retry-after")))
+        motif = f"HTTP {statut}"
+        if statut == 403:
+            motif += " · accès refusé"
+            try:
+                blocage = RE_BLOCAGE.search(page.content())
+            except Exception:
+                # Une navigation peut rendre le DOM indisponible. Garder la pause HTTP.
+                blocage = None
+            if blocage:
+                motif += " (vérification anti-bot)"
+        raise RefusLeboncoin(motif, lire_retry_after(entetes.get("retry-after")))
     if statut is not None and statut >= 400:
         raise OSError(f"HTTP {statut}")
     arrivee = urlsplit(page.url)
@@ -621,6 +636,7 @@ def noter_refus(root, exc):
     detail = f"{motif} · pause {delai / 60:.0f} min"
     if arret:
         detail += f" · {refus} refus de suite, reprise manuelle requise (--reprendre)"
+    detail += f" · {IMPORT_MANUEL}"
     noter_sante(root, "ko", detail)
     log.warning("Leboncoin : %s. Aucun contournement.", detail)
     try:
@@ -714,8 +730,10 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
     try:
         while True:
             etat = lire_etat(root)
+            if etat["arret"]:
+                return _refus_de_depart(root, cfg)
             if etat["reprise_ts"] > time.time():
-                statut, detail = "ko", f"en pause après refus : {etat['motif']}"
+                statut, detail = "ko", f"en pause après refus : {etat['motif']} · {IMPORT_MANUEL}"
             if not _attendre(root, max(reste, attente_due(root)), statut, detail, dormir):
                 return CODE_OK, "Arrêt demandé (STOP)."
             try:
