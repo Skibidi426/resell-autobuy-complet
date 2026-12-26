@@ -603,6 +603,12 @@ def calculer_fiscalite(
         par_niche=ventilation_niche,
         taux_urssaf=taux,
         taux_urssaf_pct=round(taux * 100.0, 4),
+        mention_marge_urssaf=(
+            "Marge avant URSSAF (taux à 0 % — à configurer)"
+            if float(taux) <= 0
+            else "Marge nette après cotisations URSSAF"
+        ),
+        urssaf_a_configurer=float(taux) <= 0,
         taux_configurable=True,
         taux_standard=taux,
         taux_acre=taux,
