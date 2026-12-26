@@ -16,8 +16,10 @@ for dossier in (ROOT, ROOT / "tests"):
         sys.path.insert(0, str(dossier))
 
 import atelier_crm as A
+import couts_reparation
 import crm
 import diagnostic_iphone
+import fournisseurs_pieces as F
 import test_atelier_reparation as socle
 
 JOUR = socle.JOUR
@@ -63,6 +65,14 @@ class Base(socle.Base):
         self.assertEqual(getattr(ctx.exception, "code_http", 400), code, str(ctx.exception))
         self.assertEqual(self.contenu(), avant, "un refus n'écrit rien")
         return str(ctx.exception)
+
+    def tarif(self, **champs):
+        d = dict(modele="iPhone 12", type="ecran_oled", qualite="neuve_compatible", fournisseur="Mobilax", prix_cts=5490, delai_jours=3)
+        return F.enregistrer(self.root, {**d, **champs})["tarif"]
+
+    def recue(self, ident, piece_id, recue=True, maintenant=None, **champs):
+        corps = self.corps(ident, piece_id=piece_id, recue=recue, **champs)
+        return A.recevoir_piece(self.root, corps, maintenant=maintenant)["telephone"]
 
     def contenu(self):
         return [self.sql(f"SELECT * FROM {t} ORDER BY 1,2") for t in ("inventaire", "pieces_posees", "qc_points", "tarifs_pieces")]
@@ -277,7 +287,7 @@ class Concurrence(Base):
         ident = self.deal()
         corps = self.corps(ident, etape="teste", points=dict(charge=True), type="ecran", etat="occasion", cout_cts=1)
         self.qc(ident, dict(icloud=True))
-        for action in (A.changer_etape, A.ajouter_piece, A.noter_qc):
+        for action in (A.changer_etape, A.ajouter_piece, A.noter_qc, A.recevoir_piece):
             self.refus(409, action, self.root, corps)
 
     def test_empreinte_couvre_le_controle_sans_la_version(self):
@@ -385,6 +395,124 @@ class Annonce(Base):
         self.assertEqual(ligne, "Contrôlé avant vente : " + ", ".join(A._QC_BON.values()) + ".")
 
 
+class Reception(Base):
+    def test_recue_puis_annulee(self):
+        ident = self.deal()
+        p = self.piece(ident, date="2026-01-05", fournisseur="Mobilax")["pieces"][0]["id"]
+        t = self.recue(ident, p, date="2026-01-09")
+        self.assertEqual((t["pieces"][0]["recue_le"], t["version"]), ("2026-01-09", 2))
+        self.assertEqual(t["revient_cts"], 13960, "la réception ne change aucun coût")
+        self.assertIsNone(self.recue(ident, p, False)["pieces"][0]["recue_le"])
+        self.assertRegex(self.recue(ident, p)["pieces"][0]["recue_le"], r"^\d{4}-\d\d-\d\d$")
+
+    def test_refus(self):
+        ident = self.deal()
+        p = self.piece(ident, date="2026-01-05")["pieces"][0]["id"]
+        autre = self.piece(self.deal())["pieces"][0]["id"]
+        for champs in (dict(recue=None), dict(recue=1), dict(recue="true"), dict(date="2026-01-04"), dict(date="hier"),
+                       dict(date="2999-01-01"), dict(piece_id=True), dict(piece_id="1"), dict(piece_id=None)):
+            with self.subTest(champs=champs):
+                self.refus(400, A.recevoir_piece, self.root, {**self.corps(ident, piece_id=p, recue=True), **champs})
+        for absente in (999, autre):
+            self.refus(404, A.recevoir_piece, self.root, self.corps(ident, piece_id=absente, recue=True))
+
+    def test_double_clic(self):
+        ident = self.deal()
+        corps = self.corps(ident, recue=True, piece_id=self.piece(ident)["pieces"][0]["id"])
+        corps.update({k: self.tel(ident)[k] for k in ("version", "empreinte")})
+        self.assertEqual(simultanes(lambda: A.recevoir_piece(self.root, corps)), [200] + [409] * 5)
+
+
+class Tarifs(Base):
+    def lus(self):
+        return F.payload_fournisseurs(self.root)["tarifs"]
+
+    def test_listes_alignees(self):
+        p = F.payload_fournisseurs(self.root)
+        self.assertEqual(p["modeles"], list(couts_reparation.COUTS_PIECES))
+        self.assertEqual([x["cle"] for x in p["qualites"]], ["neuve_compatible", "neuve_origine"])
+        self.assertLessEqual({piece for _, piece in F.TYPES.values()}, set(A.TYPES_PIECES))
+        self.assertEqual(p["tarifs"], [])
+
+    def test_ajout_modification_suppression(self):
+        t = self.tarif(fournisseur="  Brico-Phone  ")
+        self.assertEqual((t["fournisseur"], t["prix_cts"], t["version"], t["type_piece"]), ("Brico-Phone", 5490, 0, "ecran"))
+        m = self.tarif(id=t["id"], version=0, empreinte=t["empreinte"], prix_cts=5290, fournisseur="Brico-Phone")
+        self.assertEqual((m["id"], m["prix_cts"], m["version"]), (t["id"], 5290, 1))
+        self.assertEqual(m["created_at"], t["created_at"])
+        self.assertEqual(F.supprimer(self.root, dict(id=m["id"], version=1, empreinte=m["empreinte"])), dict(ok=True, id=m["id"]))
+        self.assertEqual(self.lus(), [])
+
+    def test_ordre_modele_piece_prix(self):
+        self.tarif(modele="iPhone 15"), self.tarif(type="batterie"), self.tarif(fournisseur="A", prix_cts=6000), self.tarif()
+        self.assertEqual([(t["modele"], t["type"], t["prix_cts"]) for t in self.lus()],
+                         [("iPhone 12", "ecran_oled", 5490), ("iPhone 12", "ecran_oled", 6000),
+                          ("iPhone 12", "batterie", 5490), ("iPhone 15", "ecran_oled", 5490)])
+
+    def test_saisies_refusees(self):
+        self.tarif()
+        nombres = (True, False, 12.0, 12.5, float("nan"), float("inf"), "12", "", None, [], {}, -1, 10**30)
+        cas = [("prix_cts", v) for v in nombres + (1_000_001,)] + [("delai_jours", v) for v in nombres + (366,)]
+        cas += [("modele", v) for v in ("iPhone 9", "iphone 12", "", None, 12)]
+        cas += [("type", v) for v in ("ecran", "moteur", None, ["batterie"])]
+        cas += [("qualite", v) for v in ("occasion", "neuve", None)]
+        cas += [("fournisseur", v) for v in ("", "   ", None, 5, "x" * 81)]
+        for cle, valeur in cas:
+            with self.subTest(cle=cle, valeur=valeur):
+                self.refus(400, self.tarif, **{"fournisseur": "Autre", cle: valeur})
+        bornes = [self.tarif(fournisseur=f"F{i}", prix_cts=p, delai_jours=d) for i, (p, d) in enumerate(((0, 0), (1_000_000, 365)))]
+        self.assertEqual([(type(t["prix_cts"]), type(t["delai_jours"])) for t in bornes], [(int, int)] * 2)
+
+    def test_doublon_sans_tenir_compte_de_la_casse(self):
+        self.tarif()
+        self.refus(409, self.tarif, fournisseur="MOBILAX", prix_cts=1)
+        autre = self.tarif(qualite="neuve_origine")
+        self.refus(409, self.tarif, id=autre["id"], version=0, empreinte=autre["empreinte"])
+
+    def test_concurrence(self):
+        self.assertEqual(simultanes(self.tarif), [200] + [409] * 5)
+        t = self.lus()[0]
+        marque = {k: t[k] for k in ("id", "version", "empreinte")}
+        self.assertEqual(simultanes(lambda: self.tarif(prix_cts=5000, **marque)), [200] + [409] * 5)
+        self.refus(409, F.supprimer, self.root, marque)
+        self.assertEqual([(x["prix_cts"], x["version"]) for x in self.lus()], [(5000, 1)])
+
+    def test_empreinte_sans_la_version(self):
+        t = self.tarif()
+        self.sql("UPDATE tarifs_pieces SET prix_cts=1")
+        self.refus(409, F.supprimer, self.root, dict(id=t["id"], version=0, empreinte=t["empreinte"]))
+
+    def test_version_empreinte_et_absent(self):
+        t = self.tarif()
+        bon = dict(id=t["id"], version=0, empreinte=t["empreinte"])
+        for faux in (dict(id=None), dict(id=True), dict(version=None), dict(version=False), dict(empreinte=None)):
+            with self.subTest(faux=faux):
+                self.refus(400, F.supprimer, self.root, {**bon, **faux})
+                self.refus(400, self.tarif, **{**bon, **faux})
+        self.refus(404, F.supprimer, self.root, {**bon, "id": 99})
+        self.refus(404, self.tarif, **{**bon, "id": 99})
+
+    def test_delai_reel_par_fournisseur(self):
+        self.tarif(), self.tarif(fournisseur="Autre")
+        ident = self.deal()
+        for commande, recue, nom in (("2026-01-01", "2026-01-04", "Mobilax"), ("2026-01-01", "2026-01-07", "MOBILAX"),
+                                     ("2026-01-01", None, "Mobilax"), ("2026-01-01", "2026-01-30", "")):
+            p = self.piece(ident, 100, date=commande, fournisseur=nom)["pieces"][-1]["id"]
+            if recue:
+                self.recue(ident, p, date=recue)
+        self.assertEqual({t["fournisseur"]: (t["delai_reel_jours"], t["nb_livraisons"]) for t in self.lus()},
+                         {"Mobilax": (4.5, 2), "Autre": (None, 0)})
+
+    def test_un_tarif_change_ne_change_aucun_cout(self):
+        t, ident = self.tarif(), self.deal()
+        self.piece(ident, t["prix_cts"], t["type_piece"], t["qualite"], fournisseur=t["fournisseur"])
+        avant = self.tel(ident)
+        m = self.tarif(id=t["id"], version=0, empreinte=t["empreinte"], prix_cts=9999)
+        F.supprimer(self.root, dict(id=m["id"], version=1, empreinte=m["empreinte"]))
+        apres = self.tel(ident)
+        self.assertEqual((apres["pieces"], apres["revient_cts"]), (avant["pieces"], avant["revient_cts"]))
+
+
 class Requetes(socle.AvecServeur, Base):
     """Requêtes HTTP réelles, avec les mêmes contrôles que le tableau."""
 
@@ -447,6 +575,66 @@ class ApiControle(Requetes):
     def test_message_le_plus_long_non_coupe(self):
         code, r = self.req("POST", "/atelier/etape", self.corps(self.deal(), etape="en_vente"))
         self.assertTrue(code == 409 and r["error"].endswith("Charge et connecteur"), r)
+
+
+class ApiReception(Requetes):
+    def test_tous_les_codes(self):
+        ident = self.deal()
+        p = self.piece(ident, date="2026-01-05")["pieces"][0]["id"]
+        bon = self.corps(ident, piece_id=p, recue=True, date="2026-01-08")
+        self.interdit("/atelier/piece/recue", bon)
+        for code, corps in ((400, {**bon, "recue": "oui"}), (400, {**bon, "date": "2026-01-01"}), (404, {**bon, "piece_id": 99}),
+                            (404, {**bon, "id": 99}), (200, bon), (409, bon)):
+            with self.subTest(code=code):
+                self.assertEqual(self.req("POST", "/atelier/piece/recue", corps)[0], code)
+        self.assertEqual(self.sql("SELECT recue_le FROM pieces_posees"), [("2026-01-08",)])
+
+
+class ApiFournisseurs(Requetes):
+    BON = dict(modele="iPhone 13", type="chassis", qualite="neuve_origine", fournisseur=PIEGE, prix_cts=8000, delai_jours=9)
+
+    def test_parcours_200(self):
+        code, r = self.req("POST", "/fournisseurs/enregistrer", self.BON)
+        t = r["tarif"]
+        self.assertEqual((code, t["fournisseur"]), (200, PIEGE))
+        marque = {k: t[k] for k in ("id", "version", "empreinte")}
+        code, r = self.req("POST", "/fournisseurs/enregistrer", {**self.BON, **marque, "prix_cts": 7500})
+        self.assertEqual((code, r["tarif"]["prix_cts"]), (200, 7500))
+        code, p = self.req("GET", "/fournisseurs")
+        self.assertEqual((code, len(p["tarifs"]), len(p["types"])), (200, 1, 6))
+        self.assertIn("script-src 'self';", self.csp)
+        marque = {k: p["tarifs"][0][k] for k in marque}
+        self.assertEqual(self.req("POST", "/fournisseurs/supprimer", marque)[0], 200)
+
+    def test_400(self):
+        for prix in ("true", "12.5", "NaN", '"12"', "-1", "1000001", "null"):
+            with self.subTest(prix=prix):
+                brut = json.dumps(self.BON).replace('"prix_cts": 8000', '"prix_cts": ' + prix)
+                self.assertEqual(self.req("POST", "/fournisseurs/enregistrer", brut)[0], 400)
+        self.assertEqual(self.req("POST", "/fournisseurs/supprimer", {"id": 1})[0], 400)
+        self.assertEqual(self.req("POST", "/fournisseurs/enregistrer", "[]")[0], 400)
+
+    def test_403(self):
+        self.interdit("/fournisseurs/enregistrer", self.BON)
+        self.interdit("/fournisseurs/supprimer", dict(id=1, version=0, empreinte="x"))
+        self.assertEqual(self.req("GET", "/fournisseurs", Host="ailleurs.example")[0], 403)
+        self.assertEqual(self.req("GET", "/fournisseurs")[1]["tarifs"], [])
+
+    def test_404(self):
+        absent = dict(id=99, version=0, empreinte="x")
+        self.assertEqual(self.req("POST", "/fournisseurs/supprimer", absent)[0], 404)
+        self.assertEqual(self.req("POST", "/fournisseurs/enregistrer", {**self.BON, **absent})[0], 404)
+        for suite in ("/fournisseurs/inconnu", "/fournisseursx"):
+            self.assertEqual(self.req("GET", suite)[0], 404)
+            self.assertEqual(self.req("POST", suite, {"a": 1})[0], 404)
+
+    def test_409(self):
+        t = self.req("POST", "/fournisseurs/enregistrer", self.BON)[1]["tarif"]
+        self.assertEqual(self.req("POST", "/fournisseurs/enregistrer", self.BON)[0], 409)
+        marque = {k: t[k] for k in ("id", "version", "empreinte")}
+        self.tarif(**self.BON, **marque)
+        self.assertEqual(self.req("POST", "/fournisseurs/supprimer", marque)[0], 409)
+        self.assertEqual(self.req("POST", "/fournisseurs/enregistrer", {**self.BON, **marque})[0], 409)
 
 
 class Interface(unittest.TestCase):
@@ -563,6 +751,58 @@ class Ecran(Requetes):
                 carte.locator('[data-action="annonce"]').click()
                 page.locator("#at-annonce-texte").wait_for()
                 self.assertIn("réinitialisé et iCloud désactivé.", page.input_value("#at-annonce-texte"))
+                self.assertEqual(page.locator("#view-reparation img").count(), 0)
+            finally:
+                nav.close()
+        self.assertEqual(self.erreurs, [])
+
+    def test_edge_tarif_en_un_clic_et_reception(self):
+        from playwright.sync_api import sync_playwright
+
+        ident = self.deal()
+        with sync_playwright() as pw:
+            nav, page = self.page(pw)
+            try:
+                carte = page.locator('#at-liste [data-id="%d"]' % ident)
+                carte.wait_for()
+                page.click("#at-fournisseurs summary")
+                page.locator("#at-tf-modele option").nth(5).wait_for(state="attached")
+                page.select_option("#at-tf-modele", "iPhone 12")
+                page.select_option("#at-tf-type", "ecran_incell")
+                page.fill('#at-tf-form [name="fournisseur"]', PIEGE)
+                page.fill('#at-tf-form [name="prix"]', "41,05")
+                page.fill('#at-tf-form [name="delai"]', "2,5")
+                page.click("#at-tf-envoi")
+                page.locator("#at-tf-form output.bad").wait_for()
+                page.fill('#at-tf-form [name="delai"]', "3")
+                page.click("#at-tf-envoi")
+                ligne = page.locator("#at-tf-table tbody tr", has_text=PIEGE)
+                ligne.wait_for()
+
+                # Modifié ailleurs entre-temps : refus lisible, puis la version à jour repart.
+                ligne.get_by_text("Modifier").click()
+                t = F.payload_fournisseurs(self.root)["tarifs"][0]
+                self.tarif(**{**{k: t[k] for k in ("id", "version", "empreinte", "modele", "type", "fournisseur")}, "prix_cts": 1})
+                page.fill('#at-tf-form [name="prix"]', "39,05")
+                page.click("#at-tf-envoi")
+                page.locator("#at-tf-form output", has_text="modifié entre-temps").wait_for()
+                page.click("#at-tf-envoi")
+                page.locator("#at-tf-table tbody tr", has_text="39,05").wait_for()
+
+                carte.locator('[data-action="pieces"]').click()
+                page.locator("#at-tarifs .chip").click()
+                valeurs = {n: page.input_value(f'#at-form [name="{n}"]') for n in ("type", "etat", "cout", "fournisseur")}
+                self.assertEqual(valeurs, dict(type="ecran", etat="neuve_compatible", cout="39,05", fournisseur=PIEGE))
+                page.keyboard.press("Enter")
+                page.locator("#at-pieces li", has_text="39,05").get_by_text("Reçue ?", exact=True).click()
+                page.locator("#at-pieces li", has_text="reçue le").wait_for()
+                self.assertEqual(self.sql("SELECT cout_cts, recue_le=date FROM pieces_posees"), [(3905, 1)])
+                page.click("#at-close")
+                page.locator("#at-tf-table tbody tr", has_text="0 j réels (1 livraison)").wait_for()
+                supprimer = page.locator("#at-tf-table tbody tr button").nth(1)
+                supprimer.click()
+                supprimer.click()
+                page.locator("#at-tf-table .empty-row").wait_for()
                 self.assertEqual(page.locator("#view-reparation img").count(), 0)
             finally:
                 nav.close()

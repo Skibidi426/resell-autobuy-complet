@@ -1461,6 +1461,7 @@ if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
    ===================================================================== */
 const AT = {
   data: null, tel: null, annonce: null, site: 'vinted', occupe: false,
+  tarifs: [], tarif: null, // carnet des fournisseurs, tarif en cours de modification
   ecrits: new Map(), // id → dernière fiche écrite ici : une lecture partie avant ne la remplace pas
   qcAttente: new Map(), qcVol: null, qcEnvoi: null // coches rapides : à envoyer, en cours d'envoi, envoi en cours
 };
@@ -1562,13 +1563,25 @@ async function avancerAtelier(t, etape, bouton) {
   try { if (etape === 'en_vente' && await alerterQc(t)) bouton.disabled = false; else if (await ecrireAtelier('etape', t, { etape })) toast(t.titre + ' → ' + libelleAt('etapes', etape)); }
   catch (err) { toast(err.message); bouton.disabled = false; }
 }
+const jourFr = iso => (iso || '').split('-').reverse().join('/');
+/** Un clic à l'arrivée du colis : c'est lui qui donne le délai réel du fournisseur. */
+function boutonRecue(p) {
+  return h('button', { type: 'button', class: 'btn sm' + (p.recue_le ? ' on' : ''), 'aria-pressed': String(Boolean(p.recue_le)), title: p.recue_le ? 'Annuler la réception' : 'Pièce arrivée aujourd’hui', text: p.recue_le ? 'Reçue' : 'Reçue ?',
+    on: { click: async e => {
+      e.currentTarget.disabled = true;
+      try { if (await ecrireAtelier('piece/recue', AT.tel, { piece_id: p.id, recue: !p.recue_le })) chargerTarifs(); }
+      catch (err) { toast(err.message); }
+      dessinerPieces();
+    } } });
+}
 function dessinerPieces() {
   const t = AT.tel;
   $('at-titre').textContent = t.titre;
   $('at-etat').textContent = libelleAt('etapes', t.etape) + ' · coût de revient ' + euro(t.revient_cts) + (t.revient_reel ? '' : ' (estimé)');
   $('at-pieces').replaceChildren(t.pieces.length ? h('ul', { class: 'at-carnet' }, t.pieces.map(p => h('li', {},
-    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, (p.date || '').split('-').reverse().join('/'), p.note].filter(Boolean).join(' · ') })),
+    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, jourFr(p.date), p.recue_le ? 'reçue le ' + jourFr(p.recue_le) : '', p.note].filter(Boolean).join(' · ') })),
     h('span', { class: 'num', text: euro(p.cout_cts) }),
+    p.fournisseur ? boutonRecue(p) : null,
     boutonConfirm('Supprimer cette pièce', async () => {
       if (await ecrireAtelier('piece/supprimer', AT.tel, { piece_id: p.id })) { dessinerPieces(); toast('Pièce supprimée'); }
     })))) : empty('Carnet vide : note ici chaque pièce achetée pour ce téléphone.'));
@@ -1687,6 +1700,7 @@ function ouvrirAtelier(t, pan) {
   $('at-vente').hidden = pan !== 'vente';
   $('at-pan-annonce').hidden = pan !== 'annonce';
   for (const f of [$('at-form'), $('at-vente')]) { f.reset(); f.querySelector('output').textContent = ''; }
+  if (pan === 'pieces') { dessinerPuces(); chargerTarifs(); }
   if (!$('at-modal').open) $('at-modal').showModal();
   const champ = { pieces: 'at-type', vente: 'at-prix', alerte: 'at-alerte-controle' }[pan];
   if (champ) $(champ).focus();
@@ -1722,6 +1736,73 @@ $('at-etape').onchange = async () => {
   catch (err) { toast(err.message); }
   dessinerPieces();
 };
+/* Carnet des fournisseurs (/api/reparations/fournisseurs) : tarifs saisis à la main, rien n'est commandé. */
+async function chargerTarifs() {
+  let p;
+  try { p = await api('api/reparations/fournisseurs'); } catch (err) { toast('Tarifs illisibles : ' + err.message); return; }
+  AT.tarifs = p.tarifs;
+  if (AT.tarif) AT.tarif = p.tarifs.find(x => x.id === AT.tarif.id) || null;
+  libellerTarif();
+  for (const [id, liste] of [['at-tf-modele', p.modeles.map(m => ({ cle: m, libelle: m }))], ['at-tf-type', p.types], ['at-tf-qualite', p.qualites]]) {
+    if (!$(id).options.length) $(id).append(...liste.map(x => h('option', { value: x.cle, text: x.libelle })));
+  }
+  $('at-tf-sub').textContent = p.tarifs.length ? num(p.tarifs.length) + ' tarif(s)' : 'tes vrais prix, repris en un clic dans une pièce';
+  const tb = $('at-tf-table').querySelector('tbody');
+  if (!p.tarifs.length) emptyRow(tb, 6, 'Aucun tarif : ajoute les pièces que tu commandes le plus.');
+  else tb.replaceChildren(...p.tarifs.map(t => h('tr', { dataset: { tarif: String(t.id) } },
+    h('td', { class: 'title', text: t.modele }),
+    h('td', {}, t.libelle, h('small', { class: 'muted', text: ' ' + libelleAt('etats', t.qualite) })),
+    h('td', { text: t.fournisseur }),
+    h('td', { class: 'num', text: euro(t.prix_cts) }),
+    h('td', { text: delaiTarif(t) }),
+    h('td', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'btn ghost sm', title: 'Modifier ce tarif', on: { click: () => modifierTarif(t) } }, icon('edit'), 'Modifier'),
+      boutonConfirm('Supprimer ce tarif', async () => { await ecrireTarif('supprimer', { id: t.id, version: t.version, empreinte: t.empreinte }); toast('Tarif supprimé'); })))));
+  dessinerPuces();
+}
+const delaiTarif = t => t.delai_jours + ' j annoncés' + (t.delai_reel_jours === null ? '' : ' · ' + num(t.delai_reel_jours) + ' j réels (' + t.nb_livraisons + (t.nb_livraisons > 1 ? ' livraisons)' : ' livraison)'));
+const enEuros = cts => Math.floor(cts / 100) + ',' + String(cts % 100).padStart(2, '0');
+/** Tarifs du téléphone ouvert, le moins cher d'abord : un clic remplit la pièce, tout reste modifiable. */
+function dessinerPuces() {
+  if (!AT.tel) return;
+  const liste = AT.tarifs.filter(t => t.modele === AT.tel.modele).sort((a, b) => a.prix_cts - b.prix_cts);
+  $('at-tarifs').replaceChildren(...liste.map(t => h('button', { type: 'button', class: 'chip', dataset: { tarif: String(t.id) }, title: libelleAt('etats', t.qualite) + ' · ' + delaiTarif(t),
+    on: { click: () => {
+      const f = $('at-form').elements;
+      f.type.value = t.type_piece; f.etat.value = t.qualite; f.cout.value = enEuros(t.prix_cts); f.fournisseur.value = t.fournisseur;
+      $('at-form').querySelector('button.primary').focus();
+    } } }, t.libelle + ' · ' + t.fournisseur, h('b', { text: euro(t.prix_cts) }))));
+}
+async function ecrireTarif(route, champs) {
+  try { return await api('api/reparations/fournisseurs/' + route, champs); }
+  finally { await chargerTarifs(); }
+}
+function modifierTarif(t) {
+  const f = $('at-tf-form');
+  AT.tarif = t;
+  f.reset(); f.querySelector('output').textContent = '';
+  if (t) {
+    for (const k of ['modele', 'type', 'qualite', 'fournisseur']) f.elements[k].value = t[k];
+    f.elements.prix.value = enEuros(t.prix_cts); f.elements.delai.value = String(t.delai_jours);
+    f.elements.prix.focus();
+  }
+  libellerTarif();
+}
+function libellerTarif() {
+  $('at-tf-envoi').textContent = AT.tarif ? 'Enregistrer la modification' : 'Ajouter le tarif';
+  $('at-tf-annuler').hidden = !AT.tarif;
+}
+$('at-tf-annuler').onclick = () => modifierTarif(null);
+$('at-fournisseurs').ontoggle = () => { if ($('at-fournisseurs').open) chargerTarifs(); };
+envoiAtelier($('at-tf-form'), async d => {
+  const { prix, delai, ...champs } = d, t = AT.tarif;
+  if (!/^\d{1,3}$/.test(delai.trim())) throw Error('Délai invalide : un nombre entier de jours');
+  await ecrireTarif('enregistrer', { ...champs, prix_cts: centimesOffre(prix), delai_jours: Number(delai), ...(t ? { id: t.id, version: t.version, empreinte: t.empreinte } : {}) });
+  // Même modèle pour la ligne suivante : on saisit souvent plusieurs pièces d'affilée.
+  modifierTarif(null);
+  $('at-tf-modele').value = champs.modele;
+  toast(t ? 'Tarif modifié' : 'Tarif ajouté');
+});
 async function ouvrirAnnonce(t, bouton) {
   bouton.disabled = true;
   try { AT.annonce = await api('api/reparations/atelier/annonce?id=' + t.id); ouvrirAtelier(t, 'annonce'); dessinerAnnonce(); }

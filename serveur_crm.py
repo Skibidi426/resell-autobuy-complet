@@ -30,7 +30,9 @@ Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
 et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
 Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
 suit le même schéma. L'atelier (`/api/reparations/atelier`, `…/annonce`, POST `…/etape`,
-`…/piece`, `…/piece/supprimer`) est traité par `atelier_crm`.
+`…/piece`, `…/piece/supprimer`, `…/piece/recue`, `…/qc`) est traité par `atelier_crm`, les
+tarifs de pièces (`/api/reparations/fournisseurs`, POST `…/enregistrer`, `…/supprimer`)
+par `fournisseurs_pieces`.
 """
 from __future__ import annotations
 
@@ -884,6 +886,12 @@ def _routes_get(handler, chemin):
         payload = route_get(chemin, racine, handler.server.cfg, q)
         handler.reply(payload or {}, 200 if payload else 404)
         return True
+    if chemin.startswith("/api/reparations/fournisseurs"):
+        from fournisseurs_pieces import route_get
+
+        payload = route_get(chemin, racine)
+        handler.reply(payload or {}, 200 if payload else 404)
+        return True
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)
         return True
@@ -978,6 +986,12 @@ def _routes_post(handler, chemin, data):
         from atelier_crm import route_post
 
         payload = route_post(chemin, data, handler.server.root, handler.server.cfg)
+        handler.reply(payload or {}, 200 if payload else 404)
+        return True
+    if chemin.startswith("/api/reparations/fournisseurs"):
+        from fournisseurs_pieces import route_post
+
+        payload = route_post(chemin, data, handler.server.root)
         handler.reply(payload or {}, 200 if payload else 404)
         return True
     if chemin.startswith("/api/reparations/"):

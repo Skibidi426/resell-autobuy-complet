@@ -502,6 +502,29 @@ def retirer_piece(root, data, cfg=None, maintenant=None):
     return _ecrire(root, cfg, data, action, maintenant)
 
 
+def recevoir_piece(root, data, cfg=None, maintenant=None):
+    """POST …/atelier/piece/recue. Date de réception, ou son annulation (``recue`` faux)."""
+
+    def action(db, item, pieces, maintenant):
+        piece_id, recue = _ident(data.get("piece_id"), "Pièce"), data.get("recue")
+        if type(recue) is not bool:
+            raise ValueError("Réception invalide")
+        piece = next((p for p in pieces if p["id"] == piece_id), None)
+        if piece is None:
+            raise _erreur("Pièce introuvable", 404)
+        jour = None
+        if recue:
+            jour = _jour(data.get("date"), maintenant)
+            if jour < (piece["date"] or ""):
+                raise ValueError("Réception avant la commande : corrige la date")
+            if jour > date.fromtimestamp(maintenant).isoformat():
+                raise ValueError("Réception dans le futur : corrige la date")
+        db.execute("UPDATE pieces_posees SET recue_le=? WHERE id=? AND deal_id=?", (jour, piece_id, item["id"]))
+        return {}
+
+    return _ecrire(root, cfg, data, action, maintenant)
+
+
 def noter_qc(root, data, cfg=None, maintenant=None):
     """POST …/atelier/qc. ``points`` : vrai = validé, faux = défaut, null = non contrôlé.
 
@@ -748,6 +771,7 @@ _POST = {
     "/api/reparations/atelier/etape": changer_etape,
     "/api/reparations/atelier/piece": ajouter_piece,
     "/api/reparations/atelier/piece/supprimer": retirer_piece,
+    "/api/reparations/atelier/piece/recue": recevoir_piece,
     "/api/reparations/atelier/qc": noter_qc,
 }
 

@@ -544,6 +544,12 @@ svg .spark-area { fill: var(--series-1); opacity: .10; }
 #at-prix-info p.bad { font-weight: 550; color: var(--bad-tx); }
 #at-prix-info p.warn { color: var(--warn-tx); }
 #at-form { margin-bottom: 14px; }
+#at-tarifs { margin-bottom: 12px; }
+#at-fournisseurs { padding: 12px 20px 16px; border-top: 1px solid var(--border); }
+#at-fournisseurs summary { font-weight: 600; cursor: pointer; }
+#at-fournisseurs summary .muted { margin-left: 6px; font-weight: 400; }
+#at-fournisseurs .table-wrap { margin: 10px 0 14px; }
+#at-tf-form .at-actions { margin-top: 12px; }
 #at-form .at-actions, #at-vente .at-actions { margin-top: 12px; }
 #at-pan-annonce:not([hidden]) { display: grid; gap: 12px; }
 .at-qc-tete { margin: 0 0 6px; font-size: 12.5px; }
