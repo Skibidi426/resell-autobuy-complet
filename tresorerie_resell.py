@@ -195,13 +195,32 @@ def _vendu_clos(item):
 
 def resume_tresorerie(root, cfg=None, maintenant=None):
     """GET /api/tresorerie/resume : bilan en centimes entiers, libellés compris."""
+    return _calculer_resume(root, cfg, maintenant, *_charger(root))
+
+
+def resume_rotation(root, cfg=None, maintenant=None):
+    """Le détail des niches et le disponible reposent sur le même inventaire."""
+    from rotation_crm import rotation
+
+    deals, carnets = _charger(root)
+    resume = _calculer_resume(root, cfg, maintenant, deals, carnets)
+    couts = {d["id"]: _cout_stock_cts(d, carnets.get(d["id"])) for d in deals}
+    resultat = rotation(deals, resume["genere_at"], couts=couts)
+    resultat["tresorerie"] = {cle: resume[cle] for cle in (
+        "capital_initial_cts", "reserve_securite_cts", "cash_disponible_cts",
+        "cash_en_transit_cts", "immobilise_total_cts", "budget_prochain_achat_cts",
+        "nb_vendus_sans_prix", "source_reglages",
+    )}
+    return resultat
+
+
+def _calculer_resume(root, cfg, maintenant, deals, carnets):
     maintenant = time.time() if maintenant is None else float(maintenant)
     reglages = lire_reglages(root)
     try:
         taux = float(resoudre_taux_urssaf(root=root, cfg=cfg) or 0)
     except Exception:
         taux = 0.0
-    deals, carnets = _charger(root)
 
     ventes_nettes = encaisse = cotis_total = 0
     atelier = en_vente = ram = sav = depenses_stock = 0

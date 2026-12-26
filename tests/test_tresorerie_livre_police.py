@@ -64,6 +64,18 @@ class Calcul(Base):
         _deal(self.root, titre="iPhone annulé", prix_achat_cts=9999, statut="annule")
         return atelier
 
+    def test_rotation_carnet_rembourse_et_vente_sans_prix(self):
+        ident = _deal(self.root, titre="iPhone 12", prix_achat_cts=8000, cout_reparation_cts=3500)
+        _piece(self.root, ident, 2000, etat_sav="rembourse", rembourse=500)
+        _deal(self.root, niche="ddr4", titre="DDR4", statut="vendu", prix_achat_cts=1000)
+        r = T.resume_rotation(self.root)
+        t = r["tresorerie"]
+        self.assertEqual({x["niche"]: x["stock"] for x in r["bilan"]}, {"iphone": 9500, "ddr4": 1000})
+        self.assertEqual(t["nb_vendus_sans_prix"], 1)
+        self.assertEqual(t["immobilise_total_cts"], 10500)
+        self.assertEqual(t["cash_disponible_cts"], 12500)
+        self.assertEqual(r["argus"], [])
+
     def test_cash_libre_et_immobilise_exacts(self):
         self._scenario()
         r = T.resume_tresorerie(self.root, cfg={})
