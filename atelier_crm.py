@@ -82,7 +82,7 @@ _TITRE_PIECE = {"ecran": "écran neuf", "batterie": "batterie neuve"}
 # Seuls textes que le contrôle qualité peut ajouter à l'annonce : des constantes.
 _QC_BON = {
     "true_tone": "True Tone OK",
-    "biometrie": "Face ID OK",
+    "biometrie": "Face ID / Touch ID OK",
     "tactile": "écran et tactile OK",
     "batterie": "batterie OK",
     "cameras": "caméras avant et arrière OK",
@@ -94,7 +94,7 @@ _QC_BON = {
 }
 _QC_DEFAUT = {
     "true_tone": "True Tone absent",
-    "biometrie": "Face ID hors service",
+    "biometrie": "Face ID / Touch ID hors service",
     "tactile": "défaut d'écran ou de tactile",
     "batterie": "batterie à remplacer",
     "cameras": "défaut sur une caméra",
@@ -678,18 +678,23 @@ def annonce(root, ident, cfg=None):
     batterie_posee = max((p["created_at"] for p in pieces if p["type"] == "batterie"), default=0)
     diag_batterie_at = _horodatage(diag["controle_at"]) if diag else 0.0
     mesure = vue["qc"]["points"]["batterie"]
+    sante = None
     if (
         mesure["valeur"] is not None
         and mesure["etat"] != "a_revoir"
         and (mesure["controle_at"] >= diag_batterie_at or diag_batterie_at < batterie_posee)
     ):
-        details.append(f"Santé de la batterie : {int(mesure['valeur'])} %")
+        sante = int(mesure["valeur"])
     elif diag and diag.get("batterie_pct") and diag_batterie_at >= batterie_posee:
-        details.append(f"Santé de la batterie : {int(diag['batterie_pct'])} %")
+        sante = int(diag["batterie_pct"])
     elif diag and batterie_posee:
         a_confirmer.append("santé de la batterie (changée depuis le dernier contrôle)")
     else:
         a_confirmer.append("santé de la batterie (aucun contrôle enregistré)")
+    batterie_ko = points["batterie"]["etat"] == "defaut" if "batterie" in points else reste.get("batterie_ok") is False
+    if sante is not None:
+        # Le défaut se lit avec le pourcentage, pas plusieurs lignes plus bas.
+        details.append(f"Santé de la batterie : {sante} %" + (", " + _QC_DEFAUT["batterie"] if batterie_ko else ""))
     if controle:
         details.append(f"État extérieur : {_COSMETIQUE.get(controle['etat_cosmetique'], 'à préciser')}")
         if reste.get("icloud_off"):
@@ -697,7 +702,7 @@ def annonce(root, ident, cfg=None):
     else:
         a_confirmer.append("état extérieur")
     bons = [
-        "Face ID / Touch ID OK" if cle == "biometrie" and not modele else _QC_BON[cle]
+        _QC_BON[cle]
         for cle, p in points.items()
         # La santé en % est déjà écrite plus haut.
         if p["etat"] == "valide" and not (cle == "batterie" and p["valeur"] is not None)
@@ -713,16 +718,14 @@ def annonce(root, ident, cfg=None):
         details += [f"- {TYPES_PIECES[t]} : pièce {ETATS_PIECES[e]}" for t, e in posees]
     else:
         a_confirmer.append("pièces remplacées (carnet vide)")
-    rates = [
-        "Face ID / Touch ID hors service" if cle == "biometrie" and not modele else _QC_DEFAUT[cle]
-        for cle, p in points.items()
-        if p["etat"] == "defaut"
-    ]
+    rates = [_QC_DEFAUT[cle] for cle, p in points.items() if p["etat"] == "defaut"]
     rates += [
         DEFAUTS_ANNONCE.get(cle) or f"{LIBELLES_POINTS[cle]} : non conforme"
         for cle, bon in reste.items()
         if not bon and (cle in DEFAUTS_ANNONCE or cle in POINTS_BLOQUANTS)
     ]
+    if sante is not None:
+        rates = [r for r in rates if r != _QC_DEFAUT["batterie"]]
     if rates:
         details.append("À savoir : " + ", ".join(rates))
 

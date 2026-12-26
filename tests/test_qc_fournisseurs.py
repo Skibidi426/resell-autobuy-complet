@@ -316,32 +316,58 @@ class Annonce(Base):
         self.etape(ident, "teste")
         self.assertNotIn("Contrôlé avant vente", self.annonce(ident)["vinted"]["description"])
         self.qc(ident, dict(icloud=True, charge=True, biometrie=True))
-        self.assertIn("Contrôlé avant vente : Face ID OK, charge OK, réinitialisé et iCloud désactivé.", self.lignes(ident))
+        self.assertIn("Contrôlé avant vente : Face ID / Touch ID OK, charge OK, réinitialisé et iCloud désactivé.", self.lignes(ident))
         self.assertIn("écran et tactile", self.annonce(ident)["a_confirmer"])
         self.qc(ident, TOUT_BON, batterie_pct=91)
         a = self.annonce(ident)
         for texte in (a["vinted"]["description"], a["leboncoin"]["description"]):
             self.assertIn(
-                "Contrôlé avant vente : True Tone OK, Face ID OK, écran et tactile OK, caméras avant et arrière OK, "
+                "Contrôlé avant vente : True Tone OK, Face ID / Touch ID OK, écran et tactile OK, caméras avant et arrière OK, "
                 "micros et haut-parleurs OK, Wi-Fi, réseau mobile et Bluetooth OK, charge OK, boutons OK, "
                 "réinitialisé et iCloud désactivé.", texte)
             self.assertIn("Santé de la batterie : 91 %", texte)
             self.assertNotIn("débloqué", texte)
         self.assertEqual([x for x in a["a_confirmer"] if x not in ("état extérieur", "pièces remplacées (carnet vide)")], [])
 
-    def test_modele_inconnu_ne_promet_pas_face_id(self):
-        ident = self.deal(titre="iPhone SE")
+    def test_biometrie_neutre_quel_que_soit_le_modele(self):
+        # Le modèle peut venir des notes : un SE repris contre un iPhone 12 n'a pas Face ID.
+        for titre, notes in (("iPhone 13", ""), ("iPhone SE", ""), ("iPhone 8", ""), ("iPhone SE", "repris contre un iPhone 12")):
+            with self.subTest(titre=titre, notes=notes):
+                ident = self.deal(titre=titre, notes=notes)
+                self.etape(ident, "teste")
+                self.qc(ident, dict(biometrie=True))
+                self.assertIn("Contrôlé avant vente : Face ID / Touch ID OK.", self.lignes(ident))
+                self.qc(ident, dict(biometrie=False))
+                self.assertIn("À savoir : Face ID / Touch ID hors service", self.lignes(ident))
+
+    def test_defaut_de_batterie_dit_avec_le_pourcentage(self):
+        cas = (
+            ("mesure du contrôle qualité", dict(batterie=False), dict(batterie_pct=71), None, 71),
+            ("ancienne mesure du diagnostic", dict(batterie=False), {}, {}, 87),
+            ("diagnostic seul", dict(charge=True), {}, dict(echecs=("batterie_ok",), batterie_pct=70), 70),
+        )
+        for nom, points, pct, diagnostic, attendu in cas:
+            with self.subTest(nom=nom):
+                ident, t0 = self.deal(), time.time()
+                self.etape(ident, "teste")
+                if diagnostic is not None:
+                    self.controle(ident, maintenant=t0 + 1, **diagnostic)
+                self.qc(ident, points, maintenant=t0 + 5, **pct)
+                texte = self.annonce(ident)["vinted"]["description"]
+                self.assertIn(f"Santé de la batterie : {attendu} %, batterie à remplacer\n", texte)
+                self.assertEqual(texte.count("batterie à remplacer"), 1)
+        ident = self.deal()
         self.etape(ident, "teste")
-        self.qc(ident, dict(biometrie=True))
-        self.assertIn("Contrôlé avant vente : Face ID / Touch ID OK.", self.lignes(ident))
+        self.qc(ident, dict(batterie=False))
+        self.assertIn("À savoir : batterie à remplacer", self.lignes(ident))
 
     def test_defauts_dits_et_jamais_vantes(self):
         ident = self.deal()
         self.etape(ident, "teste")
         self.qc(ident, {**TOUT_BON, "biometrie": False, "icloud": False})
         a = self.annonce(ident)
-        self.assertIn("À savoir : Face ID hors service, iCloud encore actif", self.lignes(ident))
-        self.assertNotIn("Face ID OK", a["vinted"]["description"])
+        self.assertIn("À savoir : Face ID / Touch ID hors service, iCloud encore actif", self.lignes(ident))
+        self.assertNotIn("Touch ID OK", a["vinted"]["description"])
         self.assertNotIn("iCloud désactivé", a["vinted"]["description"])
         self.assertNotIn("testé", a["vinted"]["titre"])
         self.assertIn("ne publie pas", a["alerte"])
@@ -751,6 +777,26 @@ class Ecran(Requetes):
                 carte.locator('[data-action="annonce"]').click()
                 page.locator("#at-annonce-texte").wait_for()
                 self.assertIn("réinitialisé et iCloud désactivé.", page.input_value("#at-annonce-texte"))
+                page.click("#at-close")
+
+                # Vente directe : l'avertissement se voit au-dessus du prix, et seulement s'il manque un point.
+                page.locator('#at-liste [data-id="%d"] [data-action="suite"]' % autre).click()
+                attention = page.locator("#at-vente-qc")
+                attention.wait_for(state="visible")
+                self.assertIn("iCloud non vérifié", attention.inner_text())
+                self.assertIn("QC critique incomplet : Tactile et affichage, Charge et connecteur.", attention.inner_text())
+                self.assertLess(attention.bounding_box()["y"], page.locator("#at-prix").bounding_box()["y"])
+                self.assertTrue(page.is_enabled("#at-vente button.primary"), "non bloquant")
+                page.click("#at-close")
+                self.qc(autre, dict(icloud=True, tactile=True))
+                page.click('button.nav[data-view="reparation"]')
+                page.locator('#at-liste [data-id="%d"] [data-qc="manque"]' % autre, has_text="QC critique incomplet").wait_for()
+                page.locator('#at-liste [data-id="%d"] [data-action="suite"]' % autre).click()
+                self.assertEqual(attention.inner_text(), "QC critique incomplet : Charge et connecteur.")
+                page.click("#at-close")
+                carte.locator('[data-action="suite"]').click()
+                page.locator("#at-prix").wait_for()
+                self.assertFalse(attention.is_visible())
                 self.assertEqual(page.locator("#view-reparation img").count(), 0)
             finally:
                 nav.close()

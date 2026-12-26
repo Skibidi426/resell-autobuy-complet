@@ -1694,8 +1694,10 @@ function ouvrirAtelier(t, pan) {
   if (pan === 'alerte') dessinerAlerte();
   $('at-pan-qc').hidden = pan !== 'qc';
   $('at-pan-alerte').hidden = pan !== 'alerte';
-  $('at-vente-qc').hidden = !t.qc.critiques_manquants.length;
-  $('at-vente-qc').textContent = 'Points critiques non validés : ' + t.qc.critiques_manquants.map(nomQc).join(', ');
+  const manquants = t.qc.critiques_manquants, autres = manquants.filter(c => c !== 'icloud').map(nomQc).join(', ');
+  $('at-vente-qc').hidden = !manquants.length;
+  $('at-vente-qc').textContent = [manquants.includes('icloud') ? 'iCloud non vérifié : l’acheteur pourrait recevoir un téléphone bloqué.' : '',
+    autres ? 'QC critique incomplet : ' + autres + '.' : ''].filter(Boolean).join(' ');
   $('at-pan-pieces').hidden = pan !== 'pieces';
   $('at-vente').hidden = pan !== 'vente';
   $('at-pan-annonce').hidden = pan !== 'annonce';
