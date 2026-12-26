@@ -710,7 +710,17 @@
       </form>
       <label class="field"><span>Corriger l'étape</span><select id="at-etape"></select></label>
     </div>
+    <div id="at-pan-qc">
+      <p class="at-qc-tete"><b id="at-qc-score"></b> <span class="muted">Un clic note le point, un second clic sur le même bouton l'annule.</span></p>
+      <div id="at-qc-points"></div>
+    </div>
+    <div id="at-pan-alerte">
+      <div id="at-alerte-points" role="alert"></div>
+      <label class="check" id="at-alerte-icloud-bloc"><input type="checkbox" id="at-alerte-icloud"> Je mets en vente sans avoir vérifié qu'iCloud est désactivé</label>
+      <div class="at-actions"><button type="button" class="btn primary" id="at-alerte-controle">Faire le contrôle</button><button type="button" class="btn danger-soft" id="at-alerte-forcer">Mettre en vente quand même</button><output id="at-alerte-erreur"></output></div>
+    </div>
     <form id="at-vente" autocomplete="off">
+      <p class="at-attention" id="at-vente-qc"></p>
       <label class="field"><span>Prix de vente encaissé (€)</span><input name="prix" id="at-prix" inputmode="decimal" required placeholder="189"></label>
       <div class="at-actions"><button class="btn primary">Marquer vendu</button><output></output></div>
     </form>

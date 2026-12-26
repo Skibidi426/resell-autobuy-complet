@@ -546,6 +546,20 @@ svg .spark-area { fill: var(--series-1); opacity: .10; }
 #at-form { margin-bottom: 14px; }
 #at-form .at-actions, #at-vente .at-actions { margin-top: 12px; }
 #at-pan-annonce:not([hidden]) { display: grid; gap: 12px; }
+.at-qc-tete { margin: 0 0 6px; font-size: 12.5px; }
+.at-qc-tete b { margin-right: 6px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.at-qc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 0; border-bottom: 1px dashed var(--border); }
+.at-qc-choix { display: flex; gap: 8px; }
+.at-qc > div:first-child { display: flex; flex: 1 1 120px; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.at-qc label { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.at-qc input { width: 58px; }
+.at-qc .btn { min-width: 58px; justify-content: center; }
+.at-qc .btn.bon[aria-pressed=true] { background: var(--ok-bg); border-color: var(--ok); color: var(--ok-tx); }
+.at-qc .btn.mauvais[aria-pressed=true] { background: var(--bad-bg); border-color: var(--bad); color: var(--bad-tx); }
+#at-pan-alerte:not([hidden]) { display: grid; gap: 14px; }
+#at-alerte-points { padding: 12px 14px; border-radius: var(--r); background: var(--bad-bg); color: var(--bad-tx); }
+#at-alerte-points ul { margin: 6px 0 0; padding-left: 18px; }
+.at-attention { margin: 0 0 10px; font-size: 12.5px; font-weight: 550; color: var(--bad-tx); }
 
 /* ---------- Onglet Réparation ---------- */
 .rp-pannes { display: flex; flex-wrap: wrap; gap: 4px; }
