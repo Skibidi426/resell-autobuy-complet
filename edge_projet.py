@@ -32,7 +32,6 @@ async def ouvrir(headless=False):
             "--no-first-run",
             "--no-default-browser-check",
             "--start-maximized",
-            "--disable-blink-features=AutomationControlled",
         ],
     )
     page = ctx.pages[0] if ctx.pages else await ctx.new_page()
