@@ -904,6 +904,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     except Exception:
         pass
     try:
+        from recap_reparation import enregistrer_commande_annonce
+
+        enregistrer_commande_annonce(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
+    try:
         from assistant_nego import enregistrer_commande_nego
 
         enregistrer_commande_nego(client, owner_getter, root_getter, cfg_getter, guild)

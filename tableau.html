@@ -861,6 +861,10 @@
       <label class="field"><span>Prix de vente encaissé (€)</span><input name="prix" id="at-prix" inputmode="decimal" required placeholder="189"></label>
       <div class="at-actions"><button class="btn primary">Marquer vendu</button><output></output></div>
     </form>
+    <details id="at-annonce-complete" class="at-annonce-complete" hidden>
+      <summary>Préparer l'annonce (Vinted / LBC)</summary>
+      <div id="at-ac-contenu" class="at-ac-contenu" aria-live="polite"></div>
+    </details>
     <div id="at-pan-annonce">
       <div class="segmented seg-full" id="at-site" role="group" aria-label="Site de vente"><button type="button" data-site="vinted" class="on">Vinted</button><button type="button" data-site="leboncoin">Leboncoin</button></div>
       <div id="at-prix-info"></div>
