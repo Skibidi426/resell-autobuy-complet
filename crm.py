@@ -218,14 +218,14 @@ def _ident_inventaire(ident):
         n = ident
     elif (
         isinstance(ident, str)
-        and len(ident.strip()) <= 18
+        and len(ident.strip()) <= 19
         and ident.strip().isascii()
         and ident.strip().isdigit()
     ):
         n = int(ident.strip())
     else:
         raise _erreur_deal("Identifiant invalide", 400)
-    if n <= 0:
+    if not 0 < n < 2**63:
         raise _erreur_deal("Identifiant invalide", 400)
     return n
 

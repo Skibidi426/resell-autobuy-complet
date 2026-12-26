@@ -175,7 +175,7 @@ class CrmSqlite(unittest.TestCase):
                 self.assertEqual(crm.lister_inventaire(self.root), avant)
 
         # Un booléen identifiant vaut 1 pour int() : ne doit jamais viser le deal #1.
-        for mauvais_id in (True, False, None, 0, -1, 1.5, "abc", "1.5", ""):
+        for mauvais_id in (True, False, None, 0, -1, 1.5, "abc", "1.5", "", 2**63, str(2**63)):
             with self.subTest(ident=mauvais_id):
                 with self.assertRaises(ValueError) as ctx:
                     crm.modifier_inventaire(self.root, mauvais_id, dict(notes="pirate"))

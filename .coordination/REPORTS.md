@@ -8,3 +8,4 @@ Go (`opencode-go/kimi-k3.2-flash`) : deux envois confirmés.
 - LBC01 : `087e269`, 114 tests annoncés. Revue du diff : normalisation des champs vendeur, types et doublons ; aucun changement du transport. Intégration de contrôle `8e79157`.
 - Décision LBC01 : accepté après revue et 118 tests réussis, dont le double import et les filtres Edge. Le format réel du site reste hors validation.
 - PERF01 : lancement confirmé `ses_d4cc92db1ffeKXKU2nxu551y3x`.
+- CRM01 : `f1f1004` intégré en `00bdd66`. Accepté après contrôle des éditions, versions et erreurs, complément Lead pour borner les identifiants à l’entier SQLite positif, 45 tests verts.
