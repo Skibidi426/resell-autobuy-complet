@@ -1440,20 +1440,27 @@ def pieces_a_commander_depuis_fiches(fiches, root=None):
 
     Seules les fiches du stock atelier (téléphones achetés) comptent, pas les
     annonces pas encore achetées. Un donneur de pièces n'est pas réparé : il
-    n'ajoute aucun besoin.
+    n'ajoute aucun besoin. Un téléphone testé ou en vente non plus, ni une pièce
+    déjà notée dans son carnet d'atelier.
     """
+    from atelier_crm import pieces_deja_prevues
     from stock_pieces import liste_pieces_a_commander
 
     besoins = []
+    prevues = pieces_deja_prevues(root)
     for fiche in fiches or []:
         if fiche.get("source") != "stock" or fiche.get("historique"):
             continue
         donneur = fiche.get("donneur") or {}
         if donneur.get("classe") in ("donneur", "a_verifier"):
             continue
+        carnet = prevues.get(fiche.get("id"), ())
+        if fiche.get("statut") == "en_vente" or carnet is None:
+            continue
         for detail in fiche.get("pieces") or []:
             piece = detail.get("piece")
-            if not piece:
+            # Le stock distingue écran LCD et OLED, pas le carnet.
+            if not piece or ("ecran" if piece.startswith("ecran_") else piece) in carnet:
                 continue
             besoins.append((fiche.get("modele"), piece))
     return liste_pieces_a_commander(besoins, root=root)

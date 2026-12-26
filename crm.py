@@ -39,7 +39,14 @@ SCHEMA = {
         prix_achat_cts INTEGER, frais_vinted_cts INTEGER,
         cout_reparation_cts INTEGER, prix_revente_estime_cts INTEGER,
         prix_revente_reel_cts INTEGER, statut TEXT, notes TEXT,
-        created_at REAL, updated_at REAL, vendu_at REAL)""",
+        created_at REAL, updated_at REAL, vendu_at REAL,
+        etape TEXT, etape_at REAL, cout_estime_cts INTEGER, version INTEGER)""",
+    # Carnet de l'atelier : pièces réellement achetées, par téléphone (atelier_crm).
+    "pieces_posees": """CREATE TABLE IF NOT EXISTS pieces_posees(
+        id INTEGER PRIMARY KEY,
+        deal_id INTEGER NOT NULL, type TEXT NOT NULL, etat TEXT NOT NULL,
+        fournisseur TEXT, cout_cts INTEGER NOT NULL, note TEXT, date TEXT,
+        created_at REAL)""",
     "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
         id INTEGER PRIMARY KEY,
         niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
@@ -58,6 +65,17 @@ SCHEMA = {
         url TEXT, detection_ms REAL, checkout_ms REAL, total_ms REAL,
         niche TEXT, statut TEXT, raison TEXT, ts REAL)""",
 }
+INDEX = {
+    "idx_pieces_posees_deal_id": """CREATE INDEX IF NOT EXISTS idx_pieces_posees_deal_id
+        ON pieces_posees(deal_id)""",
+}
+# Colonnes ajoutées après coup : une base plus ancienne les reçoit vides, sans réécriture.
+COLONNES = dict(
+    inventaire=dict(
+        vendu_at="REAL", etape="TEXT", etape_at="REAL",
+        cout_estime_cts="INTEGER", version="INTEGER",
+    )
+)
 
 
 @contextmanager
@@ -66,7 +84,7 @@ def database(root, timeout=5):
     root.mkdir(exist_ok=True, parents=True)
     with closing(sqlite3.connect(root / "crm.sqlite", timeout=timeout)) as db, db:
         db.row_factory = sqlite3.Row
-        preparer_schema(db, SCHEMA, dict(inventaire=dict(vendu_at="REAL")))
+        preparer_schema(db, {**SCHEMA, **INDEX}, COLONNES)
         yield db
 
 
@@ -175,8 +193,39 @@ def ajouter_inventaire(root, data):
             ),
         )
         ident = cur.lastrowid
+        # SQLite réutilise l'id d'un deal supprimé : une ancienne version du CRM a pu
+        # y laisser des pièces, le nouveau deal n'en hérite jamais.
+        db.execute("DELETE FROM pieces_posees WHERE deal_id=?", (ident,))
         row = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
     return enrichir_deal(_row(row))
+
+
+def ecrire_deal(db, actuel, propre, maintenant):
+    """Seule écriture d'un deal existant : dates, étape d'atelier et version suivent.
+
+    À appeler sous ``BEGIN IMMEDIATE``, avec la ligne ``actuel`` relue sous ce verrou.
+    Un changement de statut efface l'étape d'atelier, sauf si ``propre`` en donne une :
+    le statut l'emporte donc toujours, d'où que vienne le changement.
+    """
+    champs = dict(propre)
+    statut = champs.get("statut", actuel["statut"])
+    if statut != actuel["statut"]:
+        champs.setdefault("etape", None)
+        champs["etape_at"] = maintenant
+    # Date de la vente, à part : corriger une note plus tard ne doit pas
+    # déplacer la vente dans un autre mois de déclaration.
+    champs["vendu_at"] = None
+    if statut == "vendu":
+        deja = actuel["statut"] == "vendu"
+        champs["vendu_at"] = (actuel["vendu_at"] or actuel["updated_at"]) if deja else maintenant
+    champs["updated_at"] = maintenant
+    champs["version"] = int(actuel["version"] or 0) + 1
+    ident = int(actuel["id"])
+    db.execute(
+        f"UPDATE inventaire SET {', '.join(f'{cle}=?' for cle in champs)} WHERE id=?",
+        [*champs.values(), ident],
+    )
+    return db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
 
 
 def modifier_inventaire(root, ident, data):
@@ -184,34 +233,29 @@ def modifier_inventaire(root, ident, data):
     if not propre:
         raise ValueError("Aucun champ")
     with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
         actuel = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
         if not actuel:
             raise ValueError("Deal introuvable")
-        champs = []
-        valeurs = []
-        for cle, valeur in propre.items():
-            champs.append(f"{cle}=?")
-            valeurs.append(valeur)
-        maintenant = _maintenant()
-        # Date de la vente, à part : corriger une note plus tard ne doit pas
-        # déplacer la vente dans un autre mois de déclaration.
-        vendu_at = None
-        if propre.get("statut", actuel["statut"]) == "vendu":
-            deja = actuel["statut"] == "vendu"
-            vendu_at = (actuel["vendu_at"] or actuel["updated_at"]) if deja else maintenant
-        champs += ["vendu_at=?", "updated_at=?"]
-        valeurs += [vendu_at, maintenant]
-        valeurs.append(int(ident))
-        db.execute(f"UPDATE inventaire SET {', '.join(champs)} WHERE id=?", valeurs)
-        row = db.execute("SELECT * FROM inventaire WHERE id=?", (int(ident),)).fetchone()
+        cout = propre.get("cout_reparation_cts")
+        if (
+            "cout_reparation_cts" in propre
+            and cout != actuel["cout_reparation_cts"]
+            and db.execute("SELECT 1 FROM pieces_posees WHERE deal_id=?", (int(ident),)).fetchone()
+        ):
+            raise ValueError("Coût de réparation calculé par le carnet de pièces : modifie les pièces")
+        row = ecrire_deal(db, actuel, propre, _maintenant())
     return enrichir_deal(_row(row))
 
 
 def supprimer_inventaire(root, ident):
     with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
         cur = db.execute("DELETE FROM inventaire WHERE id=?", (int(ident),))
         if cur.rowcount != 1:
             raise ValueError("Deal introuvable")
+        # Même transaction : SQLite peut redonner cet id au prochain deal.
+        db.execute("DELETE FROM pieces_posees WHERE deal_id=?", (int(ident),))
     return {"deleted": True, "id": int(ident)}
 
 

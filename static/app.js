@@ -154,7 +154,7 @@ async function envoyer(path, data, method, delai) {
   const r = await fetch('/' + path, opt);
   const ct = r.headers.get('Content-Type') || '';
   const x = ct.includes('json') ? await r.json() : await r.text();
-  if (!r.ok) throw Error((x && x.error) || 'Service indisponible');
+  if (!r.ok) throw Object.assign(Error((x && x.error) || 'Service indisponible'), { status: r.status });
   return x;
 }
 function values(f) { return { ...Object.fromEntries(new FormData(f)), disponible: f.elements.disponible.checked }; }
@@ -1296,7 +1296,11 @@ function queryReparation() {
   return q.toString();
 }
 async function loadReparation() {
-  const data = await api('api/reparations/opportunites?' + queryReparation());
+  // L'atelier s'affiche dès qu'il est lu, sans attendre l'analyse des annonces.
+  const [data] = await settle([
+    api('api/reparations/opportunites?' + queryReparation()), api('api/reparations/atelier').then(renderAtelier)
+  ], 'reparation');
+  if (!data) return;
   renderReparation(data);
   if (!RP.pret) preparerSimulateur(data);
   simulerReparation();
@@ -1453,6 +1457,171 @@ document.querySelectorAll('#rp-source button').forEach(b => b.onclick = () => {
 if ($('rp-sim-modele')) $('rp-sim-modele').onchange = simulerReparation;
 if ($('rp-sim-achat')) $('rp-sim-achat').oninput = simulerReparation;
 if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
+
+/* =====================================================================
+   Atelier : étapes, carnet de pièces, vente et annonce (/api/reparations/atelier)
+   ===================================================================== */
+const AT = { data: null, tel: null, annonce: null, site: 'vinted', occupe: false };
+const libelleAt = (liste, cle) => (((AT.data || {})[liste] || []).find(x => x.cle === cle) || {}).libelle || cle;
+const VENTE_AT = { reelle: 'vente réelle', estimee: 'vente estimée', cote: 'vente estimée, cote prudente', manquante: 'prix de vente à saisir' };
+function etapeSuivante(t) {
+  const cles = AT.data.etapes.map(e => e.cle);
+  return cles[cles.indexOf(t.etape) + 1] || '';
+}
+function chiffreAt(label, valeur, aide, cls) {
+  return h('div', {}, h('span', { text: label }), h('b', { class: cls || '', text: valeur }), h('small', { class: 'muted', text: aide }));
+}
+function chiffresAtelier(t) {
+  const ecart = t.ecart_cts;
+  return h('div', { class: 'at-chiffres' },
+    chiffreAt('Coût de revient ' + (t.revient_reel ? 'réel' : 'estimé'), euro(t.revient_cts),
+      t.revient_reel ? 'pièces ' + euro(t.pieces_cts) : 'aucune pièce au carnet'),
+    chiffreAt('Coût estimé', t.revient_estime_cts === null ? '—' : euro(t.revient_estime_cts),
+      ecart === null ? 'écart connu dès la première pièce' : ecart ? 'écart ' + signe(ecart) : 'aucun écart', ecart > 0 ? 'neg' : ''),
+    chiffreAt('Marge nette' + (t.revient_reel && t.source_vente === 'reelle' ? ' réelle' : ' estimée'),
+      t.marge_nette_cts === null ? '—' : signe(t.marge_nette_cts),
+      (VENTE_AT[t.source_vente] || 'prix de vente inconnu') + (t.vente_cts === null ? '' : ' ' + euro(t.vente_cts)) + ' · URSSAF ' + pct(AT.data.taux_urssaf * 100),
+      tone(t.marge_nette_cts)));
+}
+function ligneAtelier(t) {
+  const rang = AT.data.etapes.findIndex(e => e.cle === t.etape), suite = etapeSuivante(t);
+  const sansPrix = t.source_vente === 'manquante';
+  return h('article', { class: 'at-tel' + (t.bloque ? ' bloque' : ''), dataset: { id: String(t.id) } },
+    h('div', { class: 'at-tete' },
+      h('strong', { text: t.titre }),
+      t.bloque ? h('span', { class: 'badge bad' }, icon('alert'), 'Bloqué depuis ' + t.jours + ' j') : null,
+      h('small', { class: 'muted', text: '#' + t.id + ' · étape ' + ilya(t.depuis) })),
+    h('ol', { class: 'at-etapes' }, AT.data.etapes.map((e, i) => h('li', {
+      class: i < rang ? 'fait' : i === rang ? 'ici' : '', 'aria-current': i === rang ? 'step' : null, text: e.libelle }))),
+    chiffresAtelier(t),
+    h('div', { class: 'at-actions' },
+      suite || sansPrix ? h('button', { type: 'button', class: 'btn primary sm', dataset: { action: 'suite' },
+        text: sansPrix ? 'Saisir le prix de vente' : 'Passer à : ' + libelleAt('etapes', suite),
+        on: { click: e => suite && suite !== 'vendu' ? avancerAtelier(t, suite, e.currentTarget) : ouvrirAtelier(t, 'vente') } }) : null,
+      h('button', { type: 'button', class: 'btn sm', dataset: { action: 'pieces' }, text: 'Pièces (' + t.pieces.length + ')', on: { click: () => ouvrirAtelier(t, 'pieces') } }),
+      t.etape === 'teste' || t.etape === 'en_vente'
+        ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null));
+}
+function renderAtelier(p) {
+  AT.data = p;
+  $('at-sub').textContent = num(p.nb_atelier) + ' en atelier · ' + euro(p.immobilise_cts) + ' immobilisés' +
+    (p.nb_bloques ? ' · ' + num(p.nb_bloques) + ' bloqué(s) depuis plus de 7 jours' : '');
+  $('at-liste').replaceChildren(...(p.telephones.length ? p.telephones.map(ligneAtelier)
+    : [empty('Aucun téléphone acheté pour l’instant. Ajoute le premier pour suivre ses pièces et sa marge.')]));
+  for (const [id, liste] of [['at-type', p.types], ['at-piece-etat', p.etats]]) {
+    if (!$(id).options.length) $(id).append(...liste.map(x => h('option', { value: x.cle, text: x.libelle })));
+  }
+}
+/** Écrit puis relit. 409 : la fiche a changé ailleurs, on montre la version à jour sans rien rejouer. */
+async function ecrireAtelier(route, t, champs) {
+  if (AT.occupe) return null;
+  AT.occupe = true;
+  try {
+    const r = await api('api/reparations/atelier/' + route, { id: t.id, version: t.version, empreinte: t.empreinte, ...champs });
+    AT.tel = r.telephone;
+    return r.telephone;
+  } catch (err) {
+    if (err.status === 409) {
+      const p = await api('api/reparations/atelier').catch(() => null);
+      if (p) {
+        renderAtelier(p);
+        AT.tel = p.telephones.find(x => x.id === t.id) || AT.tel;
+        if ($('at-modal').open) dessinerPieces();
+      }
+    }
+    throw err;
+  } finally { AT.occupe = false; loadView(true); }
+}
+async function avancerAtelier(t, etape, bouton) {
+  bouton.disabled = true;
+  try { if (await ecrireAtelier('etape', t, { etape })) toast(t.titre + ' → ' + libelleAt('etapes', etape)); }
+  catch (err) { toast(err.message); bouton.disabled = false; }
+}
+function dessinerPieces() {
+  const t = AT.tel;
+  $('at-titre').textContent = t.titre;
+  $('at-etat').textContent = libelleAt('etapes', t.etape) + ' · coût de revient ' + euro(t.revient_cts) + (t.revient_reel ? '' : ' (estimé)');
+  $('at-pieces').replaceChildren(t.pieces.length ? h('ul', { class: 'at-carnet' }, t.pieces.map(p => h('li', {},
+    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, (p.date || '').split('-').reverse().join('/'), p.note].filter(Boolean).join(' · ') })),
+    h('span', { class: 'num', text: euro(p.cout_cts) }),
+    boutonConfirm('Supprimer cette pièce', async () => {
+      if (await ecrireAtelier('piece/supprimer', AT.tel, { piece_id: p.id })) { dessinerPieces(); toast('Pièce supprimée'); }
+    })))) : empty('Carnet vide : note ici chaque pièce achetée pour ce téléphone.'));
+  $('at-etape').replaceChildren(...AT.data.etapes.map(e => h('option', { value: e.cle, text: e.libelle })));
+  $('at-etape').value = t.etape;
+}
+function ouvrirAtelier(t, pan) {
+  AT.tel = t;
+  dessinerPieces();
+  $('at-pan-pieces').hidden = pan !== 'pieces';
+  $('at-vente').hidden = pan !== 'vente';
+  $('at-pan-annonce').hidden = pan !== 'annonce';
+  for (const f of [$('at-form'), $('at-vente')]) { f.reset(); f.querySelector('output').textContent = ''; }
+  if (!$('at-modal').open) $('at-modal').showModal();
+  const champ = { pieces: 'at-type', vente: 'at-prix' }[pan];
+  if (champ) $(champ).focus();
+}
+/** Envoi d'un formulaire de l'atelier ; l'erreur reste affichée à côté du bouton. */
+function envoiAtelier(form, envoyerForm) {
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const out = form.querySelector('output'), bouton = form.querySelector('button.primary');
+    out.textContent = ''; bouton.disabled = true;
+    try { await envoyerForm(Object.fromEntries(new FormData(form))); }
+    catch (err) { out.textContent = err.message; out.className = 'bad'; }
+    finally { bouton.disabled = false; }
+  };
+}
+envoiAtelier($('at-form'), async d => {
+  const { cout, ...champs } = d;
+  if (!await ecrireAtelier('piece', AT.tel, { ...champs, cout_cts: centimesOffre(cout) })) return;
+  $('at-form').reset();
+  dessinerPieces();
+  toast('Pièce ajoutée au carnet');
+});
+envoiAtelier($('at-vente'), async d => {
+  const t = await ecrireAtelier('etape', AT.tel, { etape: 'vendu', prix_vente_cts: centimesOffre(d.prix) });
+  if (!t) return;
+  $('at-modal').close();
+  toast('Vendu · marge nette ' + signe(t.marge_nette_cts));
+});
+$('at-etape').onchange = async () => {
+  const etape = $('at-etape').value;
+  if (etape === 'vendu') return ouvrirAtelier(AT.tel, 'vente');
+  try { if (await ecrireAtelier('etape', AT.tel, { etape })) toast('Étape : ' + libelleAt('etapes', etape)); }
+  catch (err) { toast(err.message); }
+  dessinerPieces();
+};
+async function ouvrirAnnonce(t, bouton) {
+  bouton.disabled = true;
+  try { AT.annonce = await api('api/reparations/atelier/annonce?id=' + t.id); ouvrirAtelier(t, 'annonce'); dessinerAnnonce(); }
+  catch (err) { toast(err.message); }
+  finally { bouton.disabled = false; }
+}
+function dessinerAnnonce() {
+  const a = AT.annonce, texte = a[AT.site];
+  document.querySelectorAll('#at-site button').forEach(b => b.classList.toggle('on', b.dataset.site === AT.site));
+  $('at-annonce-titre').value = texte.titre;
+  $('at-annonce-texte').value = texte.description;
+  $('at-prix-info').replaceChildren(
+    h('p', {}, 'Prix conseillé ', h('b', { text: a.prix_conseille_cts === null ? '—' : euro(a.prix_conseille_cts) }),
+      h('small', { class: 'muted', text: ' · ' + a.source_prix + (a.marge_nette_cts === null ? '' : ' · marge nette ' + signe(a.marge_nette_cts)) + (a.seuil_cts === null ? '' : ' · à perte sous ' + euro(a.seuil_cts)) })),
+    a.alerte ? h('p', { class: 'bad', text: a.alerte }) : '',
+    a.a_confirmer.length ? h('p', { class: 'warn', text: 'À vérifier avant de publier : ' + a.a_confirmer.join(', ') + '.' }) : '');
+}
+document.querySelectorAll('#at-site button').forEach(b => b.onclick = () => { AT.site = b.dataset.site; dessinerAnnonce(); });
+/** Presse-papiers, sinon copie du champ sélectionné, sinon consigne clavier. */
+async function copierChamp(champ, msg) {
+  try { await navigator.clipboard.writeText(champ.value); toast(msg); return; } catch (e) { /* repli ci-dessous */ }
+  champ.focus(); champ.select();
+  let copie = false;
+  try { copie = document.execCommand('copy'); } catch (e) { /* indisponible */ }
+  toast(copie ? msg : 'Texte sélectionné : fais Ctrl+C');
+}
+$('at-copier-titre').onclick = () => copierChamp($('at-annonce-titre'), 'Titre copié');
+$('at-copier-texte').onclick = () => copierChamp($('at-annonce-texte'), 'Description copiée');
+$('at-close').onclick = $('at-x').onclick = () => $('at-modal').close();
+$('at-ajouter').onclick = () => { ouvrirDeal(null); $('deal-form').elements.niche.value = 'iphone'; };
 
 /* =====================================================================
    Argus & réparation
