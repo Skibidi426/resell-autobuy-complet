@@ -2,6 +2,14 @@
 
 Bot local pour surveiller des barrettes DDR5, alerter le propriétaire et, seulement hors simulation, tenter un achat sous plafonds.
 
+## Raccourci Windows Resell
+
+1. Fermer la fenêtre Resell et arrêter la V1 déjà ouverte avant la mise à jour. Conserver le dossier complet `Resell-V1.0` à côté du dossier de compilation ou dans Documents. Le lanceur dépend de Python, des modules du projet et de Microsoft Edge WebView2.
+2. Depuis le dossier de compilation, exécuter `python -m pip install --target build\outils pyinstaller pywebview` si les outils manquent. Double-cliquer sur `Installer-Resell.bat`. Le script appelle `build_exe.bat`, copie uniquement `Resell.exe` dans la V1 et crée ou met à jour le raccourci **Resell** sur le Bureau de l’utilisateur. Aucun droit administrateur requis. Relancer le script pour mettre à jour le binaire et le même raccourci.
+3. Double-cliquer sur **Resell**. Si le port est occupé, fermer le service existant avant de réessayer. Le lanceur ne ferme pas de processus tiers. Pour une session sans collecte externe ni Discord, lancer `Resell.exe --local` depuis le dossier de la V1.
+
+Le dossier contenant l’exécutable et les fichiers `resell_v1.py` et `config.toml` est prioritaire. Dans `dist`, le lanceur essaie aussi le répertoire parent. À défaut, il cherche `Resell-V1.0` à côté de son dossier, puis dans Documents. La variable `RESELL_APP_BASE` impose une autre destination à l’installation et au démarrage. Si elle pointe sur un dossier incomplet, l’opération s’arrête. Le raccourci utilise le dossier installé comme répertoire de travail.
+
 ## Installation
 
 1. Extraire le projet et n’utiliser que les lanceurs de la racine. Le dossier `sources/` est une référence en lecture seule.
