@@ -916,6 +916,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     except Exception:
         pass
     try:
+        from radar_pepites import enregistrer_commande_pepites
+
+        enregistrer_commande_pepites(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
+    try:
         import point_matin
 
         point_matin.demarrer(client, owner_getter, root_getter, cfg_getter)
