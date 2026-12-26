@@ -1,0 +1,12 @@
+# Tâches
+
+| ID | Priorité | Responsable | Dépendances | Résultat attendu |
+|---|---|---|---|---|
+| AUD01 | P0 | Lead | aucune | Base et copie locale identifiées, travaux séparés |
+| LBC01 | P0 | Go | AUD01 | Import robuste sur fixtures |
+| CRM01 | P0 | Go | AUD01 | Persistance du stock et erreurs de saisie |
+| INT01 | P0 | Lead | AUD01 | Parcours HTTP local et interface |
+| GUIDE01 | P1 | Kimi | AUD01 | Démarrage Windows en simulation |
+| FIN01 | P0 | Lead | LBC01, CRM01, INT01, GUIDE01 | Revue, intégration, régressions, guide et commit |
+
+Voir REPORTS pour les décisions et STATUS pour la reprise.

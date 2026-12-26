@@ -44,7 +44,9 @@ def _req(srv, method: str, path: str, body: dict | None = None):
     url = srv.origin + path
     headers = {"Host": srv.origin[7:]}
     data = None
-    if body is not None:
+    if method == "DELETE":
+        headers["Origin"] = srv.origin
+    elif body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
         headers["Origin"] = srv.origin
