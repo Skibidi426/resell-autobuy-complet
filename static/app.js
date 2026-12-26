@@ -195,7 +195,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
@@ -4042,6 +4042,121 @@ function demandeNegoReparation(x) {
   return d;
 }
 
+
+/* =====================================================================
+   Mes Négos (Boucle nuit 4) : suivi local, relances J+1, contre-offre, stock.
+   Aucun envoi automatique : les messages se copient à la main.
+   ===================================================================== */
+const NEGOS_STATUTS = [
+  ['a_envoyer', 'À envoyer'], ['envoyee', 'Envoyée'], ['contre_offre', 'Contre-offre reçue'],
+  ['acceptee', 'Acceptée'], ['refusee', 'Refusée'], ['expiree', 'Expirée']
+];
+const NEGOS_TONS_VERDICT = { accepter: 'ok', contre_proposer: 'accent', abandonner: 'bad' };
+
+async function negosPatch(n, corps) {
+  return api('api/nego/suivi/' + encodeURIComponent(n.id), Object.assign({ version: n.version, empreinte: n.empreinte }, corps), 'PATCH');
+}
+
+function negosCarte(n) {
+  const plat = n.plateforme === 'leboncoin' ? 'Leboncoin' : 'Vinted';
+  const tete = h('div', { class: 'negos-tete' },
+    h('b', { text: n.titre || 'Annonce' }),
+    badge(n.statut_suivi_libelle || n.statut_suivi, n.statut_suivi === 'acceptee' ? 'ok' : (n.statut_suivi === 'refusee' || n.statut_suivi === 'expiree' ? 'neutral' : 'accent')),
+    n.relance_conseillee ? badge('Relance conseillée', 'warn') : null);
+  const infos = h('p', { class: 'muted small', text: plat + ' · prix affiché ' + formaterCentimes(n.prix_annonce_centimes)
+    + " · offre d'ouverture " + formaterCentimes(n.offre_ouverture_centimes)
+    + ' · plafond ' + formaterCentimes(n.contre_offre_max_centimes)
+    + ' · depuis ' + String(n.heures_depuis_statut ?? '—').replace('.', ',') + ' h'
+    + (n.contre_offre_vendeur_centimes ? ' · contre-offre vendeur ' + formaterCentimes(n.contre_offre_vendeur_centimes) : '') });
+  const actions = h('div', { class: 'negos-actions' });
+  const sortie = h('output', { class: 'negos-sortie muted small' });
+
+  if (n.message_relance) {
+    const copier = h('button', { type: 'button', class: 'btn sm' + (n.relance_conseillee ? ' primary' : ''), text: 'Copier relance' });
+    copier.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(n.message_relance); copier.textContent = 'Copié'; }
+      catch (e) { sortie.textContent = 'Copie impossible : ' + n.message_relance; }
+    });
+    actions.append(copier);
+  }
+  for (const [code, lib] of NEGOS_STATUTS) {
+    if (code === n.statut_suivi) continue;
+    const b = h('button', { type: 'button', class: 'btn sm ghost', text: lib });
+    b.addEventListener('click', async () => {
+      try { await negosPatch(n, { statut: code }); await loadNegos(true); }
+      catch (e) { sortie.textContent = e.status === 409 ? 'Négociation modifiée ailleurs : liste rechargée.' : (e.message || 'Modification impossible'); if (e.status === 409) await loadNegos(true); }
+    });
+    actions.append(b);
+  }
+  const arch = h('button', { type: 'button', class: 'btn sm ghost', text: 'Archiver' });
+  arch.addEventListener('click', async () => {
+    try { await negosPatch(n, { archiver: true }); await loadNegos(true); }
+    catch (e) { sortie.textContent = e.message || 'Archivage impossible'; }
+  });
+  actions.append(arch);
+
+  const champ = h('input', { type: 'text', inputmode: 'decimal', class: 'negos-contre', placeholder: 'ex. 85', 'aria-label': 'Contre-offre vendeur (€)' });
+  const verdictZone = h('div', { class: 'negos-verdict' });
+  if (n.verdict_contre_offre) rendreVerdictNegos(verdictZone, n.verdict_contre_offre);
+  const evaluer = h('button', { type: 'button', class: 'btn sm', text: 'Évaluer' });
+  evaluer.addEventListener('click', async () => {
+    const val = champ.value.trim();
+    if (!val) { sortie.textContent = 'Indique le prix proposé par le vendeur.'; return; }
+    try {
+      const r = await negosPatch(n, { contre_offre_vendeur_euros: val });
+      await loadNegos(true);
+    } catch (e) { sortie.textContent = e.message || 'Évaluation impossible'; }
+  });
+  const contre = h('label', { class: 'negos-contre-zone' }, h('span', { class: 'muted small', text: 'Contre-offre vendeur (€)' }), champ, evaluer);
+
+  if (n.statut_suivi === 'acceptee') {
+    const stock = h('button', { type: 'button', class: 'btn sm primary', text: n.converti ? 'Déjà dans le stock' : 'Ajouter au stock', disabled: !!n.converti });
+    stock.addEventListener('click', async () => {
+      try {
+        const r = await api('api/nego/suivi/' + encodeURIComponent(n.id) + '/convertir', {});
+        toast(r.deja_converti ? 'Déjà présent dans le stock' : 'Ajouté au stock au prix négocié');
+        await loadNegos(true);
+      } catch (e) { sortie.textContent = e.message || 'Ajout au stock impossible'; }
+    });
+    actions.append(stock);
+  }
+  return h('article', { class: 'card negos-carte' + (n.relance_conseillee ? ' relance' : '') }, tete, infos, contre, verdictZone, actions, sortie);
+}
+
+function rendreVerdictNegos(zone, v) {
+  const enfants = [badge(v.verdict_libelle || v.verdict, NEGOS_TONS_VERDICT[v.verdict] || 'neutral')];
+  if (Number.isInteger(v.marge_nette_au_prix_vendeur_centimes)) {
+    enfants.push(h('span', { text: 'Marge nette au prix vendeur : ' + formaterCentimes(v.marge_nette_au_prix_vendeur_centimes) }));
+  }
+  if (v.contre_proposition_centimes) {
+    enfants.push(h('span', { text: 'Contre-proposition : ' + formaterCentimes(v.contre_proposition_centimes) }));
+  }
+  if (v.message) {
+    const copier = h('button', { type: 'button', class: 'btn sm', text: 'Copier la réponse' });
+    copier.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(v.message); copier.textContent = 'Copié'; } catch (e) { copier.textContent = 'Copie impossible'; }
+    });
+    enfants.push(h('span', { class: 'negos-message', text: v.message }), copier);
+  }
+  zone.replaceChildren(h('div', { class: 'negos-verdict-ligne' }, enfants));
+}
+
+async function loadNegos() {
+  const liste = $('negos-liste'), kpis = $('negos-kpis');
+  if (!liste) return;
+  const r = await api('api/nego/suivi');
+  const c = r.compteurs || {};
+  kpis.replaceChildren(
+    tile('Actives', num(c.actives || 0), 'à envoyer, envoyées ou en contre-offre'),
+    tile('À relancer', num(c.a_relancer || 0), 'sans réponse depuis plus de 24 h'),
+    tile('Acceptées', num(c.acceptees || 0), 'à ajouter au stock'));
+  const negos = Array.isArray(r.negos) ? r.negos : [];
+  if (!negos.length) {
+    liste.replaceChildren(h('p', { class: 'empty', text: "Aucune négociation suivie. Utilise « Négocier » puis « Enregistrer dans le suivi d'offres »." }));
+    return;
+  }
+  liste.replaceChildren(...negos.map(negosCarte));
+}
 initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);

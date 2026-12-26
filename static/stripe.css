@@ -1093,3 +1093,14 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .nego-refus { font-weight: 600; }
 .nego-mention { font-size: 12px; margin: 0; }
 .nego-cell { white-space: nowrap; }
+
+/* Mes Negos (Boucle nuit 4) */
+.negos-liste { display: grid; gap: 12px; }
+.negos-carte { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.negos-carte.relance { border-color: var(--warn, #d97706); }
+.negos-tete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.negos-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.negos-contre-zone { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.negos-contre { width: 110px; }
+.negos-verdict-ligne { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.negos-message { font-style: italic; }
