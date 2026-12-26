@@ -1321,6 +1321,13 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None, *, bila
                 pct,
             )
         ecrire_annonce(root, payload)
+        if depos % 5 == 0:
+            # Une passe peut dépasser les trois minutes du seuil de santé.
+            try:
+                import crm
+                crm.noter_sante(root, "edge_recherche", statut="ok", detail="Catalogue en cours")
+            except Exception:
+                log.warning("Signal de recherche indisponible")
         vus.add(ident)
         marquer_vu(root, ident, prix_connu)
         depos += 1

@@ -14,19 +14,23 @@ BASE = Path(__file__).resolve().parent
 ROOT = BASE / "simulation"
 STOP = ROOT / "STOP"
 STATE = ROOT / "services-v1.json"
+PROJET = BASE.parent / "Resell-Autobuy"
+HISTORIQUE = PROJET / "local"
+REEL = ROOT / "reel-actif"
 
 def environnement():
     os.environ.update(RESELL_SIMULATION_V1="1", AUTOBUY_SANS_CI="1",
+                      RESELL_COLLECTE_V1="1" if (ROOT / "collecte-autorisee").exists() and "--local" not in sys.argv else "0",
                       AUTOBUY_REGLAGES=str(ROOT / "reglages.json"),
                       AUTOBUY_IA_REGLAGES=str(ROOT / "ia_reglages.json"))
 
 
-def etat(url):
+def etat(url, reel=False):
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-                url + "/etat/0", timeout=2) as r:
+                url + "/etat/1", timeout=5) as r:
             data = json.load(r)
-        return data if data.get("dry") and data.get("alive") else {}
+        return data if data.get("dry") is (not reel) and data.get("alive") else {}
     except (OSError, ValueError):
         return {}
 
@@ -93,7 +97,7 @@ async def notifier(canal, owner, cfg, annonce):
             or not canal or not prive(canal, owner)):
         return False
     url = annonce.get("url", "")
-    action = "Simulation Resell V1 · aucun achat ni paiement"
+    action = "Resell V1 · alerte uniquement · aucun paiement"
     if est_url_leboncoin(url):
         carte = embed_achat_manuel(annonce, action, extra=[])
     elif est_url_vinted(url):
@@ -155,15 +159,21 @@ def servir(cfg, url, local):
     logging.disable(logging.CRITICAL)
     with reserver(ROOT):
         crm.lister_inventaire(ROOT)
-        crm.noter_sante(ROOT, "edge_recherche", statut="pause", detail="Import dossier uniquement")
+        crm.noter_sante(ROOT, "edge_recherche", statut="pause",
+                        detail="Démarrage" if cfg["source_annonces"] == "vinted" else "Import dossier uniquement")
         crm.noter_sante(ROOT, "edge_achat", statut="bloque", detail="Paiement désactivé · simulation")
         curseur = dernier(ROOT)
         ready = mp.Event()
         tableau = mp.Process(target=serve, args=(ROOT, cfg, False, ready))
+        lbc = None
         tableau.start()
         try:
             if not ready.wait(18) or not etat(url):
                 raise RuntimeError("CRM")
+            if cfg.get("leboncoin_actif") and not local:
+                from leboncoin_searcher import main as chercher
+                lbc = mp.Process(target=chercher, args=(["--loop", "--root", str(ROOT)],))
+                lbc.start()
             publier("local" if local else "connexion")
             if not local:
                 try:
@@ -174,23 +184,112 @@ def servir(cfg, url, local):
                 tableau.join(1)
         finally:
             STOP.touch()
+            if lbc is not None:
+                lbc.join(12)
             tableau.join(12)
             STATE.unlink(missing_ok=True)
 
 
+def lancer_reel():
+    """Conserver les alertes jusqu'à confirmation locale du propriétaire et d'Edge."""
+    import msvcrt
+    import sqlite3
+    from contextlib import closing
+    if not sys.stdin.isatty() or REEL.exists():
+        raise SystemExit("Console Windows requise ou mode réel déjà lancé.")
+    os.environ.pop("RESELL_SIMULATION_V1", None)
+    os.environ.update(RESELL_REEL_V1="1", AUTOBUY_SANS_CI="1",
+                      AUTOBUY_REGLAGES=str(BASE / "local" / "reglages.json"))
+    from searcher import config, plafond_livre_centimes
+    import reglages
+    import discord_achat
+    import pilote
+    from achat import REGLES_V1, permitted
+    from fichiers import lire_json
+    cfg = config()
+    if not permitted(cfg) or not cfg.get("autocop"):
+        raise SystemExit("Mode réel ou AutoCop désactivé dans les réglages.")
+    with closing(sqlite3.connect((HISTORIQUE / "ram.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise SystemExit("Historique des dépenses illisible.")
+    pilote_actuel = pilote.charger(HISTORIQUE)
+    programmes = lire_json(HISTORIQUE / "regles_autocop.json")
+    actives = {r["id"] for r in programmes["regles"] if r.get("actif") and r.get("mode") == "autocop"}
+    if (not pilote_actuel.get("arme") or not pilote_actuel.get("confirme")
+            or programmes.get("pause_urgence") or actives != set(REGLES_V1)):
+        raise SystemExit("Pilote en pause ou règles différentes des trois règles DDR5 confirmées.")
+    if not reglages.FICHIER.exists():
+        reglages.FICHIER.parent.mkdir(exist_ok=True)
+        saisie = reglages.lire_overlay(ROOT / "reglages.json")
+        plafond = min(50, plafond_livre_centimes(cfg) / 100, float(saisie.get("plafond_livre_euros", 50)))
+        reglages.enregistrer(dict(plafond_euros=plafond, plafond_livre_euros=plafond,
+                                  niches_actives=saisie.get("niches_actives", cfg["niches_actives"]),
+                                  max_autocops_par_jour=min(2, cfg["max_autocops_par_jour"],
+                                                            saisie.get("max_autocops_par_jour", 2))), cfg=cfg)
+    print("AUTOCOP REEL Vinted DDR5 : achats sans clic, 3 règles, 50 EUR livré maximum,")
+    print("50 EUR cumulés et 2 achats maximum par jour. Les plafonds inférieurs restent valables.")
+    print("Confirme ton compte Discord puis connecte-toi dans Edge. Ctrl+C pour annuler.", flush=True)
+
+    def transfert():
+        if not permitted(config()) or not config().get("autocop"):
+            raise RuntimeError("Réglages modifiés")
+        if STATE.exists():
+            STOP.touch()
+            for _ in range(120):
+                if not STATE.exists():
+                    break
+                time.sleep(.25)
+            else:
+                raise RuntimeError("Arrêt incomplet")
+        REEL.touch(exist_ok=False)
+
+    logging.disable(logging.CRITICAL)
+    with (PROJET / "discord.lock").open("r+b") as lock:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            asyncio.run(discord_achat.main(dossier_reel=HISTORIQUE, avant_tableau=transfert))
+        finally:
+            REEL.unlink(missing_ok=True)
+    return 0
+
+
 def main():
+    action = sys.argv[1]
+    if action == "start" and "--reel" in sys.argv:
+        return lancer_reel()
     environnement()
     from searcher import config
     import reglages
-    action = sys.argv[1]
     ROOT.mkdir(exist_ok=True)
     if not reglages.FICHIER.exists():
         reglages.enregistrer({"niches_actives": ["ddr4", "ddr5", "iphone"],
                               "dry_run": True, "source_annonces": "dossier"}, cfg=config())
     cfg = config()
-    if not cfg["dry_run"] or cfg["source_annonces"] != "dossier" or cfg["autocop"]:
+    if not cfg["dry_run"] or cfg["autocop"]:
         raise RuntimeError("simulation requise")
     url = f"http://127.0.0.1:{cfg['port']}"
+    if REEL.exists():
+        if action in ("stop", "restart"):
+            (HISTORIQUE / "STOP").touch()
+            for _ in range(100):
+                if not REEL.exists():
+                    break
+                time.sleep(.25)
+            else:
+                print("Arrêt réel non confirmé. Vérifier la console.")
+                return 1
+            print("Arrêt réel confirmé. Relance réelle uniquement avec --reel.")
+            if action == "stop":
+                return 0
+        else:
+            api = etat(url, reel=True)
+            if not api:
+                print("Mode réel en transition ou absent. Vérifier la console.")
+                return 1
+            import crm
+            print("CRM RÉEL", url, "· Discord :", crm.lire_sante(HISTORIQUE).get("discord", {}).get("statut"))
+            return 0
     if action == "service":
         servir(cfg, url, "--local" in sys.argv)
         return 0
@@ -226,11 +325,15 @@ def main():
         return 1
     if info["discord"] == "connecté" and time.time() - info["date"] > 25:
         info["discord"] = "signal expiré"
-    print("CRM et worker actifs · SIMULATION ·", url)
+    print("CRM et worker actifs · paiements en simulation ·", url)
     print("Discord :", info["discord"], "· commandes :", info.get("commandes", 0), "/",
           info.get("inscrites", 0), "· canal privé :", info.get("alertes", False))
     if action == "diagnostic":
         import sqlite3
+        import crm
+        for nom, item in crm.lire_sante(ROOT).items():
+            if nom in ("edge_recherche", "leboncoin", "searcher"):
+                print(nom, item.get("statut"), "· dernier signal (s) :", item.get("age_s"))
         from contextlib import closing
         print("Niches :", cfg["niches_actives"], "· erreurs import :", api["errors"],
               "· notifications :", info.get("envois", 0), "· erreurs :", info.get("erreurs", 0))

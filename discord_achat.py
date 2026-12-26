@@ -491,14 +491,19 @@ def fermer_tableau(dashboard, ready, stop, delai=16):
         dashboard.terminate()
 
 
-async def main():
+async def main(*, dossier_reel=None, avant_tableau=None):
     cfg = config()
     if not cfg["dry_run"] and not permitted(cfg):
         raise SystemExit("Mode réel bloqué sans autorisation de la plateforme.")
     root = ROOT / ("simulation" if cfg["dry_run"] else "local")
+    if dossier_reel is not None:
+        if not permitted(cfg) or not (dossier_reel / "ram.sqlite").is_file():
+            raise SystemExit("Mode réel ou historique des dépenses indisponible.")
+        root = dossier_reel
     root.mkdir(exist_ok=True)
     from session_discord import reserver
-    verrou = reserver(root)
+    if dossier_reel is None:
+        verrou = reserver(root)
     logging.basicConfig(
         filename=root / "discord.log", **dict(JOURNAL, level=logging.INFO)
     )
@@ -532,6 +537,9 @@ async def main():
             engine.page = page
             # Edge d'achat prêt dès le démarrage, sans attendre un premier checkout.
             engine.noter_sante_edge("ok", "prêt")
+        if dossier_reel is not None:
+            await asyncio.to_thread(avant_tableau)
+            verrou = reserver(root)
         ready = mp.Event()
         autobuy_queue = mp.Queue()
         dashboard = mp.Process(

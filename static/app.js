@@ -4241,6 +4241,7 @@ async function chargerReglagesCrm() {
     $('reg-dry-run').value = r.dry_run ? 'true' : 'false';
     $('reg-source').value = r.source_annonces || 'dossier';
     $('reg-plafond').value = String(r.plafond_livre_euros ?? r.plafond_euros ?? 50);
+    $('reg-limites').textContent = `AutoCop DDR5 Vinted · budget du jour : ${eurFmt.format(r.budget_jour)}. La limite la plus basse entre la règle et le plafond livré s’applique.`;
     $('reg-max-autocops').value = String(r.max_autocops_par_jour ?? 2);
     $('reg-format-ram').value = r.format_ram || 'tous';
     const niches = Array.isArray(r.niches_actives) ? r.niches_actives : ['ddr5'];
@@ -4315,6 +4316,7 @@ function initFluxEtReglages() {
         msg.className = 'reg-msg bad';
         return;
       }
+      if (!$('reg-plafond').reportValidity()) return;
       saveBtn.disabled = true;
       msg.textContent = 'Enregistrement…';
       msg.className = 'reg-msg';

@@ -171,7 +171,7 @@
             <label class="field"><span>Source</span><select id="reg-source"><option value="vinted">Vinted (live)</option><option value="dossier">Dossier local</option></select></label>
           </div>
           <div class="reg-row-grid">
-            <label class="field"><span>Plafond livré (€)</span><input id="reg-plafond" type="number" min="1" max="50" step="0.50" value="50"></label>
+            <label class="field"><span>Plafond livré par achat (€)</span><input id="reg-plafond" type="number" min="1" max="50" step="0.01" value="50" required></label>
             <label class="field"><span>Max autocops / jour</span><input id="reg-max-autocops" type="number" min="0" max="10" step="1" value="2"></label>
           </div>
           <div class="reg-row-grid">
@@ -184,6 +184,7 @@
               </div>
             </div>
           </div>
+          <p id="reg-limites" class="muted"></p>
           <div class="reg-toggles">
             <label class="check"><input type="checkbox" id="reg-autocop"> Autocop DDR5 activé</label>
             <label class="check"><input type="checkbox" id="reg-pause"> Pause chercheur</label>

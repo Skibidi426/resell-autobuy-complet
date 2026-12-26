@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -336,7 +337,36 @@ def relais_autorise(texte_page, liste):
     return False
 
 
-def latest(root, item, reserve=False, total_centimes=None, auto=None):
+REGLES_V1 = {"ddr5-16go-pepite": 4200, "ddr5-16go-autobuy": 5000, "ddr5-32go-pepite": 5000}
+
+
+def _autorisation_v1(db, root, item, total, regle):
+    """Dernier contrôle, dans la transaction de réservation, sur le journal historique."""
+    from searcher import config
+    from plateformes import est_url_vinted
+    from regles_autocop import lire_pause_urgence_securite, trouver
+    if (type(total) is not int or total <= 0 or regle not in REGLES_V1
+            or not est_url_vinted(item.get("url")) or item.get("niche") != "ddr5"
+            or (root / "STOP").exists() or (root / "PAUSE").exists()):
+        return False
+    cfg = config()
+    if not permitted(cfg) or not cfg.get("autocop") or lire_pause_urgence_securite(root)[0]:
+        return False
+    courante = trouver(root, regle)
+    if not courante or not courante.get("actif") or courante.get("mode") != "autocop":
+        return False
+    if total > min(REGLES_V1[regle], plafond_livre_centimes(cfg), cents(courante["prix_max_livre"])):
+        return False
+    debut = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+    n, connus, depense = db.execute(
+        "SELECT count(*), count(total_centimes), coalesce(sum(total_centimes),0) FROM orders WHERE ts>=?",
+        (debut,),
+    ).fetchone()
+    return (n == connus and n < min(2, cfg["max_autocops_par_jour"])
+            and depense + total <= min(5000, cents(cfg["budget_jour"])))
+
+
+def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=None):
     """Marque/réserve une annonce.
 
     reserve=False : simple vérification de fraîcheur (aucune écriture d'ordre).
@@ -388,6 +418,9 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None):
             return False
         if db.execute("SELECT 1 FROM orders WHERE url=?", (item["url"],)).fetchone():
             return False
+        if reserve and os.environ.get("RESELL_REEL_V1") == "1":
+            if not auto or not _autorisation_v1(db, root, item, total_centimes, regle_v1):
+                return False
         if reserve and auto:
             import pilote as P
             state = P.charger(root)
@@ -1508,8 +1541,14 @@ class Achat:
                 f"Simulation : bouton Payer prêt ({total / 100:.2f} € livré). "
                 "Arrêt avant paiement, aucun clic Payer."
             )
+        options = {}
+        if os.environ.get("RESELL_REEL_V1") == "1":
+            regle = getattr(self, "regle_auto", None) or {}
+            if not self.mode_auto or not regle.get("programmable"):
+                return "Resell V1 : seules les trois règles DDR5 confirmées sont autorisées."
+            options["regle_v1"] = regle.get("id")
         if not await asyncio.to_thread(
-            latest, self.root, x, True, total, self.mode_auto
+            latest, self.root, x, True, total, self.mode_auto, **options
         ) or not self.valid(x, checkout=True):
             return "Ordre bloqué ou déjà enregistré."
         try:

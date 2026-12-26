@@ -6,11 +6,19 @@ Installation locale : `C:\Users\rocke\Documents\Resell-V1.0`. Les cinq fichiers 
 - `Statut-Resell.bat` et `Diagnostic-Resell.bat` vérifient le service et les bases.
 - `Arreter-Resell.bat` demande l'arrêt de tous les composants V1. `Redemarrer-Resell.bat` attend la fermeture puis relance.
 
-Le lanceur force la simulation à chaque chargement. Stock, offres et comptabilité sont séparés dans `Resell-V1.0\simulation`. Aucun historique de production n'est importé. Les identifiants Discord restent dans le coffre Windows. Si le bot est indisponible, le CRM reste utilisable ; vérifier le statut puis redémarrer.
+Le démarrage standard garde les paiements en simulation. Sur ce poste, le fichier local `simulation\collecte-autorisee` permet la collecte réelle Vinted et Leboncoin. En cas de refus, respecter la pause du site. Stock, offres et comptabilité du mode alertes restent dans `Resell-V1.0\simulation`. Les identifiants Discord restent dans le coffre Windows.
+
+### AutoCop réel sur ce poste
+
+`Lancer-Resell.bat --reel` depuis PowerShell (`.\Lancer-Resell.bat --reel`) ouvre le parcours interactif. Confirmer le propriétaire Discord, se connecter soi-même à Vinted dans Edge puis valider dans la console. **Des achats sans clic sont alors possibles.** Laisser la console ouverte. La bascule arrête les alertes isolées et utilise `Resell-Autobuy\local` pour le journal de dépenses, les règles et le stock existants. La collecte Leboncoin reste suspendue pendant ce mode après son refus HTTP.
+
+Dans **Cockpit live → Réglages & Autocop**, modifier le plafond livré puis enregistrer. Les trois règles DDR5 Vinted sont plafonnées à 42 €, 50 € et 50 €. Limites cumulatives : 50 € par jour et 2 achats maximum. Un plafond inférieur prime. Les réglages du mode réel sont distincts après la première bascule. Les autres catégories et plateformes ne sont pas autorisées au paiement par ce lanceur.
+
+`Arreter-Resell.bat` arrête les services en cours. Après redémarrage ordinaire les paiements sont de nouveau en simulation. Pour réactiver le mode réel, reprendre le parcours interactif.
 
 Les annonces admissibles importées après connexion peuvent déclencher un **vrai message Discord** marqué simulation dans le salon privé `autop`. Pour tester sans message, arrêter puis lancer avec `--local`. Les commandes déjà publiées sont rattachées localement. Le lanceur ne réinstalle pas les anciens panneaux et n'envoie pas de MP. Ne pas lancer simultanément le bot historique.
 
-Depuis `Resell-V1.0`, importer un fichier autorisé avec `python -X utf8 leboncoin_searcher.py --fichier "C:\chemin\page.html" --root .\simulation`. Les autres fiches JSON compatibles vont dans `simulation\entree`. Aucun collecteur marchand en ligne n'est lancé.
+Depuis `Resell-V1.0`, importer un fichier autorisé avec `python -X utf8 leboncoin_searcher.py --fichier "C:\chemin\page.html" --root .\simulation`. Les autres fiches JSON compatibles vont dans `simulation\entree`.
 
 ## Installation manuelle de test du CRM seul
 
