@@ -17,12 +17,12 @@ from couts_reparation import (
     normaliser_modele,
 )
 from filtre_iphone import (
+    REVENTE_CONSEILLEE,
     description_vague,
     detecter_batterie,
     detecter_modele,
     detecter_stockage,
     prix_revente,
-    prix_revente_conseille,
 )
 
 PLAFOND_TOTAL_DEFAUT_CTS = 23000  # 230,00 € tout compris
@@ -339,6 +339,24 @@ def estimer_cout_pieces_cts(modele: str | None, pannes: list[str] | tuple[str, .
     return sum(detail.values()), detail
 
 
+# Copie indépendante : une modification de filtre_iphone.REVENTE_CONSEILLEE
+# (cote marché, affichage seulement) ne change pas le diagnostic réparation.
+_REVENTE_REFERENCE_REPARATION = dict(REVENTE_CONSEILLEE)
+
+
+def _prix_revente_reference_reparation(modele, stockage=0):
+    """Même calcul que prix_revente_conseille, sur la copie de référence."""
+    from filtre_iphone import BONUS_STOCKAGE, REVENTE
+
+    base = float(_REVENTE_REFERENCE_REPARATION.get(modele) or 0)
+    plancher = int((REVENTE.get(modele) or {}).get("stockage") or 64)
+    bonus = 0.0
+    if stockage and stockage > plancher:
+        bonus = BONUS_STOCKAGE.get(int(stockage), 0.0)
+        if stockage == 128 and plancher == 64:
+            bonus = 15.0
+    return round(base + bonus, 2)
+
 def estimer_malus_revente_cts(prix_revente_brut_cts: int, pannes: list[str] | tuple[str, ...]) -> int:
     """Calcule le malus sur le prix de revente en centimes (fort malus si Face ID HS)."""
     if not prix_revente_brut_cts or not pannes:
@@ -413,7 +431,10 @@ def diagnostiquer_annonce_iphone(
     cout_pieces_cts, detail_pieces_cts = estimer_cout_pieces_cts(modele, pannes)
     cout_total_cts = prix_cts + frais_cts + cout_pieces_cts
 
-    revente_brut_cts = int(round(prix_revente_conseille(modele, stockage_go) * 100)) if modele else 0
+    # Cote de référence du diagnostic réparation : copie de la grille marché.
+    # La cote marché reste un affichage : la modifier ne doit rien changer à
+    # l'analyse d'une annonce (tests/test_deux_cotes.py).
+    revente_brut_cts = int(round(_prix_revente_reference_reparation(modele, stockage_go) * 100)) if modele else 0
     revente_prudent_cts = int(round(prix_revente(modele, stockage_go) * 100)) if modele else 0
     malus_revente_cts = estimer_malus_revente_cts(revente_brut_cts, pannes)
     prix_revente_cts = max(0, revente_brut_cts - malus_revente_cts) if not exclu else 0

@@ -326,6 +326,22 @@ def _refus(motif: str, base: dict) -> dict:
     return sortie
 
 
+def revente_ram_negociation(generation: str, go: int) -> tuple[int, str]:
+    """Cote de revente RAM (centimes) lue dans la grille de niches.py.
+
+    Repli sur l'ancienne table locale uniquement si le kit manque dans la grille.
+    Renvoie (cote, source) avec source niches ou repli.
+    """
+    try:
+        from niches import revente_ram_cts
+
+        cote = int(revente_ram_cts(generation, go) or 0)
+    except Exception:
+        cote = 0
+    if cote > 0:
+        return cote, "niches"
+    return int(REVENTE_RAM_CTS.get(generation, {}).get(go, 0) or 0), "repli"
+
 def _analyse_ram(titre: str, description: str, generation: str) -> dict:
     from searcher import clean, extraire_kit, inferer_format
 
@@ -430,7 +446,8 @@ def calculer_plan_nego(
         )
         if ram["exclusions"]:
             return _refus("Annonce à éviter : " + ", ".join(ram["exclusions"]) + ".", base)
-        revente = REVENTE_RAM_CTS[type_annonce].get(ram["go"], 0)
+        revente, source_revente = revente_ram_negociation(type_annonce, ram["go"])
+        base["source_revente_ram"] = source_revente
         if not revente:
             return _refus("Capacité de RAM non reconnue : impossible d'estimer un prix rentable.", base)
         pieces = 0
@@ -649,6 +666,7 @@ def suivi_nego(root, demande=None) -> dict:
             cle = url or _empreinte(f"{titre}|{plan['prix_annonce_centimes']}|{plan['plateforme']}")[:24]
             fiche = dict(
                 titre=titre,
+                description=str(demande.get("description") or "")[:5000],
                 url=url,
                 plateforme=plan["plateforme"],
                 type_annonce=plan["type_annonce"],

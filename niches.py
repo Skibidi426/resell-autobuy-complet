@@ -52,6 +52,27 @@ REQUETES = {
     ],
 }
 
+# Grille de revente RAM (centimes entiers), par capacité totale en Go.
+# Référence unique pour l'assistant de négociation (assistant_nego.py) :
+# DDR5 16 Go = 55 € et 32 Go = 90 € (mêmes cotes que les règles de revente RAM),
+# DDR4 calibrée marché FR décembre 2026. Un kit absent de la grille n'a pas de
+# cote : l'appelant garde alors son propre repli.
+GRILLE_REVENTE_RAM_CTS = {
+    "ddr4": {8: 1500, 16: 2800, 32: 5000, 64: 9000},
+    "ddr5": {16: 5500, 32: 9000, 64: 17000},
+}
+
+
+def revente_ram_cts(generation, go):
+    """Cote de revente RAM en centimes depuis la grille, ou 0 si kit absent."""
+    try:
+        go = int(go or 0)
+    except (TypeError, ValueError):
+        return 0
+    grille = GRILLE_REVENTE_RAM_CTS.get(str(generation or "").strip().lower()) or {}
+    valeur = grille.get(go, 0)
+    return int(valeur) if isinstance(valeur, int) and not isinstance(valeur, bool) and valeur > 0 else 0
+
 # Variante la plus longue d'abord : « Pro Max » n'est jamais lu comme « Pro »,
 # ni « Pro » comme le modèle de base. « max » seul reste écarté (ambigu).
 RE_MODELE = re.compile(
