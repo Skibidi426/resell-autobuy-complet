@@ -188,6 +188,54 @@ def _enrichir_telephone(item: dict, prix_eur: float) -> tuple[float | None, floa
     return prix_max, marge, donneur, defauts
 
 
+def _prix_centimes_annonce(item: dict) -> int:
+    """Prix d'annonce en centimes entiers (events.data : prix entier = centimes)."""
+    brut = item.get("prix_annonce_cts")
+    if brut in (None, ""):
+        brut = item.get("prix")
+    if isinstance(brut, bool) or brut is None:
+        return 0
+    if isinstance(brut, int):
+        return max(0, brut)
+    texte = str(brut).replace(",", ".").replace("€", "").strip()
+    try:
+        v = float(texte)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(v) or v < 0:
+        return 0
+    return int(round(v * 100)) if "." in texte else int(round(v))
+
+
+def _diagnostic_flux(item: dict) -> dict | None:
+    """Diagnostic pannes / Pépite réparation d'une annonce iPhone du flux live."""
+    try:
+        from diagnostic_reparation import diagnostiquer_annonce_iphone
+
+        diag = item.get("diagnostic_reparation")
+        if not isinstance(diag, dict) or "est_pepite_reparation" not in diag:
+            plateforme = "leboncoin" if "leboncoin" in str(item.get("url") or "").lower() else "vinted"
+            diag = diagnostiquer_annonce_iphone(
+                str(item.get("titre") or ""),
+                str(item.get("description") or ""),
+                _prix_centimes_annonce(item),
+                plateforme=plateforme,
+            )
+    except Exception:
+        return None
+    exclu = bool(diag.get("exclu"))
+    return {
+        "est_pepite_reparation": bool(diag.get("est_pepite_reparation")) and not exclu,
+        "exclu_reparation": exclu,
+        "raisons_exclusion_libelles": [str(x)[:80] for x in (diag.get("raisons_exclusion_libelles") or [])][:4],
+        "pannes_libelles": [str(x)[:60] for x in (diag.get("pannes_libelles") or [])][:6],
+        "cout_pieces_estime_cts": int(diag.get("cout_pieces_estime_cts") or 0),
+        "cout_total_estime_cts": int(diag.get("cout_total_estime_cts") or 0),
+        "marge_nette_estimee_cts": int(diag.get("marge_nette_estimee_cts") or 0),
+        "score_confiance": int(diag.get("score_confiance") or 0),
+    }
+
+
 def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
     niche = _inferer_niche(item)
     prix = _prix_euros(item)
@@ -236,7 +284,7 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
     except (ValueError, TypeError):
         vendeur_avis = None
 
-    return {
+    fiche = {
         "id": int(event_id),
         "niche": niche,
         "titre": str(item.get("titre") or "Annonce sans titre")[:240],
@@ -259,6 +307,12 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
         "detecte_a": _formater_ts(ts or item.get("ts")),
         "raison_rejet": motif[:200],
     }
+    if niche == "iphone":
+        diag = _diagnostic_flux(item)
+        if diag is not None:
+            fiche.update(diag)
+            fiche["diagnostic_reparation"] = diag
+    return fiche
 
 
 def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> dict:

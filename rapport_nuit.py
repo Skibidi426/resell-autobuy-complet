@@ -746,7 +746,18 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
         ),
         sante_session=sante["session"],
         regles_autocop=_regles_resume(root),
+        **_recap_reparation(root, depuis_ts, cfg, maintenant),
     )
+
+
+def _recap_reparation(root, depuis_ts, cfg, maintenant):
+    """Pépites réparation de la fenêtre + état de l'atelier (lecture seule)."""
+    try:
+        from recap_reparation import lignes_recap
+
+        return lignes_recap(root, depuis_ts=depuis_ts, cfg=cfg, maintenant=maintenant)
+    except Exception:
+        return dict(pepites_reparation=[], atelier=dict(disponible=False))
 
 
 def _ligne_affaire(i, affaire):
@@ -846,6 +857,17 @@ def formater_bilan_discord(bilan):
     else:
         texte = "Aucune affaire retenue sur cette fenêtre."
     carte.add_field(name="Top 5 meilleures affaires", value=texte[:1024], inline=False)
+    try:
+        from recap_reparation import texte_atelier, texte_pepites
+
+        carte.add_field(
+            name="🔥 Pépites réparation",
+            value=texte_pepites(b.get("pepites_reparation")),
+            inline=False,
+        )
+        carte.add_field(name="🧰 Atelier", value=texte_atelier(b.get("atelier")), inline=False)
+    except Exception:
+        pass
     return carte
 
 
@@ -859,6 +881,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     if tree is None:
         tree = app_commands.CommandTree(client)
         client.tree = tree
+    try:
+        from recap_reparation import enregistrer_commande_reparation
+
+        enregistrer_commande_reparation(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
     if tree.get_command("bilan", guild=guild) is not None:
         return tree
 
