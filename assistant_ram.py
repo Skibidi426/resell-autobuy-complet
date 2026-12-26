@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, obj, code=200, content_type=None):
+    def reply(self, obj, code=200, content_type=None, entetes=None):
         html = isinstance(obj, bytes)
         body = obj if html else json.dumps(obj).encode()
         self.send_response(code)
@@ -160,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for nom, valeur in (entetes or {}).items():
+            self.send_header(nom, valeur)
         self.end_headers()
         self.wfile.write(body)
 
