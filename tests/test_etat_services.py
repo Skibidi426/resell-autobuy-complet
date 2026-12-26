@@ -92,10 +92,23 @@ def test_derniere_passe(tmp_path, monkeypatch, catalogue):
 
     monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: catalogue)
     monkeypatch.setattr(vs, "doit_revoir", lambda *a: False)
-    assert vs.produire_une_fois(tmp_path, {}, None, vus={"42"}, query="ddr5") == 0
+    bilan = {}
+    assert vs.produire_une_fois(tmp_path, {}, None, vus={"42"}, query="ddr5", bilan=bilan) == 0
+    crm.noter_sante(tmp_path, "edge_recherche", extra=bilan)
+    crm.noter_sante(tmp_path, "searcher", detail="ingest")
     composants = crm.lire_sante(tmp_path)
-    assert composants["searcher"]["extra"] == dict(
+    assert composants["edge_recherche"]["extra"] == dict(
         catalogue=len(catalogue), connus=len(catalogue), depots=0
     )
     assert f"déjà connues sans baisse {len(catalogue)}" in dernier_catalogue(dict(composants=composants))
     assert "indisponibles" in dernier_catalogue({})
+
+
+def test_passe_interrompue_sans_anciens_volumes(tmp_path, monkeypatch):
+    import vinted_searcher as vs
+
+    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [{"id": "42"}])
+    monkeypatch.setattr(vs, "_doit_arreter", lambda *a: True)
+    bilan = dict(catalogue=10, connus=10, depots=0)
+    assert vs.produire_une_fois(tmp_path, {}, None, vus=set(), query="ddr5", bilan=bilan) == 0
+    assert not bilan
