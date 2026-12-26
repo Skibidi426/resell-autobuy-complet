@@ -322,14 +322,18 @@ class ModelesProPlus(unittest.TestCase):
         self.assertEqual(len(niches.MODELES_IPHONE), 19)
 
     def test_analyse_iphone_pro_max(self):
-        x = niches.analyse_iphone(
-            _annonce(
-                "iPhone 14 Pro Max 128Go écran cassé",
-                "Écran cassé, tout le reste fonctionne, batterie 90 %",
-                prix="150.00",
-            ),
-            _live(),
+        annonce = _annonce(
+            "iPhone 14 Pro Max 128Go écran cassé",
+            "Écran cassé, tout le reste fonctionne, batterie 90 %",
+            prix="150.00",
         )
+        # 150 € d'achat, 158 € d'écran et 15 € de frais provisionnés.
+        premier = niches.analyse_iphone(annonce, _live())
+        self.assertEqual(premier["budget_reparation_cts"], 32300)
+        self.assertIn("Hors budget", premier["motif"])
+        limite = niches.analyse_iphone(annonce, dict(_live(), budget_reparation_cts=32299))
+        self.assertIn("Hors budget", limite["motif"])
+        x = niches.analyse_iphone(annonce, dict(_live(), budget_reparation_cts=32300))
         self.assertEqual(x["motif"], "")
         self.assertEqual(x["modele"], "iPhone 14 Pro Max")
         self.assertEqual(x["pannes"], ["ecran"])
