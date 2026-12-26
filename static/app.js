@@ -1039,7 +1039,45 @@ $('deal-form').onsubmit = async e => {
 /* =====================================================================
    Studio revente
    ===================================================================== */
+function centimesOffre(v) {
+  if (!/^\d{1,6}([.,]\d{1,2})?$/.test(v.trim())) throw Error('Montant invalide');
+  const [unites, decimales = ''] = v.trim().split(/[.,]/);
+  return Number(unites) * 100 + Number(decimales.padEnd(2, '0'));
+}
+async function suivreOffres(demande) {
+  try {
+    const r = await api('api/crm/offres', demande);
+    const liste = $('offre-liste'), choix = liste.value;
+    liste.replaceChildren(...r.annonces.map(a => h('option', { value: String(a.id), text: a.titre + ' · ' + euro(a.prix) })));
+    if (r.annonces.some(a => String(a.id) === choix)) liste.value = choix;
+    $('offre-form').hidden = !r.annonces.length;
+    $('offre-suivi').replaceChildren(r.annonces.length ? '' : el('p', 'Aucune nouvelle annonce admissible avec vendeur identifié.'),
+      ...r.offres.map(x => h('article', { class: 'card' },
+        h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.titre }),
+        el('p', x.etat + ' · Plafond ' + euro(x.plafond) + (x.contre ? ' · Contre-offre ' + euro(x.contre) : '')),
+        el('p', x.message),
+        x.suites.map(etat => h('button', { type: 'button', class: 'btn ghost sm', text: 'Marquer · ' + etat,
+          on: { click: () => {
+            const d = { id: x.id, annonce: x.annonce, version: x.version, empreinte: x.empreinte, etat };
+            if (etat === 'contre-offre') {
+              const prix = prompt('Montant de la contre-offre en euros');
+              if (prix === null) return;
+              try { d.contre = centimesOffre(prix); } catch (e) { return toast(e.message); }
+            }
+            suivreOffres(d);
+          } } })))));
+  } catch (e) { toast(e.message); }
+}
+$('offre-form').onsubmit = e => {
+  e.preventDefault();
+  const d = { id: Number($('offre-liste').value), etat: 'préparée' };
+  try { for (const [k,v] of new FormData(e.target)) d[k] = centimesOffre(v); }
+  catch (err) { return toast(err.message); }
+  suivreOffres(d);
+};
+
 async function loadRevente() {
+  suivreOffres();
   const [deals, brouillons, ia, cal] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut'), api('api/revente/calendrier')], 'revente');
   renderCalendrier(cal);
   if (deals) {

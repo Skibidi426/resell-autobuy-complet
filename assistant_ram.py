@@ -451,6 +451,10 @@ class Handler(BaseHTTPRequestHandler):
             )
         if chemin == "/api/crm/niches":
             return self.reply(lister(s.cfg))
+        if chemin == "/api/crm/offres":
+            from offres_leboncoin import suivi
+
+            return self.reply(suivi(s.root))
         if chemin == "/api/crm/alertes":
             return self.reply(crm.lister_alertes(s.root))
         if chemin == "/api/crm/export.csv":
@@ -462,6 +466,10 @@ class Handler(BaseHTTPRequestHandler):
         import crm
 
         s = self.server
+        if chemin == "/api/crm/offres" and self.command == "POST":
+            from offres_leboncoin import suivi
+
+            return self.reply(suivi(s.root, data))
         if chemin == "/api/crm/reglages" and self.command == "POST":
             from flux_crm import enregistrer_reglages_crm
 
