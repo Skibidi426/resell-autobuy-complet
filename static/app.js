@@ -1663,7 +1663,9 @@ function ligneAtelier(t) {
       t.etape === 'vendu' ? null : h('button', { type: 'button', class: 'btn sm', dataset: { action: 'qc' }, text: 'Contrôle ' + t.qc.score + '/10', on: { click: () => ouvrirAtelier(t, 'qc') } }),
       h('button', { type: 'button', class: 'btn sm', dataset: { action: 'pieces' }, text: 'Pièces (' + t.pieces.length + ')', on: { click: () => ouvrirAtelier(t, 'pieces') } }),
       t.etape === 'teste' || t.etape === 'en_vente'
-        ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null));
+        ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null),
+      h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce-complete' }, text: 'Préparer l\'annonce (Vinted / LBC)',
+        on: { click: e => ouvrirAnnonceComplete(t, e.currentTarget) } }));
 }
 function renderAtelier(p) {
   // Une lecture partie avant la dernière écriture arrive parfois après elle.
@@ -2095,6 +2097,7 @@ function ouvrirAtelier(t, pan) {
   $('at-pan-pieces').hidden = pan !== 'pieces';
   $('at-vente').hidden = pan !== 'vente';
   $('at-pan-annonce').hidden = pan !== 'annonce';
+  if (pan !== 'annonce-complete') fermerAnnonceComplete();
   for (const f of [$('at-form'), $('at-vente')]) { f.reset(); f.querySelector('output').textContent = ''; }
   fermerSuivi();
   $('at-port-info').hidden = true;
@@ -2432,6 +2435,67 @@ $('at-copier-titre').onclick = () => copierChamp($('at-annonce-titre'), 'Titre c
 $('at-copier-texte').onclick = () => copierChamp($('at-annonce-texte'), 'Description copiée');
 $('at-close').onclick = $('at-x').onclick = () => $('at-modal').close();
 $('at-ajouter').onclick = () => { ouvrirDeal(null); $('deal-form').elements.niche.value = 'iphone'; };
+
+/* Annonce complète prête à copier (/api/reparations/atelier/<id>/annonce-complete) : lecture seule, copie manuelle. */
+const AC = { id: null, data: null, site: 'vinted' };
+function fermerAnnonceComplete() {
+  const bloc = $('at-annonce-complete');
+  if (bloc) { bloc.hidden = true; bloc.open = false; }
+}
+function eurosAc(cts) { return typeof cts === 'number' ? euro(cts) : '—'; }
+async function ouvrirAnnonceComplete(t, bouton) {
+  if (bouton) bouton.disabled = true;
+  try {
+    const data = await api('api/reparations/atelier/' + encodeURIComponent(t.id) + '/annonce-complete');
+    ouvrirAtelier(t, 'annonce-complete');
+    AC.id = t.id; AC.data = data;
+    const bloc = $('at-annonce-complete');
+    bloc.hidden = false; bloc.open = true;
+    dessinerAnnonceComplete();
+    bloc.scrollIntoView({ block: 'nearest' });
+  } catch (err) { toast(err.message); }
+  finally { if (bouton) bouton.disabled = false; }
+}
+function dessinerAnnonceComplete() {
+  const a = AC.data, zone = $('at-ac-contenu');
+  if (!a || !zone) return;
+  const enfants = [];
+  if (a.pret_a_publier === false) {
+    enfants.push(h('p', { class: 'at-ac-alerte', role: 'alert', text: 'Pas encore prêt à poster : ' + ((a.qc_manquants || []).join(' · ') || 'contrôle qualité incomplet') + '.' }));
+  } else {
+    enfants.push(h('p', { class: 'at-ac-pret', text: 'Contrôle qualité complet : annonce prête à copier et à poster toi-même.' }));
+  }
+  const paliers = (a.paliers_prix && a.paliers_prix.paliers) || [];
+  enfants.push(h('div', { class: 'at-ac-paliers', role: 'list', 'aria-label': 'Paliers de prix conseillés' }, paliers.map(p =>
+    h('div', { class: 'at-ac-palier' + (p.cle === 'equilibre' ? ' conseille' : ''), role: 'listitem', title: p.conseil || '' },
+      h('span', { class: 'at-ac-palier-nom', text: p.libelle }),
+      h('b', { class: 'at-ac-palier-prix', text: eurosAc(p.prix_cts) }),
+      h('small', { class: p.alerte_marge ? 'bad' : 'muted', text: 'marge nette ' + (p.marge_nette_cts === null || p.marge_nette_cts === undefined ? '—' : signe(p.marge_nette_cts))
+        + (typeof p.roi_pct === 'number' ? ' · ROI ' + p.roi_pct + ' %' : '') + (p.alerte_marge ? ' · sous 30 €' : '') })))));
+  const onglets = h('div', { class: 'segmented seg-full', role: 'tablist', 'aria-label': 'Site de vente' },
+    [['vinted', 'Vinted'], ['leboncoin', 'Leboncoin']].map(([cle, nom]) => h('button', { type: 'button', role: 'tab',
+      class: AC.site === cle ? 'on' : '', 'aria-selected': AC.site === cle ? 'true' : 'false', dataset: { site: cle }, text: nom,
+      on: { click: () => { AC.site = cle; dessinerAnnonceComplete(); } } })));
+  enfants.push(onglets);
+  const texte = a[AC.site] || {};
+  const complet = (texte.titre || '') + '\n\n' + (texte.description || '');
+  const copier = h('button', { type: 'button', class: 'btn primary sm', text: "Copier l'annonce" });
+  copier.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(complet); copier.textContent = 'Copié'; }
+    catch (e) { copier.textContent = 'Copie impossible'; }
+    setTimeout(() => { copier.textContent = "Copier l'annonce"; }, 1800);
+  });
+  enfants.push(h('div', { class: 'at-ac-texte' },
+    h('p', { class: 'at-ac-titre' }, h('small', { class: 'muted', text: 'Titre (' + (texte.titre || '').length + '/80)' }), h('b', { text: texte.titre || '' })),
+    h('pre', { class: 'at-ac-description', text: texte.description || '' }),
+    h('div', { class: 'at-actions' }, copier, h('small', { class: 'muted', text: 'Copie le titre et le texte. Rien n\'est publié automatiquement.' }))));
+  const photos = a.checklist_photos || [];
+  if (photos.length) {
+    enfants.push(h('div', { class: 'at-ac-photos' }, h('b', { text: 'Photos qui font vendre vite' }),
+      h('ol', {}, photos.map(ph => h('li', { text: ph.texte })))));
+  }
+  zone.replaceChildren(...enfants);
+}
 
 /* =====================================================================
    Argus & réparation
@@ -4711,4 +4775,5 @@ function initPepites() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
 else initPepites();
+
 })();

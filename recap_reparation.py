@@ -636,3 +636,147 @@ def enregistrer_commande_reparation(client, owner_getter, root_getter, cfg_gette
         await interaction.followup.send(embed=carte, ephemeral=True)
 
     return tree
+
+
+# ------------------------------------------------------------------ /annonce
+
+
+def _euros_annonce(cts):
+    if type(cts) is not int:
+        return "—"
+    signe = "-" if cts < 0 else ""
+    euros, centimes = divmod(abs(cts), 100)
+    return f"{signe}{euros:,}".replace(",", " ") + (f",{centimes:02d}" if centimes else "") + " €"
+
+
+def choisir_telephone_annonce(root, ident=None):
+    """(id, None) du téléphone demandé, sinon du premier prêt (testé / en vente), sinon en réparation."""
+    from atelier_crm import ETAPES, etape_de, payload_atelier
+
+    if ident not in (None, ""):
+        try:
+            return int(ident), None
+        except (TypeError, ValueError):
+            return None, "Identifiant invalide."
+    telephones = [t for t in payload_atelier(root)["telephones"] if t["etape"] != "vendu"]
+    for etapes in (("teste", "en_vente"), ("en_reparation", "piece_commandee", "achete")):
+        candidats = [t for t in telephones if t["etape"] in etapes]
+        if candidats:
+            ordre = {c: i for i, (c, _) in enumerate(ETAPES)}
+            candidats.sort(key=lambda t: (-ordre.get(t["etape"], 0), t["id"]))
+            return candidats[0]["id"], None
+    return None, "Aucun téléphone à l'atelier pour préparer une annonce."
+
+
+def annonce_pour_discord(root, ident=None, cfg=None):
+    """(annonce, erreur) : annonce complète d'un téléphone de l'atelier, lecture seule."""
+    from atelier_crm import annonce_complete
+
+    choisi, erreur = choisir_telephone_annonce(root, ident)
+    if erreur:
+        return None, erreur
+    try:
+        return annonce_complete(root, str(choisi), cfg), None
+    except ValueError as exc:
+        return None, str(exc)[:160]
+
+
+def _bloc_discord(texte, maxi=900):
+    texte = str(texte or "").replace(chr(96) * 3, chr(39) * 3)
+    if len(texte) > maxi:
+        texte = texte[: maxi - 1].rstrip() + "…"
+    return "```\n" + texte + "\n```"
+
+
+def embed_annonce(annonce):
+    """Embed Discord /annonce : paliers de prix, textes Vinted et Leboncoin à copier, alerte QC."""
+    import discord
+    from style_discord import couleur, pied
+
+    annonce = annonce or {}
+    pret = bool(annonce.get("pret_a_publier"))
+    paliers = (annonce.get("paliers_prix") or {}).get("paliers") or []
+    carte = discord.Embed(
+        title=f"Annonce à préparer · #{annonce.get('id', '?')}",
+        description=("✅ Contrôle qualité complet : annonce prête à copier et à poster toi-même."
+                     if pret else "⚠️ Contrôle qualité incomplet : ne poste pas encore."),
+        color=couleur("SUCCES_REVENTE" if pret else "AUTOBUY_ALERTE"),
+    )
+    lignes = []
+    for p in paliers:
+        marge = p.get("marge_nette_cts")
+        ligne = f"**{p.get('libelle')}** : {_euros_annonce(p.get('prix_cts'))}"
+        if marge is not None:
+            ligne += f" · marge nette {_euros_annonce(marge)}"
+            if p.get("roi_pct") is not None:
+                ligne += f" · ROI {int(p['roi_pct'])} %"
+        if p.get("alerte_marge"):
+            ligne += " · ⚠️ marge sous 30 €"
+        lignes.append(ligne)
+    carte.add_field(name="💶 Prix conseillés", value=("\n".join(lignes) or "Prix marché inconnu")[:1024], inline=False)
+    if not pret:
+        manquants = annonce.get("qc_manquants") or []
+        carte.add_field(name="🔎 Points bloquants", value=("\n".join("• " + str(m) for m in manquants) or "—")[:1024],
+                        inline=False)
+    for site, libelle in (("vinted", "Vinted"), ("leboncoin", "Leboncoin")):
+        bloc = annonce.get(site) or {}
+        texte = str(bloc.get("titre") or "") + "\n\n" + str(bloc.get("description") or "")
+        carte.add_field(name=f"📋 {libelle} · à copier", value=_bloc_discord(texte.strip()), inline=False)
+    photos = annonce.get("checklist_photos") or []
+    if photos:
+        carte.add_field(name="📸 Photos qui font vendre",
+                        value="\n".join(f"{p.get('numero')}. {p.get('texte')}" for p in photos)[:1024], inline=False)
+    carte.set_footer(text=pied(extra="Owner-only · copie manuelle, aucune publication automatique"))
+    return carte
+
+
+def enregistrer_commande_annonce(client, owner_getter, root_getter, cfg_getter=None, guild=None):
+    """Commande /annonce [id], propriétaire uniquement, lecture seule."""
+    import asyncio
+
+    import discord
+    from discord import app_commands
+
+    portee = {} if guild is None else {"guild": guild}
+    tree = getattr(client, "tree", None)
+    if tree is None:
+        tree = app_commands.CommandTree(client)
+        client.tree = tree
+    if tree.get_command("annonce", guild=guild) is not None:
+        return tree
+    from securite_discord import (
+        REFUS_PROPRIETAIRE,
+        cfg_pour_garde,
+        est_proprietaire_discord,
+        journal_refus_securite,
+    )
+
+    @tree.command(
+        name="annonce",
+        description="Préparer l'annonce Vinted / Leboncoin d'un téléphone de l'atelier (copie manuelle)",
+        **portee,
+    )
+    @app_commands.describe(id="Identifiant du téléphone dans l'atelier (vide : le premier prêt)")
+    @app_commands.default_permissions(administrator=True)
+    async def annonce(interaction: discord.Interaction, id: int = None):
+        owner = owner_getter() if callable(owner_getter) else owner_getter
+        cfg = cfg_getter() if callable(cfg_getter) else (cfg_getter or {})
+        cfg = dict(cfg or {})
+        if not est_proprietaire_discord(interaction.user.id, cfg_pour_garde(cfg, owner)):
+            journal_refus_securite(interaction.user.id, "commande_annonce")
+            await interaction.response.send_message(REFUS_PROPRIETAIRE, ephemeral=True)
+            return
+        root = root_getter() if callable(root_getter) else root_getter
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            resultat, erreur = await asyncio.to_thread(annonce_pour_discord, root, id, cfg)
+            if erreur:
+                await interaction.followup.send(erreur, ephemeral=True)
+                return
+            carte = embed_annonce(resultat)
+        except Exception:
+            await interaction.followup.send("Annonce indisponible pour le moment.", ephemeral=True)
+            return
+        await interaction.followup.send(embed=carte, ephemeral=True)
+
+    return tree

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1148,6 +1149,155 @@ def annonce(root, ident, cfg=None):
     )
 
 
+# ------------------------------------------------------------------ Annonce complète
+
+
+_ROUTE_ANNONCE_COMPLETE = re.compile(r"^/api/reparations/atelier/([^/]+)/annonce-complete$")
+
+
+def _qc_pour_annonce(root, item, pieces, vue):
+    """Points retenus : le contrôle qualité à jour, sinon le diagnostic 14 points s'il est postérieur aux pièces."""
+    from diagnostic_iphone import lister_diagnostics
+
+    modele = vue["modele"]
+    diag = None
+    try:
+        siens = reparation_crm._diagnostics_pour_item(item, lister_diagnostics(root)["diagnostics"], modele)
+        for d in siens:
+            if _horodatage(d.get("controle_at")) >= float(item["created_at"] or 0):
+                diag = d
+                break
+    except Exception:
+        diag = None
+    derniere_pose = max((pose_at(p) for p in pieces), default=0.0)
+    diag_utile = diag if diag and _horodatage(diag.get("controle_at")) >= derniere_pose else None
+    diag_at = _horodatage(diag_utile["controle_at"]) if diag_utile else 0.0
+    points = {}
+    for cle, p in vue["qc"]["points"].items():
+        etat = p["etat"]
+        if etat in ("valide", "defaut") and float(p["controle_at"] or 0) >= diag_at:
+            points[cle] = dict(etat=etat, valeur=p["valeur"])
+        elif diag_utile and etat != "a_revoir":
+            valeurs = [(diag_utile.get("points") or {}).get(d) for d in _QC_DIAGNOSTIC[cle]]
+            if all(v is True for v in valeurs):
+                points[cle] = dict(etat="valide", valeur=p["valeur"])
+            elif any(v is False for v in valeurs):
+                points[cle] = dict(etat="defaut", valeur=p["valeur"])
+            else:
+                points[cle] = dict(etat="", valeur=p["valeur"])
+        else:
+            points[cle] = dict(etat="" if etat == "a_revoir" else etat, valeur=p["valeur"])
+    batterie_posee = max((pose_at(p) for p in pieces if p["type"] == "batterie"), default=0.0)
+    sante = None
+    mesure = vue["qc"]["points"]["batterie"]
+    if mesure["valeur"] is not None and mesure["etat"] != "a_revoir" and float(mesure["controle_at"] or 0) >= batterie_posee:
+        sante = int(mesure["valeur"])
+    elif diag and diag.get("batterie_pct") and _horodatage(diag["controle_at"]) >= batterie_posee:
+        sante = int(diag["batterie_pct"])
+    cosmetique = (diag_utile or {}).get("etat_cosmetique") or ""
+    return points, sante, cosmetique
+
+
+def _est_ram(item):
+    niche = str(item.get("niche") or "").strip().lower()
+    if niche in ("ddr4", "ddr5", "ram", "ram_ddr4", "ram_ddr5"):
+        return not reparation_crm.est_telephone(item)
+    return False
+
+
+def annonce_complete(root, ident, cfg=None):
+    """GET …/atelier/<id>/annonce-complete : annonce Vinted / Leboncoin prête à copier, 3 paliers, photos, QC.
+
+    Lecture seule. Disponible à toute étape (le garde-fou QC dit si c'est prêt).
+    Ne change rien à ``annonce()``.
+    """
+    import annonces_revente
+
+    texte_ident = str(ident or "")
+    if not (texte_ident.isascii() and texte_ident.isdigit()) or len(texte_ident) > 19:
+        raise ValueError("Identifiant invalide")
+    ident = _ident(int(texte_ident))
+    with crm.database(root) as db:
+        db.execute("BEGIN")
+        item = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
+        pieces = [dict(p) for p in _carnet(db, ident)]
+        qc = _controle(db, ident)
+    if item is None or str(item["statut"]) == "annule":
+        raise _erreur("Article introuvable", 404)
+    item = dict(item)
+    taux = resoudre_taux_urssaf(root=root, cfg=cfg)
+    maintenant = time.time()
+
+    if _est_ram(item):
+        from niches import revente_ram_cts
+
+        niche = str(item.get("niche") or "").lower()
+        texte = str(item.get("titre") or "")
+        generation = "ddr4" if ("ddr4" in niche or re.search(r"ddr\s*-?\s*4", texte, re.I)) else "ddr5"
+        go = 0
+        try:
+            from assistant_nego import _analyse_ram
+
+            go = int(_analyse_ram(texte, "", generation).get("go") or 0)
+        except Exception:
+            go = 0
+        marche = int(revente_ram_cts(generation, go) or 0) or None
+        if not marche and item.get("prix_revente_estime_cts"):
+            marche = int(item["prix_revente_estime_cts"])
+        revient = int(item.get("prix_achat_cts") or 0) + int(item.get("frais_vinted_cts") or 0)
+        fmt = "SODIMM" if re.search(r"so\s*-?\s*dimm", texte, re.I) else "DIMM" if re.search(r"\bdimm\b", texte, re.I) else ""
+        donnees = dict(
+            genre="ram", generation=generation, capacite_go=go, format=fmt, niche=niche,
+            titre=texte, notes=item.get("notes") or "", vendeur=item.get("vendeur") or "",
+            prix_achat_cts=int(item.get("prix_achat_cts") or 0), revient_cts=revient,
+            prix_marche_cts=marche, taux_urssaf=float(taux),
+        )
+        resultat = annonces_revente.generer_annonce_complete(donnees)
+        resultat.update(id=ident, etape=etape_de(item), source_prix="grille RAM" if marche else "prix marché inconnu")
+        return resultat
+
+    if not reparation_crm.est_telephone(item):
+        raise _erreur("Ce deal n'est ni un téléphone ni une barrette de RAM", 404)
+    vue = fiche(item, pieces, taux, maintenant, qc)
+    modele = vue["modele"]
+    stockage = filtre_iphone.detecter_stockage(item["titre"] or "")
+    points, sante, cosmetique = _qc_pour_annonce(root, item, pieces, vue)
+    prix, source = prix_conseille(root, modele, stockage)
+    if prix is None and vue["vente_cts"] and vue["source_vente"] != "reelle":
+        prix, source = vue["vente_cts"], "estimation du deal"
+    arrivees = [p for p in pieces if not en_chemin(p)]
+    en_service = {p["type"] for p in arrivees if etat_sav(p) == "ok"}
+    piece_en_panne = bool({p["type"] for p in arrivees if etat_sav(p) != "ok"} - en_service)
+    donnees = dict(
+        genre="iphone",
+        modele=modele,
+        stockage_go=stockage or 0,
+        titre=item.get("titre") or "",
+        notes=item.get("notes") or "",
+        vendeur=item.get("vendeur") or "",
+        imei=item.get("imei") or "",
+        prix_achat_cts=int(item.get("prix_achat_cts") or 0),
+        frais_vinted_cts=int(item.get("frais_vinted_cts") or 0),
+        revient_cts=vue["revient_cts"],
+        pieces=[
+            dict(type=p["type"], etat=p["etat"], etat_sav=etat_sav(p), en_chemin=en_chemin(p),
+                 fournisseur=p.get("fournisseur") or "", note=p.get("note") or "",
+                 cout_cts=p.get("cout_cts"), cout_net_cts=p.get("cout_net_cts"))
+            for p in (vue["pieces"] or [])
+        ],
+        piece_en_panne=piece_en_panne,
+        qc=dict(points=points),
+        sante_batterie_pct=sante,
+        etat_cosmetique=cosmetique,
+        prix_marche_cts=prix,
+        taux_urssaf=float(taux),
+    )
+    resultat = annonces_revente.generer_annonce_complete(donnees)
+    resultat.update(id=ident, etape=vue["etape"], source_prix=source)
+    return resultat
+
+
+
 # ------------------------------------------------------------------ Routes
 
 _POST = {
@@ -1167,6 +1317,9 @@ def route_get(chemin, root, cfg=None, query=None):
         return payload_atelier(root, cfg, tous_les_vendus=(query or {}).get("vendus") == "tous")
     if chemin == "/api/reparations/atelier/annonce":
         return annonce(root, (query or {}).get("id"), cfg)
+    complete = _ROUTE_ANNONCE_COMPLETE.match(chemin)
+    if complete:
+        return annonce_complete(root, complete.group(1), cfg)
     if chemin == "/api/reparations/atelier/prevu-reel":
         from bilan_prevu_reel import payload_prevu_reel
 
