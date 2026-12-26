@@ -18,6 +18,7 @@ import crm
 import filtre_iphone
 import reparation_crm
 from fiscalite_resell import resoudre_taux_urssaf
+from recap_reparation import alertes_atelier
 
 ETAPES = (
     ("achete", "Acheté"),
@@ -212,6 +213,20 @@ def cle_fournisseur(nom):
     return " ".join(str(nom or "").split()).casefold()
 
 
+def delais_reels(pieces):
+    """{clé du fournisseur: (jours en moyenne, livraisons)} d'après les pièces reçues du carnet."""
+    jours = {}
+    for p in pieces:
+        if not (p["fournisseur"] and p["date"] and p["recue_le"]):
+            continue
+        try:
+            delai = (date.fromisoformat(p["recue_le"]) - date.fromisoformat(p["date"])).days
+        except ValueError:
+            continue  # date illisible : elle ne dit rien du délai
+        jours.setdefault(cle_fournisseur(p["fournisseur"]), []).append(max(0, delai))
+    return {cle: (round(sum(j) / len(j), 1), len(j)) for cle, j in jours.items()}
+
+
 # ------------------------------------------------------------------ Étapes et calculs
 
 
@@ -234,10 +249,39 @@ def empreinte(item, pieces, qc=()):
     return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
 
 
+def pose_at(piece):
+    """Instant avant lequel un contrôle ne dit rien de cette pièce.
+
+    L'ajout au carnet, sauf pour une pièce commandée depuis le panier : elle y entre avant
+    d'arriver, un contrôle fait entre-temps porte sur le téléphone pas encore réparé.
+    """
+    ajout = float(piece["created_at"] or 0)
+    return max(ajout, _horodatage(piece["recue_le"])) if piece["commande"] and piece["recue_le"] else ajout
+
+
+def en_chemin(piece):
+    """Commandée depuis le panier et jamais reçue : elle ne peut pas être posée."""
+    return bool(piece["commande"]) and piece["recue_le"] is None and piece["panne_le"] is None
+
+
+def piece_attendue(piece, item):
+    """Le colis de cette pièce est-il encore attendu ?
+
+    Une pièce saisie à la main pendant la réparation est déjà là, même jamais marquée reçue ;
+    une remplaçante commandée depuis le panier pendant cette étape ne l'est pas.
+    """
+    if piece["recue_le"] is not None or piece["panne_le"] is not None:
+        return False
+    etape = etape_de(item)
+    if etape == "en_reparation":
+        return en_chemin(piece) and (piece["created_at"] or 0) >= (item["etape_at"] or 0)
+    return etape in ("achete", "piece_commandee")
+
+
 def vue_qc(lignes, pieces):
     """Contrôle qualité d'un téléphone : état de chaque point, score et critiques manquants.
 
-    Un point contrôlé avant l'ajout au carnet d'une pièce qui le touche est « a_revoir ».
+    Un point contrôlé avant l'arrivée d'une pièce qui le touche (``pose_at``) est « a_revoir ».
     Rien n'est réécrit : retirer la pièce rend au point son état.
     """
     lignes = {ligne["point"]: ligne for ligne in lignes}
@@ -248,7 +292,7 @@ def vue_qc(lignes, pieces):
             points[cle] = dict(etat="", valeur=None, controle_at=None)
             continue
         depasse = any(
-            cle in POINTS_A_REVOIR.get(p["type"], ()) and p["created_at"] > ligne["controle_at"] for p in pieces
+            cle in POINTS_A_REVOIR.get(p["type"], ()) and pose_at(p) > ligne["controle_at"] for p in pieces
         )
         points[cle] = dict(
             etat="a_revoir" if depasse else "valide" if ligne["ok"] else "defaut",
@@ -398,6 +442,7 @@ def pieces_en_sav(fiches):
                 "type", "fournisseur", "cout_cts", "etat_sav", "panne_le", "panne_motif",
                 "garantie_restante", "remboursable",
             )},
+            attendu_cts=crm.cout_hors_port_cts(p),
         )
         for f in fiches
         for p in f["pieces"]
@@ -431,10 +476,10 @@ def payload_atelier(root, cfg=None, maintenant=None, tous_les_vendus=False):
         controles = {}
         for point in db.execute("SELECT * FROM qc_points ORDER BY deal_id,point"):
             controles.setdefault(point["deal_id"], []).append(point)
+        tarifs = db.execute("SELECT fournisseur,delai_jours FROM tarifs_pieces").fetchall()
+    telephones = [d for d in deals if etape_de(d) and reparation_crm.est_telephone(dict(d))]
     fiches = [
-        fiche(d, carnets.get(d["id"], ()), taux, maintenant, controles.get(d["id"], ()))
-        for d in deals
-        if etape_de(d) and reparation_crm.est_telephone(dict(d))
+        fiche(d, carnets.get(d["id"], ()), taux, maintenant, controles.get(d["id"], ())) for d in telephones
     ]
     ordre = {cle: i for i, (cle, _) in enumerate(ETAPES)}
     encours = sorted(
@@ -462,7 +507,8 @@ def payload_atelier(root, cfg=None, maintenant=None, tous_les_vendus=False):
         motifs_panne=[dict(cle=c, libelle=l) for c, l in MOTIFS_PANNE.items()],
         sav=sav,
         nb_remboursables=sum(ligne["remboursable"] for ligne in sav),
-        remboursable_cts=sum(ligne["cout_cts"] for ligne in sav if ligne["remboursable"]),
+        remboursable_cts=sum(ligne["attendu_cts"] for ligne in sav if ligne["remboursable"]),
+        alertes=alertes_atelier(telephones, carnets, tarifs, maintenant),
     )
 
 
@@ -562,6 +608,25 @@ def changer_etape(root, data, cfg=None, maintenant=None):
     return _ecrire(root, cfg, data, action, maintenant)
 
 
+def inscrire_pieces(db, item, pieces, nouvelles, maintenant):
+    """Ajoute ``nouvelles`` au carnet et rend les champs du deal à écrire avec.
+
+    À appeler sous ``BEGIN IMMEDIATE`` ; ``pieces`` est le carnet relu sous ce verrou.
+    """
+    for nouvelle in nouvelles:
+        champs = dict(nouvelle, deal_id=item["id"], created_at=maintenant)
+        db.execute(
+            f"INSERT INTO pieces_posees({','.join(champs)}) VALUES({','.join('?' * len(champs))})",
+            list(champs.values()),
+        )
+    propre = dict(
+        cout_reparation_cts=sum(crm.cout_net_cts(p) for p in pieces) + sum(n["cout_cts"] for n in nouvelles)
+    )
+    if not pieces:
+        propre["cout_estime_cts"] = int(item["cout_reparation_cts"] or 0)
+    return propre
+
+
 def ajouter_piece(root, data, cfg=None, maintenant=None):
     """POST …/atelier/piece. Le coût de réparation du deal devient la somme du carnet."""
 
@@ -575,25 +640,16 @@ def ajouter_piece(root, data, cfg=None, maintenant=None):
                 "SELECT garantie_jours FROM fournisseurs WHERE cle=?", (cle_fournisseur(fournisseur),)
             ).fetchone()
             duree = fiche_f["garantie_jours"] if fiche_f else None
-        db.execute(
-            """INSERT INTO pieces_posees(deal_id,type,etat,fournisseur,cout_cts,note,date,created_at,garantie_jours)
-               VALUES(?,?,?,?,?,?,?,?,?)""",
-            (
-                item["id"],
-                _choix(data.get("type"), TYPES_PIECES, "Type de pièce"),
-                _choix(data.get("etat"), ETATS_PIECES, "État de la pièce"),
-                fournisseur,
-                cout,
-                _texte(data.get("note"), "Note", 240),
-                _jour(data.get("date"), maintenant),
-                maintenant,
-                duree,
-            ),
+        nouvelle = dict(
+            type=_choix(data.get("type"), TYPES_PIECES, "Type de pièce"),
+            etat=_choix(data.get("etat"), ETATS_PIECES, "État de la pièce"),
+            fournisseur=fournisseur,
+            cout_cts=cout,
+            note=_texte(data.get("note"), "Note", 240),
+            date=_jour(data.get("date"), maintenant),
+            garantie_jours=duree,
         )
-        propre = dict(cout_reparation_cts=sum(crm.cout_net_cts(p) for p in pieces) + cout)
-        if not pieces:
-            propre["cout_estime_cts"] = int(item["cout_reparation_cts"] or 0)
-        return propre
+        return inscrire_pieces(db, item, pieces, [nouvelle], maintenant)
 
     return _ecrire(root, cfg, data, action, maintenant)
 
@@ -696,7 +752,8 @@ def suivre_sav(root, data, cfg=None, maintenant=None):
             champs.update(etat_sav=etat, panne_le=jour, panne_motif=_choix(motif, MOTIFS_PANNE, "Motif de panne"))
             if etat == "remboursee":
                 if rembourse is None:
-                    rembourse = piece["rembourse_cts"] if avant == "remboursee" else piece["cout_cts"]
+                    # Hors port par défaut ; un montant saisi peut aller jusqu'au coût livré.
+                    rembourse = piece["rembourse_cts"] if avant == "remboursee" else crm.cout_hors_port_cts(piece)
                 if montant_cts(rembourse, "Remboursement") > piece["cout_cts"]:
                     raise ValueError("Remboursement supérieur au coût de la pièce")
                 champs["rembourse_cts"] = rembourse
@@ -847,7 +904,7 @@ def annonce(root, ident, cfg=None):
     # Un contrôle fait à la réception ne dit rien du téléphone réparé : seule la batterie
     # d'origine garde sa mesure.
     controle = diag
-    if diag and pieces and _horodatage(diag["controle_at"]) < max(p["created_at"] for p in pieces):
+    if diag and pieces and _horodatage(diag["controle_at"]) < max(pose_at(p) for p in pieces):
         controle = None
         if vue["qc"]["critiques_manquants"]:
             a_confirmer.append("contrôle à refaire (le dernier date d'avant la réparation)")
@@ -872,7 +929,7 @@ def annonce(root, ident, cfg=None):
     controle_ok = not bloquants
     if not controle_ok:
         a_confirmer.append("dernier contrôle « à reprendre » : refais-le avant de publier")
-    batterie_posee = max((p["created_at"] for p in pieces if p["type"] == "batterie"), default=0)
+    batterie_posee = max((pose_at(p) for p in pieces if p["type"] == "batterie"), default=0)
     diag_batterie_at = _horodatage(diag["controle_at"]) if diag else 0.0
     mesure = vue["qc"]["points"]["batterie"]
     sante = None
@@ -909,13 +966,18 @@ def annonce(root, ident, cfg=None):
     a_confirmer += [_QC_A_CONFIRMER[cle] for cle in POINTS_CRITIQUES if not verifie(cle)]
 
     # Joints et visserie comptent dans le coût, pas dans l'argumentaire. Une pièce en panne,
-    # renvoyée ou remboursée n'est pas annoncée ; le rappel reste hors du texte à publier.
+    # renvoyée ou remboursée n'est pas annoncée, ni une pièce commandée jamais reçue ; le
+    # rappel reste hors du texte à publier.
+    arrivees = [p for p in pieces if not en_chemin(p)]
+    non_recues, pieces = len(arrivees) < len(pieces), arrivees
+    if non_recues:
+        a_confirmer.append("pièce commandée pas encore reçue : marque-la reçue si elle est posée")
     en_service = [p for p in pieces if etat_sav(p) == "ok"]
     posees = list(dict.fromkeys((p["type"], p["etat"]) for p in en_service if p["type"] != "autre"))
     if posees:
         details.append("Pièces remplacées :")
         details += [f"- {TYPES_PIECES[t]} : pièce {ETATS_PIECES[e]}" for t, e in posees]
-    elif len(en_service) == len(pieces):
+    elif len(en_service) == len(pieces) and not non_recues:
         a_confirmer.append("pièces remplacées (carnet vide)")
     if {p["type"] for p in pieces} - {p["type"] for p in en_service}:
         a_confirmer.append("pièce en panne au carnet, sans remplaçante")

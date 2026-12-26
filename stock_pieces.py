@@ -584,13 +584,18 @@ def liste_pieces_a_commander(besoins, root=None, chemin=None):
     """Liste groupée des pièces à commander (R5).
 
     besoins : itérable de couples (modele, piece) ou de dicts
-    {"modele", "piece", "quantite"}. Regroupe par (modèle, pièce),
+    {"modele", "piece", "quantite", "telephone"}. Regroupe par (modèle, pièce),
     compare au stock actuel et calcule la quantité nette à commander.
+
+    ``telephones`` dit pour quels deals commander : le stock sert d'abord les besoins sans
+    deal, puis les deals les plus anciens. ``sans_telephone`` compte ce qui reste sans deal.
     """
     groupes = {}
     for brut in besoins or []:
+        telephone = None
         if isinstance(brut, dict):
             modele, piece, qte = brut.get("modele"), brut.get("piece"), brut.get("quantite", 1)
+            telephone = brut.get("telephone")
         else:
             try:
                 modele, piece = brut[0], brut[1]
@@ -606,16 +611,19 @@ def liste_pieces_a_commander(besoins, root=None, chemin=None):
         if qte <= 0:
             continue
         cle = (modele, piece)
-        groupes[cle] = groupes.get(cle, 0) + qte
+        groupes.setdefault(cle, []).extend([telephone] * qte)
 
     index = _articles_indexes(charger_stock(root, chemin))
     lignes = []
     total_cts = 0
     total_a_commander = 0
-    for (modele, piece), besoin in sorted(groupes.items()):
+    for modele, piece in sorted(groupes):
+        attente = sorted(groupes[modele, piece], key=lambda t: (t is not None, t or 0))
+        besoin = len(attente)
         fiche = index.get(_cle(modele, piece)) or {}
         en_stock = int(fiche.get("quantite") or 0)
-        a_commander = max(0, besoin - en_stock)
+        restants = attente[max(0, en_stock):]
+        a_commander = len(restants)
         unitaire = _prix_unitaire_cts(modele, piece)
         cout = None if unitaire is None else unitaire * a_commander
         if cout:
@@ -629,6 +637,8 @@ def liste_pieces_a_commander(besoins, root=None, chemin=None):
                 besoin=besoin,
                 en_stock=en_stock,
                 a_commander=a_commander,
+                telephones=[t for t in restants if t is not None],
+                sans_telephone=sum(t is None for t in restants),
                 prix_unitaire_cts=unitaire,
                 prix_unitaire_eur=None if unitaire is None else round(unitaire / 100, 2),
                 cout_total_cts=cout,

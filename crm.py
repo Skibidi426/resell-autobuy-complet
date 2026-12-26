@@ -47,7 +47,8 @@ SCHEMA = {
         deal_id INTEGER NOT NULL, type TEXT NOT NULL, etat TEXT NOT NULL,
         fournisseur TEXT, cout_cts INTEGER NOT NULL, note TEXT, date TEXT,
         created_at REAL, recue_le TEXT, garantie_jours INTEGER,
-        etat_sav TEXT, panne_le TEXT, panne_motif TEXT, rembourse_cts INTEGER)""",
+        etat_sav TEXT, panne_le TEXT, panne_motif TEXT, rembourse_cts INTEGER,
+        port_cts INTEGER, commande TEXT)""",
     # Contrôle qualité avant vente : pas de ligne = point non contrôlé (atelier_crm).
     # Aucun texte libre ici : l'annonce lit cette table.
     "qc_points": """CREATE TABLE IF NOT EXISTS qc_points(
@@ -117,6 +118,9 @@ COLONNES = dict(
     pieces_posees=dict(
         recue_le="TEXT", garantie_jours="INTEGER", etat_sav="TEXT",
         panne_le="TEXT", panne_motif="TEXT", rembourse_cts="INTEGER",
+        # Part de port déjà comprise dans cout_cts, NULL = inconnue. ``commande`` : empreinte
+        # de la commande passée depuis le panier, NULL = pièce saisie à la main.
+        port_cts="INTEGER", commande="TEXT",
     ),
 )
 
@@ -150,6 +154,12 @@ def cout_net_cts(piece):
     """
     piece = dict(piece)
     return int(piece["cout_cts"] or 0) - int(piece.get("rembourse_cts") or 0)
+
+
+def cout_hors_port_cts(piece):
+    """Prix de la pièce sans sa part de port : ce qu'un fournisseur rembourse d'habitude."""
+    piece = dict(piece)
+    return int(piece["cout_cts"] or 0) - int(piece.get("port_cts") or 0)
 
 
 def marge_realisee_cts(item):
