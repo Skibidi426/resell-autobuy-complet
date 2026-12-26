@@ -4307,10 +4307,13 @@ function rendreNego(plan) {
   const btnSave = $('nego-modal').querySelector('#nego-enregistrer');
   if (!plan.faisable) {
     btnSave.hidden = true;
-    corps.replaceChildren(
-      h('div', { class: 'nego-verdict' }, badge(plan.statut_libelle || 'À éviter', 'bad')),
+    const refus = [
+      h('div', { class: 'nego-verdict' }, badge(plan.statut_libelle || 'À éviter', 'bad'),
+        plan.risque && plan.risque.niveau === 'rouge' ? badge('Risque d’arnaque élevé', 'bad') : null),
+      blocRisqueNego(plan),
       h('p', { class: 'nego-refus', text: plan.motif_refus || 'Annonce à éviter.' }),
-      h('p', { class: 'muted', text: "Aucun message n'est proposé pour une annonce exclue." }));
+      h('p', { class: 'muted', text: "Aucun message n'est proposé pour une annonce exclue." })];
+    corps.replaceChildren(...refus.filter(Boolean));
     return;
   }
   btnSave.hidden = false;
@@ -4327,8 +4330,10 @@ function rendreNego(plan) {
     negoLigne("Marge nette à l'ouverture", plan.marge_ouverture_texte, tone((plan.marge_ouverture_centimes || 0) / 100)),
     negoLigne('Marge nette au plafond', plan.marge_plafond_texte, tone((plan.marge_plafond_centimes || 0) / 100)),
     negoLigne('Budget tout compris', formaterCentimes(plan.budget_max_centimes)));
+  const rouge = plan.risque && plan.risque.niveau === 'rouge';
   const enfants = [
     h('div', { class: 'nego-verdict' }, badge(plan.statut_libelle, NEGO_TONES[plan.statut_prix] || 'neutral'),
+      rouge ? badge('Risque d’arnaque élevé', 'bad') : null,
       h('span', { class: 'muted', text: plan.statut_prix === 'deja_pepite' ? 'Le prix affiché est déjà sous le plafond rentable : une offre reste possible.'
         : plan.statut_prix === 'negociable' ? 'Réduction à obtenir : ' + String(plan.reduction_necessaire_pct).replace('.', ',') + ' %.'
         : 'Le prix demandé est très au-dessus du plafond : tente une offre basse.' })),
@@ -4350,6 +4355,8 @@ function rendreNego(plan) {
   });
   const badgeCash = badgeCashLibre(plan.tresorerie);
   if (badgeCash) enfants.splice(1, 0, h('div', { class: 'nego-cash' }, badgeCash));
+  const risqueBloc = blocRisqueNego(plan);
+  if (risqueBloc) enfants.splice(1, 0, risqueBloc);
   enfants.push(h('p', { class: 'muted', text: "Préparation locale : copie le message et envoie-le toi-même depuis Vinted ou Leboncoin." }));
   corps.replaceChildren(...enfants);
 }
@@ -4523,3 +4530,145 @@ initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();
+
+/* ---- Radar unifié « Pépites du jour » (lecture seule) ---- */
+const PEPITES = { filtre: 'tout', cashOnly: false, donnees: null, chargement: false };
+
+function urlHttpSure(u) {
+  return typeof u === 'string' && /^https?:\/\/[^\s<>"'\\]+$/i.test(u) ? u : '';
+}
+
+function pepitesDemandeNego(p) {
+  const d = { titre: String(p.titre || '').slice(0, 300), plateforme: p.plateforme === 'leboncoin' ? 'leboncoin' : 'vinted' };
+  if (p.niche) d.niche = p.niche;
+  if (p.url && /^https:\/\/(www\.)?(vinted\.fr|leboncoin\.fr)\//.test(p.url)) d.url = p.url;
+  if (Number.isInteger(p.prix_annonce_cts) && p.prix_annonce_cts > 0) d.prix_annonce_centimes = p.prix_annonce_cts;
+  if (typeof p.description === 'string' && p.description) d.description = p.description.slice(0, 5000);
+  return d;
+}
+
+/** Bandeau de risque sobre + bouton « Copier questions de vérif » (aucun envoi). */
+function blocRisqueNego(plan) {
+  const r = plan && plan.risque;
+  if (!r || typeof r !== 'object') return null;
+  const niveau = r.niveau === 'rouge' || r.niveau === 'ambre' ? r.niveau : 'vert';
+  const signaux = Array.isArray(r.signaux) ? r.signaux.filter(x => typeof x === 'string' && x) : [];
+  const message = typeof r.message_verif === 'string' ? r.message_verif : '';
+  if (niveau === 'vert' && !message) return null;
+  const bloc = h('div', { class: 'nego-risque nego-risque-' + niveau, role: niveau === 'rouge' ? 'alert' : 'status' });
+  if (niveau === 'rouge') {
+    bloc.append(h('b', { class: 'nego-risque-titre', text: 'Risque d’arnaque élevé' }));
+    if (plan.verdict_risque) bloc.append(h('p', { class: 'nego-risque-verdict', text: String(plan.verdict_risque) }));
+  } else if (niveau === 'ambre') {
+    bloc.append(h('b', { class: 'nego-risque-titre', text: 'Vigilance avant achat' }));
+  } else {
+    bloc.append(h('b', { class: 'nego-risque-titre', text: 'Vérification avant achat' }));
+  }
+  if (signaux.length && niveau !== 'vert') {
+    bloc.append(h('ul', { class: 'nego-risque-signaux' }, signaux.slice(0, 6).map(sig => h('li', { text: sig }))));
+  }
+  if (message) {
+    const btn = h('button', { type: 'button', class: 'btn sm', text: 'Copier questions de vérif' });
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(message); btn.textContent = 'Copié'; }
+      catch (e) { btn.textContent = 'Copie impossible'; }
+      setTimeout(() => { btn.textContent = 'Copier questions de vérif'; }, 1800);
+    });
+    bloc.append(h('div', { class: 'nego-risque-actions' }, btn));
+  }
+  return bloc;
+}
+
+function badgeRisquePepite(p) {
+  const r = p && p.risque;
+  if (!r || (r.niveau !== 'ambre' && r.niveau !== 'rouge')) return null;
+  const motif = Array.isArray(r.signaux) && r.signaux.length ? String(r.signaux[0]) : '';
+  if (r.niveau === 'rouge') return badge('Risque élevé' + (motif ? ' · ' + motif : ''), 'bad');
+  return badge('Vigilance' + (motif ? ' · ' + motif : ''), 'warn');
+}
+
+function lignePepite(p) {
+  const badges = h('div', { class: 'pepite-badges' },
+    badge('#' + p.rang, 'neutral'),
+    badge(p.plateforme_libelle || 'Vinted', p.plateforme === 'leboncoin' ? 'warn' : 'info'),
+    badge(p.categorie_libelle || '', p.categorie === 'reparation' ? 'accent' : 'neutral'),
+    p.financable_cash
+      ? badge('Finançable cash libre', 'ok')
+      : badge('Hors cash libre (manque ' + formaterCentimes(p.manque_cash_cts || 0) + ')', 'warn'),
+    badgeRisquePepite(p));
+  const chiffres = h('div', { class: 'pepite-chiffres' },
+    h('span', {}, h('small', { class: 'muted', text: 'Prix affiché' }), h('b', { text: formaterCentimes(p.prix_annonce_cts) })),
+    h('span', {}, h('small', { class: 'muted', text: 'Tout compris' }), h('b', { text: formaterCentimes(p.cout_total_cts) })),
+    h('span', {}, h('small', { class: 'muted', text: 'Marge nette estimée' }), h('b', { class: (p.marge_nette_cts || 0) > 0 ? 'pos' : 'neg', text: formaterCentimes(p.marge_nette_cts) + ' · ROI ' + String(p.roi_pct).replace('.', ',') + ' %' })),
+    h('span', {}, h('small', { class: 'muted', text: "Offre d'ouverture conseillée" }), h('b', { class: 'accent', text: p.offre_ouverture_cts === null || p.offre_ouverture_cts === undefined ? 'Aucune offre rentable' : formaterCentimes(p.offre_ouverture_cts) })));
+  const actions = h('div', { class: 'pepite-actions' });
+  const lien = urlHttpSure(p.url);
+  if (lien) actions.append(h('a', { class: 'btn ghost sm', href: lien, target: '_blank', rel: 'noopener noreferrer', text: "Voir l'annonce" }));
+  if (Number.isInteger(p.prix_annonce_cts) && p.prix_annonce_cts > 0) actions.append(boutonNegocier(pepitesDemandeNego(p)));
+  const details = [];
+  if (p.categorie === 'reparation' && Array.isArray(p.pannes_libelles) && p.pannes_libelles.length) details.push('Pannes : ' + p.pannes_libelles.join(', '));
+  if (p.source_cout_pieces) details.push('Pièces : ' + p.source_cout_pieces);
+  if (p.mention_marge_urssaf) details.push(p.mention_marge_urssaf);
+  const niveauRisque = p.risque && (p.risque.niveau === 'rouge' || p.risque.niveau === 'ambre') ? ' risque-' + p.risque.niveau : '';
+  return h('li', { class: 'pepite' + (p.financable_cash ? '' : ' hors-cash') + niveauRisque },
+    h('div', { class: 'pepite-main' },
+      badges,
+      h('div', { class: 'pepite-titre', text: p.titre || 'Annonce' }),
+      chiffres,
+      details.length ? h('div', { class: 'muted pepite-details', text: details.join(' · ') }) : null),
+    actions);
+}
+
+function rendrePepites() {
+  const liste = $('pepites-liste');
+  const entete = $('pepites-budget');
+  if (!liste) return;
+  const d = PEPITES.donnees;
+  document.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => {
+    const on = b.dataset.filtre === PEPITES.filtre;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (!d) { liste.replaceChildren(h('li', { class: 'muted', text: 'Chargement des pépites…' })); return; }
+  if (entete) entete.textContent = 'Cash libre pour le prochain achat : ' + formaterCentimes(d.budget_prochain_achat_cts);
+  const label = $('pepites-cash-label');
+  if (label) label.textContent = 'Dans mon cash libre (' + formaterCentimes(d.budget_prochain_achat_cts) + ')';
+  const items = Array.isArray(d.pepites) ? d.pepites : [];
+  if (!items.length) {
+    liste.replaceChildren(h('li', { class: 'empty', text: d.cash_only ? 'Aucune pépite finançable dans ton cash libre pour ce filtre.' : 'Aucune pépite active pour ce filtre.' }));
+    return;
+  }
+  liste.replaceChildren(...items.map(lignePepite));
+}
+
+async function chargerPepites() {
+  if (!$('pepites-liste') || PEPITES.chargement) return;
+  PEPITES.chargement = true;
+  try {
+    const q = 'api/radar/pepites?filtre=' + encodeURIComponent(PEPITES.filtre) + '&cash_only=' + (PEPITES.cashOnly ? '1' : '0') + '&limite=10';
+    PEPITES.donnees = await api(q);
+  } catch (e) {
+    PEPITES.donnees = { pepites: [], budget_prochain_achat_cts: 0, erreur: true };
+  } finally {
+    PEPITES.chargement = false;
+  }
+  rendrePepites();
+}
+
+function initPepites() {
+  const bloc = $('pepites-jour');
+  if (!bloc) return;
+  bloc.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => b.addEventListener('click', () => {
+    PEPITES.filtre = b.dataset.filtre;
+    chargerPepites();
+  }));
+  const cash = $('pepites-cash');
+  if (cash) cash.addEventListener('change', () => { PEPITES.cashOnly = cash.checked; chargerPepites(); });
+  const refreshBtn = $('pepites-refresh');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => chargerPepites());
+  chargerPepites();
+  setInterval(() => { if (!document.hidden) chargerPepites(); }, 30000);
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
+else initPepites();

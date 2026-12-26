@@ -104,6 +104,21 @@
 <!-- ============ COCKPIT ============ -->
 <section class="view" id="view-cockpit" data-title="Cockpit live">
   <div class="kpis" id="kpis"></div>
+  <div class="card pepites-card" id="pepites-jour">
+    <div class="card-head">
+      <div class="card-title"><h2>Pépites du jour</h2><span class="muted" id="pepites-budget"></span></div>
+      <div class="card-tools">
+        <div class="flux-bar" id="pepites-filtres" role="group" aria-label="Filtres des pépites du jour">
+          <button type="button" class="flux-pill on" data-filtre="tout" aria-pressed="true">Tout</button>
+          <button type="button" class="flux-pill" data-filtre="reparation" aria-pressed="false">Réparation iPhone</button>
+          <button type="button" class="flux-pill" data-filtre="ram" aria-pressed="false">RAM DDR4/DDR5</button>
+          <label class="check"><input type="checkbox" id="pepites-cash"> <span id="pepites-cash-label">Dans mon cash libre</span></label>
+        </div>
+        <button type="button" class="btn ghost sm" id="pepites-refresh">Actualiser</button>
+      </div>
+    </div>
+    <ol class="pepites-liste" id="pepites-liste" aria-live="polite"></ol>
+  </div>
   <div class="grid-cockpit">
     <div class="col">
       <div class="card feed-card">

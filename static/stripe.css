@@ -1127,3 +1127,29 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .negos-contre { width: 110px; }
 .negos-verdict-ligne { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .negos-message { font-style: italic; }
+
+/* Radar « Pépites du jour » */
+.pepites-card { margin-bottom: 16px; }
+.pepites-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pepite { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--surface); }
+.pepite.hors-cash { opacity: 0.85; }
+.pepite-main { min-width: 0; display: grid; gap: 6px; }
+.pepite-badges, .pepite-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pepite-actions { flex-shrink: 0; }
+.pepite-titre { font-weight: 600; overflow-wrap: anywhere; }
+.pepite-chiffres { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.pepite-chiffres span { display: grid; gap: 1px; }
+.pepite-chiffres small { font-size: 11px; }
+.pepite-details { font-size: 12px; }
+@media (max-width: 720px) { .pepite { flex-direction: column; } }
+.pepite.risque-ambre { border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--border)); }
+.pepite.risque-rouge { border-color: color-mix(in srgb, var(--bad, #dc2626) 70%, var(--border)); }
+.nego-risque { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-md, 10px); border: 1px solid var(--border); background: var(--surface); }
+.nego-risque-rouge { border-color: color-mix(in srgb, var(--bad, #dc2626) 70%, var(--border)); background: color-mix(in srgb, var(--bad, #dc2626) 8%, var(--surface)); }
+.nego-risque-ambre { border-color: color-mix(in srgb, var(--warn, #d97706) 60%, var(--border)); background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--surface)); }
+.nego-risque-titre { font-size: 13px; }
+.nego-risque-rouge .nego-risque-titre { color: var(--bad, #dc2626); }
+.nego-risque-ambre .nego-risque-titre { color: var(--warn, #b45309); }
+.nego-risque-verdict { margin: 0; font-weight: 600; }
+.nego-risque-signaux { margin: 0; padding-left: 18px; font-size: 13px; }
+.nego-risque-actions { display: flex; gap: 8px; }
