@@ -594,7 +594,7 @@ class Ecran(AvecServeur):
                 page.locator("#at-form output", has_text="modifiée entre-temps").wait_for()
                 page.click("#at-form button.primary")
                 page.locator("#at-pieces li").nth(1).wait_for()
-                supprimer = page.locator("#at-pieces li").nth(1).locator("button")
+                supprimer = page.locator("#at-pieces li").nth(1).get_by_title("Supprimer cette pièce")
                 supprimer.click()
                 supprimer.click()
                 page.locator("#at-pieces li").nth(1).wait_for(state="detached")

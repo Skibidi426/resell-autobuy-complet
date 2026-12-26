@@ -1,13 +1,16 @@
-"""Carnet des fournisseurs : tarifs de pièces par modèle et délai de livraison réel.
+"""Carnet des fournisseurs : tarifs, port, franco, garantie, fiabilité réelle et panier.
 
 Les tarifs sont saisis à la main ; en choisir un pré-remplit la pièce posée dans l'atelier.
 La pièce copie ces valeurs : changer un tarif ne change jamais un coût déjà enregistré.
-Montants en centimes entiers. Aucun appel réseau, aucune commande.
+Le panier répartit les pièces à commander entre fournisseurs, port compris ; il ne fait que
+calculer un texte à copier. Montants en centimes entiers. Aucun appel réseau, aucune commande.
 """
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import math
 import sqlite3
 import time
 from datetime import date
@@ -15,6 +18,8 @@ from datetime import date
 import atelier_crm
 import couts_reparation
 import crm
+import reparation_crm
+from recap_reparation import euros_cts
 
 # type du tarif: (libellé, type de pièce du carnet d'atelier)
 TYPES = {
@@ -24,47 +29,152 @@ TYPES = {
     "vitre_arriere": ("Vitre arrière", "vitre_arriere"),
     "chassis": ("Châssis", "chassis"),
     "connecteur_charge": ("Connecteur de charge", "connecteur_charge"),
+    "camera": ("Caméra", "camera"),
+}
+# pièce à commander (stock_pieces) : seul type de tarif proposé d'office. Un Incell ne
+# remplace jamais un OLED sans un choix explicite.
+TARIF_D_OFFICE = {
+    "ecran_oled": "ecran_oled",
+    "ecran_lcd": "ecran_incell",
+    "batterie": "batterie",
+    "vitre_arriere": "vitre_arriere",
+    "connecteur_charge": "connecteur_charge",
+    "camera": "camera",
 }
 QUALITES = {cle: atelier_crm.ETATS_PIECES[cle] for cle in ("neuve_compatible", "neuve_origine")}
 MODELES = tuple(couts_reparation.COUTS_PIECES)
 DELAI_MAX_J = 365
+MODES = {"prix": "Moins cher, port compris", "delai": "Plus rapide"}
+# Au-delà, l'affectation est une bonne approximation et le dit (``exact`` faux).
+COMBINAISONS_MAX = 20_000
+CHOIX_MAX = 200
 
 
-def empreinte(tarif):
-    """SHA-256 du tarif : change à la moindre modification."""
-    contenu = json.dumps(dict(tarif), sort_keys=True, ensure_ascii=False)
+def empreinte(ligne):
+    """SHA-256 du tarif ou de la fiche : change à la moindre modification."""
+    contenu = json.dumps(dict(ligne), sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
 
 
+# ------------------------------------------------------------------ Lectures
+
+
 def _delais_reels(db):
-    """{fournisseur: (jours en moyenne, livraisons)} d'après les pièces reçues du carnet."""
+    """{clé du fournisseur: (jours en moyenne, livraisons)} d'après les pièces reçues du carnet."""
     jours = {}
     for p in db.execute("SELECT fournisseur,date,recue_le FROM pieces_posees WHERE recue_le IS NOT NULL"):
         if p["fournisseur"] and p["date"]:
             delai = (date.fromisoformat(p["recue_le"]) - date.fromisoformat(p["date"])).days
-            jours.setdefault(p["fournisseur"].casefold(), []).append(max(0, delai))
-    return {nom: (round(sum(j) / len(j), 1), len(j)) for nom, j in jours.items()}
+            jours.setdefault(atelier_crm.cle_fournisseur(p["fournisseur"]), []).append(max(0, delai))
+    return {cle: (round(sum(j) / len(j), 1), len(j)) for cle, j in jours.items()}
 
 
-def _vue(tarif, delais):
-    reel, livraisons = delais.get(tarif["fournisseur"].casefold(), (None, 0))
+def _bilan(pieces):
+    """Fiabilité et coût d'un lot de pièces achetées.
+
+    Le coût réel divise tout ce qui a été payé, remboursements déduits, par les seules
+    pièces en service : une panne non remboursée renchérit les autres.
+    """
+    en_service = sum(atelier_crm.etat_sav(p) == "ok" for p in pieces)
+    pannes = sum(p["panne_le"] is not None for p in pieces)
+    net = sum(crm.cout_net_cts(p) for p in pieces)
+    return dict(
+        nb_pieces=len(pieces),
+        nb_pannes=pannes,
+        taux_panne_pct=round(100 * pannes / len(pieces), 1) if pieces else None,
+        cout_moyen_reel_cts=(net + en_service // 2) // en_service if en_service else None,
+        perte_cts=sum(crm.cout_net_cts(p) for p in pieces if atelier_crm.etat_sav(p) != "ok"),
+    )
+
+
+def _bilans(db):
+    """{clé du fournisseur: (nom, bilan)} ; une pièce encore attendue ne compte pas."""
+    lots, noms = {}, {}
+    for p in db.execute(
+        """SELECT p.*, i.statut AS deal_statut FROM pieces_posees p
+           JOIN inventaire i ON i.id=p.deal_id ORDER BY p.id"""
+    ):
+        cle = atelier_crm.cle_fournisseur(p["fournisseur"])
+        if not cle:
+            continue
+        noms.setdefault(cle, p["fournisseur"])
+        lots.setdefault(cle, [])
+        attendue = p["recue_le"] is None and p["panne_le"] is None
+        if not (attendue and p["deal_statut"] in atelier_crm._AVANT_REPARATION):
+            lots[cle].append(p)
+    bilans = {}
+    for cle, pieces in lots.items():
+        types = [t for t in atelier_crm.TYPES_PIECES if any(p["type"] == t for p in pieces)]
+        # Une moyenne qui mélange écrans et batteries ne se compare pas : détail par pièce.
+        detail = [
+            dict(type=t, libelle=atelier_crm.TYPES_PIECES[t], **_bilan([p for p in pieces if p["type"] == t]))
+            for t in types
+        ]
+        bilans[cle] = (noms[cle], dict(_bilan(pieces), par_type=detail))
+    return bilans
+
+
+def _fiches(db):
+    return {f["cle"]: f for f in db.execute("SELECT * FROM fournisseurs")}
+
+
+def _vue(tarif, delais, fiches):
+    cle = atelier_crm.cle_fournisseur(tarif["fournisseur"])
+    reel, livraisons = delais.get(cle, (None, 0))
     libelle, piece = TYPES.get(tarif["type"], (tarif["type"], "autre"))
+    fiche = fiches.get(cle)
     return dict(
         dict(tarif),
         libelle=libelle,
         type_piece=piece,
+        cle_fournisseur=cle,
         delai_reel_jours=reel,
         nb_livraisons=livraisons,
+        # Saisi « livré », avant que le port du fournisseur soit connu : il serait compté deux fois.
+        port_a_verifier=bool(
+            fiche and fiche["frais_port_cts"] and (tarif["updated_at"] or 0) < (fiche["created_at"] or 0)
+        ),
         empreinte=empreinte(tarif),
     )
+
+
+def _vue_fournisseur(cle, nom, fiche, delais, bilan):
+    reel, livraisons = delais.get(cle, (None, 0))
+    vide = dict(_bilan([]), par_type=[])
+    return dict(
+        cle=cle,
+        nom=fiche["nom"] if fiche else nom,
+        id=fiche["id"] if fiche else None,
+        frais_port_cts=fiche["frais_port_cts"] if fiche else None,
+        franco_cts=fiche["franco_cts"] if fiche else None,
+        garantie_jours=fiche["garantie_jours"] if fiche else None,
+        version=fiche["version"] if fiche else None,
+        empreinte=empreinte(fiche) if fiche else None,
+        delai_reel_jours=reel,
+        nb_livraisons=livraisons,
+        **(bilan or vide),
+    )
+
+
+def _lire(db):
+    """(tarifs, fournisseurs) : une seule lecture cohérente."""
+    db.execute("BEGIN")
+    delais, fiches, bilans = _delais_reels(db), _fiches(db), _bilans(db)
+    tarifs = [_vue(t, delais, fiches) for t in db.execute("SELECT * FROM tarifs_pieces")]
+    noms = {cle: nom for cle, (nom, _) in bilans.items()}
+    noms.update((t["cle_fournisseur"], t["fournisseur"]) for t in tarifs)
+    noms.update((cle, f["nom"]) for cle, f in fiches.items())
+    fournisseurs = [
+        _vue_fournisseur(cle, noms[cle], fiches.get(cle), delais, bilans.get(cle, (None, None))[1])
+        for cle in sorted(noms)
+    ]
+    return tarifs, fournisseurs
 
 
 def payload_fournisseurs(root):
     """GET /api/reparations/fournisseurs : tarifs par modèle, puis pièce, puis prix."""
     with crm.database(root) as db:
-        db.execute("BEGIN")
-        delais = _delais_reels(db)
-        tarifs = [_vue(t, delais) for t in db.execute("SELECT * FROM tarifs_pieces")]
+        tarifs, fournisseurs = _lire(db)
     modeles, types = list(MODELES), list(TYPES)
 
     def rang(liste, cle):
@@ -77,34 +187,58 @@ def payload_fournisseurs(root):
         types=[dict(cle=c, libelle=l) for c, (l, _) in TYPES.items()],
         qualites=[dict(cle=c, libelle=l) for c, l in QUALITES.items()],
         tarifs=tarifs,
+        fournisseurs=fournisseurs,
     )
 
 
-def _relire(db, data):
-    """Tarif relu sous verrou ; 404 s'il manque, 409 s'il a changé."""
+# ------------------------------------------------------------------ Écritures
+
+
+def _relire(db, data, table="tarifs_pieces", nom="Tarif"):
+    """Ligne relue sous verrou ; 404 si elle manque, 409 si elle a changé."""
     ident = atelier_crm._ident(data.get("id"))
     version, attendue = data.get("version"), data.get("empreinte")
     if type(version) is not int or not isinstance(attendue, str):
         raise ValueError("Version et empreinte requises")
-    tarif = db.execute("SELECT * FROM tarifs_pieces WHERE id=?", (ident,)).fetchone()
-    if tarif is None:
-        raise atelier_crm._erreur("Tarif introuvable", 404)
-    if version != tarif["version"] or attendue != empreinte(tarif):
-        raise atelier_crm._erreur("Tarif modifié entre-temps : il vient d'être rechargé, recommence", 409)
-    return tarif
+    ligne = db.execute(f"SELECT * FROM {table} WHERE id=?", (ident,)).fetchone()
+    if ligne is None:
+        raise atelier_crm._erreur(f"{nom} introuvable", 404)
+    if version != ligne["version"] or attendue != empreinte(ligne):
+        raise atelier_crm._erreur(f"{nom} modifié entre-temps : il vient d'être rechargé, recommence", 409)
+    return ligne
+
+
+def _nom_fournisseur(valeur):
+    nom = atelier_crm._texte(valeur, "Fournisseur", 80)
+    if not nom:
+        raise ValueError("Fournisseur requis")
+    return nom
 
 
 def _valider(data):
-    fournisseur = atelier_crm._texte(data.get("fournisseur"), "Fournisseur", 80)
-    if not fournisseur:
-        raise ValueError("Fournisseur requis")
     return dict(
         modele=atelier_crm._choix(data.get("modele"), MODELES, "Modèle"),
         type=atelier_crm._choix(data.get("type"), TYPES, "Type de pièce"),
         qualite=atelier_crm._choix(data.get("qualite"), QUALITES, "Qualité"),
-        fournisseur=fournisseur,
+        fournisseur=_nom_fournisseur(data.get("fournisseur")),
         prix_cts=atelier_crm.montant_cts(data.get("prix_cts"), "Prix"),
         delai_jours=atelier_crm._entier(data.get("delai_jours"), "Délai (0 à 365 jours)", 0, DELAI_MAX_J),
+    )
+
+
+def _est_modification(data):
+    return any(data.get(cle) is not None for cle in ("id", "version", "empreinte"))
+
+
+def _inserer(db, table, champs):
+    return db.execute(
+        f"INSERT INTO {table}({','.join(champs)}) VALUES({','.join('?' * len(champs))})", list(champs.values())
+    ).lastrowid
+
+
+def _modifier(db, table, champs, ident):
+    db.execute(
+        f"UPDATE {table} SET {', '.join(f'{c}=?' for c in champs)} WHERE id=?", [*champs.values(), ident]
     )
 
 
@@ -116,23 +250,17 @@ def enregistrer(root, data, maintenant=None):
     with crm.database(root) as db:
         db.execute("BEGIN IMMEDIATE")
         try:
-            if any(data.get(cle) is not None for cle in ("id", "version", "empreinte")):
+            if _est_modification(data):
                 tarif = _relire(db, data)
                 ident, champs["version"] = tarif["id"], tarif["version"] + 1
-                db.execute(
-                    f"UPDATE tarifs_pieces SET {', '.join(f'{c}=?' for c in champs)} WHERE id=?",
-                    [*champs.values(), ident],
-                )
+                _modifier(db, "tarifs_pieces", champs, ident)
             else:
                 champs["created_at"] = maintenant
-                ident = db.execute(
-                    f"INSERT INTO tarifs_pieces({','.join(champs)}) VALUES({','.join('?' * len(champs))})",
-                    list(champs.values()),
-                ).lastrowid
+                ident = _inserer(db, "tarifs_pieces", champs)
         except sqlite3.IntegrityError:
             raise atelier_crm._erreur("Ce fournisseur a déjà un tarif pour cette pièce : modifie-le", 409) from None
         tarif = db.execute("SELECT * FROM tarifs_pieces WHERE id=?", (ident,)).fetchone()
-        vue = _vue(tarif, _delais_reels(db))
+        vue = _vue(tarif, _delais_reels(db), _fiches(db))
     return dict(ok=True, tarif=vue)
 
 
@@ -145,15 +273,249 @@ def supprimer(root, data):
     return dict(ok=True, id=ident)
 
 
+def enregistrer_fiche(root, data, maintenant=None):
+    """POST …/fournisseurs/fiche : port, franco (0 = aucun) et garantie habituelle.
+
+    Dès qu'elle existe, les tarifs de ce fournisseur se lisent hors port.
+    """
+    maintenant = time.time() if maintenant is None else float(maintenant)
+    nom = _nom_fournisseur(data.get("nom"))
+    champs = dict(
+        cle=atelier_crm.cle_fournisseur(nom),
+        nom=nom,
+        frais_port_cts=atelier_crm.montant_cts(data.get("frais_port_cts"), "Frais de port"),
+        franco_cts=atelier_crm.montant_cts(data.get("franco_cts"), "Franco de port"),
+        garantie_jours=atelier_crm.garantie(data.get("garantie_jours")),
+        updated_at=maintenant,
+    )
+    with crm.database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if _est_modification(data):
+                fiche = _relire(db, data, "fournisseurs", "Fournisseur")
+                if fiche["cle"] != champs["cle"]:
+                    # Tarifs et pièces portent ce nom : le changer ici seul les détacherait.
+                    raise ValueError("Le nom d'un fournisseur ne se change pas ici")
+                champs["version"] = fiche["version"] + 1
+                _modifier(db, "fournisseurs", champs, fiche["id"])
+            else:
+                champs["created_at"] = maintenant
+                _inserer(db, "fournisseurs", champs)
+        except sqlite3.IntegrityError:
+            raise atelier_crm._erreur("Ce fournisseur a déjà une fiche : modifie-la", 409) from None
+        fiche = db.execute("SELECT * FROM fournisseurs WHERE cle=?", (champs["cle"],)).fetchone()
+        bilan = _bilans(db).get(champs["cle"], (None, None))[1]
+        vue = _vue_fournisseur(champs["cle"], nom, fiche, _delais_reels(db), bilan)
+    return dict(ok=True, fournisseur=vue)
+
+
+# ------------------------------------------------------------------ Panier
+
+
+def port_cts(sous_total, fournisseur):
+    """Port d'un panier : offert au franco (0 = aucun franco), nul tant qu'il n'est pas renseigné."""
+    port, franco = fournisseur["frais_port_cts"], fournisseur["franco_cts"]
+    if not port or not sous_total or (franco and sous_total >= franco):
+        return 0
+    return port
+
+
+def _delai(tarif):
+    """Délai observé sur les livraisons passées, sinon délai annoncé."""
+    return tarif["delai_jours"] if tarif["delai_reel_jours"] is None else tarif["delai_reel_jours"]
+
+
+def _cout_affectation(quantites, tarifs, fournisseurs):
+    """Clé de tri d'une affectation : total port compris, puis délai, puis nombre de colis."""
+    sous_totaux = {}
+    for quantite, tarif in zip(quantites, tarifs):
+        cle = tarif["cle_fournisseur"]
+        sous_totaux[cle] = sous_totaux.get(cle, 0) + quantite * tarif["prix_cts"]
+    total = sum(s + port_cts(s, fournisseurs[cle]) for cle, s in sous_totaux.items())
+    return total, max(map(_delai, tarifs), default=0), len(sous_totaux), tuple(t["id"] for t in tarifs)
+
+
+def _affecter(quantites, options, fournisseurs):
+    """(un tarif par ligne, exact) : le total port compris le plus bas."""
+
+    def cout(tarifs):
+        return _cout_affectation(quantites, tarifs, fournisseurs)
+
+    if math.prod(map(len, options)) <= COMBINAISONS_MAX:
+        return list(min(itertools.product(*options), key=cout)), True
+
+    def regrouper(tarifs, cle):
+        """Tout ce que ce fournisseur vend, chez lui."""
+        return [
+            min((o for o in choix if o["cle_fournisseur"] == cle), key=lambda o: (o["prix_cts"], o["id"]), default=t)
+            for t, choix in zip(tarifs, options)
+        ]
+
+    cles = sorted({o["cle_fournisseur"] for choix in options for o in choix})
+    moins_cher = [min(choix, key=lambda o: (o["prix_cts"], o["id"])) for choix in options]
+    meilleur = min([moins_cher] + [regrouper(moins_cher, cle) for cle in cles], key=cout)
+    while True:
+        voisins = [regrouper(meilleur, cle) for cle in cles]
+        voisins += [meilleur[:i] + [o] + meilleur[i + 1:] for i, choix in enumerate(options) for o in choix]
+        candidat = min(voisins, key=cout)
+        if cout(candidat) >= cout(meilleur):
+            return meilleur, False
+        meilleur = candidat
+
+
+def _texte_commande(panier):
+    """Texte prêt à coller : ni téléphone, ni numéro de deal, ni note."""
+    lignes = [f"Commande {panier['nom']}", ""]
+    for l in panier["lignes"]:
+        prix = f"{l['quantite']} x {euros_cts(l['prix_cts'])} = {euros_cts(l['total_cts'])}"
+        lignes.append(f"- {l['libelle']} {l['modele']} ({l['qualite_libelle']}) : {prix}")
+    if not panier["port_connu"]:
+        port = "inclus dans les prix"
+    elif panier["port_cts"] or not panier["frais_port_cts"]:
+        port = euros_cts(panier["port_cts"])
+    else:
+        port = "offert"
+    lignes += ["", f"Sous-total : {euros_cts(panier['sous_total_cts'])}", f"Port : {port}",
+               f"Total : {euros_cts(panier['total_cts'])}"]
+    return "\n".join(lignes)
+
+
+def _choix_forces(brut):
+    """Identifiants de tarifs imposés, « 12,45 »."""
+    if brut in (None, ""):
+        return set()
+    morceaux = str(brut).split(",")
+    if len(morceaux) > CHOIX_MAX or not all(m.isascii() and m.isdigit() and len(m) < 19 for m in morceaux):
+        raise ValueError("Choix de tarifs invalide")
+    return {int(m) for m in morceaux}
+
+
+def _option(tarif, d_office):
+    return dict(
+        id=tarif["id"],
+        fournisseur=tarif["fournisseur"],
+        libelle=tarif["libelle"],
+        qualite_libelle=QUALITES.get(tarif["qualite"], tarif["qualite"]),
+        prix_cts=tarif["prix_cts"],
+        delai_jours=_delai(tarif),
+        d_office=d_office,
+    )
+
+
+def payload_panier(root, cfg=None, query=None):
+    """GET …/fournisseurs/panier?mode=prix|delai&choix=12,45. Calcul seul, rien n'est écrit.
+
+    ``choix`` impose des tarifs, par exemple un Incell assumé pour un écran OLED. Un tarif
+    imposé supprimé entre-temps, ou qui ne sert plus, est ignoré.
+    """
+    query = query or {}
+    mode = atelier_crm._choix(query.get("mode") or "prix", MODES, "Mode")
+    forces = _choix_forces(query.get("choix"))
+    besoins = reparation_crm.collecter_opportunites(root, cfg=cfg, query=dict(source="stock"))["pieces_a_commander"]
+    with crm.database(root) as db:
+        tarifs, liste = _lire(db)
+    fournisseurs = {f["cle"]: f for f in liste}
+
+    lignes, sans_tarif = [], []
+    for besoin in besoins["lignes"]:
+        if not besoin["a_commander"]:
+            continue
+        piece, d_office = besoin["piece"], TARIF_D_OFFICE.get(besoin["piece"])
+        famille = TYPES[d_office][1] if d_office else None
+        possibles = sorted(
+            (t for t in tarifs if t["modele"] == besoin["modele"] and t["type_piece"] == famille),
+            key=lambda t: (t["type"] != d_office, t["prix_cts"], t["id"]),
+        )
+        impose = next((t for t in possibles if t["id"] in forces), None)
+        retenus = [impose] if impose else [t for t in possibles if t["type"] == d_office]
+        ligne = dict(
+            modele=besoin["modele"],
+            piece=piece,
+            libelle=besoin["libelle"],
+            quantite=besoin["a_commander"],
+            options=[_option(t, t["type"] == d_office) for t in possibles],
+        )
+        if retenus:
+            lignes.append((ligne, retenus, bool(impose)))
+        else:
+            sans_tarif.append(dict(ligne, estimation_cts=besoin["cout_total_cts"]))
+
+    options = [retenus for _, retenus, _ in lignes]
+    if mode == "delai":
+        # Le plus rapide pour chaque pièce ; à délai égal, le total port compris départage.
+        options = [[t for t in choix if _delai(t) == min(map(_delai, choix))] for choix in options]
+    affectes, exact = _affecter([l["quantite"] for l, _, _ in lignes], options, fournisseurs) if lignes else ([], True)
+
+    paniers = {}
+    for (ligne, _, impose), tarif in zip(lignes, affectes):
+        paniers.setdefault(tarif["cle_fournisseur"], []).append(
+            dict(
+                ligne,
+                libelle=tarif["libelle"],
+                tarif_id=tarif["id"],
+                impose=impose,
+                qualite_libelle=QUALITES.get(tarif["qualite"], tarif["qualite"]),
+                prix_cts=tarif["prix_cts"],
+                total_cts=tarif["prix_cts"] * ligne["quantite"],
+                delai_jours=_delai(tarif),
+                port_a_verifier=tarif["port_a_verifier"],
+            )
+        )
+    rendus = []
+    for cle in sorted(paniers):
+        f, contenu = fournisseurs[cle], paniers[cle]
+        sous_total = sum(l["total_cts"] for l in contenu)
+        port = port_cts(sous_total, f)
+        panier = dict(
+            cle=cle,
+            nom=f["nom"],
+            port_connu=f["frais_port_cts"] is not None,
+            frais_port_cts=f["frais_port_cts"] or 0,
+            franco_cts=f["franco_cts"] or 0,
+            lignes=contenu,
+            nb_pieces=sum(l["quantite"] for l in contenu),
+            sous_total_cts=sous_total,
+            port_cts=port,
+            total_cts=sous_total + port,
+            # Seulement s'il y a un port à économiser.
+            manque_franco_cts=f["franco_cts"] - sous_total if port and f["franco_cts"] else 0,
+            delai_jours=max(l["delai_jours"] for l in contenu),
+            delai_observe=f["nb_livraisons"] > 0,
+        )
+        rendus.append(dict(panier, texte=_texte_commande(panier)))
+    return dict(
+        ok=True,
+        mode=mode,
+        modes=[dict(cle=c, libelle=l) for c, l in MODES.items()],
+        exact=exact,
+        choix=sorted(l["tarif_id"] for p in rendus for l in p["lignes"] if l["impose"]),
+        paniers=rendus,
+        sans_tarif=sans_tarif,
+        pieces_a_commander=besoins,
+        nb_pieces=sum(p["nb_pieces"] for p in rendus) + sum(l["quantite"] for l in sans_tarif),
+        pieces_cts=sum(p["sous_total_cts"] for p in rendus),
+        port_cts=sum(p["port_cts"] for p in rendus),
+        total_cts=sum(p["total_cts"] for p in rendus),
+        commande_auto=False,
+    )
+
+
+# ------------------------------------------------------------------ Routes
+
 _POST = {
     "/api/reparations/fournisseurs/enregistrer": enregistrer,
     "/api/reparations/fournisseurs/supprimer": supprimer,
+    "/api/reparations/fournisseurs/fiche": enregistrer_fiche,
 }
 
 
-def route_get(chemin, root):
-    """Payload du carnet, None si la route n'existe pas."""
-    return payload_fournisseurs(root) if chemin == "/api/reparations/fournisseurs" else None
+def route_get(chemin, root, cfg=None, query=None):
+    """Payload d'un GET du carnet, None si la route n'existe pas."""
+    if chemin == "/api/reparations/fournisseurs":
+        return payload_fournisseurs(root)
+    if chemin == "/api/reparations/fournisseurs/panier":
+        return payload_panier(root, cfg, query)
+    return None
 
 
 def route_post(chemin, data, root):

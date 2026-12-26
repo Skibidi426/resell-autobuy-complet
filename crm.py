@@ -46,7 +46,8 @@ SCHEMA = {
         id INTEGER PRIMARY KEY,
         deal_id INTEGER NOT NULL, type TEXT NOT NULL, etat TEXT NOT NULL,
         fournisseur TEXT, cout_cts INTEGER NOT NULL, note TEXT, date TEXT,
-        created_at REAL, recue_le TEXT)""",
+        created_at REAL, recue_le TEXT, garantie_jours INTEGER,
+        etat_sav TEXT, panne_le TEXT, panne_motif TEXT, rembourse_cts INTEGER)""",
     # Contrôle qualité avant vente : pas de ligne = point non contrôlé (atelier_crm).
     # Aucun texte libre ici : l'annonce lit cette table.
     "qc_points": """CREATE TABLE IF NOT EXISTS qc_points(
@@ -59,6 +60,14 @@ SCHEMA = {
         modele TEXT NOT NULL, type TEXT NOT NULL, qualite TEXT NOT NULL,
         fournisseur TEXT NOT NULL, prix_cts INTEGER NOT NULL,
         delai_jours INTEGER NOT NULL, created_at REAL, updated_at REAL,
+        version INTEGER NOT NULL DEFAULT 0)""",
+    # Port, franco et garantie par fournisseur. ``cle`` : nom sans casse, accents compris
+    # (NOCASE de SQLite ne connaît que l'ASCII).
+    "fournisseurs": """CREATE TABLE IF NOT EXISTS fournisseurs(
+        id INTEGER PRIMARY KEY,
+        cle TEXT NOT NULL UNIQUE, nom TEXT NOT NULL,
+        frais_port_cts INTEGER NOT NULL, franco_cts INTEGER NOT NULL DEFAULT 0,
+        garantie_jours INTEGER, created_at REAL, updated_at REAL,
         version INTEGER NOT NULL DEFAULT 0)""",
     "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
         id INTEGER PRIMARY KEY,
@@ -95,7 +104,11 @@ COLONNES = dict(
         vendu_at="REAL", etape="TEXT", etape_at="REAL",
         cout_estime_cts="INTEGER", version="INTEGER",
     ),
-    pieces_posees=dict(recue_le="TEXT"),
+    # etat_sav NULL = « ok ». Aucun texte libre dans ces colonnes : le motif vient d'une liste.
+    pieces_posees=dict(
+        recue_le="TEXT", garantie_jours="INTEGER", etat_sav="TEXT",
+        panne_le="TEXT", panne_motif="TEXT", rembourse_cts="INTEGER",
+    ),
 )
 
 
@@ -119,6 +132,15 @@ def cout_total_cts(item):
         + int(item.get("frais_vinted_cts") or 0)
         + int(item.get("cout_reparation_cts") or 0)
     )
+
+
+def cout_net_cts(piece):
+    """Coût d'une pièce du carnet, remboursement du fournisseur déduit.
+
+    ``get`` : une base pas encore migrée n'a pas la colonne ``rembourse_cts``.
+    """
+    piece = dict(piece)
+    return int(piece["cout_cts"] or 0) - int(piece.get("rembourse_cts") or 0)
 
 
 def marge_realisee_cts(item):
