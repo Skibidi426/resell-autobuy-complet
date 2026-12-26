@@ -887,6 +887,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
         enregistrer_commande_reparation(client, owner_getter, root_getter, cfg_getter, guild)
     except Exception:
         pass
+    try:
+        from assistant_nego import enregistrer_commande_nego
+
+        enregistrer_commande_nego(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
     if tree.get_command("bilan", guild=guild) is not None:
         return tree
 

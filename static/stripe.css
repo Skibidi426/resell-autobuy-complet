@@ -1028,3 +1028,17 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
   .reg-row-grid { grid-template-columns: minmax(0, 1fr); }
   .flux-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Assistant de negociation (Boucle nuit 3) */
+.nego-modal { width: min(680px, calc(100vw - 32px)); }
+.nego-verdict { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nego-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.nego-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
+.nego-stat span { font-size: 12px; }
+.nego-stat b.accent { color: var(--accent); }
+.nego-msg { display: flex; flex-direction: column; gap: 6px; }
+.nego-msg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.nego-texte { width: 100%; resize: vertical; font: inherit; }
+.nego-refus { font-weight: 600; }
+.nego-mention { font-size: 12px; margin: 0; }
+.nego-cell { white-space: nowrap; }
