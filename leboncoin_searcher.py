@@ -369,6 +369,9 @@ def _base(root):
             "rotation INTEGER NOT NULL DEFAULT 0)"
         )
         db.execute("INSERT OR IGNORE INTO leboncoin_etat(id) VALUES(1)")
+        # L'écriture précédente sérialise la migration des anciennes bases.
+        if not any(c[1] == "disponible" for c in db.execute("PRAGMA table_info(leboncoin_vus)")):
+            db.execute("ALTER TABLE leboncoin_vus ADD COLUMN disponible INTEGER NOT NULL DEFAULT 1")
         yield db
 
 
@@ -393,19 +396,25 @@ def maj_etat(root, **valeurs):
 
 def prix_vu(root, ident):
     """(déjà vue, prix connu en centimes ou None)."""
+    vue, prix, _ = _derniere_fiche(root, ident)
+    return vue, prix
+
+
+def _derniere_fiche(root, ident):
     with _base(root) as db:
         ligne = db.execute(
-            "SELECT prix_centimes FROM leboncoin_vus WHERE id=?", (str(ident),)
+            "SELECT prix_centimes, disponible FROM leboncoin_vus WHERE id=?", (str(ident),)
         ).fetchone()
-    return (True, ligne[0]) if ligne else (False, None)
+    return (True, ligne[0], bool(ligne[1])) if ligne else (False, None, None)
 
 
-def marquer_vu(root, ident, prix_centimes=None):
+def marquer_vu(root, ident, prix_centimes=None, disponible=True):
     with _base(root) as db:
         db.execute(
-            "INSERT INTO leboncoin_vus(id,prix_centimes,ts) VALUES(?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET prix_centimes=excluded.prix_centimes, ts=excluded.ts",
-            (str(ident), prix_centimes, time.time()),
+            "INSERT INTO leboncoin_vus(id,prix_centimes,ts,disponible) VALUES(?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET prix_centimes=excluded.prix_centimes, "
+            "ts=excluded.ts, disponible=excluded.disponible",
+            (str(ident), prix_centimes, time.time(), disponible),
         )
 
 
@@ -426,7 +435,7 @@ def noter_sante(root, statut, detail):
 
 
 def deposer(root, annonces, age_max=AGE_MAX_S, maximum=MAX_DEPOTS_PASSE, maintenant=None):
-    """Dépose les annonces neuves ou dont le prix a baissé. Renvoie leur nombre.
+    """Dépose les nouveautés, baisses de prix et changements de disponibilité.
 
     Une annonce neuve mais trop ancienne est seulement mémorisée : le premier
     passage n'inonde pas Discord, et une baisse de prix future sera signalée.
@@ -448,14 +457,14 @@ def deposer(root, annonces, age_max=AGE_MAX_S, maximum=MAX_DEPOTS_PASSE, mainten
         except ValueError:
             continue  # sans prix ou fiche invalide : pas mémorisée
         prix = annonce["prix_centimes"]
-        vue, ancien = prix_vu(root, ident)
-        if vue and not (prix and ancien and prix < ancien):
+        vue, ancien, disponible = _derniere_fiche(root, ident)
+        if vue and disponible == payload["disponible"] and not (ancien and prix < ancien):
             continue
         publie = annonce.get("publie_ts")
         if isinstance(publie, bool) or not isinstance(publie, (int, float)):
             publie = None
         if not vue and age_max is not None and publie and maintenant - publie > age_max:
-            marquer_vu(root, ident, prix)
+            marquer_vu(root, ident, prix, payload["disponible"])
             continue
         vus_lot.add(ident)
         retenues.append((ident, prix, payload))
@@ -465,7 +474,7 @@ def deposer(root, annonces, age_max=AGE_MAX_S, maximum=MAX_DEPOTS_PASSE, mainten
     # affiche d'abord le dernier événement importé.
     for ident, prix, payload in reversed(retenues):
         ecrire_annonce(root, payload)
-        marquer_vu(root, ident, prix)
+        marquer_vu(root, ident, prix, payload["disponible"])
     return len(retenues)
 
 

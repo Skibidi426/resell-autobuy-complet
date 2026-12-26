@@ -111,19 +111,24 @@ def test_parcours_html_import_scan_suivi_et_centimes(tmp_path, capsys):
     assert suivi(root)["annonces"] == []
 
 
-def test_parcours_annonce_remplacee_indisponible_exclue(tmp_path):
+@pytest.mark.parametrize("prix", [35, 40])
+def test_parcours_annonce_remplacee_indisponible_exclue(tmp_path, prix):
     root = tmp_path / "simulation"
     source = tmp_path / "page.html"
     importer_html(root, source, annonce_html())
     a = suivi(root)["annonces"][0]
 
-    # La baisse de prix fait déposer la version remplacée par le producteur local.
-    importer_html(root, source, annonce_html(status="sold", price=[35], price_cents=3500))
+    for _ in range(2):
+        importer_html(root, source, annonce_html(status="sold", price=[prix], price_cents=prix * 100))
+    with database(root) as db:
+        assert db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
     assert suivi(root)["annonces"] == []
     with pytest.raises(ValueError, match="indisponible ou remplacée"):
         suivi(root, dict(
             id=a["id"], etat="préparée", revente=8000, frais=1000, marge=4000,
         ))
+    importer_html(root, source, annonce_html())
+    assert suivi(root)["annonces"][0]["id"] != a["id"]
 
 
 @pytest.mark.parametrize("version", [True, 1.0])
