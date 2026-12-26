@@ -280,7 +280,8 @@ def analyse_ddr5(d, cfg):
 
 
 def analyse_iphone(d, cfg):
-    from searcher import canonical, cents, clean, filtre_vendeur, _meta_vendeur
+    from plateformes import canonical_annonce, verrouiller_leboncoin
+    from searcher import cents, clean, filtre_vendeur, _meta_vendeur
 
     if not isinstance(d, dict) or any(
         not isinstance(d.get(k), str) or not d[k].strip() or len(d[k]) > n
@@ -288,7 +289,7 @@ def analyse_iphone(d, cfg):
     ):
         raise ValueError("Titre et description requis")
     item = dict(
-        url=canonical(d.get("url")),
+        url=canonical_annonce(d.get("url")),
         titre=d["titre"].strip(),
         description=d["description"].strip(),
         prix=cents(d.get("prix")),
@@ -399,7 +400,7 @@ def analyse_iphone(d, cfg):
         attacher_evaluation(item, d)
     except Exception:
         pass
-    return item
+    return verrouiller_leboncoin(item, d)
 
 
 def analyser(d, cfg, ddr5=None):

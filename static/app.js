@@ -91,8 +91,9 @@ function dl(rows) {
 function empty(txt) { return h('p', { class: 'empty', text: txt }); }
 function emptyRow(tbody, cols, txt) { tbody.replaceChildren(h('tr', {}, h('td', { class: 'empty-row', colspan: String(cols), text: txt }))); }
 function urlVinted(u) { return typeof u === 'string' && /^https:\/\/(www\.)?vinted\.fr\//.test(u) ? u : ''; }
+function urlLeboncoin(u) { return typeof u === 'string' && /^https:\/\/www\.leboncoin\.fr\/ad\/[a-z0-9_-]+\/[1-9]\d*$/.test(u) ? u : ''; }
 function boutonOuvrir(url) {
-  const u = urlVinted(url);
+  const u = urlVinted(url) || urlLeboncoin(url);
   if (!u || S.dry) return null;
   return h('button', { type: 'button', class: 'btn ghost sm icon-only', title: "Ouvrir l'annonce", 'aria-label': "Ouvrir l'annonce", on: { click: () => window.open(u, '_blank', 'noopener,noreferrer') } }, icon('external'));
 }
@@ -267,7 +268,8 @@ function ligneFlux(x, dry) {
     if (x.score_affaire) titre.append(badge(x.score_affaire, /BONNE|EXCELLENTE|PEPITE|PÉPITE/i.test(x.score_affaire) ? 'ok' : 'neutral'));
     if (x.decision_regle === 'autobuy') titre.append(badge('Autobuy', 'accent'));
     else if (x.decision_regle === 'alerte') titre.append(badge('Alerte', 'warn'));
-    if (x.blocage_autocop || x.paiement_hors_vinted) titre.append(badge('Vendeur à risque', 'bad'));
+    if (x.plateforme === 'leboncoin') titre.append(badge('Leboncoin · achat manuel', 'warn'));
+    if ((x.blocage_autocop && x.plateforme !== 'leboncoin') || x.paiement_hors_vinted) titre.append(badge('Vendeur à risque', 'bad'));
   }
   const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? [x.modele, x.cote_prudente_cts ? 'cotes ' + deuxCotes(x) : ''].filter(Boolean).join(' · ') : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
   const info = h('div', { class: 'feed-info' }, titre,
@@ -284,9 +286,10 @@ function ligneFlux(x, dry) {
   if (admissible) {
     // Le premier bouton de la ligne ouvre le contrôle avant achat.
     actions.append(h('button', { type: 'button', class: 'btn sm', on: { click: () => ouvrirControle(x) } }, 'Contrôler'));
-    const u = dry ? '' : urlVinted(x.url);
+    const u = dry ? '' : urlVinted(x.url) || urlLeboncoin(x.url);
     if (u) {
-      const a = h('a', { class: 'ext', text: 'Vinted', title: 'Voir sur Vinted', 'aria-label': 'Voir sur Vinted' });
+      const site = urlLeboncoin(u) ? 'Leboncoin' : 'Vinted';
+      const a = h('a', { class: 'ext', text: site, title: 'Voir sur ' + site, 'aria-label': 'Voir sur ' + site });
       a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
       a.append(icon('external'));
       actions.append(a);
@@ -480,7 +483,8 @@ function renderSante(o, sante, regles) {
   box.replaceChildren();
   if (o) {
     const s = o.sante || {};
-    for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord']) {
+    // Leboncoin est optionnel : pastille seulement s'il est activé ou a déjà donné un signal.
+    for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord', ...(s.leboncoin ? ['leboncoin'] : [])]) {
       const it = s[nom] || { statut: 'ko' };
       const etat = etatConnu(it.statut);
       const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(etat)] || ''), text: nom.replace(/_/g, ' ') + ' · ' + motEtat(etat) });
@@ -2840,6 +2844,7 @@ function creerCarteFlux(a, estNouveau) {
   } else {
     badgesTop.append(h('span', { class: 'badge ' + (a.admissible ? 'ok' : 'bad'), text: a.admissible ? 'Admissible' : 'Écartée' }));
   }
+  if (a.plateforme) badgesTop.append(h('span', { class: 'badge ' + (a.plateforme === 'leboncoin' ? 'warn' : 'neutral'), text: a.plateforme === 'leboncoin' ? 'Leboncoin' : 'Vinted' }));
   media.append(badgesTop);
 
   const body = h('div', { class: 'flux-body' });
@@ -2884,7 +2889,7 @@ function creerCarteFlux(a, estNouveau) {
 
   const actions = h('div', { class: 'flux-actions' });
   const resOut = h('div', { class: 'flux-autobuy-res' });
-  const lienVinted = urlVinted(a.url);
+  const lienVinted = urlVinted(a.url), lienLeboncoin = urlLeboncoin(a.url);
 
   if (lienVinted) {
     const btnBuy = h('button', { type: 'button', class: 'btn primary sm', text: 'AUTOBUY' });
@@ -2926,6 +2931,13 @@ function creerCarteFlux(a, estNouveau) {
 
     const ext = h('a', { class: 'btn ghost sm', text: 'Vinted', title: 'Ouvrir sur Vinted' });
     ext.href = lienVinted;
+    ext.target = '_blank';
+    ext.rel = 'noopener noreferrer';
+    actions.append(ext);
+  } else if (lienLeboncoin) {
+    // Jamais d'AUTOBUY hors Vinted : lien seul, achat à la main.
+    const ext = h('a', { class: 'btn sm', text: 'Leboncoin', title: 'Ouvrir sur Leboncoin · achat manuel' });
+    ext.href = lienLeboncoin;
     ext.target = '_blank';
     ext.rel = 'noopener noreferrer';
     actions.append(ext);

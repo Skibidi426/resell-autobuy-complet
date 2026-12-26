@@ -504,7 +504,8 @@ def _bloque_antipiege(item):
 
 
 def _bloque_vendeur(item):
-    if item.get("blocage_autocop") is True:
+    # Leboncoin est toujours verrouillé : ce n'est pas un signal sur le vendeur.
+    if item.get("blocage_autocop") is True and item.get("plateforme") != "leboncoin":
         return True
     if item.get("paiement_hors_vinted") is True:
         return True

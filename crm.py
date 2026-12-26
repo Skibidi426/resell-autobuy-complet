@@ -492,6 +492,11 @@ def sante_composants(root):
             out[nom] = item
         item["statut"] = nouveau
         item["detail"] = detail
+    # Leboncoin est optionnel : absent tant qu'il n'a donné aucun signal, puis
+    # « ko » si ce signal date (programme fermé), y compris après une pause.
+    lbc = out.get("leboncoin")
+    if lbc and lbc.get("statut") != "ko" and float(lbc.get("age_s") or 0) > 180:
+        lbc.update(statut="ko", detail="arrêté (sans signal)")
     for nom, item in out.items():
         if str(item.get("statut") or "").strip().lower() in ("", "inconnu"):
             item["statut"] = "ko"
@@ -574,6 +579,11 @@ def overview(root, cfg=None):
     from niches import lister, niches_actives
 
     sante = sante_composants(root)
+    if cfg.get("leboncoin_actif") is True and "leboncoin" not in sante:
+        sante["leboncoin"] = dict(
+            composant="leboncoin", statut="ko", detail="activé mais jamais lancé",
+            heartbeat=None, erreurs=0, extra={},
+        )
     return dict(
         scanned=scans or len(flux),
         deals=len(deals),

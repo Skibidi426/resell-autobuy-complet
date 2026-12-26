@@ -1,0 +1,760 @@
+"""Producteur Leboncoin : pages de recherche publiques, profil Edge dédié.
+
+Même contrat que vinted_searcher : une fiche = un JSON dans <root>/entree, lu
+ensuite par searcher.scan(). Les annonces Leboncoin sont toujours en ACHAT
+MANUEL : le verrou est posé par `plateformes.verrouiller_leboncoin` à l'import.
+
+FORMAT À CONFIRMER : la structure lue ici (`__NEXT_DATA__`, `searchData.ads`,
+`list_id`, `price_cents`, `images`…) et les paramètres de l'URL de recherche
+(`sort`, `order`, `price`) n'ont pas encore été vérifiés sur une page réelle.
+Pour vérifier sans aucun accès automatique : enregistrer une page de recherche
+depuis son navigateur, puis `python leboncoin_searcher.py --fichier page.html`.
+
+Aucun contournement anti-bot : pas de résolution de CAPTCHA, pas de User-Agent
+modifié, pas de compte. Au premier refus (403, 429, page de blocage), le
+programme s'arrête de lire. La pause est écrite en base : relancer le programme
+ne l'abrège pas. Après 3 refus de suite, il attend une reprise humaine.
+
+Le robots.txt de Leboncoin interdit l'accès automatisé sans autorisation : la
+lecture en ligne reste donc désactivée par défaut (`leboncoin_actif = false`).
+
+    python leboncoin_searcher.py --fichier page.html   importe une page enregistrée
+    python leboncoin_searcher.py --once                une seule page, puis fin
+    python leboncoin_searcher.py --loop                boucle (le bot doit tourner)
+    python leboncoin_searcher.py --reprendre           lève l'arrêt après 3 refus
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import random
+import re
+import sqlite3
+import sys
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlencode, urljoin, urlsplit
+
+import horaires_scan
+from plateformes import (
+    HOTES_ANNONCE_LEBONCOIN,
+    LEBONCOIN,
+    canonical_leboncoin,
+    photos_leboncoin,
+    texte_localisation,
+)
+from searcher import (
+    ROOT,
+    cents,
+    config,
+    database,
+    plafond_article_centimes,
+    plafond_iphone_centimes,
+)
+from vinted_searcher import RE_NEXT_DATA, canal_navigateur, delai_backoff, ecrire_annonce
+
+log = logging.getLogger("leboncoin_searcher")
+
+SITE = "https://www.leboncoin.fr"
+COMPOSANT = "leboncoin"
+REQUETES = {
+    "ddr5": ("ddr5", "ram ddr5"),
+    "iphone": ("iphone 11", "iphone 12", "iphone 13", "iphone 14", "iphone 15"),
+}
+# Écarte coques et câbles dès la recherche, sans lire davantage de pages.
+PRIX_MIN_EUROS = {"ddr5": 10, "iphone": 20}
+
+INTERVALLE_S = (90.0, 150.0)
+FACTEUR_NUIT = 3.0
+AGE_MAX_S = 2 * 3600
+MAX_DEPOTS_PASSE = 10
+PAUSE_REFUS_S = 15 * 60
+PAUSE_REFUS_MAX_S = 6 * 3600
+RETRY_AFTER_MAX_S = 24 * 3600
+REFUS_AVANT_ARRET = 3
+BATTEMENT_S = 60.0
+MAX_FICHIER_OCTETS = 20_000_000
+
+CODE_OK, CODE_ERREUR, CODE_DESACTIVE, CODE_PAUSE, CODE_DEJA_LANCE = 0, 1, 2, 3, 4
+
+# Le script DataDome ordinaire (js.datadome.co/tags.js) est présent sur une page
+# normale : il n'est PAS un refus. Seule la page de blocage elle-même l'est.
+RE_BLOCAGE = re.compile(
+    r"captcha-delivery\.com|\bvar\s+dd\s*=\s*\{|"
+    r"Please enable JS and disable any ad blocker|"
+    r"<title>\s*(?:Access denied|Just a moment|Accès refusé)",
+    re.I,
+)
+CAPTCHA_VISIBLE = r"""() => [...document.querySelectorAll(
+  'iframe[src*="captcha-delivery"],iframe[src*="captcha/"],[data-testid="captcha"]'
+)].some(e => e.getClientRects().length > 0)"""
+
+
+class RefusLeboncoin(Exception):
+    """Leboncoin refuse ou demande une vérification : on ne force pas."""
+
+    def __init__(self, motif, retry_after=0.0):
+        super().__init__(motif)
+        self.retry_after = float(retry_after or 0)
+
+
+class DejaLance(Exception):
+    """Un autre chercheur Leboncoin tient déjà le verrou."""
+
+
+class FormatInattendu(RefusLeboncoin):
+    """Page lisible mais sans données reconnues : inutile d'insister non plus."""
+
+
+# ---------------------------------------------------------------- Lecture de page
+
+
+def _bloc(valeur):
+    return valeur if isinstance(valeur, dict) else {}
+
+
+def _est_annonce(valeur):
+    return isinstance(valeur, dict) and any(valeur.get(k) for k in ("list_id", "ad_id"))
+
+
+def _chercher_ads(racine):
+    """Liste d'annonces, ou None si la structure est inconnue. [] = aucun résultat."""
+    page = _bloc(_bloc(_bloc(racine).get("props")).get("pageProps"))
+    for bloc in (page, _bloc(page.get("initialProps")), _bloc(racine)):
+        recherche = bloc.get("searchData")
+        if isinstance(recherche, dict):
+            ads = recherche.get("ads")
+            if isinstance(ads, list):
+                return ads
+            if ads is None and recherche.get("total") == 0:
+                return []
+    # Repli : n'importe quelle liste « ads » qui contient de vraies annonces.
+    pile, vus = [racine], 0
+    while pile and vus < 200_000:
+        n = pile.pop()
+        vus += 1
+        if isinstance(n, dict):
+            ads = n.get("ads")
+            if isinstance(ads, list) and any(_est_annonce(x) for x in ads):
+                return ads
+            pile.extend(n.values())
+        elif isinstance(n, list):
+            pile.extend(n)
+    return None
+
+
+def _prix_centimes(ad):
+    """Prix en centimes entiers, ou None (absent, nul, à débattre, illisible)."""
+    brut = ad.get("price_cents")
+    if type(brut) is int and brut > 0:
+        return brut
+    prix = ad.get("price")
+    if isinstance(prix, list):
+        prix = prix[0] if prix else None
+    if isinstance(prix, bool) or prix is None:
+        return None
+    if isinstance(prix, float):
+        prix = f"{prix:.2f}"
+    try:
+        return cents(re.sub(r"[\s€]", "", str(prix))) or None
+    except ValueError:
+        return None
+
+
+def _date(ad):
+    """Horodatage de publication (heure de Paris), ou None."""
+    for cle in ("first_publication_date", "index_date"):
+        try:
+            quand = datetime.fromisoformat(str(ad.get(cle) or "").strip())
+            if quand.tzinfo is None and horaires_scan.PARIS is not None:
+                quand = quand.replace(tzinfo=horaires_scan.PARIS)
+            return quand.timestamp()
+        except (ValueError, OverflowError, OSError):
+            continue
+    return None
+
+
+def _photos(ad):
+    images = _bloc(ad.get("images"))
+    for cle in ("urls", "urls_large", "urls_thumb"):
+        if isinstance(images.get(cle), list):
+            photos = photos_leboncoin(images[cle])
+            if photos:
+                return photos
+    return photos_leboncoin([images.get("small_url"), images.get("thumb_url")])[:1]
+
+
+def _avis_vendeur(ad):
+    """(note sur 5, nombre d'avis) si la page les donne. Note 0..1 ramenée sur 5."""
+    valeurs = {}
+    for attribut in ad.get("attributes") if isinstance(ad.get("attributes"), list) else []:
+        if isinstance(attribut, dict):
+            valeurs[attribut.get("key")] = attribut.get("value")
+    note = nombre = None
+    try:
+        brut = float(valeurs.get("rating_score"))
+        if 0 <= brut <= 5:
+            note = round(brut * 5, 1) if brut <= 1 else round(brut, 1)
+    except (TypeError, ValueError):
+        pass
+    try:
+        nombre = max(0, int(valeurs.get("rating_count")))
+    except (TypeError, ValueError):
+        pass
+    return note, nombre
+
+
+def lire_annonce(ad):
+    """Annonce normalisée, ou None sans ID, titre ou URL sûre."""
+    if not isinstance(ad, dict):
+        return None
+    ident = str(ad.get("list_id") or ad.get("ad_id") or "").strip()
+    titre = " ".join(str(ad.get("subject") or ad.get("title") or "").split())
+    try:
+        url = canonical_leboncoin(urljoin(SITE, str(ad.get("url") or "")))
+    except ValueError:
+        return None
+    if not titre or url.rsplit("/", 1)[1] != ident:
+        return None
+    lieu = _bloc(ad.get("location"))
+    ville = str(lieu.get("city") or lieu.get("city_label") or "").strip()
+    code = str(lieu.get("zipcode") or "").strip()
+    note, avis = _avis_vendeur(ad)
+    return dict(
+        id=ident,
+        url=url,
+        titre=titre,
+        description=str(ad.get("body") or ad.get("description") or "").strip(),
+        prix_centimes=_prix_centimes(ad),
+        disponible=str(ad.get("status") or "active").strip().lower() == "active",
+        photos=_photos(ad),
+        vendeur=" ".join(str(_bloc(ad.get("owner")).get("name") or "").split()),
+        note_vendeur=note,
+        avis_vendeur=avis,
+        localisation=texte_localisation(ville if code in ville else f"{ville} {code}"),
+        publie_ts=_date(ad),
+    )
+
+
+def extraire_annonces(contenu):
+    """Annonces d'une page de recherche, des plus récentes aux plus anciennes.
+
+    Lève RefusLeboncoin sur une page de blocage, FormatInattendu si les données
+    ne sont pas reconnues : « 0 annonce » ne doit jamais masquer une panne.
+    """
+    texte = contenu or ""
+    m = RE_NEXT_DATA.search(texte)
+    brut = m.group(1) if m else (texte if texte.lstrip().startswith("{") else "")
+    ads = None
+    if brut:
+        try:
+            ads = _chercher_ads(json.loads(brut))
+        except (ValueError, RecursionError):
+            ads = None
+    if ads is None:
+        if RE_BLOCAGE.search(texte):
+            raise RefusLeboncoin("page de vérification anti-bot")
+        raise FormatInattendu("données de recherche introuvables dans la page")
+    annonces = {}
+    for ad in ads:
+        annonce = lire_annonce(ad)
+        if annonce:
+            annonces.setdefault(annonce["id"], annonce)
+    if ads and not annonces:
+        raise FormatInattendu("annonces présentes mais illisibles")
+    # Les annonces mises en avant cassent l'ordre du site : on retrie par date.
+    return sorted(annonces.values(), key=lambda a: a["publie_ts"] or 0, reverse=True)
+
+
+def fiche_vers_json(annonce):
+    """Contrat JSON lu par searcher.ingest. ValueError si la fiche est inutilisable."""
+    prix = annonce.get("prix_centimes")
+    titre = str(annonce.get("titre") or "").strip()[:250]
+    if type(prix) is not int or prix <= 0 or not titre:
+        raise ValueError("Fiche incomplète")
+    texte_prix = f"{prix // 100}.{prix % 100:02d}"
+    cents(texte_prix)
+    payload = {
+        "url": canonical_leboncoin(annonce.get("url")),
+        "plateforme": LEBONCOIN,
+        "titre": titre,
+        "description": (annonce.get("description") or "Description à lire sur le site.")[:5000],
+        "disponible": bool(annonce.get("disponible", True)),
+        "prix": texte_prix,
+    }
+    if annonce.get("vendeur"):
+        payload["vendeur"] = str(annonce["vendeur"])[:80]
+    for cle in ("avis_vendeur", "note_vendeur"):
+        if annonce.get(cle) is not None:
+            payload[cle] = annonce[cle]
+    lieu = texte_localisation(annonce.get("localisation"))
+    if lieu:
+        payload["localisation"] = lieu
+    photos = photos_leboncoin(annonce.get("photos"))
+    payload["photo"] = photos[0] if photos else ""
+    if photos:
+        payload["photos"] = photos
+        payload["photo_urls"] = photos
+    return payload
+
+
+# ---------------------------------------------------------------- État en base
+
+
+@contextmanager
+def _base(root):
+    """ram.sqlite, avec les deux tables propres à Leboncoin."""
+    with database(Path(root)) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS leboncoin_vus("
+            "id TEXT PRIMARY KEY, prix_centimes INTEGER, ts REAL)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS leboncoin_etat("
+            "id INTEGER PRIMARY KEY CHECK(id=1), refus INTEGER NOT NULL DEFAULT 0, "
+            "reprise_ts REAL NOT NULL DEFAULT 0, arret INTEGER NOT NULL DEFAULT 0, "
+            "motif TEXT NOT NULL DEFAULT '', dernier_appel_ts REAL NOT NULL DEFAULT 0, "
+            "rotation INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute("INSERT OR IGNORE INTO leboncoin_etat(id) VALUES(1)")
+        yield db
+
+
+CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation")
+
+
+def lire_etat(root):
+    with _base(root) as db:
+        ligne = db.execute(f"SELECT {','.join(CHAMPS_ETAT)} FROM leboncoin_etat").fetchone()
+    return dict(zip(CHAMPS_ETAT, ligne))
+
+
+def maj_etat(root, **valeurs):
+    if not set(valeurs) <= set(CHAMPS_ETAT):
+        raise ValueError("Champ d'état inconnu")
+    with _base(root) as db:
+        db.execute(
+            "UPDATE leboncoin_etat SET " + ",".join(f"{c}=?" for c in valeurs),
+            tuple(valeurs.values()),
+        )
+
+
+def prix_vu(root, ident):
+    """(déjà vue, prix connu en centimes ou None)."""
+    with _base(root) as db:
+        ligne = db.execute(
+            "SELECT prix_centimes FROM leboncoin_vus WHERE id=?", (str(ident),)
+        ).fetchone()
+    return (True, ligne[0]) if ligne else (False, None)
+
+
+def marquer_vu(root, ident, prix_centimes=None):
+    with _base(root) as db:
+        db.execute(
+            "INSERT INTO leboncoin_vus(id,prix_centimes,ts) VALUES(?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET prix_centimes=excluded.prix_centimes, ts=excluded.ts",
+            (str(ident), prix_centimes, time.time()),
+        )
+
+
+def noter_sante(root, statut, detail):
+    """Santé réelle du composant : « ok », « ko » ou « pause », jamais « inconnu »."""
+    if statut not in ("ok", "ko", "pause"):
+        raise ValueError("Statut de santé inconnu")
+    try:
+        import crm
+
+        return crm.noter_sante(root, COMPOSANT, statut=statut, detail=detail)
+    except Exception as exc:
+        log.warning("Santé Leboncoin non enregistrée (%s)", type(exc).__name__)
+        return False
+
+
+# ---------------------------------------------------------------- Dépôt
+
+
+def deposer(root, annonces, age_max=AGE_MAX_S, maximum=MAX_DEPOTS_PASSE, maintenant=None):
+    """Dépose les annonces neuves ou dont le prix a baissé. Renvoie leur nombre.
+
+    Une annonce neuve mais trop ancienne est seulement mémorisée : le premier
+    passage n'inonde pas Discord, et une baisse de prix future sera signalée.
+    """
+    maintenant = time.time() if maintenant is None else maintenant
+    retenues = []
+    for annonce in annonces:
+        prix = annonce["prix_centimes"]
+        vue, ancien = prix_vu(root, annonce["id"])
+        if vue and not (prix and ancien and prix < ancien):
+            continue
+        try:
+            payload = fiche_vers_json(annonce)
+        except ValueError:
+            continue  # sans prix : pas mémorisée, le vendeur peut encore le compléter
+        publie = annonce["publie_ts"]
+        if not vue and age_max is not None and publie and maintenant - publie > age_max:
+            marquer_vu(root, annonce["id"], prix)
+            continue
+        retenues.append((annonce, payload))
+        if maximum is not None and len(retenues) >= maximum:
+            break  # le reste n'est pas mémorisé : il passera la fois suivante
+    # Les plus récentes sont gardées, mais écrites en dernier : le flux du CRM
+    # affiche d'abord le dernier événement importé.
+    for annonce, payload in reversed(retenues):
+        ecrire_annonce(root, payload)
+        marquer_vu(root, annonce["id"], annonce["prix_centimes"])
+    return len(retenues)
+
+
+def importer_fichier(root, chemin):
+    """Importe une page enregistrée à la main : aucun accès réseau, aucune limite d'âge."""
+    chemin = Path(chemin)
+    if chemin.stat().st_size > MAX_FICHIER_OCTETS:
+        raise ValueError("Fichier trop grand")
+    annonces = extraire_annonces(chemin.read_bytes().decode("utf-8-sig", "replace"))
+    return len(annonces), deposer(root, annonces, age_max=None, maximum=None)
+
+
+# ---------------------------------------------------------------- Recherche
+
+
+def recherches(cfg):
+    """[(niche, texte), …] des niches actives, niches entrelacées."""
+    from niches import niches_actives
+
+    listes = [[(n, q) for q in REQUETES[n]] for n in niches_actives(cfg) if n in REQUETES]
+    return [
+        liste[i]
+        for i in range(max(map(len, listes), default=0))
+        for liste in listes
+        if i < len(liste)
+    ]
+
+
+def url_recherche(cfg, niche, texte):
+    plafond = plafond_iphone_centimes(cfg) if niche == "iphone" else plafond_article_centimes(cfg)
+    maximum = max(1, plafond // 100)
+    params = dict(
+        text=texte,
+        price=f"{min(PRIX_MIN_EUROS[niche], maximum)}-{maximum}",
+        sort="time",
+        order="desc",
+    )
+    return f"{SITE}/recherche?" + urlencode(params)
+
+
+def intervalle(maintenant=None, rng=random):
+    """90 à 150 s au hasard, trois fois plus la nuit."""
+    delai = rng.uniform(*INTERVALLE_S)
+    return delai * FACTEUR_NUIT if horaires_scan.plage_horaire(maintenant) == "nuit" else delai
+
+
+def lire_retry_after(valeur, maintenant=None):
+    """En-tête Retry-After (secondes ou date HTTP) en secondes, borné à 24 h."""
+    texte = str(valeur or "").strip()
+    try:
+        secondes = float(texte) if texte.isascii() and texte.isdigit() else (
+            parsedate_to_datetime(texte).timestamp()
+            - (time.time() if maintenant is None else maintenant)
+        )
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return 0.0
+    return max(0.0, min(float(RETRY_AFTER_MAX_S), secondes))
+
+
+def lire_page(page, url):
+    """Ouvre UNE page de recherche publique et renvoie ses annonces."""
+    reponse = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    statut = reponse.status if reponse is not None else None
+    if statut in (401, 403, 405, 429):
+        entetes = reponse.headers or {}
+        raise RefusLeboncoin(f"HTTP {statut}", lire_retry_after(entetes.get("retry-after")))
+    if statut is not None and statut >= 400:
+        raise OSError(f"HTTP {statut}")
+    arrivee = urlsplit(page.url)
+    if arrivee.netloc.lower() not in HOTES_ANNONCE_LEBONCOIN or not arrivee.path.startswith("/recherche"):
+        raise RefusLeboncoin("redirection hors de la recherche publique")
+    if page.evaluate(CAPTCHA_VISIBLE):
+        raise RefusLeboncoin("CAPTCHA affiché")
+    return extraire_annonces(page.content())
+
+
+def profil_navigateur():
+    """Profil réservé à Leboncoin, sans compte : ni celui d'achat, ni celui de Vinted."""
+    local = os.environ.get("LOCALAPPDATA")
+    base = Path(local) if local else Path.home() / ".local" / "share"
+    return base / "Resell-Autobuy" / "Edge-Leboncoin"
+
+
+def verifier_isolation(profil=None):
+    import edge_projet
+    import vinted_searcher
+
+    profil = Path(profil or profil_navigateur()).resolve()
+    for autre in (edge_projet.PROFIL, vinted_searcher.profil_navigateur()):
+        autre = Path(autre).resolve()
+        if profil == autre or profil in autre.parents or autre in profil.parents:
+            raise RuntimeError("Isolation Edge rompue : Leboncoin doit avoir son propre profil.")
+    return profil
+
+
+@contextmanager
+def ouvrir_navigateur():
+    """Edge ordinaire, sans masquer l'automatisation ni changer le User-Agent."""
+    from playwright.sync_api import sync_playwright
+
+    profil = verifier_isolation()
+    profil.mkdir(parents=True, exist_ok=True)
+    options = dict(
+        user_data_dir=str(profil),
+        headless=True,
+        locale="fr-FR",
+        timezone_id="Europe/Paris",
+        viewport={"width": 1280, "height": 900},
+        args=["--no-first-run", "--no-default-browser-check"],
+    )
+    canal = canal_navigateur()
+    if canal:
+        options["channel"] = canal
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(**options)
+        try:
+            yield ctx.pages[0] if ctx.pages else ctx.new_page()
+        finally:
+            ctx.close()
+
+
+# ---------------------------------------------------------------- Passe et boucle
+
+
+def attente_due(root, maintenant=None):
+    """Secondes à attendre avant le prochain accès : refus en cours ou débit minimal."""
+    maintenant = time.time() if maintenant is None else maintenant
+    etat = lire_etat(root)
+    # Une horloge reculée ne doit pas bloquer des jours entiers.
+    debit = min(INTERVALLE_S[0], etat["dernier_appel_ts"] + INTERVALLE_S[0] - maintenant)
+    refus = min(float(RETRY_AFTER_MAX_S), etat["reprise_ts"] - maintenant)
+    return max(0.0, debit, refus)
+
+
+def noter_refus(root, exc):
+    """Enregistre le refus : santé ko, pause en base, arrêt au troisième d'affilée."""
+    refus = int(lire_etat(root)["refus"]) + 1
+    delai = max(
+        delai_backoff(refus, base=PAUSE_REFUS_S, plafond=PAUSE_REFUS_MAX_S), exc.retry_after
+    )
+    arret = refus >= REFUS_AVANT_ARRET
+    motif = str(exc)[:200]
+    maj_etat(root, refus=refus, reprise_ts=time.time() + delai, arret=int(arret), motif=motif)
+    detail = f"{motif} · pause {delai / 60:.0f} min"
+    if arret:
+        detail += f" · {refus} refus de suite, reprise manuelle requise (--reprendre)"
+    noter_sante(root, "ko", detail)
+    log.warning("Leboncoin : %s. Aucun contournement.", detail)
+    try:
+        import crm
+
+        # Alerte CRM seulement : la file urgente et le compteur CAPTCHA sont ceux de Vinted.
+        crm.noter_alerte(root, "Leboncoin · " + detail, type_="bloque", composant=COMPOSANT)
+    except Exception as erreur:
+        log.warning("Alerte Leboncoin non enregistrée (%s)", type(erreur).__name__)
+    return delai
+
+
+def passe(root, cfg, page):
+    """Une page de recherche → dépôts. Renvoie leur nombre, ou lève l'erreur rencontrée."""
+    liste = recherches(cfg)
+    if not liste:
+        return 0
+    rotation = int(lire_etat(root)["rotation"])
+    # Écrit AVANT l'accès : un plantage ne permet pas de relire aussitôt.
+    maj_etat(root, rotation=rotation + 1, dernier_appel_ts=time.time())
+    niche, texte = liste[rotation % len(liste)]
+    try:
+        annonces = lire_page(page, url_recherche(cfg, niche, texte))
+    except RefusLeboncoin as exc:
+        noter_refus(root, exc)
+        raise
+    maj_etat(root, refus=0, reprise_ts=0, arret=0, motif="")
+    depots = deposer(root, annonces)
+    noter_sante(root, "ok", f"« {texte} » : {len(annonces)} annonce(s) lue(s), {depots} dépôt(s)")
+    return depots
+
+
+def _attendre(root, secondes, statut, detail, dormir=time.sleep):
+    """Attend en renouvelant la santé. False dès que STOP est demandé."""
+    fin = time.monotonic() + max(0.0, secondes)
+    battement = 0.0
+    while not (root / "STOP").exists():
+        reste = fin - time.monotonic()
+        if reste <= 0:
+            return True
+        if time.monotonic() >= battement:
+            noter_sante(root, statut, detail)
+            battement = time.monotonic() + BATTEMENT_S
+        dormir(min(1.0, reste))
+    return False
+
+
+def _refus_de_depart(root, cfg):
+    """(code, message) si aucun accès réseau n'est permis maintenant, sinon None."""
+    if cfg.get("leboncoin_actif") is not True:
+        return CODE_DESACTIVE, "Leboncoin désactivé (leboncoin_actif = false dans config.toml)."
+    if (root / "STOP").exists():
+        return CODE_PAUSE, "Bot arrêté (STOP) : lance-le d'abord, c'est lui qui importe les fiches."
+    if lire_etat(root)["arret"]:
+        return CODE_PAUSE, (
+            f"Arrêt après {REFUS_AVANT_ARRET} refus de suite ({lire_etat(root)['motif']}). "
+            "Vérifie Leboncoin dans ton navigateur, puis --reprendre."
+        )
+    return None
+
+
+def une_fois(root, cfg, ouvrir=ouvrir_navigateur):
+    refus = _refus_de_depart(root, cfg)
+    if refus:
+        return refus
+    if (root / "PAUSE").exists():
+        return CODE_PAUSE, "Bot en pause."
+    attente = attente_due(root)
+    if attente > 0:
+        return CODE_PAUSE, f"Trop tôt : prochain accès possible dans {attente:.0f} s."
+    try:
+        with ouvrir() as page:
+            depots = passe(root, cfg, page)
+    except RefusLeboncoin as exc:
+        return CODE_PAUSE, f"Leboncoin a refusé la lecture ({exc}). Pause enregistrée."
+    except Exception as exc:
+        noter_sante(root, "ko", f"lecture impossible : {type(exc).__name__}")
+        log.exception("Lecture Leboncoin interrompue")
+        return CODE_ERREUR, f"Lecture impossible ({type(exc).__name__})."
+    return CODE_OK, f"{depots} fiche(s) déposée(s)."
+
+
+def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=config):
+    """Boucle jusqu'à STOP, désactivation ou arrêt de sécurité."""
+    refus = _refus_de_depart(root, cfg)
+    if refus:
+        return refus
+    pannes = 0
+    statut, detail = "ok", "démarrage"
+    reste = 0.0
+    try:
+        while True:
+            etat = lire_etat(root)
+            if etat["reprise_ts"] > time.time():
+                statut, detail = "ko", f"en pause après refus : {etat['motif']}"
+            if not _attendre(root, max(reste, attente_due(root)), statut, detail, dormir):
+                return CODE_OK, "Arrêt demandé (STOP)."
+            try:
+                cfg = charger()
+            except (OSError, ValueError):
+                pass  # réglage illisible un instant : les derniers valides restent
+            refus = _refus_de_depart(root, cfg)
+            if refus:
+                return refus
+            if (root / "PAUSE").exists():
+                statut, detail, reste = "pause", "bot en pause", 5.0
+                continue
+            try:
+                # Navigateur refermé entre deux pages : rien ne tourne pendant l'attente.
+                with ouvrir() as page:
+                    passe(root, cfg, page)
+                statut, detail, pannes = "ok", "en attente de la prochaine page", 0
+                reste = intervalle()
+            except RefusLeboncoin:
+                reste = 0.0  # la pause enregistrée en base fait foi
+            except Exception as exc:
+                pannes += 1
+                log.exception("Lecture Leboncoin interrompue")
+                statut, detail = "ko", f"lecture impossible : {type(exc).__name__}"
+                noter_sante(root, statut, detail)
+                reste = delai_backoff(pannes, base=INTERVALLE_S[1], plafond=3600)
+    finally:
+        if not lire_etat(root)["arret"]:  # sinon le motif du refus reste affiché
+            noter_sante(root, "ko", "arrêté")
+
+
+# ---------------------------------------------------------------- Ligne de commande
+
+
+@contextmanager
+def verrou(root):
+    """Un seul chercheur Leboncoin à la fois."""
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "leboncoin.lock").open("a+b") as f:
+        f.seek(0)
+        try:
+            try:
+                import msvcrt
+
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except ImportError:
+                import fcntl
+
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise DejaLance from None
+        yield  # la fermeture du fichier libère le verrou
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Chercheur Leboncoin (achat manuel uniquement).",
+    )
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--fichier", help="importer une page de recherche enregistrée (sans réseau)")
+    action.add_argument("--once", action="store_true", help="lire une seule page puis finir")
+    action.add_argument("--loop", action="store_true", help="lire en boucle, poliment")
+    action.add_argument("--reprendre", action="store_true", help="lever l'arrêt après 3 refus")
+    parser.add_argument("--root", help="dossier de données (défaut : simulation/ ou local/)")
+    args = parser.parse_args(argv)
+    try:
+        cfg = config()
+    except (OSError, ValueError) as exc:
+        print(f"Configuration illisible : {exc}")
+        return CODE_ERREUR
+    root = Path(args.root) if args.root else ROOT / ("simulation" if cfg["dry_run"] else "local")
+    root.mkdir(parents=True, exist_ok=True)
+
+    if args.fichier:
+        try:
+            lues, depots = importer_fichier(root, args.fichier)
+        except (OSError, ValueError, RefusLeboncoin) as exc:
+            print(f"Import impossible : {exc}")
+            return CODE_ERREUR
+        print(f"{lues} annonce(s) lue(s), {depots} fiche(s) déposée(s) dans {root / 'entree'}.")
+        return CODE_OK
+    if args.reprendre:
+        # La pause en cours reste due, et le compteur garde la pause suivante longue.
+        maj_etat(root, arret=0)
+        print(f"Arrêt levé. Prochain accès possible dans {attente_due(root):.0f} s.")
+        return CODE_OK
+
+    if cfg.get("leboncoin_actif") is not True:  # rien à créer ni à verrouiller
+        code, message = _refus_de_depart(root, cfg)
+        print(message)
+        return code
+    logging.basicConfig(
+        filename=root / "leboncoin.log", level=logging.WARNING,
+        format="%(asctime)s %(message)s", encoding="utf-8",
+    )
+    try:
+        with verrou(root):
+            code, message = (boucle if args.loop else une_fois)(root, cfg)
+    except KeyboardInterrupt:
+        code, message = CODE_OK, "Arrêt demandé."
+    except DejaLance:
+        code, message = CODE_DEJA_LANCE, "Un chercheur Leboncoin tourne déjà."
+    except (OSError, sqlite3.Error) as exc:
+        code, message = CODE_ERREUR, f"Données inaccessibles ({type(exc).__name__}). Relance le chercheur."
+    print(message)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

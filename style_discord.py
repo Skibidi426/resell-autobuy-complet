@@ -215,6 +215,32 @@ def embed_autobuy_alerte(x, cfg, action, extra=None, latence=""):
     return carte
 
 
+def embed_achat_manuel(x, action, extra=None):
+    """Alerte sans bouton : annonce Leboncoin, à ouvrir et acheter soi-même."""
+    x = dict(x or {})
+    escape = _discord().utils.escape_markdown
+    niche = x.get("niche") or "ddr5"
+    go = f" · {x['go']} Go" if x.get("go") else ""
+    tete = (x.get("modele") or "iPhone") if niche == "iphone" else "DDR5"
+    suffix = (" · " + " · ".join(extra)) if extra else ""
+    lieu = str(x.get("localisation") or "")
+    description = (
+        "🟠 LEBONCOIN"
+        + (f" · {escape(lieu)}" if lieu else "")
+        + f"\n\n**{escape(str(x.get('titre') or ''))}**\n"
+        + escape(str(x.get("description") or "")[:550])
+        + f"\n\n**{action}**\n{x['url']}"
+    )
+    return _embed(
+        "REJET_INFO",
+        f"Leboncoin · {tete}{go} · {x['prix'] / 100:.2f} €{suffix}",
+        description,
+        niche=niche,
+        footer_extra="Achat manuel · aucun paiement par le bot",
+        url=x["url"],
+    )
+
+
 def embed_urgent(texte, *, niche=None, quand=None):
     corps = str(texte or "")
     return _embed(

@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from filtre_iphone import cotes_revente
+from plateformes import verrouiller_leboncoin
 from searcher import (
     JOURNAL,
     ROOT,
@@ -36,7 +37,7 @@ STATIC_MIME = {
 _NOM_STATIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[a-z0-9]{2,5}")
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data: blob: https://*.vinted.net https://*.vinted.fr; font-src 'self'; "
+    "connect-src 'self'; img-src 'self' data: blob: https://*.vinted.net https://*.vinted.fr https://*.leboncoin.fr; font-src 'self'; "
     "manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
 
@@ -123,6 +124,9 @@ def history(root, before=0, cfg=None):
             enrichir_annonce(root, row)
     except Exception:
         pass
+    # enrichir_annonce recalcule decision_regle : jamais « autobuy » hors Vinted.
+    for row in out:
+        verrouiller_leboncoin(row)
     return out
 
 

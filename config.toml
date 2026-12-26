@@ -27,6 +27,9 @@ point_relais = ["Intermarché Le Val d'Hazey — 19 rue Charles de Gaulle"]
 alerte_bancaire = true
 # Source des annonces : "dossier" (JSON local / simulation) ou "vinted" (recherche Playwright).
 source_annonces = "dossier"
+# Chercheur Leboncoin (leboncoin_searcher.py), désactivé par défaut et jamais lancé
+# tout seul : python leboncoin_searcher.py --loop. Annonces en achat manuel uniquement.
+leboncoin_actif = false
 # Pause polie entre deux lectures Vinted (secondes). Aucun contournement anti-bot.
 intervalle_recherche_s = 25
 # Requête unique historique. Conservée si requetes_vinted est absent.

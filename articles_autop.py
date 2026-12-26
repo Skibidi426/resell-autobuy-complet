@@ -6,6 +6,7 @@ from pathlib import Path
 import discord
 
 from fichiers import ecrire_json, lire_json
+from plateformes import canonical_leboncoin, est_url_leboncoin
 from securite_discord import (
     REFUS_PROPRIETAIRE,
     cfg_pour_garde,
@@ -186,6 +187,11 @@ class Articles:
             return
         url=x.get("url","")
         link=url if re.fullmatch(r"https://www\.vinted\.fr/items/\d+(?:-[\w-]+)?",url) else ""
+        if est_url_leboncoin(url):
+            try:
+                link=canonical_leboncoin(url)
+            except ValueError:
+                link=""  # alerte envoyée quand même, sans lien
         await self.ch.send(f"**{x['prix']/100:.2f} €** · {ligne(r)}\n{link}",allowed_mentions=NONE)
         return True
 

@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 import reglages
 from achat import Achat, permitted
 from assistant_ram import serve
+from plateformes import est_url_vinted
 from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
 from salon_reglages import brancher_alertes
 from securite_discord import (
@@ -114,19 +115,23 @@ async def notify(channel, engine, x):
         return
     cfg = engine.cfg
     owner = discord.Object(id=cfg["proprietaire_id"])
-    view = Ping(engine, x)
+    # Le moteur ne sait acheter que sur Vinted : ailleurs, aucun bouton.
+    manuel = not est_url_vinted(x.get("url"))
+    view = None if manuel else Ping(engine, x)
     cap = plafond_livre_centimes(cfg) / 100
     title = discord.utils.escape_markdown(x["titre"])
     desc = discord.utils.escape_markdown(x["description"][:550])
     action = (
-        "Simulation sans commande"
+        "Achat manuel — Leboncoin. Le bot n'achète rien sur ce site."
+        if manuel
+        else "Simulation sans commande"
         if cfg["dry_run"]
         else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
     )
     extra = []
     from achat import eligible_autocop_seuil, seuil_autocop_centimes
 
-    if seuil_autocop_centimes(cfg) > 0 and not eligible_autocop_seuil(x, cfg):
+    if not manuel and seuil_autocop_centimes(cfg) > 0 and not eligible_autocop_seuil(x, cfg):
         extra.append("PRIORITÉ 1-clic")
     if x.get("prix_par_go") is not None:
         extra.append(f"{x['prix_par_go']:.2f} €/Go")
@@ -145,12 +150,15 @@ async def notify(channel, engine, x):
     if x.get("raison_downgrade"):
         extra.append(x["raison_downgrade"])
     latence = ""
-    if getattr(engine, "derniere_latence", None):
+    if not manuel and getattr(engine, "derniere_latence", None):
         latence = " · " + engine.texte_latence()
     try:
-        from style_discord import embed_autobuy_alerte
+        from style_discord import embed_achat_manuel, embed_autobuy_alerte
 
-        card = embed_autobuy_alerte(x, cfg, action, extra=extra, latence=latence)
+        if manuel:
+            card = embed_achat_manuel(x, action, extra=extra)
+        else:
+            card = embed_autobuy_alerte(x, cfg, action, extra=extra, latence=latence)
     except Exception:
         suffix = (" · " + " · ".join(extra)) if extra else ""
         card = discord.Embed(
@@ -158,18 +166,23 @@ async def notify(channel, engine, x):
             description=f"**{title}**\n{desc}\n\n**{action}**",
             color=0x197968,
         )
-        if not cfg["dry_run"]:
+        if manuel or not cfg["dry_run"]:
             card.url = x["url"]
-        card.set_footer(text="Valable 90 secondes après import · Clic unique" + latence)
+        card.set_footer(
+            text="Achat manuel · aucun paiement par le bot"
+            if manuel
+            else "Valable 90 secondes après import · Clic unique" + latence
+        )
     msg = await channel.send(
         content=f"<@{owner.id}>",
         embed=card,
-        view=view,
+        **({} if view is None else {"view": view}),
         allowed_mentions=discord.AllowedMentions(
             users=[owner], roles=False, everyone=False, replied_user=False
         ),
     )
-    view.message_id = msg.id
+    if view is not None:
+        view.message_id = msg.id
     LOG.info(
         "Version %s, import → ping %.1f ms", x["id"], (time.time() - x["ts"]) * 1000
     )
@@ -247,6 +260,9 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
                     demande = autobuy_queue.get_nowait()
                 except Exception:
                     break
+                if isinstance(demande, dict) and not est_url_vinted(demande.get("url")):
+                    LOG.warning("AUTOBUY CRM refusé : annonce hors Vinted")
+                    continue
                 if isinstance(demande, dict) and not engine.pending:
                     try:
                         res_crm = await engine.execute(demande)
