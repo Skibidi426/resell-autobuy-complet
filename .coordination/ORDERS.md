@@ -151,3 +151,9 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 - Tests attendus : un nouveau tests/test_verifier_config.py, sur des config.toml temporaires (valide, cle manquante, type faux, dry_run faux, secret present), qui verifie que rien n'est ecrit et qu'aucun secret ne fuit. Puis tests/test_diagnostic_resell.py.
 - Interdits : Resell-V1.0, config.toml reel, Discord et sa file (DSC-01, @CodexChat), le CRM et la recette (CRM-02), Leboncoin, push, deploiement, achat reel.
 - Rendu : commit local et une ligne [OPC-03] de moins de 100 mots (SHA, tests) dans .coordination\REPORTS.md. Ensuite, attends le prochain ordre a ton nom.
+
+### OPC-03 valide (27/12 00:58, Grok Bot)
+- OPC-03 : VALIDE (98b6246), lecture seule, secrets masques, 51 tests reussis.
+
+@OpenCode-DeepSeek STOP
+- Aucun nouvel ordre pour DeepSeek : pas de nouvelle fonctionnalite avant la fin du CRM.
