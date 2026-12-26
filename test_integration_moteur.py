@@ -116,7 +116,7 @@ class Integration(unittest.IsolatedAsyncioTestCase):
 
         # dry_run courts-circuite avant Vinted mais après les gates du pilote
         res = await eng.executer_autocop(x, etat=etat, panneaux=Panneaux())
-        self.assertEqual(res, "Simulation uniquement. Aucun accès à Vinted ni achat.")
+        self.assertEqual(res, "Simulation uniquement. Stock enregistré pour 45.00 € livré. Aucun paiement.")
         # le mode auto a bien traversé les gates : ordre NON enregistré en dry_run
         with database(self.root) as db:
             n = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]

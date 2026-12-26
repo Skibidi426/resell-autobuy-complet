@@ -69,10 +69,13 @@ def test_parcours_v1_complet(racine, monkeypatch, iphone, boucle):
     assert resultat.startswith("Simulation uniquement"), resultat
     with searcher.database(racine) as db:
         assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 0
-    assert crm.lister_inventaire(racine) == []
+    # CLD-01 : la simulation enregistre elle-même une seule ligne de stock.
+    ligne, = crm.lister_inventaire(racine)
+    assert ligne["statut"] == "achete" and ligne["prix_achat_cts"] == achat
 
-    # La simulation ne réserve rien. Injecter le total livré fictif en stock.
-    deal = crm.enregistrer_achat(racine, item, total_cts=achat + port + frais)
+    # Saisir le total livré fictif (port + frais) sur cette même ligne, sans doublon.
+    deal = crm.modifier_inventaire(racine, ligne["id"], dict(frais_vinted_cts=port + frais))
+    assert len(crm.lister_inventaire(racine)) == 1
     ident = deal["id"]
     assert deal["statut"] == "achete"
     assert deal["frais_vinted_cts"] == port + frais
