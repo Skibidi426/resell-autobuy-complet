@@ -11,14 +11,18 @@ import json
 import sqlite3
 import time
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
-from crm import cout_net_cts
+from crm import COLONNES, cout_hors_port_cts, cout_net_cts
 
 MENTION_URSSAF_ZERO = "Marge avant URSSAF (taux à 0 % — à configurer)"
 MENTION_URSSAF_APRES = "Marge nette après cotisations URSSAF"
 PLAFOND_PEPITE_CTS = 23000
 BLOCAGE_S = 7 * 86400
+GARANTIE_URGENTE_J = 7
+CHAMP_DISCORD_MAX = 1024
+LIGNE_ALERTE_MAX = 190  # quatre alertes tiennent dans un champ Discord, état de l'atelier compris
 
 ETAPES_ATELIER = (
     ("achete", "Acheté"),
@@ -59,10 +63,6 @@ def _ouvrir(chemin: Path):
 
 def _tables(db) -> set:
     return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-
-
-def _colonnes(db, table) -> set:
-    return {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
 
 
 def _prix_cts(item: dict) -> int:
@@ -199,8 +199,115 @@ def _etape(statut, etape) -> str:
     return ""
 
 
+def _complet(ligne, table) -> dict:
+    """Ligne avec toutes ses colonnes : celles qu'une ancienne base n'a pas valent None."""
+    return {**dict.fromkeys(COLONNES[table]), **dict(ligne)}
+
+
+def _titre(deal) -> str:
+    return str(deal["titre"] or "iPhone")[:80]
+
+
+def telephones_bloques(telephones, maintenant) -> list:
+    """Téléphones depuis plus de 7 jours à la même étape de l'atelier, les plus anciens d'abord."""
+    bloques = []
+    for d in telephones:
+        d = _complet(d, "inventaire")
+        etape = _etape(d["statut"], d["etape"])
+        if etape not in dict(ETAPES_ATELIER):
+            continue
+        try:
+            ecoule = maintenant - float(d["etape_at"] or d["created_at"])
+        except (TypeError, ValueError):
+            continue
+        if ecoule > BLOCAGE_S:
+            bloques.append((ecoule, dict(id=int(d["id"]), titre=_titre(d), jours=int(ecoule // 86400), etape=etape)))
+    return [b for _, b in sorted(bloques, key=lambda x: (-x[0], x[1]["id"]))]
+
+
+def _colis_en_retard(telephones, carnets, tarifs, aujourdhui) -> list:
+    """Colis attendus depuis plus longtemps que le délai réel moyen du fournisseur.
+
+    Sans livraison passée, le plus long délai annoncé dans ses tarifs. Sans l'un ni l'autre,
+    aucune alerte : rien ne dit que le colis est en retard.
+    """
+    from atelier_crm import cle_fournisseur, delais_reels, piece_attendue
+
+    reels = delais_reels(p for pieces in carnets.values() for p in pieces)
+    annonces = {}
+    for t in tarifs:
+        cle = cle_fournisseur(t["fournisseur"])
+        annonces[cle] = max(annonces.get(cle, 0), int(t["delai_jours"] or 0))
+    colis = {}
+    for d in telephones:
+        for p in carnets.get(d["id"], ()):
+            cle = cle_fournisseur(p["fournisseur"])
+            delai = reels[cle][0] if cle in reels else annonces.get(cle)
+            if not cle or delai is None or not piece_attendue(p, d):
+                continue
+            try:
+                jours = (aujourdhui - date.fromisoformat(p["date"] or "")).days
+            except ValueError:
+                continue
+            if jours <= delai:
+                continue
+            lot = colis.setdefault(
+                p["commande"] or (cle, p["date"]),
+                dict(fournisseur=str(p["fournisseur"])[:80], jours=jours, delai_jours=delai,
+                     delai_observe=cle in reels, nb_pieces=0, telephones=[]),
+            )
+            lot["nb_pieces"] += 1
+            if d["id"] not in [t["id"] for t in lot["telephones"]]:
+                lot["telephones"].append(dict(id=d["id"], titre=_titre(d)))
+    return sorted(colis.values(), key=lambda c: (c["delai_jours"] - c["jours"], c["fournisseur"]))
+
+
+def alertes_atelier(telephones, carnets, tarifs, maintenant) -> dict:
+    """Ce qui demande une action ce matin : quatre listes, les plus pressées d'abord.
+
+    ``telephones`` : deals à suivre, vendus compris (une panne se règle aussi après la vente).
+    ``carnets`` : {id du deal: pièces}, tous deals confondus, car les délais réels en viennent.
+    Calcul seul. Ni note, ni motif de panne n'en sortent.
+    """
+    from atelier_crm import TYPES_PIECES, vue_piece
+
+    aujourdhui = date.fromtimestamp(maintenant)
+    telephones = sorted((_complet(d, "inventaire") for d in telephones), key=lambda d: d["id"])
+    carnets = {ident: [_complet(p, "pieces_posees") for p in pieces] for ident, pieces in carnets.items()}
+    garanties, remboursements = [], []
+    for d in telephones:
+        for p in carnets.get(d["id"], ()):
+            reste = vue_piece(p, aujourdhui)["garantie_restante"]
+            ligne = dict(
+                id=d["id"],
+                titre=_titre(d),
+                piece=TYPES_PIECES.get(p["type"], "Pièce"),
+                fournisseur=str(p["fournisseur"] or "")[:80],
+                montant_cts=cout_hors_port_cts(p),
+            )
+            if p["etat_sav"] == "rma_envoye":
+                remboursements.append((p["panne_le"] or "", p["id"], ligne))
+            elif p["etat_sav"] == "defectueuse" and reste is not None and 0 <= reste <= GARANTIE_URGENTE_J:
+                garanties.append((reste, p["id"], dict(ligne, garantie_restante=reste)))
+    alertes = dict(
+        bloques=telephones_bloques(telephones, maintenant),
+        colis=_colis_en_retard(telephones, carnets, tarifs, aujourdhui),
+        garanties=[ligne for *_, ligne in sorted(garanties, key=lambda x: x[:2])],
+        remboursements=[ligne for *_, ligne in sorted(remboursements, key=lambda x: x[:2])],
+    )
+    return dict(
+        alertes,
+        nb=sum(map(len, alertes.values())),
+        garanties_cts=sum(ligne["montant_cts"] for ligne in alertes["garanties"]),
+        remboursements_cts=sum(ligne["montant_cts"] for ligne in alertes["remboursements"]),
+    )
+
+
 def resume_atelier(root, *, maintenant=None) -> dict:
-    """Appareils en cours par étape, capital immobilisé réel, alerte > 7 jours."""
+    """Appareils en cours par étape, capital immobilisé réel et alertes du matin.
+
+    ``alertes`` vaut None si elles n'ont pas pu être calculées : ce n'est pas « rien à signaler ».
+    """
     maintenant = time.time() if maintenant is None else float(maintenant)
     resultat = dict(
         disponible=False,
@@ -214,6 +321,7 @@ def resume_atelier(root, *, maintenant=None) -> dict:
         dormants=[],
         alerte_dormant=False,
         carnet_pieces=False,
+        alertes=None,
     )
     db = _ouvrir(Path(root) / "crm.sqlite")
     if db is None:
@@ -224,14 +332,18 @@ def resume_atelier(root, *, maintenant=None) -> dict:
             tables = _tables(db)
             if "inventaire" not in tables:
                 return resultat
-            colonnes = _colonnes(db, "inventaire")
-            deals = [dict(r) for r in db.execute("SELECT * FROM inventaire WHERE statut <> 'annule'")]
-            pieces = {}
+            deals = [
+                _complet(r, "inventaire") for r in db.execute("SELECT * FROM inventaire WHERE statut <> 'annule'")
+            ]
+            pieces, carnets, tarifs = {}, {}, []
             if "pieces_posees" in tables:
                 resultat["carnet_pieces"] = True
-                for r in db.execute("SELECT * FROM pieces_posees"):
+                for r in db.execute("SELECT * FROM pieces_posees ORDER BY id"):
                     did = int(r["deal_id"])
                     pieces[did] = pieces.get(did, 0) + cout_net_cts(r)
+                    carnets.setdefault(did, []).append(r)
+            if "tarifs_pieces" in tables:
+                tarifs = db.execute("SELECT fournisseur,delai_jours FROM tarifs_pieces").fetchall()
         except sqlite3.Error:
             return resultat
     resultat["disponible"] = True
@@ -239,9 +351,10 @@ def resume_atelier(root, *, maintenant=None) -> dict:
         import reparation_crm
     except Exception:
         reparation_crm = None
+    suivis = []
     for d in deals:
-        etape = _etape(d.get("statut"), d.get("etape") if "etape" in colonnes else None)
-        if not etape:
+        etape = _etape(d["statut"], d["etape"])
+        if not etape and d["statut"] != "vendu":
             continue
         if reparation_crm is not None:
             try:
@@ -251,6 +364,9 @@ def resume_atelier(root, *, maintenant=None) -> dict:
                 pass
         elif "iphone" not in f"{d.get('niche') or ''} {d.get('titre') or ''}".lower():
             continue
+        suivis.append(d)
+        if not etape:
+            continue  # vendu : seules ses pièces en SAV comptent encore
         if etape == "en_vente":
             resultat["nb_en_vente"] += 1
             continue
@@ -264,26 +380,13 @@ def resume_atelier(root, *, maintenant=None) -> dict:
         resultat["capital_immobilise_cts"] += (
             int(d.get("prix_achat_cts") or 0) + int(d.get("frais_vinted_cts") or 0) + reelles
         )
-        depuis = (
-            (d.get("etape_at") if "etape_at" in colonnes else None)
-            or d.get("updated_at")
-            or d.get("created_at")
-        )
-        try:
-            ecoule = maintenant - float(depuis)
-        except (TypeError, ValueError):
-            ecoule = 0.0
-        if ecoule > BLOCAGE_S:
-            resultat["nb_dormants"] += 1
-            resultat["dormants"].append(
-                dict(
-                    id=did,
-                    titre=str(d.get("titre") or "iPhone")[:80],
-                    jours=int(ecoule // 86400),
-                    etape=etape,
-                )
-            )
+    resultat["dormants"] = telephones_bloques(suivis, maintenant)
+    resultat["nb_dormants"] = len(resultat["dormants"])
     resultat["alerte_dormant"] = resultat["nb_dormants"] > 0
+    try:
+        resultat["alertes"] = alertes_atelier(suivis, carnets, tarifs, maintenant)
+    except Exception:
+        pass
     return resultat
 
 
@@ -300,24 +403,66 @@ def lignes_recap(root, *, depuis_ts=None, cfg=None, maintenant=None, limite=5) -
     return dict(pepites_reparation=pepites, atelier=atelier)
 
 
-def texte_pepites(pepites) -> str:
+def _discord(texte, maxi) -> str:
+    """Texte saisi ailleurs (titre d'annonce, fournisseur) : ni mise en forme, ni lien déguisé."""
+    texte = str(texte or "").replace("](", "] (")[:maxi]
     try:
         from discord.utils import escape_markdown
     except Exception:
-        def escape_markdown(t):
-            return t
+        return texte
+    return escape_markdown(texte)
 
+
+def texte_pepites(pepites) -> str:
     if not pepites:
         return "Aucune pépite réparation récente sous 230 € tout compris."
     lignes = []
     for i, p in enumerate(pepites, 1):
-        titre = escape_markdown(str(p.get("titre") or "iPhone").replace("](", "] ("))[:70]
+        titre = _discord(p.get("titre") or "iPhone", 70)
         pannes = ", ".join(p.get("pannes") or []) or "panne non précisée"
         lignes.append(
             f"**{i}.** {titre} · {pannes} · tout compris {euros_cts(p.get('cout_total_estime_cts'))}"
             f" · marge nette estimée {euros_cts(p.get('marge_nette_estimee_cts'))}"
         )
     return "\n".join(lignes)[:1024]
+
+
+def _jours(valeur) -> str:
+    return f"{valeur:g}".replace(".", ",") + " j"
+
+
+def _noms(elements, detail) -> str:
+    """Trois éléments au plus, le reste compté."""
+    noms = ", ".join(detail(e) for e in elements[:3])
+    return noms + (f" et {len(elements) - 3} autre(s)" if len(elements) > 3 else "")
+
+
+def _lignes_alertes(alertes) -> list:
+    """Une ligne par alerte présente ; les téléphones bloqués ont déjà la leur."""
+    colis, garanties = alertes["colis"], alertes["garanties"]
+    remboursements = alertes["remboursements"]
+    lignes = []
+    if colis:
+        lignes.append(
+            f"📦 {len(colis)} colis en retard : "
+            + _noms(colis, lambda c: f"{_discord(c['fournisseur'], 25)} ({c['jours']} j, "
+                                     f"{'délai réel' if c['delai_observe'] else 'annoncé'} {_jours(c['delai_jours'])})")
+        )
+    if garanties:
+        lignes.append(
+            f"⏳ {len(garanties)} garantie(s) à faire jouer sous 7 jours, {euros_cts(alertes['garanties_cts'])} : "
+            + _noms(garanties, lambda g: f"{_discord(g['titre'], 25)} ({_jours(g['garantie_restante'])})")
+        )
+    if remboursements:
+        lignes.append(
+            f"💶 {len(remboursements)} remboursement(s) attendu(s), **{euros_cts(alertes['remboursements_cts'])}** : "
+            + _noms(remboursements, lambda r: _discord(r["fournisseur"] or r["titre"], 25))
+        )
+    return lignes
+
+
+def _couper(ligne, maxi=LIGNE_ALERTE_MAX) -> str:
+    return ligne if len(ligne) <= maxi else ligne[: maxi - 1].rstrip("\\") + "…"
 
 
 def texte_atelier(atelier) -> str:
@@ -334,15 +479,17 @@ def texte_atelier(atelier) -> str:
         f"(achat + pièces réelles {euros_cts(a.get('pieces_reelles_cts'))})",
     ]
     if a.get("alerte_dormant"):
-        noms = ", ".join(
-            f"{d.get('titre')} ({d.get('jours')} j)" for d in (a.get("dormants") or [])[:3]
-        )
+        noms = _noms(a.get("dormants") or [], lambda d: f"{_discord(d.get('titre'), 25)} ({d.get('jours')} j)")
         lignes.append(
-            f"⚠️ {int(a.get('nb_dormants') or 0)} appareil(s) dorment en atelier depuis plus de 7 jours : {noms}"
+            _couper(f"⚠️ {int(a.get('nb_dormants') or 0)} appareil(s) dorment en atelier depuis plus de 7 jours : {noms}")
         )
     else:
         lignes.append("Aucun appareil en atelier depuis plus de 7 jours.")
-    return "\n".join(lignes)[:1024]
+    if a.get("alertes"):
+        lignes += [_couper(ligne) for ligne in _lignes_alertes(a["alertes"])]
+    elif "alertes" in a:
+        lignes.append("Colis, garanties et remboursements : lecture impossible.")
+    return "\n".join(lignes)[:CHAMP_DISCORD_MAX]
 
 
 def embed_reparation(recap):
