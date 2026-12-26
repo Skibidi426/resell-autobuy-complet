@@ -100,6 +100,20 @@ def _prix_prives(valeurs):
     return formes
 
 
+def _cle_mot(mot):
+    brut = unicodedata.normalize("NFKD", str(mot or ""))
+    return "".join(c for c in brut if not unicodedata.combining(c)).lower()
+
+
+# Vocabulaire public des pièces : la commande fournisseur note « Écran OLED » dans le carnet,
+# ce mot ne doit pas faire disparaître le titre ni la ligne « Écran » de l'annonce.
+_MOTS_PUBLICS_PIECES = frozenset({
+    "ecran", "ecrans", "oled", "incell", "batterie", "batteries", "vitre", "arriere",
+    "chassis", "piece", "pieces", "neuve", "neuves", "neuf", "compatible", "origine",
+    "occasion", "iphone",
+})
+
+
 def _motifs_prives(prives):
     motifs = []
     if isinstance(prives, dict):
@@ -115,7 +129,7 @@ def _motifs_prives(prives):
             continue  # titre saisi : seule la phrase entière compte (« iPhone », « écran » sont publics)
         for mot in t.split():
             mot = mot.strip(".,;:!?()[]«»\"'")
-            if len(mot) >= 4 and not mot.isdigit():
+            if len(mot) >= 4 and not mot.isdigit() and _cle_mot(mot) not in _MOTS_PUBLICS_PIECES:
                 motifs.append(re.compile(r"\b" + re.escape(mot) + r"\b", re.I))
     for forme in _prix_prives(montants):
         motifs.append(re.compile(r"(?<![\d,.])" + re.escape(forme) + r"\s*(?:€|eur\b|euros?\b)", re.I))

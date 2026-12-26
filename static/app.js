@@ -3162,7 +3162,7 @@ async function loadTresorerie() {
     renderTresorerie(r);
   } catch (e) {
     $('tr-erreur').hidden = false;
-    $('tr-erreur').textContent = 'Trésorerie impossible à lire : ' + ((e && e.message) || 'serveur indisponible') + '.';
+    $('tr-erreur').textContent = 'Trésorerie impossible à lire : ' + ((e && e.message) || 'serveur hors ligne') + '.';
     $('tr-kpis').replaceChildren();
   }
 }
@@ -4878,7 +4878,7 @@ async function loadSuiviVentes() {
     renderSuiviVentes(r);
   } catch (e) {
     $('vt-erreur').hidden = false;
-    $('vt-erreur').textContent = 'Suivi des ventes impossible à lire : ' + ((e && e.message) || 'serveur indisponible') + '.';
+    $('vt-erreur').textContent = 'Suivi des ventes impossible à lire : ' + ((e && e.message) || 'serveur hors ligne') + '.';
   }
 }
 
@@ -4980,7 +4980,7 @@ async function calculerTerrain() {
     renderTerrain(await api('api/terrain/verifier', corps, 'POST'));
   } catch (e) {
     err.hidden = false;
-    err.textContent = 'Vérification impossible : ' + ((e && e.message) || 'serveur indisponible') + '.';
+    err.textContent = 'Vérification impossible : ' + ((e && e.message) || 'serveur hors ligne') + '.';
   } finally {
     b.disabled = false;
   }
