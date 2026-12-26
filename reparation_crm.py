@@ -753,6 +753,8 @@ def vider_cache_analyse():
     """Vide le cache d'analyse iPhone (tests / invalidation)."""
     _CACHE_ANALYSE.clear()
     _type_ecran.cache_clear()
+    _defauts_texte.cache_clear()
+    _signaux_donneur.cache_clear()
 
 
 def _texte_analyse(item):
@@ -901,16 +903,16 @@ def _prechauffer_analyses(items):
         return
 
 
+@lru_cache(maxsize=_CACHE_ANALYSE_MAX)
+def _defauts_texte(texte, batterie_pct):
+    return tuple(filtre_iphone.defauts_reparables(texte, batterie_pct) or ())
+
+
 def _pannes_item(item, diagnostic=None):
     texte = _texte_item(item)
     analyse = _analyse_crm(item)
     flags = list(analyse.get("red_flags") or [])
-    pannes = list(
-        filtre_iphone.defauts_reparables(
-            texte, analyse.get("batterie_pct") if analyse else None
-        )
-        or []
-    )
+    pannes = list(_defauts_texte(texte, analyse.get("batterie_pct") if analyse else None))
     if diagnostic:
         for p in _pannes_depuis_diagnostic(diagnostic):
             if p == "icloud":
@@ -1188,6 +1190,16 @@ def valeur_donneur(modele, pannes=(), batterie_pct=None):
     )
 
 
+@lru_cache(maxsize=_CACHE_ANALYSE_MAX)
+def _signaux_donneur(t):
+    signaux = tuple(
+        nom_signal
+        for nom_signal, motif, piece_avant in _DONNEUR_MOTIFS
+        if _mentions(t, motif, piece_avant)
+    )
+    return signaux + ("hs",) if _hs_telephone(t) else signaux
+
+
 def classer_donneur(item, modele=None, flags=None, texte="", batterie_pct=None):
     """Classe un téléphone face au statut de donneur de pièces.
 
@@ -1209,13 +1221,7 @@ def classer_donneur(item, modele=None, flags=None, texte="", batterie_pct=None):
         nom = couts_reparation.normaliser_modele(modele) if modele else ""
     except ValueError:
         nom = ""
-    signaux = [
-        nom_signal
-        for nom_signal, motif, piece_avant in _DONNEUR_MOTIFS
-        if _mentions(t, motif, piece_avant)
-    ]
-    if _hs_telephone(t):
-        signaux.append("hs")
+    signaux = list(_signaux_donneur(t))
     signaux += [f for f in flags if f in _DONNEUR_FLAGS and f not in signaux]
     for brut in item.get("defauts") or item.get("pannes") or []:
         if normaliser_panne(brut) == "pour_pieces" and "pour_pieces" not in signaux:
