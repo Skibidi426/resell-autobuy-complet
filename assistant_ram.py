@@ -130,6 +130,16 @@ def history(root, before=0, cfg=None):
     return out
 
 
+def etat_parent():
+    """None si le CRM tourne en autonome, sinon True/False selon que le processus parent vit encore."""
+    try:
+        parent = mp.parent_process()
+        return None if parent is None else bool(parent.is_alive())
+    except Exception:
+        logging.warning("État du processus parent illisible")
+        return False
+
+
 def enqueue(root, data):
     folder = root / "entree"
     folder.mkdir(exist_ok=True, parents=True)
@@ -357,6 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                         notify=s.cfg["notifications"],
                         budget=plafond_livre_centimes(s.cfg),
                         alive=s.worker.is_alive(),
+                        parent_actif=etat_parent(),
                         errors=sum(1 for _ in (s.root / "entree").glob("*.erreur")),
                     )
                 )
@@ -506,6 +517,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(enregistrer_reglages_crm(s.root, s.cfg, data))
         if chemin == "/api/crm/autobuy" and self.command == "POST":
             from flux_crm import traiter_autobuy
+
+            # CRM orphelin : plus personne pour vider la file, on refuse avant toute action.
+            if etat_parent() is False:
+                return self.reply(
+                    {
+                        "ok": False,
+                        "error": "Moteur d'achat arrêté (processus parent disparu) : aucune demande transmise.",
+                        "parent_actif": False,
+                    },
+                    503,
+                )
 
             payload, code = traiter_autobuy(
                 s.root,
