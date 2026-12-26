@@ -159,6 +159,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _flux_direct(self):
+        """Un instantané puis les changements, sans transaction ouverte entre deux lectures."""
+        from flux_crm import payload_flux_annonces
+
+        s = self.server
+        filtres = self._qs()
+        donnees = payload_flux_annonces(s.root, s.cfg, filtres)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.end_headers()
+        precedent = None
+        self.connection.settimeout(5)
+        try:
+            while True:
+                etat = donnees["dernier_id"], donnees["mode_pause"]
+                if etat != precedent:
+                    trame = f"data: {json.dumps(donnees)}\n\n"
+                    precedent = etat
+                    filtres["depuis_id"] = etat[0]
+                else:
+                    trame = ": veille\n\n"
+                self.wfile.write(trame.encode())
+                self.wfile.flush()
+                time.sleep(1)
+                donnees = payload_flux_annonces(s.root, s.cfg, filtres)
+        except (ConnectionError, TimeoutError):
+            return
+
     def dispatch(self):
         s = self.server
         if self.headers.get("Host") != s.origin[7:]:
@@ -181,6 +211,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 cible, mime = trouve
                 return self.reply(cible.read_bytes(), content_type=mime)
+            if chemin == "/api/flux/direct":
+                if self.headers.get("Origin", s.origin) != s.origin:
+                    return self.reply({}, 403)
+                return self._flux_direct()
             if chemin == "/api/flux/annonces":
                 from flux_crm import payload_flux_annonces
 

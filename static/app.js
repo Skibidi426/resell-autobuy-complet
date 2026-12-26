@@ -323,13 +323,16 @@ async function refresh() {
     $('statusbar').className = 'statusbar ok';
     $('env-dot').className = 'dot ok';
     $('env-txt').textContent = head.dry ? 'En ligne · simulation' : 'En ligne · assistance';
+    if (!FLUX.alertesReglees) {
+      $('flux-notif').checked = !!head.notify && window.Notification?.permission === 'granted';
+    }
     if (!head.rows) head.rows = S.state.rows;
     const fresh = head.rows.filter(x => x.id > S.last && x.latest && !x.motif);
     if (S.last !== null && fresh.length) {
       const msg = fresh.length + ' nouvelle(s) fiche(s) ou modification(s) · ' + fresh[0].titre;
       fresh.forEach(x => S.freshIds.add(x.id));
       toast(msg, 9000);
-      if (head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
+      if (S.view !== 'cockpit' && $('flux-notif').checked && head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
     }
     S.last = head.rows[0] ? head.rows[0].id : 0;
     const key = [head.token, S.before, S.archive, head.dry].join('/');
@@ -2509,7 +2512,7 @@ $('next').onclick = () => { S.before = S.state.rows.at(-1).id; refresh(); };
 $('close').onclick = () => $('dialog').close();
 $('import-open').onclick = () => { $('in').querySelector('output').textContent = ''; $('import-dialog').showModal(); };
 $('import-close').onclick = () => $('import-dialog').close();
-$('notify').onclick = async () => { toast(window.Notification ? 'Permission Edge · ' + await Notification.requestPermission() : 'Notifications non prises en charge'); };
+$('notify').onclick = () => $('flux-notif').click();
 $('stop').onclick = async () => {
   try {
     await api('stop', {});
@@ -2855,22 +2858,27 @@ function afficherFluxComplet() {
   majCompteurFlux();
 }
 
-async function chargerFluxDelta(reinitialiser) {
-  if (S.stopped || FLUX.enCours) return;
-  if (S.view !== 'cockpit' && !reinitialiser) return;
-  FLUX.enCours = true;
-  const t0 = performance.now();
-  try {
-    const depuis = reinitialiser ? 0 : FLUX.dernierId;
-    const qs = 'api/flux/annonces?depuis_id=' + encodeURIComponent(String(depuis))
-      + '&niche=' + encodeURIComponent(FLUX.niche)
-      + '&limit=40&admissibles=' + (FLUX.admissibles ? '1' : '0');
-    const data = await api(qs);
-    if (S.stopped || !data || !data.ok) return;
-    const dt = Math.max(1, Math.round(performance.now() - t0));
+let contexteSon;
+function alerterFlux(lignes) {
+  const titre = lignes.length === 1 ? lignes[0].titre : lignes.length + ' nouvelles annonces';
+  if ($('flux-notif').checked && window.Notification?.permission === 'granted') {
+    try { new Notification('Flux CRM', { body: titre, tag: 'flux-crm' }); }
+    catch { $('flux-notif').checked = false; toast('Notifications indisponibles'); }
+  }
+  if ($('flux-son').checked && contexteSon?.state === 'running') {
+    const onde = contexteSon.createOscillator(), gain = contexteSon.createGain();
+    gain.gain.value = 0.05;
+    gain.gain.exponentialRampToValueAtTime(0.001, contexteSon.currentTime + 0.16);
+    onde.connect(gain).connect(contexteSon.destination);
+    onde.start();
+    onde.stop(contexteSon.currentTime + 0.17);
+  }
+}
+
+function afficherDelta(data, reinitialiser) {
     const lat = $('flux-latence');
     if (lat) {
-      const txt = data.mode_pause ? 'Flux en pause' : 'Flux direct · 1 s';
+      const txt = data.mode_pause ? 'Flux en pause' : (FLUX.source ? 'Direct SSE' : 'Secours · 1 s');
       if (lat.textContent !== txt) lat.textContent = txt;
       const cls = data.mode_pause ? 'badge warn' : 'badge info';
       if (lat.className !== cls) lat.className = cls;
@@ -2890,6 +2898,7 @@ async function chargerFluxDelta(reinitialiser) {
     const nouvelles = recues.filter(x => !FLUX.vu.has(x.id));
     if (!nouvelles.length) return; // Zéro mutation DOM si rien de neuf !
 
+    if (!data.mode_pause) alerterFlux(nouvelles);
     const box = $('flux-live-cards');
     if (!box) return;
     if (!FLUX.items.length) box.replaceChildren();
@@ -2906,10 +2915,53 @@ async function chargerFluxDelta(reinitialiser) {
       if (box.lastElementChild) box.lastElementChild.remove();
     }
     majCompteurFlux();
-  } catch (e) {
-    // Silencieux en cas de PC occupé ; reconnexion automatique au prochain tick.
+}
+
+function fermerFlux() {
+  FLUX.source?.close();
+  FLUX.source = null;
+  FLUX.generation = (FLUX.generation || 0) + 1;
+  FLUX.enCours = false;
+}
+
+async function chargerFluxDelta(reinitialiser) {
+  if (reinitialiser) {
+    fermerFlux();
+    FLUX.initialise = false;
+    FLUX.dernierId = 0;
+    FLUX.reprise = 0;
+  }
+  if (S.stopped || S.view !== 'cockpit') {
+    if (FLUX.source || FLUX.enCours) fermerFlux();
+    return;
+  }
+  if (FLUX.source || FLUX.enCours) return;
+  const generation = FLUX.generation;
+  const qs = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche,
+    limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
+  if (window.EventSource && Date.now() >= (FLUX.reprise || 0)) {
+    const source = FLUX.source = new EventSource('api/flux/direct' + qs);
+    source.onmessage = e => {
+      if (source === FLUX.source && !S.stopped && S.view === 'cockpit')
+        afficherDelta(JSON.parse(e.data), false);
+    };
+    source.onerror = () => {
+      if (source !== FLUX.source) return;
+      fermerFlux();
+      FLUX.reprise = Date.now() + 15000;
+      chargerFluxDelta(false);
+    };
+    return;
+  }
+  FLUX.enCours = true;
+  try {
+    const data = await api('api/flux/annonces' + qs);
+    if (generation === FLUX.generation && !S.stopped && S.view === 'cockpit' && data?.ok)
+      afficherDelta(data, false);
+  } catch {
+    if (generation === FLUX.generation) $('flux-latence').textContent = 'Reconnexion…';
   } finally {
-    FLUX.enCours = false;
+    if (generation === FLUX.generation) FLUX.enCours = false;
   }
 }
 
@@ -2935,6 +2987,30 @@ async function chargerReglagesCrm() {
       badge.className = 'badge ' + (r.pause ? 'warn' : (r.dry_run ? 'info' : 'ok'));
     }
   } catch (e) { /* ignore */ }
+}
+
+function initAlertesFlux() {
+  $('flux-son').onchange = async function () {
+    if (!this.checked) return;
+    try {
+      contexteSon ??= new AudioContext();
+      await contexteSon.resume();
+    } catch { this.checked = false; toast('Son indisponible'); }
+  };
+  $('flux-notif').onchange = async function () {
+    // Une préférence explicite remplace les anciennes alertes globales du tableau.
+    FLUX.alertesReglees = true;
+    if (!this.checked) { toast('Notifications désactivées'); return; }
+    try {
+      if (await Notification.requestPermission() === 'granted') {
+        if (this.checked) toast('Notifications du flux activées');
+        return;
+      }
+    } catch {}
+    this.checked = false;
+    toast('Notifications non autorisées');
+  };
+  window.addEventListener('pagehide', fermerFlux);
 }
 
 function initFluxEtReglages() {
@@ -3005,6 +3081,7 @@ function initFluxEtReglages() {
   setInterval(() => chargerFluxDelta(false), 1000);
 }
 
+initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();
