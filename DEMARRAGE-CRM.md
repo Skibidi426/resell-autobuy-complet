@@ -1,5 +1,29 @@
 # Resell V1.0 sous Windows
 
+## Application Windows Resell.exe
+
+Avec Python du PATH et les dépendances V1 déjà installées, exécuter
+`python -m pip install pyinstaller pywebview` puis `.\build_exe.bat`.
+Le runtime Microsoft Edge WebView2 doit être installé.
+Double-cliquer sur `dist\Resell.exe` ou créer un raccourci vers ce fichier.
+Conserver le dossier du projet à sa place. L’exécutable utilise le Python
+du PATH pour lancer `resell_v1.py service` dans le projet.
+
+Le CRM s’ouvre sur 127.0.0.1:47832 dans une fenêtre unique. Fermer cette
+fenêtre demande l’arrêt de V1 et attend la fin des processus. Arrêter au
+préalable toute instance lancée par batch. Les paiements restent en simulation.
+La collecte et les alertes Discord suivent les règles du démarrage standard.
+Pour éviter tout envoi Discord et toute collecte externe, lancer
+`.\dist\Resell.exe --local`. L’option `--test-local` ajoute une fermeture
+automatique trois secondes après chargement et écrit les erreurs dans
+`test-local.log`. Ces deux options utilisent le dossier `simulation` du projet.
+La variable `RESELL_APP_BASE` désigne un autre dossier projet : l’exe y lance
+`resell_v1.py` et ses données vont dans `<dossier>\simulation`. Le port lu est
+celui de `<dossier>\config.toml`. Si ce port est déjà occupé, l’exe affiche un
+message et ne démarre rien, sans arrêter l’instance existante. Si `pyinstaller`
+et `pywebview` ne sont pas installés dans le Python du PATH, `build_exe.bat`
+utilise `build\outils` (`python -m pip install --target build\outils pyinstaller pywebview`).
+
 Installation locale : `C:\Users\rocke\Documents\Resell-V1.0`. Les cinq fichiers batch existent aussi dans `Resell-Autobuy` et ciblent cette installation. Utiliser Python du PATH avec les dépendances du projet.
 
 - `Lancer-Resell.bat` ouvre http://127.0.0.1:47832 après démarrage du CRM, du worker dossier et de Discord. `Lancer-Resell.bat --local` démarre sans Discord si le service est arrêté.

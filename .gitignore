@@ -79,4 +79,8 @@ temps_lots.json.tmp
 # OS / éditeur
 Thumbs.db
 Desktop.ini
+
+# PyInstaller
+/build/
+/dist/
 .DS_Store
