@@ -1,6 +1,7 @@
 """Import manuel et CRM sur boucle locale, sans moteur d'achat."""
 from contextlib import contextmanager
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -87,3 +88,34 @@ def test_edge_filtre_leboncoin_local(donnees):
             assert not erreurs
         finally:
             navigateur.close()
+
+
+def test_validation_depuis_flux(tmp_path):
+    with tableau(tmp_path) as srv, patch("serveur_crm.subprocess.Popen") as popen:
+        def etat():
+            code, data = _req(srv, "GET", "/api/leboncoin/etat")
+            assert code == 200
+            return data
+
+        assert etat()["statut"] == "en pause"
+        assert not (tmp_path / "ram.sqlite").exists()
+        srv.cfg["leboncoin_actif"] = True
+        assert etat()["statut"] == "actif"
+        lbc.maj_etat(tmp_path, reprise_ts=4102444800)
+        assert etat()["statut"] == "en pause"
+        lbc.maj_etat(tmp_path, validation_requise=1, derniere_validation_ts=12345)
+        assert etat()["statut"] == "validation requise"
+        popen.assert_not_called()
+        popen.return_value.poll.return_value = None
+        for _ in range(2):
+            assert _req(srv, "POST", "/api/leboncoin/validation", {})[0] == 202
+        popen.assert_called_once()
+        assert popen.call_args.args[0] == [
+            sys.executable, lbc.__file__, "--validation", "--root", str(tmp_path.resolve())
+        ]
+        assert etat()["validation_en_cours"]
+        popen.return_value.poll.return_value = lbc.CODE_PAUSE
+        assert etat() == dict(statut="validation requise", derniere_validation_ts=12345,
+                              validation_en_cours=False, code_validation=lbc.CODE_PAUSE)
+        popen.side_effect = OSError
+        assert _req(srv, "POST", "/api/leboncoin/validation", {})[0] == 503

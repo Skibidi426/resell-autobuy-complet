@@ -1043,12 +1043,15 @@ def test_captcha_affiche_exige_validation(root):
 def test_validation_manuelle_relance_la_collecte(root):
     L.une_fois(root, cfg(), FaussePage((403, "")).ouvrir)
     assert L.lire_etat(root)["validation_requise"] == 1
+    assert L.lire_etat(root)["derniere_validation_ts"] is None
     fermee = PageValidation("<html>Please enable JS and disable any ad blocker</html>", fermee_apres=2)
     assert L.valider_session(root, fermee.ouvrir, dormir=lambda _: None) == L.CODE_PAUSE
     assert L.lire_etat(root)["validation_requise"] == 1
+    assert L.lire_etat(root)["derniere_validation_ts"] is None
     ok = PageValidation(page(ad_iphone()))
     assert L.valider_session(root, ok.ouvrir, dormir=lambda _: None) == L.CODE_OK
     etat = L.lire_etat(root)
+    assert etat["derniere_validation_ts"] > 0
     assert etat["validation_requise"] == 0 and etat["arret"] == 0
     L.maj_etat(root, dernier_appel_ts=0)
     suite = FaussePage((200, page(ad_iphone())))

@@ -47,7 +47,7 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -389,13 +389,37 @@ def _base(root):
             db.execute(
                 "ALTER TABLE leboncoin_etat ADD COLUMN validation_requise INTEGER NOT NULL DEFAULT 0"
             )
+        if not any(c[1] == "derniere_validation_ts" for c in db.execute("PRAGMA table_info(leboncoin_etat)")):
+            db.execute("ALTER TABLE leboncoin_etat ADD COLUMN derniere_validation_ts REAL")
         # L'écriture précédente sérialise la migration des anciennes bases.
         if not any(c[1] == "disponible" for c in db.execute("PRAGMA table_info(leboncoin_vus)")):
             db.execute("ALTER TABLE leboncoin_vus ADD COLUMN disponible INTEGER NOT NULL DEFAULT 1")
         yield db
 
 
-CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation", "validation_requise")
+CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation", "validation_requise",
+               "derniere_validation_ts")
+
+
+def etat_crm(root, cfg):
+    """Lecture seule, même avant le premier démarrage ou la migration."""
+    root = Path(root)
+    fichier = root / "ram.sqlite"
+    etat = {}
+    if fichier.is_file():
+        with closing(sqlite3.connect(fichier.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            if db.execute("PRAGMA table_info(leboncoin_etat)").fetchone():
+                etat = dict(db.execute("SELECT * FROM leboncoin_etat WHERE id=1").fetchone() or {})
+    if etat.get("validation_requise"):
+        statut = "validation requise"
+    elif (cfg.get("leboncoin_actif") is not True or etat.get("arret")
+          or etat.get("reprise_ts", 0) > time.time()
+          or (root / "STOP").exists() or (root / "PAUSE").exists()):
+        statut = "en pause"
+    else:
+        statut = "actif"
+    return {"statut": statut, "derniere_validation_ts": etat.get("derniere_validation_ts")}
 
 
 def lire_etat(root):
@@ -928,7 +952,7 @@ def valider_session(root, ouvrir=None, dormir=time.sleep):
         noter_sante(root, "ko", f"validation requise · {VALIDATION_CMD}")
         print("Validation non confirmée : aucune page de recherche lisible. La collecte reste en pause.")
         return CODE_PAUSE
-    maj_etat(root, validation_requise=0, arret=0, refus=0, reprise_ts=0, motif="")
+    maj_etat(root, derniere_validation_ts=time.time(), validation_requise=0, arret=0, refus=0, reprise_ts=0, motif="")
     noter_sante(root, "ok", "session validée à la main")
     print("Session Leboncoin validée. La collecte peut reprendre.")
     return CODE_OK

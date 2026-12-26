@@ -137,6 +137,12 @@
             <button type="button" class="btn primary sm" id="demo" hidden><svg class="ico"><use href="#i-play"/></svg>Essai fictif</button>
           </div>
         </div>
+        <div class="flux-bar" aria-live="polite">
+          <button type="button" class="btn ghost sm" id="lbc-valider">Valider Leboncoin</button>
+          <strong id="lbc-etat">Leboncoin…</strong>
+          <span class="muted" id="lbc-date"></span>
+          <span id="lbc-message"></span>
+        </div>
         <div class="flux-bar" id="flux-filtres" role="group" aria-label="Filtres du flux live">
           <button type="button" class="flux-pill is-phone on" data-niche="iphone" id="flux-f-iphone">Téléphones (iPhone)</button>
           <button type="button" class="flux-pill" data-niche="tous" id="flux-f-tous">Tous</button>
