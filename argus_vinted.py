@@ -185,7 +185,11 @@ def _lire_flux(root, limite):
         db.row_factory = sqlite3.Row
         try:
             rows = db.execute(
-                "SELECT * FROM flux_annonces ORDER BY id DESC LIMIT ?", (int(limite),)
+                # Cotes Vinted uniquement : les prix Leboncoin les fausseraient.
+                "SELECT * FROM flux_annonces "
+                "WHERE coalesce(url,'') NOT LIKE 'https://www.leboncoin.fr/%' "
+                "ORDER BY id DESC LIMIT ?",
+                (int(limite),),
             ).fetchall()
         except sqlite3.Error:
             return []

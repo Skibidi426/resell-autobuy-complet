@@ -12,6 +12,13 @@ import unicodedata
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from plateformes import (
+    canonical_annonce,
+    est_url_leboncoin,
+    photos_leboncoin,
+    verrouiller_leboncoin,
+)
+
 ROOT = Path(__file__).resolve().parent
 JOURNAL = dict(
     level=logging.WARNING, format="%(asctime)s %(message)s", encoding="utf-8"
@@ -191,6 +198,7 @@ def _config():
     c.setdefault("taux_urssaf", 0.0)
     c.setdefault("vision_antipiege", True)
     c.setdefault("max_tentatives_autocop_jour", 6)
+    c.setdefault("leboncoin_actif", False)
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -248,6 +256,7 @@ def _config():
         or not 0 <= int(c.get("max_checkouts_par_jour", 2)) <= 10
         or type(c.get("vision_antipiege", True)) is not bool
         or not 0 <= int(c.get("max_tentatives_autocop_jour", 6)) <= 30
+        or type(c["leboncoin_actif"]) is not bool
     ):
         raise ValueError("Configuration invalide")
     c["avis_vendeur_min"] = avis_min
@@ -448,6 +457,8 @@ def extraire_photos_annonce(d):
             bruts.extend(val)
         else:
             bruts.append(val)
+    if est_url_leboncoin(d.get("url")):
+        return photos_leboncoin(bruts)
     propres = []
     vus = set()
     for item in bruts:
@@ -574,7 +585,7 @@ def analyse_ddr5(d, cfg):
     ):
         raise ValueError("Titre et description requis")
     item = dict(
-        url=canonical(d.get("url")),
+        url=canonical_annonce(d.get("url")),
         titre=d["titre"].strip(),
         description=d["description"].strip(),
         prix=cents(d.get("prix")),
@@ -663,11 +674,12 @@ def analyse(d, cfg):
     """Analyse historique DDR5, ou dispatch multi-niches si iPhone est activé."""
     item = analyse_ddr5(d, cfg)
     actives = [str(x).strip().lower() for x in (cfg.get("niches_actives") or ["ddr5"])]
-    if actives == ["ddr5"]:
-        return item
-    from niches import analyser
+    if actives != ["ddr5"]:
+        from niches import analyser
 
-    return analyser(d, cfg, ddr5=item)
+        item = analyser(d, cfg, ddr5=item)
+    # Dernière étape : rien ne doit pouvoir lever le verrou d'une fiche Leboncoin.
+    return verrouiller_leboncoin(item, d)
 
 
 @contextmanager
@@ -706,7 +718,11 @@ def ingest(root, d, cfg, start=None):
     start = start or time.perf_counter()
     cfg_analyse = dict(cfg or {}, _root=str(root))
     x = analyse(d, cfg_analyse)
-    if x["motif"] == "Prix hors budget" and cfg.get("autocop"):
+    if (
+        x["motif"] == "Prix hors budget"
+        and cfg.get("autocop")
+        and not est_url_leboncoin(x["url"])
+    ):
         import pilote
         state = pilote.charger(root)
         if state.get("arme") and state.get("confirme") and "plafond_euros" in state:
@@ -725,6 +741,8 @@ def ingest(root, d, cfg, start=None):
         enrichir_annonce(root, x)
     except Exception:
         pass
+    # Les règles viennent de recalculer decision_regle : on reverrouille.
+    verrouiller_leboncoin(x)
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -876,6 +894,7 @@ def cfg_live(cfg):
         "niches_actives",
         "max_autocops_par_jour",
         "requetes_pepites",
+        "leboncoin_actif",
     ):
         if cle in live:
             fusion[cle] = live[cle]

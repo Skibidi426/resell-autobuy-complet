@@ -14,6 +14,13 @@ from zoneinfo import ZoneInfo
 
 import reglages
 from fichiers import ecrire_json, lire_json
+from plateformes import (
+    canonical_leboncoin,
+    est_url_leboncoin,
+    photo_leboncoin,
+    plateforme_url,
+    texte_localisation,
+)
 from searcher import cents, database, plafond_livre_centimes
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -63,6 +70,18 @@ def valider_url_vinted(url) -> str:
     return texte
 
 
+def valider_url_annonce(url) -> str:
+    """Lien affichable d'une annonce Vinted ou Leboncoin.
+
+    Affichage seulement : l'AUTOBUY garde `valider_url_vinted`."""
+    if est_url_leboncoin(url):
+        try:
+            return canonical_leboncoin(url)
+        except ValueError:
+            return ""
+    return valider_url_vinted(url)
+
+
 def _extraire_photo_valide(item: dict) -> str:
     candidats = []
     for cle in ("photo", "photos", "photo_urls", "images", "image"):
@@ -77,8 +96,9 @@ def _extraire_photo_valide(item: dict) -> str:
                     candidats.append(x)
                 elif isinstance(x, dict):
                     candidats.append(x.get("url") or x.get("src") or "")
+    valider = photo_leboncoin if est_url_leboncoin(item.get("url")) else valider_url_photo
     for c in candidats:
-        ok = valider_url_photo(c)
+        ok = valider(c)
         if ok:
             return ok
     return ""
@@ -225,7 +245,9 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
         "frais_port": frais_port,
         "prix_total": prix_total,
         "photo": _extraire_photo_valide(item),
-        "url": valider_url_vinted(item.get("url")),
+        "url": valider_url_annonce(item.get("url")),
+        "plateforme": plateforme_url(item.get("url")),
+        "localisation": texte_localisation(item.get("localisation")),
         "score_affaire": str(item.get("score_affaire") or ""),
         "admissible": admissible,
         "defauts": defauts,

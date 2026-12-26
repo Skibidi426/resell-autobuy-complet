@@ -333,8 +333,11 @@ def charger_observations_crm(root, limite=5000):
             db.row_factory = sqlite3.Row
             try:
                 data = db.execute(
+                    # Tendances Vinted uniquement : prix Leboncoin exclus.
                     """SELECT niche, titre, prix_cts, go, vendeur, url, ts
-                       FROM flux_annonces ORDER BY id DESC LIMIT ?""",
+                       FROM flux_annonces
+                       WHERE coalesce(url,'') NOT LIKE 'https://www.leboncoin.fr/%'
+                       ORDER BY id DESC LIMIT ?""",
                     (int(limite),),
                 ).fetchall()
             except sqlite3.OperationalError:
@@ -355,7 +358,9 @@ def charger_observations_crm(root, limite=5000):
         with closing(sqlite3.connect(str(ram), timeout=5)) as db:
             try:
                 data = db.execute(
-                    "SELECT data, ts FROM events ORDER BY id DESC LIMIT ?",
+                    "SELECT data, ts FROM events "
+                    "WHERE coalesce(url,'') NOT LIKE 'https://www.leboncoin.fr/%' "
+                    "ORDER BY id DESC LIMIT ?",
                     (int(limite),),
                 ).fetchall()
             except sqlite3.OperationalError:

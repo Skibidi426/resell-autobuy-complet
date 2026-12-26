@@ -686,7 +686,10 @@ def _lire_sqlite_annonces(chemin, limite):
         }
         if "events" in tables:
             data = db.execute(
-                "SELECT data FROM events ORDER BY id DESC LIMIT ?",
+                # Annonces Vinted uniquement : Leboncoin exclu.
+                "SELECT data FROM events "
+                "WHERE coalesce(url,'') NOT LIKE 'https://www.leboncoin.fr/%' "
+                "ORDER BY id DESC LIMIT ?",
                 (int(limite),),
             ).fetchall()
             for row in data:
@@ -753,8 +756,14 @@ def charger_annonces_recentes(root, limite=80) -> list[dict]:
         import crm
 
         if (racine / "crm.sqlite").is_file():
-            flux = crm.lister_flux(racine, limite=n) or []
-            return [x for x in flux if isinstance(x, dict)]
+            # Marge de lecture : les fiches Leboncoin sont écartées ensuite.
+            flux = crm.lister_flux(racine, limite=n * 10) or []
+            return [
+                x
+                for x in flux
+                if isinstance(x, dict)
+                and not str(x.get("url") or "").startswith("https://www.leboncoin.fr/")
+            ][:n]
     except Exception:
         pass
     return []
