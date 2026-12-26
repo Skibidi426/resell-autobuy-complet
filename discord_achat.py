@@ -11,7 +11,7 @@ import discord
 from playwright.async_api import async_playwright
 
 import reglages
-from achat import Achat, permitted
+from achat import Achat, permitted, reprendre_simulations, simulation_active
 from assistant_ram import serve
 from plateformes import est_url_vinted
 from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
@@ -44,7 +44,7 @@ class Ping(discord.ui.View):
         self.engine, self.x = engine, x
         self.message_id = None
         self.used = False
-        self.simulation = engine.cfg["dry_run"]
+        self.simulation = simulation_active(engine.cfg)
         if self.simulation:
             self.buy.label = "AUTOBUY · simulation"
 
@@ -76,7 +76,7 @@ class Ping(discord.ui.View):
                 "Clic non autorisé ou déjà utilisé.", ephemeral=True
             )
             return
-        if self.simulation != cfg["dry_run"]:
+        if self.simulation != simulation_active(cfg):
             # Un bouton affiché « simulation » ne doit jamais payer après un passage en réel.
             await i.response.send_message(
                 "Le mode a changé depuis cette alerte. Attends la suivante.", ephemeral=True
@@ -125,7 +125,7 @@ async def notify(channel, engine, x):
         "Achat manuel — Leboncoin. Le bot n'achète rien sur ce site."
         if manuel
         else "Simulation sans commande"
-        if cfg["dry_run"]
+        if simulation_active(cfg)
         else f"Ton clic autorise le paiement jusqu’à {cap:.2f} € livré. Frais exacts vérifiés après le clic."
     )
     extra = []
@@ -246,7 +246,7 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         raise SystemExit("Envoi refusé hors du MP du propriétaire.")
     mode = (
         "Simulation, aucun achat."
-        if engine.cfg["dry_run"]
+        if simulation_active(engine.cfg)
         else f"Un clic sur AUTOBUY autorise un paiement jusqu’à {plafond_livre_centimes(engine.cfg) / 100:.2f} € livré."
     )
     await channel.send(
@@ -493,6 +493,8 @@ def fermer_tableau(dashboard, ready, stop, delai=16):
 
 async def main(*, dossier_reel=None, avant_tableau=None):
     cfg = config()
+    if simulation_active(cfg):
+        cfg = dict(cfg, dry_run=True)
     if not cfg["dry_run"] and not permitted(cfg):
         raise SystemExit("Mode réel bloqué sans autorisation de la plateforme.")
     root = ROOT / ("simulation" if cfg["dry_run"] else "local")
@@ -504,6 +506,8 @@ async def main(*, dossier_reel=None, avant_tableau=None):
     from session_discord import reserver
     if dossier_reel is None:
         verrou = reserver(root)
+    if cfg["dry_run"]:
+        await asyncio.to_thread(reprendre_simulations, root)
     logging.basicConfig(
         filename=root / "discord.log", **dict(JOURNAL, level=logging.INFO)
     )
