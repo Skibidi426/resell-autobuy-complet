@@ -5,17 +5,20 @@ La pièce copie ces valeurs : changer un tarif ne change jamais un coût déjà 
 Le panier répartit les pièces à commander entre fournisseurs, port compris, et prépare un texte
 à copier. Une fois la commande passée par toi, ``commander`` la note dans les carnets, et
 ``recevoir_colis`` note son arrivée. ``couts_reels`` donne le vrai coût des pièces au calcul
-du prix d'achat.
+du prix d'achat. ``importer`` lit une liste de prix collée, avec aperçu avant écriture.
 Montants en centimes entiers. Aucun appel réseau : rien n'est acheté d'ici.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import itertools
 import json
 import math
+import re
 import sqlite3
 import time
+import unicodedata
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -25,6 +28,7 @@ import couts_reparation
 import crm
 import reparation_crm
 import stock_pieces
+from diagnostic_reparation import _normaliser
 from recap_reparation import delais_attendus, euros_cts
 
 # type du tarif: (libellé, type de pièce du carnet d'atelier)
@@ -50,6 +54,7 @@ TARIF_D_OFFICE = {
 QUALITES = {cle: atelier_crm.ETATS_PIECES[cle] for cle in ("neuve_compatible", "neuve_origine")}
 MODELES = tuple(couts_reparation.COUTS_PIECES)
 DELAI_MAX_J = 365
+TARIF_ANCIEN_J = 60  # au-delà, un tarif reste utilisé mais demande à être rafraîchi
 MODES = {"prix": "Moins cher, port compris", "delai": "Plus rapide"}
 # Au-delà, l'affectation est une bonne approximation et le dit (``exact`` faux).
 COMBINAISONS_MAX = 20_000
@@ -69,6 +74,19 @@ def empreinte(ligne):
 
 
 # ------------------------------------------------------------------ Lectures
+
+
+def fraicheur(tarif, maintenant=None):
+    """Date et âge en jours pleins d'un tarif. ``updated_at`` : son dernier enregistrement.
+
+    Sans date, rien ne dit que le prix tient encore : il est compté comme ancien.
+    """
+    maj = tarif["updated_at"]
+    if not maj:
+        return dict(maj_le=None, age_jours=None, ancien=True)
+    maintenant = time.time() if maintenant is None else float(maintenant)
+    age = max(0, int((maintenant - float(maj)) // 86400))
+    return dict(maj_le=date.fromtimestamp(float(maj)).isoformat(), age_jours=age, ancien=age > TARIF_ANCIEN_J)
 
 
 def _delais_reels(db):
@@ -124,7 +142,7 @@ def _fiches(db):
     return {f["cle"]: f for f in db.execute("SELECT * FROM fournisseurs")}
 
 
-def _vue(tarif, delais, fiches):
+def _vue(tarif, delais, fiches, maintenant=None):
     cle = atelier_crm.cle_fournisseur(tarif["fournisseur"])
     reel, livraisons = delais.get(cle, (None, 0))
     libelle, piece = TYPES.get(tarif["type"], (tarif["type"], "autre"))
@@ -141,6 +159,7 @@ def _vue(tarif, delais, fiches):
             fiche and fiche["frais_port_cts"] and (tarif["updated_at"] or 0) < (fiche["created_at"] or 0)
         ),
         empreinte=empreinte(tarif),
+        **fraicheur(tarif, maintenant),
     )
 
 
@@ -162,11 +181,11 @@ def _vue_fournisseur(cle, nom, fiche, delais, bilan):
     )
 
 
-def _lire(db):
+def _lire(db, maintenant=None):
     """(tarifs, fournisseurs) : une seule lecture cohérente."""
     db.execute("BEGIN")
     delais, fiches, bilans = _delais_reels(db), _fiches(db), _bilans(db)
-    tarifs = [_vue(t, delais, fiches) for t in db.execute("SELECT * FROM tarifs_pieces")]
+    tarifs = [_vue(t, delais, fiches, maintenant) for t in db.execute("SELECT * FROM tarifs_pieces")]
     noms = {cle: nom for cle, (nom, _) in bilans.items()}
     noms.update((t["cle_fournisseur"], t["fournisseur"]) for t in tarifs)
     noms.update((cle, f["nom"]) for cle, f in fiches.items())
@@ -266,7 +285,7 @@ def enregistrer(root, data, maintenant=None):
         except sqlite3.IntegrityError:
             raise atelier_crm._erreur("Ce fournisseur a déjà un tarif pour cette pièce : modifie-le", 409) from None
         tarif = db.execute("SELECT * FROM tarifs_pieces WHERE id=?", (ident,)).fetchone()
-        vue = _vue(tarif, _delais_reels(db), _fiches(db))
+        vue = _vue(tarif, _delais_reels(db), _fiches(db), maintenant)
     return dict(ok=True, tarif=vue)
 
 
@@ -313,6 +332,278 @@ def enregistrer_fiche(root, data, maintenant=None):
         bilan = _bilans(db).get(champs["cle"], (None, None))[1]
         vue = _vue_fournisseur(champs["cle"], nom, fiche, _delais_reels(db), bilan)
     return dict(ok=True, fournisseur=vue)
+
+
+# ------------------------------------------------------------------ Import d'une liste collée
+
+IMPORT_LIGNES_MAX = 200
+IMPORT_TEXTE_MAX = 40_000
+IMPORT_RENVOI_S = 600  # même demande renvoyée dans ce délai : déjà faite, pas une erreur
+_ENTETES = {"modele", "modeles", "model"}
+# Listes fermées. « écran » seul n'y est pas : un OLED et un Incell n'ont pas le même prix.
+_ALIAS_TYPES = {
+    "oled": "ecran_oled",
+    "incell": "ecran_incell",
+    "lcd": "ecran_incell",
+    "ecran lcd": "ecran_incell",
+    "dos": "vitre_arriere",
+    "connecteur": "connecteur_charge",
+    "port de charge": "connecteur_charge",
+}
+_ALIAS_QUALITES = {"compatible": "neuve_compatible", "origine": "neuve_origine", "d origine": "neuve_origine"}
+_PRIX = re.compile(r"([0-9]{1,5})(?:[.,]([0-9]{1,2}))? ?(?:€|eur|euros?)?", re.IGNORECASE)
+_DELAI = re.compile(r"([0-9]{1,3}) ?(?:j|jours?)?", re.IGNORECASE)
+
+
+def _mot(texte):
+    """Clé de comparaison : sans casse, accents, tirets ni espaces en trop."""
+    return _normaliser(texte.replace("_", " ").replace("-", " "))
+
+
+def _vocabulaire(libelles, alias):
+    mots = dict(alias)
+    for cle, libelle in libelles.items():
+        mots[_mot(cle)] = mots[_mot(libelle)] = cle
+    return mots
+
+
+_MOTS_TYPES = _vocabulaire({cle: libelle for cle, (libelle, _) in TYPES.items()}, _ALIAS_TYPES)
+_MOTS_QUALITES = _vocabulaire(QUALITES, _ALIAS_QUALITES)
+
+
+def _illisible(texte):
+    """Caractère de contrôle ou invisible : jamais présent dans une vraie liste de prix."""
+    return any(c != "\t" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in texte)
+
+
+def _extrait(texte):
+    return texte[:40] or "vide"
+
+
+def _colonnes_import(ligne):
+    """(séparateur, colonnes) : tabulation, puis « ; », puis « , », le premier qui donne quatre colonnes."""
+    for separateur in "\t;,":
+        try:
+            lue = next(csv.reader([ligne], delimiter=separateur, skipinitialspace=True))
+        except (csv.Error, StopIteration):
+            continue
+        colonnes = [" ".join(c.split()) for c in lue]
+        while len(colonnes) > 4 and not colonnes[-1]:
+            colonnes.pop()
+        if len(colonnes) >= 4:
+            return separateur, colonnes
+    raise ValueError("4 ou 5 colonnes attendues : modèle ; pièce ; qualité ; prix ; délai")
+
+
+def _modele_importe(nom):
+    for essai in (nom, f"iPhone {nom}"):
+        try:
+            return couts_reparation.normaliser_modele(essai)
+        except ValueError:
+            pass
+    raise ValueError(f"Modèle inconnu : {_extrait(nom)}")
+
+
+def _lire_ligne(ligne):
+    """Tarif d'une ligne collée, ``delai_jours`` None s'il n'y est pas ; ValueError disant pourquoi elle est refusée."""
+    if _illisible(ligne):
+        raise ValueError("Caractère invisible ou de contrôle dans la ligne")
+    separateur, colonnes = _colonnes_import(ligne)
+    if separateur == "," and (len(colonnes) > 5 or (len(colonnes) == 5 and colonnes[3].isdigit())):
+        # « 54,90 » : 54,90 € ou 54 € et 90 jours ? On ne devine pas un prix.
+        raise ValueError("Prix ambigu : sépare les colonnes par « ; », ou écris 54.90")
+    if len(colonnes) > 5:
+        raise ValueError("Trop de colonnes : 5 au plus")
+    modele = _modele_importe(colonnes[0])
+    piece = _mot(colonnes[1])
+    if piece == "ecran":
+        raise ValueError("Précise écran OLED ou écran Incell")
+    if piece not in _MOTS_TYPES:
+        raise ValueError(f"Pièce inconnue : {_extrait(colonnes[1])}")
+    qualite = _mot(colonnes[2])
+    if qualite not in _MOTS_QUALITES:
+        raise ValueError(f"Qualité inconnue (compatible ou origine) : {_extrait(colonnes[2])}")
+    prix = _PRIX.fullmatch(colonnes[3])
+    if not prix:
+        raise ValueError(f"Prix invalide : {_extrait(colonnes[3])}")
+    prix_cts = int(prix[1]) * 100 + int((prix[2] or "").ljust(2, "0"))
+    if not 0 < prix_cts <= atelier_crm.MONTANT_MAX_CTS:
+        raise ValueError("Prix hors limites : de 0,01 € à 10 000 €")
+    delai = None
+    if len(colonnes) == 5:
+        jours = _DELAI.fullmatch(colonnes[4])
+        if not jours or int(jours[1]) > DELAI_MAX_J:
+            raise ValueError(f"Délai invalide (0 à {DELAI_MAX_J} jours) : {_extrait(colonnes[4])}")
+        delai = int(jours[1])
+    return dict(
+        modele=modele, type=_MOTS_TYPES[piece], qualite=_MOTS_QUALITES[qualite], prix_cts=prix_cts, delai_jours=delai
+    )
+
+
+def _cle_tarif(ligne):
+    return ligne["modele"], ligne["type"], ligne["qualite"]
+
+
+def lire_liste(texte):
+    """(lignes valides, rejets) d'une liste collée. Calcul seul ; les numéros sont ceux du texte collé.
+
+    Au-delà de 200 lignes non vides, tout est refusé : rien n'est coupé en silence.
+    """
+    if not isinstance(texte, str) or not texte.strip("\ufeff \t\r\n"):
+        raise ValueError("Colle au moins une ligne de prix")
+    if len(texte) > IMPORT_TEXTE_MAX:
+        raise ValueError(f"Liste trop longue : {IMPORT_LIGNES_MAX} lignes au plus")
+    # Fins de ligne Windows, Mac ou doublées. Pas splitlines() : il coupe aussi sur des caractères invisibles.
+    texte = texte.removeprefix("\ufeff").replace("\r\r\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+    lignes = [(numero, ligne) for numero, ligne in enumerate(texte.split("\n"), 1) if ligne.strip()]
+    if len(lignes) > IMPORT_LIGNES_MAX:
+        raise ValueError(f"{len(lignes)} lignes : {IMPORT_LIGNES_MAX} au plus par import, coupe la liste en plusieurs fois")
+    lues, rejets, debut = [], [], True
+    for numero, ligne in lignes:
+        if ligne.lstrip().startswith(("#", "//")):
+            rejets.append(dict(ligne=numero, statut="ignoree", raison="Commentaire"))
+            continue
+        premiere, debut = debut, False
+        if premiere and _mot(re.split(r"[\t;,]", ligne, maxsplit=1)[0].strip(' "')) in _ENTETES:
+            rejets.append(dict(ligne=numero, statut="ignoree", raison="En-tête"))
+            continue
+        try:
+            lues.append(dict(_lire_ligne(ligne), ligne=numero))
+        except ValueError as exc:
+            rejets.append(dict(ligne=numero, statut="invalide", raison=str(exc)))
+
+    groupes, valides = {}, []
+    for lue in lues:
+        groupes.setdefault(_cle_tarif(lue), []).append(lue)
+    for groupe in groupes.values():
+        if len({(l["prix_cts"], l["delai_jours"]) for l in groupe}) == 1:
+            valides.append(groupe[0])
+            raison = f"Doublon de la ligne {groupe[0]['ligne']}"
+            rejets += [dict(ligne=l["ligne"], statut="ignoree", raison=raison) for l in groupe[1:]]
+        else:
+            numeros = ", ".join(str(l["ligne"]) for l in groupe[:6]) + ("…" if len(groupe) > 6 else "")
+            raison = f"Prix ou délais contradictoires pour la même pièce (lignes {numeros})"
+            rejets += [dict(ligne=l["ligne"], statut="invalide", raison=raison) for l in groupe]
+    return sorted(valides, key=lambda l: l["ligne"]), sorted(rejets, key=lambda r: r["ligne"])
+
+
+def _plan_import(db, fournisseur, texte, delai_defaut):
+    """Ce que l'import ferait à la base lue ici : (nom, lignes, rejets, {n° de ligne: tarif visé})."""
+    valides, rejets = lire_liste(texte)
+    cle, connus, nom = atelier_crm.cle_fournisseur(fournisseur), {}, fournisseur
+    for tarif in db.execute("SELECT * FROM tarifs_pieces ORDER BY id"):
+        if atelier_crm.cle_fournisseur(tarif["fournisseur"]) == cle:
+            nom = tarif["fournisseur"]  # un fournisseur déjà connu garde l'écriture de son nom
+            connus.setdefault(_cle_tarif(tarif), []).append(tarif)
+    fiche = _fiches(db).get(cle)
+    if fiche:
+        nom = fiche["nom"]
+    lignes, vises = [], {}
+    for lue in valides:
+        memes = connus.get(_cle_tarif(lue), [])
+        tarif = memes[0] if memes else None
+        delai = lue["delai_jours"]
+        if delai is None:
+            delai = tarif["delai_jours"] if tarif else delai_defaut
+        raison = ""
+        if len(memes) > 1:
+            raison = "Deux tarifs enregistrés pour cette pièce : supprime d'abord le mauvais"
+        elif delai is None:
+            raison = "Nouveau tarif sans délai : ajoute-le à la ligne ou remplis « Délai si absent »"
+        if raison:
+            rejets.append(dict(ligne=lue["ligne"], statut="invalide", raison=raison))
+            continue
+        action = "creation"
+        if tarif is not None:
+            vises[lue["ligne"]] = tarif
+            action = "confirme" if (tarif["prix_cts"], tarif["delai_jours"]) == (lue["prix_cts"], delai) else "maj"
+        lignes.append(
+            dict(
+                lue,
+                delai_jours=delai,
+                action=action,
+                libelle=TYPES[lue["type"]][0],
+                qualite_libelle=QUALITES[lue["qualite"]],
+                ancien_prix_cts=tarif["prix_cts"] if tarif else None,
+                ecart_cts=lue["prix_cts"] - tarif["prix_cts"] if tarif else None,
+            )
+        )
+    return nom, lignes, sorted(rejets, key=lambda r: r["ligne"]), vises
+
+
+def _deja_importee(lignes, vises, maintenant):
+    """La base contient-elle déjà exactement cette liste, écrite d'un coup il y a un instant ?"""
+    if not lignes or any(l["action"] != "confirme" for l in lignes):
+        return False
+    dates = {tarif["updated_at"] or 0 for tarif in vises.values()}
+    # abs() : de deux envois simultanés, celui parti en premier peut passer en second sous le verrou.
+    return len(dates) == 1 and abs(maintenant - dates.pop()) < IMPORT_RENVOI_S
+
+
+def _ecrire_import(db, nom, lignes, vises, maintenant):
+    """À appeler sous ``BEGIN IMMEDIATE`` : la moindre erreur annule tout l'import."""
+    try:
+        for ligne in lignes:
+            champs = dict(prix_cts=ligne["prix_cts"], delai_jours=ligne["delai_jours"], updated_at=maintenant)
+            tarif = vises.get(ligne["ligne"])
+            if tarif is not None:
+                _modifier(db, "tarifs_pieces", dict(champs, version=tarif["version"] + 1), tarif["id"])
+            else:
+                piece = {c: ligne[c] for c in ("modele", "type", "qualite")}
+                _inserer(db, "tarifs_pieces", dict(piece, fournisseur=nom, created_at=maintenant, **champs))
+    except sqlite3.IntegrityError:
+        raise atelier_crm._erreur("Tarif en double : refais l'aperçu", 409) from None
+
+
+def importer(root, data, maintenant=None):
+    """POST …/fournisseurs/importer : aperçu (``previsualiser``) puis écriture (``appliquer``) d'une liste collée.
+
+    L'écriture refait le calcul sous verrou et exige l'empreinte de l'aperçu : un tarif changé
+    entre-temps donne un 409. Les lignes valides sont écrites toutes ou aucune. Un prix identique
+    est confirmé : seule sa date change. La même demande envoyée deux fois n'écrit qu'une fois (``deja``).
+    """
+    maintenant = time.time() if maintenant is None else float(maintenant)
+    modes = [data.get("previsualiser"), data.get("appliquer")]
+    if any(m is not None and type(m) is not bool for m in modes) or modes.count(True) != 1:
+        raise ValueError("Choisis un seul mode : previsualiser ou appliquer")
+    appliquer, attendue = modes[1] is True, data.get("empreinte")
+    if appliquer and (not isinstance(attendue, str) or not attendue):
+        raise ValueError("Empreinte de l'aperçu requise")
+    fournisseur = _nom_fournisseur(data.get("fournisseur"))
+    if _illisible(fournisseur):
+        raise ValueError("Fournisseur invalide")
+    delai = data.get("delai_jours")
+    if delai is not None:
+        atelier_crm._entier(delai, "Délai (0 à 365 jours)", 0, DELAI_MAX_J)
+
+    deja = False
+    with crm.database(root) as db:
+        db.execute("BEGIN IMMEDIATE" if appliquer else "BEGIN")
+        nom, lignes, rejets, vises = _plan_import(db, fournisseur, data.get("texte"), delai)
+        vue = empreinte(dict(fournisseur=nom, lignes=lignes, tarifs=[empreinte(t) for t in vises.values()]))
+        if appliquer:
+            if not lignes:
+                raise ValueError("Aucune ligne valide à enregistrer")
+            deja = _deja_importee(lignes, vises, maintenant)
+            if attendue != vue and not deja:
+                raise atelier_crm._erreur("Tarifs ou liste modifiés depuis l'aperçu : refais l'aperçu", 409)
+            if not deja:
+                _ecrire_import(db, nom, lignes, vises, maintenant)
+    actions, statuts = [l["action"] for l in lignes], [r["statut"] for r in rejets]
+    return dict(
+        ok=True,
+        applique=appliquer,
+        deja=deja,
+        fournisseur=nom,
+        empreinte=vue,
+        lignes=lignes,
+        rejets=rejets,
+        nb_creations=actions.count("creation"),
+        nb_maj=actions.count("maj"),
+        nb_confirmes=actions.count("confirme"),
+        nb_invalides=statuts.count("invalide"),
+        nb_ignorees=statuts.count("ignoree"),
+    )
 
 
 # ------------------------------------------------------------------ Panier
@@ -878,11 +1169,12 @@ def _piece_d_office(tarif):
     )
 
 
-def couts_reels(root):
+def couts_reels(root, maintenant=None):
     """{(modèle, type de pièce): tarif au coût réel le plus bas}, hors port. Vide si rien n'est lisible.
 
     Mêmes tarifs et même calcul que ``payload_comparatif``, châssis en plus. Lecture seule : la
     base n'est ni créée ni migrée. Un tarif à 0 € n'est pas un prix d'achat : il est ignoré.
+    ``ancien`` signale un tarif de plus de 60 jours : il ne change ni le choix ni le montant.
     """
     if root is None:
         return {}
@@ -892,7 +1184,7 @@ def couts_reels(root):
             return {}
         with closing(sqlite3.connect(chemin.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
             db.row_factory = sqlite3.Row
-            tarifs, liste = _lire(db)
+            tarifs, liste = _lire(db, maintenant)
     except (sqlite3.Error, OSError, LookupError, TypeError, ValueError):
         return {}  # base ancienne, vide, verrouillée ou abîmée : la grille prend le relais
     fournisseurs = {f["cle"]: f for f in liste}
@@ -915,6 +1207,8 @@ def couts_reels(root):
             qualite=t["qualite"],
             fiabilite_connue=fiable,
             port_seul_cts=port_cts(prix, f),
+            ancien=t["ancien"],
+            age_jours=t["age_jours"],
         )
     return retenus
 
@@ -995,6 +1289,7 @@ _POST = {
     "/api/reparations/fournisseurs/enregistrer": enregistrer,
     "/api/reparations/fournisseurs/supprimer": supprimer,
     "/api/reparations/fournisseurs/fiche": enregistrer_fiche,
+    "/api/reparations/fournisseurs/importer": importer,
     "/api/reparations/fournisseurs/panier/commander": commander,
     "/api/reparations/fournisseurs/commandes/recevoir": recevoir_colis,
 }

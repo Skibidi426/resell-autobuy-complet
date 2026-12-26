@@ -383,6 +383,19 @@
         </div>
         <div class="at-actions"><button class="btn primary" id="at-tf-envoi">Ajouter le tarif</button><button type="button" class="btn" id="at-tf-annuler" hidden>Annuler</button><output></output></div>
       </form>
+      <details id="at-imp">
+        <summary>Importer une liste de prix <span class="muted">colle la liste d'un fournisseur, 200 lignes au plus</span></summary>
+        <p class="muted">Une ligne par pièce : modèle ; pièce ; qualité ; prix ; délai en jours (facultatif). Séparateur « ; », tabulation ou virgule. Mêmes règles de port que pour un tarif saisi à la main.</p>
+        <form id="at-imp-form" autocomplete="off">
+          <div class="form-grid">
+            <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" required placeholder="Mobilax"></label>
+            <label class="field"><span>Délai si absent (jours)</span><input name="delai" inputmode="numeric" maxlength="3" placeholder="Facultatif"></label>
+          </div>
+          <label class="field"><span>Liste de prix</span><textarea name="texte" rows="7" required spellcheck="false" placeholder="iPhone 12 ; écran OLED ; compatible ; 54,90 ; 3"></textarea></label>
+          <div class="at-actions"><button class="btn primary" id="at-imp-voir">Prévisualiser</button><button type="button" class="btn" id="at-imp-appliquer" hidden>Appliquer</button><output></output></div>
+        </form>
+        <div id="at-imp-apercu" aria-live="polite"></div>
+      </details>
       <h3>Grille fixe contre coût réel</h3>
       <p class="muted" id="at-cg-sub"></p>
       <div class="table-wrap"><table class="table" id="at-cg-table"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Grille</th><th class="num">Coût réel</th><th class="num">Écart</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -398,6 +411,10 @@
         </div>
         <div class="at-actions"><button class="btn primary">Enregistrer le fournisseur</button><button type="button" class="btn" id="at-fr-annuler" hidden>Annuler</button><output></output></div>
       </form>
+    </details>
+    <details id="at-prevu-reel">
+      <summary>Prévu vs Réel (ventes) <span class="muted">coût des pièces annoncé par la grille, et payé pour de vrai</span></summary>
+      <div id="at-pr-contenu"></div>
     </details>
   </div>
   <div class="kpis" id="rp-kpis"></div>

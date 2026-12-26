@@ -291,7 +291,7 @@ class CoutsReels(Base):
         self.tarif(prix_cts=5490), self.fiche(port=590)
         self.assertEqual(F.cout_reel(self.root, "iPhone 12", "ecran"),
                          dict(cout_cts=5490, prix_cts=5490, fournisseur="Mobilax", qualite="neuve_compatible",
-                              fiabilite_connue=False, port_seul_cts=590))
+                              fiabilite_connue=False, port_seul_cts=590, ancien=False, age_jours=0))
 
     def test_pannes_comptees_a_partir_de_cinq_pieces_comme_le_comparatif(self):
         self.tarif(prix_cts=5490)
