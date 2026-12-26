@@ -2730,7 +2730,7 @@ function creerCarteFlux(a, estNouveau) {
   }
 
   const badgesTop = h('div', { class: 'flux-badges-top' });
-  badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : 'DDR5' }));
+  badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : a.niche === 'ddr4' ? 'DDR4' : 'DDR5' }));
   if (a.score_affaire) {
     const cls = a.score_affaire === 'EXCELLENTE' ? 'ok' : (a.score_affaire === 'BONNE' ? 'info' : 'neutral');
     badgesTop.append(h('span', { class: 'badge ' + cls, text: a.score_affaire }));
@@ -2925,6 +2925,7 @@ async function chargerReglagesCrm() {
     $('reg-format-ram').value = r.format_ram || 'tous';
     const niches = Array.isArray(r.niches_actives) ? r.niches_actives : ['ddr5'];
     $('reg-niche-iphone').checked = niches.includes('iphone');
+    $('reg-niche-ddr4').checked = niches.includes('ddr4');
     $('reg-niche-ddr5').checked = niches.includes('ddr5');
     $('reg-autocop').checked = !!r.autocop;
     $('reg-pause').checked = !!r.pause;
@@ -2937,7 +2938,7 @@ async function chargerReglagesCrm() {
 }
 
 function initFluxEtReglages() {
-  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5')];
+  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5'), $('flux-f-ddr4')];
   boutons.forEach(btn => {
     if (!btn) return;
     btn.onclick = () => {
@@ -2963,6 +2964,7 @@ function initFluxEtReglages() {
       const saveBtn = $('reg-save');
       const niches = [];
       if ($('reg-niche-iphone').checked) niches.push('iphone');
+      if ($('reg-niche-ddr4').checked) niches.push('ddr4');
       if ($('reg-niche-ddr5').checked) niches.push('ddr5');
       if (!niches.length) {
         msg.textContent = 'Sélectionne au moins une niche.';

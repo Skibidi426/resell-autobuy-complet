@@ -408,6 +408,9 @@ def requetes_catalogue(cfg):
         from niches import niches_actives, requetes_niche
 
         actives = niches_actives(cfg)
+        if "ddr4" in actives:
+            autres = propres if "ddr5" in actives else []
+            propres = requetes_niche("ddr4") + [q for q in autres if q not in requetes_niche("ddr4")]
         if actives != ["ddr5"]:
             for nom in actives:
                 if nom == "iphone":
@@ -955,8 +958,8 @@ def fiche_vers_json(url, fiche):
         propres.append(propre)
         if len(propres) >= MAX_PHOTOS_FICHE:
             break
-    payload["photo"] = propres[0] if propres else ""
     if propres:
+        payload["photo"] = propres[0]
         payload["photos"] = propres
         payload["photo_urls"] = propres
     return payload

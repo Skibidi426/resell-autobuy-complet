@@ -19,7 +19,7 @@ from searcher import cents, database, plafond_livre_centimes
 PARIS = ZoneInfo("Europe/Paris")
 LOG = logging.getLogger("flux_crm")
 
-_NICHES_VALIDES = ("iphone", "ddr5")
+_NICHES_VALIDES = ("iphone", "ddr5", "ddr4")
 _SOURCES_VALIDES = ("vinted", "dossier")
 _FORMATS_VALIDES = {"dimm": "dimm", "sodimm": "sodimm", "tous": "any", "any": "any"}
 
@@ -102,7 +102,7 @@ def _prix_euros(item: dict) -> float:
 
 def _inferer_niche(item: dict) -> str:
     niche = str(item.get("niche") or "").strip().lower()
-    if niche in ("iphone", "ddr5"):
+    if niche in _NICHES_VALIDES:
         return niche
     texte = f"{item.get('titre') or ''} {item.get('modele') or ''}".lower()
     if "iphone" in texte:
@@ -190,10 +190,10 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
     admissible = not bool(motif)
 
     modele = str(item.get("modele") or "").strip()
-    if not modele and niche == "ddr5":
+    if not modele and niche in ("ddr4", "ddr5"):
         go = item.get("go")
         fmt = item.get("format") or ""
-        modele = f"DDR5 {go} Go {fmt}".strip() if go else "DDR5"
+        modele = f"{niche.upper()} {go} Go {fmt}".strip() if go else niche.upper()
 
     prix_max, marge, donneur, defauts = (
         _enrichir_telephone(item, prix) if niche == "iphone" else (None, item.get("marge_nette"), False, [])
@@ -253,8 +253,8 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
     limit = max(1, min(100, limit))
 
     niche_filtre = str(q.get("niche", "tous") or "tous").strip().lower()
-    if niche_filtre not in ("tous", "iphone", "ddr5"):
-        raise ValueError("niche doit être tous, iphone ou ddr5.")
+    if niche_filtre not in ("tous", *_NICHES_VALIDES):
+        raise ValueError("niche doit être tous, iphone, ddr4 ou ddr5.")
     admissibles_seuls = str(q.get("admissibles", "0") or "0").strip().lower() in ("1", "true", "oui")
 
     sql_limit = limit if (niche_filtre == "tous" and not admissibles_seuls) else min(limit * 5, 500)
@@ -393,7 +393,7 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
     if "niches_actives" in data:
         raw_n = data["niches_actives"]
         if not isinstance(raw_n, list) or not raw_n:
-            raise ValueError("Sélectionne au moins une niche active (iphone ou ddr5).")
+            raise ValueError("Sélectionne au moins une niche active (iphone, ddr4 ou ddr5).")
         propres = []
         for n in raw_n:
             nom = str(n).strip().lower()
