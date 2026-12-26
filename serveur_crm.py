@@ -32,8 +32,9 @@ Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
 suit le même schéma. L'atelier (`/api/reparations/atelier`, `…/annonce`, POST `…/etape`,
 `…/piece`, `…/piece/supprimer`, `…/piece/recue`, `…/piece/garantie`, `…/piece/sav`, `…/qc`)
 est traité par `atelier_crm` ; les tarifs, fiches et paniers des fournisseurs
-(`/api/reparations/fournisseurs`, `…/panier`, `…/comparatif-grille`, POST `…/enregistrer`,
-`…/supprimer`, `…/fiche`, `…/panier/commander`) par `fournisseurs_pieces`.
+(`/api/reparations/fournisseurs`, `…/panier`, `…/comparatif-grille`, `…/commandes-en-cours`,
+POST `…/enregistrer`, `…/supprimer`, `…/fiche`, `…/panier/commander`, `…/commandes/recevoir`)
+par `fournisseurs_pieces`.
 """
 from __future__ import annotations
 

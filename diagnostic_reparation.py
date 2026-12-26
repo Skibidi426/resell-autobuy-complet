@@ -317,8 +317,56 @@ def _cout_chassis_cts(modele: str) -> int:
     return _COUT_CHASSIS_CTS.get(gen, 4000)
 
 
-def estimer_cout_pieces_cts(modele: str | None, pannes: list[str] | tuple[str, ...]) -> tuple[int, dict[str, int]]:
-    """Calcule le coût estimé des pièces en centimes entiers à partir de COUTS_PIECES."""
+SOURCE_FOURNISSEUR = "Tarif fournisseur réel"
+SOURCE_GRILLE = "Grille fixe"
+
+
+def resumer_sources(lignes) -> dict:
+    """D'où vient le coût des pièces. ``lignes`` : (libellé, centimes, tarif réel ou None).
+
+    ``source_pieces`` vaut ``fournisseur``, ``grille``, ``mixte``, ou '' sans pièce à changer.
+    Le port reste à part : au plus un envoi par fournisseur, jamais compté dans le coût.
+    """
+    detail, ports = [], {}
+    for libelle, cout_cts, tarif in lignes:
+        nom = tarif["fournisseur"] if tarif else ""
+        if tarif:
+            ports[nom] = max(ports.get(nom, 0), int(tarif["port_seul_cts"]))
+        detail.append(
+            dict(libelle=libelle, cout_cts=int(cout_cts), source="fournisseur" if tarif else "grille", fournisseur=nom)
+        )
+    sources = {d["source"] for d in detail}
+    morceaux = []
+    if ports:
+        morceaux.append(f"{SOURCE_FOURNISSEUR} ({', '.join(ports)})")
+    if "grille" in sources:
+        morceaux.append(SOURCE_GRILLE)
+    return dict(
+        source_pieces="mixte" if len(sources) > 1 else "".join(sources),
+        source_pieces_libelle=" + ".join(morceaux),
+        detail_cout_pieces=detail,
+        port_pieces_max_cts=sum(ports.values()),
+    )
+
+
+def sources_pieces(modele: str | None, detail_cts: dict[str, int], couts_reels=None) -> dict:
+    """``resumer_sources`` pour le détail rendu par ``estimer_cout_pieces_cts`` ; Face ID n'est pas une pièce."""
+    couts_reels = couts_reels or {}
+    return resumer_sources(
+        (LIBELLES_PANNES[panne], cts, couts_reels.get((modele, panne)))
+        for panne, cts in detail_cts.items()
+        if panne != "face_id"
+    )
+
+
+def estimer_cout_pieces_cts(
+    modele: str | None, pannes: list[str] | tuple[str, ...], couts_reels=None
+) -> tuple[int, dict[str, int]]:
+    """Calcule le coût estimé des pièces en centimes entiers.
+
+    ``couts_reels`` (``fournisseurs_pieces.couts_reels``) remplace la grille COUTS_PIECES, pièce
+    par pièce, quand un tarif fournisseur existe. Sans lui, la grille seule : aucune base lue.
+    """
     if not modele:
         return 0, {}
     try:
@@ -330,7 +378,10 @@ def estimer_cout_pieces_cts(modele: str | None, pannes: list[str] | tuple[str, .
     for panne in pannes or []:
         if panne in detail:
             continue
-        if panne in ("ecran", "vitre_arriere", "batterie", "camera", "connecteur_charge"):
+        reel = (couts_reels or {}).get((nom, panne))
+        if reel:
+            detail[panne] = int(reel["cout_cts"])
+        elif panne in ("ecran", "vitre_arriere", "batterie", "camera", "connecteur_charge"):
             detail[panne] = int(round(float(table[panne]) * 100))
         elif panne == "chassis":
             detail[panne] = _cout_chassis_cts(nom)
@@ -411,8 +462,12 @@ def diagnostiquer_annonce_iphone(
     plafond_total_cts: int = PLAFOND_TOTAL_DEFAUT_CTS,
     marge_min_cts: int = MARGE_MIN_PEPITE_DEFAUT_CTS,
     score_min: int = 0,
+    couts_reels=None,
 ) -> dict:
-    """Analyse une annonce iPhone et renvoie le diagnostic complet en centimes entiers."""
+    """Analyse une annonce iPhone et renvoie le diagnostic complet en centimes entiers.
+
+    Avec ``couts_reels`` (même vide), le diagnostic dit aussi d'où vient le coût des pièces.
+    """
     prix_cts = max(0, int(prix_annonce_cts or 0))
     brut = f"{titre or ''} {description or ''}"
     modele = detecter_modele(brut)
@@ -428,7 +483,7 @@ def diagnostiquer_annonce_iphone(
         if frais_estimes_cts is not None
         else estimer_frais_cts(prix_cts, plateforme=plateforme)
     )
-    cout_pieces_cts, detail_pieces_cts = estimer_cout_pieces_cts(modele, pannes)
+    cout_pieces_cts, detail_pieces_cts = estimer_cout_pieces_cts(modele, pannes, couts_reels)
     cout_total_cts = prix_cts + frais_cts + cout_pieces_cts
 
     # Cote de référence du diagnostic réparation : copie de la grille marché.
@@ -484,6 +539,7 @@ def diagnostiquer_annonce_iphone(
         "plafond_total_cts": int(plafond_total_cts),
         "marge_min_cts": int(marge_min_cts),
         "est_pepite_reparation": est_pepite,
+        **({} if couts_reels is None else sources_pieces(modele, detail_pieces_cts, couts_reels)),
     }
 
 
