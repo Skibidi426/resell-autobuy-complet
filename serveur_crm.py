@@ -118,7 +118,18 @@ def payload_sante(root, cfg=None):
         watchdog=stats,
         sante=live,
         composants=_composants_sante(root),
+        schema_crm=_schema_crm(root),
     )
+
+
+def _schema_crm(root):
+    """Sous-objet lecture seule : tables et colonnes clés du CRM présentes ou non. Jamais d'erreur."""
+    try:
+        from radar_pepites import schema_crm
+
+        return schema_crm(root)
+    except Exception:
+        return dict(ok=False, tables_manquantes=[], colonnes_manquantes=[])
 
 
 def payload_vendeurs(root, cfg=None, limite=80):
@@ -758,6 +769,14 @@ def _routes_get(handler, chemin):
         import couts_reparation
 
         handler.reply(couts_reparation.couts_publics())
+        return True
+    if chemin == "/api/radar/pepites":
+        from radar_pepites import radar_pepites
+
+        handler.reply(radar_pepites(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin.startswith("/api/radar/"):
+        handler.reply({"error": "Route inconnue"}, 404)
         return True
     if chemin == "/api/tresorerie/resume":
         from tresorerie_resell import resume_tresorerie

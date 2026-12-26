@@ -4381,3 +4381,102 @@ initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();
+
+/* ---- Radar unifié « Pépites du jour » (lecture seule) ---- */
+const PEPITES = { filtre: 'tout', cashOnly: false, donnees: null, chargement: false };
+
+function urlHttpSure(u) {
+  return typeof u === 'string' && /^https?:\/\/[^\s<>"'\\]+$/i.test(u) ? u : '';
+}
+
+function pepitesDemandeNego(p) {
+  const d = { titre: String(p.titre || '').slice(0, 300), plateforme: p.plateforme === 'leboncoin' ? 'leboncoin' : 'vinted' };
+  if (p.niche) d.niche = p.niche;
+  if (p.url && /^https:\/\/(www\.)?(vinted\.fr|leboncoin\.fr)\//.test(p.url)) d.url = p.url;
+  if (Number.isInteger(p.prix_annonce_cts) && p.prix_annonce_cts > 0) d.prix_annonce_centimes = p.prix_annonce_cts;
+  return d;
+}
+
+function lignePepite(p) {
+  const badges = h('div', { class: 'pepite-badges' },
+    badge('#' + p.rang, 'neutral'),
+    badge(p.plateforme_libelle || 'Vinted', p.plateforme === 'leboncoin' ? 'warn' : 'info'),
+    badge(p.categorie_libelle || '', p.categorie === 'reparation' ? 'accent' : 'neutral'),
+    p.financable_cash
+      ? badge('Finançable cash libre', 'ok')
+      : badge('Hors cash libre (manque ' + formaterCentimes(p.manque_cash_cts || 0) + ')', 'warn'));
+  const chiffres = h('div', { class: 'pepite-chiffres' },
+    h('span', {}, h('small', { class: 'muted', text: 'Prix affiché' }), h('b', { text: formaterCentimes(p.prix_annonce_cts) })),
+    h('span', {}, h('small', { class: 'muted', text: 'Tout compris' }), h('b', { text: formaterCentimes(p.cout_total_cts) })),
+    h('span', {}, h('small', { class: 'muted', text: 'Marge nette estimée' }), h('b', { class: (p.marge_nette_cts || 0) > 0 ? 'pos' : 'neg', text: formaterCentimes(p.marge_nette_cts) + ' · ROI ' + String(p.roi_pct).replace('.', ',') + ' %' })),
+    h('span', {}, h('small', { class: 'muted', text: "Offre d'ouverture conseillée" }), h('b', { class: 'accent', text: p.offre_ouverture_cts === null || p.offre_ouverture_cts === undefined ? 'Aucune offre rentable' : formaterCentimes(p.offre_ouverture_cts) })));
+  const actions = h('div', { class: 'pepite-actions' });
+  const lien = urlHttpSure(p.url);
+  if (lien) actions.append(h('a', { class: 'btn ghost sm', href: lien, target: '_blank', rel: 'noopener noreferrer', text: "Voir l'annonce" }));
+  if (Number.isInteger(p.prix_annonce_cts) && p.prix_annonce_cts > 0) actions.append(boutonNegocier(pepitesDemandeNego(p)));
+  const details = [];
+  if (p.categorie === 'reparation' && Array.isArray(p.pannes_libelles) && p.pannes_libelles.length) details.push('Pannes : ' + p.pannes_libelles.join(', '));
+  if (p.source_cout_pieces) details.push('Pièces : ' + p.source_cout_pieces);
+  if (p.mention_marge_urssaf) details.push(p.mention_marge_urssaf);
+  return h('li', { class: 'pepite' + (p.financable_cash ? '' : ' hors-cash') },
+    h('div', { class: 'pepite-main' },
+      badges,
+      h('div', { class: 'pepite-titre', text: p.titre || 'Annonce' }),
+      chiffres,
+      details.length ? h('div', { class: 'muted pepite-details', text: details.join(' · ') }) : null),
+    actions);
+}
+
+function rendrePepites() {
+  const liste = $('pepites-liste');
+  const entete = $('pepites-budget');
+  if (!liste) return;
+  const d = PEPITES.donnees;
+  document.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => {
+    const on = b.dataset.filtre === PEPITES.filtre;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (!d) { liste.replaceChildren(h('li', { class: 'muted', text: 'Chargement des pépites…' })); return; }
+  if (entete) entete.textContent = 'Cash libre pour le prochain achat : ' + formaterCentimes(d.budget_prochain_achat_cts);
+  const label = $('pepites-cash-label');
+  if (label) label.textContent = 'Dans mon cash libre (' + formaterCentimes(d.budget_prochain_achat_cts) + ')';
+  const items = Array.isArray(d.pepites) ? d.pepites : [];
+  if (!items.length) {
+    liste.replaceChildren(h('li', { class: 'empty', text: d.cash_only ? 'Aucune pépite finançable dans ton cash libre pour ce filtre.' : 'Aucune pépite active pour ce filtre.' }));
+    return;
+  }
+  liste.replaceChildren(...items.map(lignePepite));
+}
+
+async function chargerPepites() {
+  if (!$('pepites-liste') || PEPITES.chargement) return;
+  PEPITES.chargement = true;
+  try {
+    const q = 'api/radar/pepites?filtre=' + encodeURIComponent(PEPITES.filtre) + '&cash_only=' + (PEPITES.cashOnly ? '1' : '0') + '&limite=10';
+    PEPITES.donnees = await api(q);
+  } catch (e) {
+    PEPITES.donnees = { pepites: [], budget_prochain_achat_cts: 0, erreur: true };
+  } finally {
+    PEPITES.chargement = false;
+  }
+  rendrePepites();
+}
+
+function initPepites() {
+  const bloc = $('pepites-jour');
+  if (!bloc) return;
+  bloc.querySelectorAll('#pepites-filtres [data-filtre]').forEach(b => b.addEventListener('click', () => {
+    PEPITES.filtre = b.dataset.filtre;
+    chargerPepites();
+  }));
+  const cash = $('pepites-cash');
+  if (cash) cash.addEventListener('change', () => { PEPITES.cashOnly = cash.checked; chargerPepites(); });
+  const refreshBtn = $('pepites-refresh');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => chargerPepites());
+  chargerPepites();
+  setInterval(() => { if (!document.hidden) chargerPepites(); }, 30000);
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
+else initPepites();
