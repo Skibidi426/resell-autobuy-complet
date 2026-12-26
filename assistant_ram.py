@@ -603,7 +603,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not deals:
                     raise ValueError("Deal introuvable")
                 fusion = dict(deals[0])
+                for cle_privee in (
+                    "notes",
+                    "notes_internes",
+                    "notes_privees",
+                    "note_interne",
+                    "note_privee",
+                    "vendeur",
+                    "url",
+                    "url_annonce",
+                ):
+                    fusion.pop(cle_privee, None)
                 fusion.update({k: v for k, v in article.items() if v not in (None, "")})
+                if article.get("notes") and not article.get("notes_publiques"):
+                    fusion["notes_publiques"] = article["notes"]
                 article = fusion
             sauver = bool(article.pop("sauver", False) or data.get("brouillon"))
             # Du navigateur viennent des images encodées, jamais des chemins du disque.

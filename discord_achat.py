@@ -147,6 +147,19 @@ async def notify(channel, engine, x):
         extra.append(f"marge {x['marge_nette']:.2f} €")
     if x.get("defauts_detectes"):
         extra.append("défauts " + ", ".join(x["defauts_detectes"]))
+    if str(x.get("niche") or "").strip().lower() == "iphone":
+        try:
+            from diagnostic_reparation import attacher_diagnostic_reparation
+
+            if not isinstance(x.get("diagnostic_reparation"), dict):
+                attacher_diagnostic_reparation(
+                    x,
+                    plafond_total_cts=int(cfg.get("budget_reparation_cts", 23000)),
+                )
+            if x.get("est_pepite_reparation") and "🔥 Pépite réparation" not in extra:
+                extra.append("🔥 Pépite réparation")
+        except Exception:
+            pass
     if x.get("raison_downgrade"):
         extra.append(x["raison_downgrade"])
     latence = ""
