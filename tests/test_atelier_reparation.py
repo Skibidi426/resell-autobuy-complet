@@ -434,7 +434,7 @@ class Annonce(Base):
         self.assertIn("perte", a["alerte"])
 
 
-class Api(Base):
+class AvecServeur(Base):
     def setUp(self):
         super().setUp()
         self.httpd = Serveur(("127.0.0.1", 0), Handler)
@@ -448,6 +448,8 @@ class Api(Base):
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
+
+class Api(AvecServeur):
     def req(self, methode, suite, corps=None, **entetes):
         with closing(HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)) as conn:
             h = {"Host": self.httpd.origin[7:]}
@@ -505,6 +507,125 @@ class Api(Base):
     def test_409(self):
         corps = self.corps(self.deal(), type="ecran", etat="occasion", cout_cts=900)
         self.assertEqual([self.req("POST", "/piece", corps)[0] for _ in range(2)], [200, 409])
+
+
+class Interface(unittest.TestCase):
+    """Contrat HTML / JS : ids branchés, rien d'injecté, section Stock intacte."""
+
+    def setUp(self):
+        self.html = (ROOT / "tableau.html").read_text(encoding="utf-8")
+        self.js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.bloc = self.js.split("   Atelier : étapes, carnet", 1)[1].split("/* =====", 1)[0]
+
+    def test_ids_branches_et_hors_du_stock(self):
+        ids = re.findall(r'id="(at-[a-z-]+)"', self.html)
+        self.assertGreater(len(ids), 20)
+        self.assertEqual(len(ids), len(set(ids)))
+        for i in set(ids) - {"at-card"}:
+            with self.subTest(id=i):
+                self.assertRegex(self.bloc, r"['#]" + i + r"\b")
+        stock = self.html.split('id="view-stock"', 1)[1].split("</section>", 1)[0]
+        self.assertNotIn('"at-', stock)
+
+    def test_aucune_injection_possible(self):
+        for interdit in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function("):
+            with self.subTest(interdit=interdit):
+                self.assertNotIn(interdit, self.bloc)
+        self.assertNotRegex(self.html, r"<script(?![^>]*\bsrc=\"/static/)")
+        self.assertNotRegex(self.html, r"<[^>]+\son[a-z]+\s*=")
+
+    def test_aucun_achat_ni_publication(self):
+        for interdit in ("autocop", "autobuy", "checkout", "api/acheter", "vinted.fr", "leboncoin.fr"):
+            self.assertNotIn(interdit, self.bloc.lower())
+
+
+class Ecran(AvecServeur):
+    def setUp(self):
+        super().setUp()
+        from searcher import config
+
+        self.httpd.cfg = dict(config(), port=self.httpd.server_port, taux_urssaf=0.123)
+
+    def test_edge_parcours_atelier(self):
+        from playwright.sync_api import sync_playwright
+
+        ident = self.deal(titre="iPhone 12 128 Go " + PIEGE)
+        self.sql("UPDATE inventaire SET created_at=?", (time.time() - 9 * JOUR,))
+        erreurs = []
+        with sync_playwright() as pw:
+            nav = pw.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = nav.new_page(viewport=dict(width=1360, height=900))
+                page.set_default_timeout(15000)
+                page.on("pageerror", lambda e: erreurs.append(str(e)))
+                page.on("console", lambda m: erreurs.append(m.text) if "Content Security" in m.text else None)
+                page.on("dialog", lambda d: (erreurs.append("alerte " + d.message), d.dismiss()))
+                page.goto(self.httpd.origin, timeout=45000)
+                page.get_by_text("Searcher local actif", exact=False).wait_for(timeout=45000)
+                page.click('button.nav[data-view="reparation"]')
+                carte = page.locator('#at-liste [data-id="%d"]' % ident)
+                carte.get_by_text("Bloqué depuis 9 j").wait_for()
+
+                carte.locator('[data-action="suite"]').click()
+                carte.locator('li.ici', has_text="Pièce commandée").wait_for()
+                self.assertEqual(carte.get_by_text("Bloqué depuis").count(), 0)
+
+                carte.locator('[data-action="pieces"]').click()
+                page.fill('#at-form [name="cout"]', "abc")
+                page.click("#at-form button.primary")
+                page.locator("#at-form output.bad").wait_for()
+                page.fill('#at-form [name="cout"]', "54,90")
+                page.fill('#at-form [name="fournisseur"]', PIEGE)
+                page.click("#at-form button.primary")
+                page.locator("#at-pieces li", has_text=PIEGE).wait_for()
+
+                # Le rafraîchissement automatique n'efface pas une saisie en cours.
+                page.fill('#at-form [name="cout"]', "12,34")
+                page.wait_for_timeout(5600)
+                self.assertEqual(page.input_value('#at-form [name="cout"]'), "12,34")
+
+                # Fiche modifiée ailleurs : refus lisible, carnet rechargé, rien d'enregistré.
+                crm.modifier_inventaire(self.root, ident, dict(notes="depuis Discord"))
+                page.click("#at-form button.primary")
+                page.locator("#at-form output", has_text="modifiée entre-temps").wait_for()
+                page.click("#at-form button.primary")
+                page.locator("#at-pieces li").nth(1).wait_for()
+                supprimer = page.locator("#at-pieces li").nth(1).locator("button")
+                supprimer.click()
+                supprimer.click()
+                page.locator("#at-pieces li").nth(1).wait_for(state="detached")
+                self.assertEqual(self.sql("SELECT cout_reparation_cts FROM inventaire"), [(5490,)])
+
+                page.select_option("#at-etape", "teste")
+                page.locator("#at-etat", has_text="Testé").wait_for()
+                page.click("#at-close")
+                carte.locator('[data-action="annonce"]').click()
+                page.locator("#at-annonce-texte").wait_for()
+                self.assertIn("Vinted", page.input_value("#at-annonce-texte"))
+                page.click('#at-site [data-site="leboncoin"]')
+                texte = page.input_value("#at-annonce-texte")
+                self.assertIn("Écran : pièce neuve compatible", texte)
+                self.assertNotIn("onerror", texte)
+                # Presse-papiers absent : la copie se rabat sur la sélection du champ.
+                page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+                page.click("#at-copier-texte")
+                page.locator("#toast", has_text=re.compile("Description copiée|Ctrl")).wait_for()
+                choisi = page.evaluate("(() => { const t = document.querySelector('#at-annonce-texte');"
+                                       " return t.selectionEnd - t.selectionStart; })()")
+                self.assertGreater(choisi, 50)
+                page.click("#at-close")
+
+                carte.locator('[data-action="suite"]').click()
+                carte.locator('li.ici', has_text="En vente").wait_for()
+                carte.locator('[data-action="suite"]').click()
+                page.fill("#at-prix", "199,90")
+                page.click("#at-vente button.primary")
+                carte.get_by_text("vente réelle").wait_for()
+                self.assertIn("35,71", carte.inner_text())  # 199,90 − 139,60 − 24,59 de cotisations
+                self.assertEqual(page.locator("#view-reparation img").count(), 0)
+            finally:
+                nav.close()
+        self.assertEqual(erreurs, [])
 
 
 def _valeurs(donnees, cle):
