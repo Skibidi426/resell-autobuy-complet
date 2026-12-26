@@ -162,7 +162,7 @@ async def test_commandes_reservees_au_proprietaire(tmp_path):
     armer(tmp_path)
     valeurs = dict(montant="30", valeur=NS(value="dimm"), actif=False, action=NS(value="ajouter"), mot="hs")
     toutes = commandes(s)
-    assert len(toutes) == 11
+    assert len(toutes) == 12
     for nom, commande in toutes.items():
         parametres = inspect.signature(commande.callback).parameters
         i = interaction(uid=INTRUS)

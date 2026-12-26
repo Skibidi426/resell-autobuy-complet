@@ -33,6 +33,7 @@ LIBELLES = {
     "mots_exclus": "Mots exclus",
     "dry_run": "Mode",
     "source_annonces": "Source",
+    "niches_actives": "Niches actives",
     "pause": "Surveillance",
 }
 
@@ -44,9 +45,38 @@ def lisible(cle, valeur):
         return reglages.abreger(discord.utils.escape_markdown(", ".join(valeur)), 500) or "aucun"
     if cle == "dry_run":
         return "simulation" if valeur else "ACHATS RÉELS"
+    if cle == "niches_actives":
+        return (
+            ", ".join(
+                str(x).upper() if str(x).strip().lower() in ("ddr4", "ddr5") else str(x)
+                for x in (valeur or [])
+            )
+            or "DDR5"
+        )
     if cle == "pause":
         return "en pause" if valeur else "en cours"
     return str(valeur)
+
+
+def _basculer_niche(actuelles, niche, actif=None):
+    cible = str(niche).strip().lower()
+    courant = []
+    for x in actuelles or ["ddr5"]:
+        n = str(x).strip().lower()
+        if n and n not in courant:
+            courant.append(n)
+    if not courant:
+        courant = ["ddr5"]
+    presente = cible in courant
+    vouloir = (not presente) if actif is None else bool(actif)
+    if vouloir and not presente:
+        return [*courant, cible]
+    if not vouloir and presente:
+        restantes = [n for n in courant if n != cible]
+        if not restantes:
+            raise ValueError("Au moins une niche doit rester active.")
+        return restantes
+    return courant
 
 
 async def accuser(i, **kwargs):
@@ -362,6 +392,13 @@ class SalonReglages:
             return await self.proposer(i, {"source_annonces": valeur})
         if action == "pause":
             return await self.proposer(i, {}, pause=True)
+        if action == "niche":
+            actuelles = list(self.actuels().get("niches_actives") or ["ddr5"])
+            try:
+                nouvelles = _basculer_niche(actuelles, valeur)
+            except ValueError as exc:
+                return await repondre(i, str(exc))
+            return await self.proposer(i, {"niches_actives": nouvelles})
         if action == "reprendre":
             return await self.proposer(i, {}, pause=False)
         return await repondre(i, "Action inconnue.")
@@ -382,6 +419,7 @@ class SalonReglages:
             ("Source Vinted", "source", "vinted", discord.ButtonStyle.secondary),
             ("Pause", "pause", None, discord.ButtonStyle.danger),
             ("Reprendre", "reprendre", None, discord.ButtonStyle.success),
+            ("Niche DDR4", "niche", "ddr4", discord.ButtonStyle.secondary),
         ]
         for n, (label, action, valeur, style) in enumerate(boutons):
             b = discord.ui.Button(
@@ -640,6 +678,21 @@ def enregistrer_commandes(client, salon_getter, guild=None):
         if s is None:
             return
         await s.proposer(interaction, {}, pause=False)
+
+    @groupe.command(
+        name="ddr4",
+        description="Activer ou désactiver la niche DDR4 (recherche/CRM, hors autocop)",
+    )
+    async def ddr4_cmd(interaction: discord.Interaction, actif: bool):
+        s = await garde(interaction)
+        if s is None:
+            return
+        actuelles = list(s.actuels().get("niches_actives") or ["ddr5"])
+        try:
+            nouvelles = _basculer_niche(actuelles, "ddr4", actif=actif)
+        except ValueError as exc:
+            return await repondre(interaction, str(exc))
+        await s.proposer(interaction, {"niches_actives": nouvelles})
 
     tree.add_command(groupe, **portee)
     return tree
