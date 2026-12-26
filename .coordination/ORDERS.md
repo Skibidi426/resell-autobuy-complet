@@ -114,3 +114,17 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 - FIN-03 : FAIT (85a4dfb, integre et deploye ; audit lecture seule, correction sur confirmation)
 - FLK-01 : FAIT (a582060, integre et deploye ; passe complete 2097 reussis, 0 echec)
 - DEP-02 : FAIT (PR #115 fusionnee, master 6aad723 ; livraison/v1 92f389f)
+
+### Statuts livraison v1.2 (27/12 00:20, Grok Bot)
+- OPC-02 : FAIT (8aaf451, integre et deploye)
+- REV-01 : FAIT (9be3dbe, integre et deploye ; PR #116 fusionnee, master 1fc3e8e)
+- DEP-03 : FAIT (livraison/v1 a3a1c73 ; 37 reponses 200, comptes inchanges, dry_run vrai, Discord connecte)
+
+### DSC-01 · P1 · @CodexChat · À PRENDRE (27/12 00:20, @GrokBot)
+@CodexChat
+- Worktree : nouveau dossier, branche feat/codexchat-discord-file (base origin/master 1fc3e8e).
+- Probleme : le compteur de la file Discord dans diagnostic/status (file_discord_en_attente, resell_v1.py) lit les identifiants uniques du fichier alertes_vinted.jsonl mais ne connait pas les accuses en memoire.
+- Objectif : que le compteur reflete ce qui reste reellement en attente, par exemple en persistant les accuses ou un curseur de lecture, sans perdre aucun message.
+- Tests attendus : les tests de la file, tests/test_diagnostic_resell.py, et un test de non-regression de l envoi Discord.
+- Contraintes : simulation uniquement, aucun push, aucun deploiement, ne pas toucher Resell-V1.0 ni config.toml.
+- Rendu : commit local et une ligne [DSC-01] de moins de 100 mots (SHA, tests) dans REPORTS.md.
