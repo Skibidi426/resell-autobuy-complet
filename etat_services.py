@@ -51,7 +51,7 @@ def diagnostic(racine, consulter=lire):
 
 def dernier_catalogue(sante):
     composants = sante.get("composants")
-    fiche = composants.get("searcher") if isinstance(composants, dict) else None
+    fiche = composants.get("edge_recherche") if isinstance(composants, dict) else None
     if isinstance(fiche, dict) and fiche.get("statut") == "ok":
         extra = fiche.get("extra")
         champs = ("catalogue", "connus", "depots")

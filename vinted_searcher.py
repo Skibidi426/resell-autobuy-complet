@@ -1244,9 +1244,11 @@ def lire_fiche_page(page, url):
     return fiche
 
 
-def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
+def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None, *, bilan=None):
     """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
     vus = _deja_vus(root) if vus is None else vus
+    if bilan is not None:
+        bilan.clear()
     depos = 0
     connus = 0
     catalogue = lire_catalogue_page(page, cfg, query=query or prochaine_requete(cfg))
@@ -1322,12 +1324,15 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None):
         vus.add(ident)
         marquer_vu(root, ident, prix_connu)
         depos += 1
+    else:
+        # Un arrêt au milieu du catalogue ne constitue pas une passe complète.
+        if bilan is not None:
+            bilan.update(catalogue=len(catalogue), connus=connus, depots=depos)
     try:
         import crm
 
         crm.noter_sante(
             root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)",
-            extra=dict(catalogue=len(catalogue), connus=connus, depots=depos),
         )
     except Exception:
         pass
@@ -1383,7 +1388,8 @@ def boucle_sync(root, cfg, arret=None):
                         raise
                     except Exception:
                         pass
-                produire_une_fois(root, cfg, page, arret=arret)
+                bilan = {}
+                produire_une_fois(root, cfg, page, arret=arret, bilan=bilan)
                 _ECHECS["n"] = 0
                 timeouts_consecutifs = 0
                 try:
@@ -1394,6 +1400,7 @@ def boucle_sync(root, cfg, arret=None):
                         "edge_recherche",
                         statut="ok",
                         detail=str(profil_navigateur()),
+                        extra=bilan,
                     )
                 except Exception:
                     pass
