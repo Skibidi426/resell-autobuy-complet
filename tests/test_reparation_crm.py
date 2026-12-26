@@ -781,10 +781,15 @@ class ExactitudeEtPerformance(unittest.TestCase):
         self.assertLessEqual(compteurs["events"], 2)
         self.assertLessEqual(compteurs["crm"], 4)
 
-        debut = time.perf_counter()
-        encore = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
-        chaud = time.perf_counter() - debut
-        self.assertEqual(encore["opportunites"], payload["opportunites"])
+        # Le premier appel a rempli le cache. Isoler une pause ponctuelle
+        # de l'ordonnanceur sans masquer un dépassement récurrent.
+        mesures = []
+        for _ in range(3):
+            debut = time.perf_counter()
+            encore = collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0})
+            mesures.append(time.perf_counter() - debut)
+            self.assertEqual(encore["opportunites"], payload["opportunites"])
+        chaud = sorted(mesures)[1]
         self.assertLess(chaud, 1.0, f"réponse chaude trop lente: {chaud:.3f}s")
         self.assertFalse(any("DDR5" in (x.get("titre") or "") for x in payload["opportunites"]))
 
