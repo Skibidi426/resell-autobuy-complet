@@ -83,4 +83,7 @@ Desktop.ini
 # PyInstaller
 /build/
 /dist/
+/Resell.exe
+/.Resell-*
+/test-local.log
 .DS_Store

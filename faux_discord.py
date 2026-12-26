@@ -84,6 +84,7 @@ class FauxDiscord:
         self.commandes = []  # publiées sur ce serveur
         self.globales = [dict(name="stats")]  # bot iPhone, même application Discord
         self.reponses = {}
+        self.composants_prets = {}
         self.refus = []
         self.pannes = 0
         self._suivant = 900000000000000000
@@ -293,11 +294,12 @@ class FauxDiscord:
         if message:
             p["message"] = message
         await self._envoyer("INTERACTION_CREATE", p)
-        fin = asyncio.get_running_loop().time() + attendre
-        while asyncio.get_running_loop().time() < fin:
-            if r["textes"] or r["modale"] or r["type"] == 7:
-                break
-            await asyncio.sleep(0.01)
+        async def reponse():
+            while not (r["textes"] or r["modale"] or r["type"] == 7):
+                r["fait"].clear()  # Un defer peut précéder la réponse.
+                await r["fait"].wait()
+
+        await asyncio.wait_for(reponse(), attendre)
         r["texte"] = "\n".join(r["textes"])
         return r
 
@@ -318,12 +320,12 @@ class FauxDiscord:
         raise AssertionError(f"Bouton « {libelle} » absent de {salon}")
 
     async def cliquer(self, salon, libelle, qui=PROPRIO):
-        # Le client n'enregistre les boutons qu'une fois l'envoi du message acquitté.
-        await asyncio.sleep(0.3)
         m, b = self.bouton(salon, libelle)
+        await self._attendre_composant(int(m["id"]), b["custom_id"])
         return await self._interaction(3, dict(custom_id=b["custom_id"], component_type=2), salon, qui, m)
 
     async def remplir(self, salon, modale, *valeurs, qui=PROPRIO):
+        await self._attendre_composant(None, modale["custom_id"])
         rangees = []
         champs = iter(valeurs)
         for r in modale["components"]:
@@ -334,10 +336,26 @@ class FauxDiscord:
             5, dict(custom_id=modale["custom_id"], components=rangees), salon, qui)
 
 
+    async def _attendre_composant(self, message_id, ident):
+        pret = self.composants_prets.setdefault((message_id, ident), asyncio.Event())
+        await asyncio.wait_for(pret.wait(), 5)
+
+
 @asynccontextmanager
 async def faux_discord():
     """Démarre le serveur et y redirige discord.py le temps du bloc."""
     faux = FauxDiscord()
+    enregistrer = discord.state.ConnectionState.store_view
+
+    def store_view(etat, view, message_id=None):
+        # Le serveur reçoit le message avant que le client ait installé les callbacks.
+        enregistrer(etat, view, message_id)
+        composants = [view] if isinstance(view, discord.ui.Modal) else view.children
+        for composant in composants:
+            ident = getattr(composant, "custom_id", None)
+            if ident:
+                faux.composants_prets.setdefault((message_id, ident), asyncio.Event()).set()
+
     app = web.Application()
     app.router.add_get("/passerelle/", faux.passerelle)
     app.router.add_route("*", "/api/{chemin:.*}", faux.api)
@@ -350,6 +368,7 @@ async def faux_discord():
     try:
         with (
             patch.object(discord.http.Route, "BASE", f"http://127.0.0.1:{port}/api"),
+            patch.object(discord.state.ConnectionState, "store_view", store_view),
             patch.object(discord.gateway.DiscordWebSocket, "DEFAULT_GATEWAY", faux.url_ws),
         ):
             yield faux

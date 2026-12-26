@@ -7,7 +7,7 @@ import json
 import shutil
 import subprocess
 import tempfile
-import time
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -135,29 +135,22 @@ class PhotosC7FiltrageEtAutobuy(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_telechargement_ne_bloque_pas_la_boucle(self):
-        ticks = []
+        boucle = asyncio.get_running_loop()
+        avance = threading.Event()
+        pendant = []
 
         def lent(*_a, **_k):
-            time.sleep(0.35)
+            boucle.call_soon_threadsafe(avance.set)
+            pendant.append(avance.wait(5))
             raise TimeoutError("lent")
 
         engine = Achat(self.root, self.cfg, None)
         engine.mode_auto = False
         x = dict(niche="iphone", photos=["https://images1.vinted.net/t/lent.jpg"])
 
-        async def ticker():
-            await asyncio.sleep(0.05)
-            ticks.append(time.monotonic())
-
         with patch("vision_antipiege.telecharger_photo_url", side_effect=lent):
-            t0 = time.monotonic()
-            resultats = await asyncio.gather(
-                engine.verifier_vision_iphone(x),
-                ticker(),
-            )
-        ok, motif = resultats[0]
-        self.assertTrue(ticks, "la boucle asyncio doit avancer pendant le téléchargement")
-        self.assertLess(ticks[0] - t0, 0.25)
+            ok, motif = await engine.verifier_vision_iphone(x)
+        self.assertEqual(pendant, [True], "La boucle doit avancer pendant le téléchargement")
         self.assertTrue(ok)
         self.assertEqual(motif, "")
 
