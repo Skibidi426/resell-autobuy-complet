@@ -97,7 +97,8 @@ def test_lignes_diagnostic_sans_dry_run(tmp_path, monkeypatch):
     assert "validation requise" in lignes[2]
 
 
-def test_status_lecture_seule_sans_creation(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("action", ["status", "diagnostic"])
+def test_status_lecture_seule_sans_creation(tmp_path, monkeypatch, capsys, action):
     root = tmp_path / "simulation"
     monkeypatch.setenv("RESELL_SIMULATION_V1", "1")
     monkeypatch.setattr(v1, "ROOT", root)
@@ -108,7 +109,9 @@ def test_status_lecture_seule_sans_creation(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(v1, "port_en_ecoute", lambda port: False)
     cfg = dict(searcher.config(), dry_run=True, leboncoin_actif=False, port=47832)
     monkeypatch.setattr(searcher, "config", lambda: cfg)
-    monkeypatch.setattr(sys, "argv", ["resell_v1.py", "status"])
+    monkeypatch.setattr(sys, "argv", ["resell_v1.py", action])
+    monkeypatch.setattr(v1, "REEL", root / "reel-actif")
+    monkeypatch.setattr(v1, "BASE", tmp_path)
     assert v1.main() == 1
     sortie = capsys.readouterr().out
     assert "CRM : port 47832 non en écoute" in sortie
@@ -117,3 +120,38 @@ def test_status_lecture_seule_sans_creation(tmp_path, monkeypatch, capsys):
     assert "File Discord : 0 élément(s) en attente" in sortie
     assert "Exécutable Resell : absent" in sortie
     assert not root.exists() and not (tmp_path / "reglages.json").exists()
+
+
+@pytest.mark.parametrize("action", ["status", "diagnostic"])
+def test_crm_actif_sans_ecriture(tmp_path, monkeypatch, capsys, action):
+    import sqlite3
+    from contextlib import closing
+
+    root = tmp_path / "simulation"
+    root.mkdir()
+    for nom, chemin in dict(BASE=tmp_path, ROOT=root, STATE=root / "services-v1.json",
+                            REEL=root / "reel-actif").items():
+        monkeypatch.setattr(v1, nom, chemin)
+    monkeypatch.setattr(sys, "argv", ["resell_v1.py", action])
+    monkeypatch.setattr(v1, "environnement", lambda: None)
+    monkeypatch.setenv("RESELL_SIMULATION_V1", "1")
+    monkeypatch.setattr(v1, "port_en_ecoute", lambda port: True)
+    monkeypatch.setattr(searcher, "config", lambda: dict(dry_run=True, autocop=False, port=47832))
+    monkeypatch.setattr(v1, "etat", lambda url: dict(alive=True, token="SECRET_TEST", errors=0))
+    assert v1.main() == 2
+    sortie = capsys.readouterr().out
+    assert "CRM V1 actif" in sortie and "arrêté" not in sortie and "SECRET_TEST" not in sortie
+    assert not list(root.iterdir())
+    v1.STATE.write_text(json.dumps(dict(discord="local", alertes=True, commandes="SECRET_TEST")))
+    assert v1.main() == 0
+    assert not (root / "crm.sqlite").exists()
+    with closing(sqlite3.connect(root / "crm.sqlite")) as db, db:
+        db.execute("CREATE TABLE sante(composant, statut, heartbeat)")
+        db.execute("INSERT INTO sante VALUES ('searcher','SECRET_TEST',0)")
+    avant = {p.name: p.read_bytes() for p in root.iterdir()}
+    assert v1.main() == 0
+    sortie = capsys.readouterr().out
+    assert "SECRET_TEST" not in sortie and "Discord : local" in sortie
+    if action == "diagnostic":
+        assert "searcher inconnu" in sortie and "crm.sqlite OK" in sortie
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == avant
