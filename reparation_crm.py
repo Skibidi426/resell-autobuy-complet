@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,6 +25,9 @@ from fiscalite_resell import TAUX_URSSAF_DEFAUT, resoudre_taux_urssaf, valider_t
 
 _CACHE_ANALYSE = {}
 _CACHE_ANALYSE_MAX = 4096
+# Sous Windows, lancer le pool (spawn + imports dans chaque processus) coûte plusieurs
+# secondes et la sortie du ``with`` l'attend : sous ce budget, finir sur place est plus court.
+_BUDGET_SEQUENTIEL_S = 2.75 if os.name == "nt" else 1.5
 _FLAGS_VENDEUR = frozenset({"vendeur_suspect", "vendeur_scoring"})
 
 SOURCES = ("tout", "annonces", "stock")
@@ -842,7 +846,7 @@ def _analyser_lot(items):
 
 
 def _prechauffer_analyses(items):
-    """Analyse en parallèle les annonces sans ``red_flags`` déjà stockés."""
+    """Choisit un traitement local ou parallèle pour les annonces sans ``red_flags`` déjà stockés."""
     candidats = []
     vus = set()
     for item in items or []:
@@ -860,9 +864,19 @@ def _prechauffer_analyses(items):
     if len(candidats) < 32 or workers < 2:
         return
     try:
+        lots = [candidats[i : i + 8] for i in range(0, len(candidats), 8)]
+        # Le premier lot paie les imports et compilations paresseux ; le second sert
+        # d'étalon. Même fonction, même cache : seul le lieu du calcul change.
+        _analyser_lot(lots[0])
+        debut = time.perf_counter()
+        _analyser_lot(lots[1])
+        lots = lots[2:]
+        if (time.perf_counter() - debut) * len(lots) <= _BUDGET_SEQUENTIEL_S:
+            for lot in lots:
+                _analyser_lot(lot)
+            return
         from concurrent.futures import ProcessPoolExecutor
 
-        lots = [candidats[i : i + 8] for i in range(0, len(candidats), 8)]
         with ProcessPoolExecutor(max_workers=workers) as pool:
             taches = [pool.submit(_analyser_lot, lot) for lot in lots]
             # Démarrer un processus est long sous Windows : au lieu d'attendre, celui-ci
@@ -918,12 +932,9 @@ def _pannes_item(item, diagnostic=None):
     return pannes, flags, analyse, texte
 
 
-def _est_a_reparer(item, pannes, flags, historique=False):
-    if not est_telephone(item):
-        return False
+def _est_a_reparer(item, pannes, flags):
+    """Le type et le statut historique sont déjà vérifiés par _fiche_depuis_item."""
     statut = str(item.get("statut") or "").strip().lower()
-    if statut in STATUTS_HISTORIQUE and not historique:
-        return False
     if pannes:
         return True
     if flags:
@@ -1299,13 +1310,15 @@ def _fiche_depuis_item(
     diagnostic=None,
     historique=False,
     couts_reels=None,
+    telephone_confirme=False,
 ):
     if not isinstance(item, dict):
         return None
     statut_brut = str(item.get("statut") or "").strip().lower()
     if statut_brut in STATUTS_HISTORIQUE and not historique:
         return None
-    if diagnostic is None and not est_telephone(item):
+    telephone = telephone_confirme or est_telephone(item)
+    if diagnostic is None and not telephone:
         return None
     pannes, flags, analyse, texte = _pannes_item(item, diagnostic)
     modele = detecter_modele_item(item)
@@ -1313,7 +1326,7 @@ def _fiche_depuis_item(
     # Un donneur de pièces (ou un probable donneur à vérifier) a sa place dans la
     # liste même sans panne chiffrable ; les autres fiches sont inchangées.
     if (
-        not _est_a_reparer(item, pannes, flags, historique=historique)
+        not (telephone and _est_a_reparer(item, pannes, flags))
         and donneur["classe"] not in ("donneur", "a_verifier")
     ):
         return None
@@ -1667,15 +1680,14 @@ def collecter_opportunites(root, cfg=None, query=None):
     inventaire = _charger_inventaire(root) if filtres["source"] in ("tout", "stock") else []
     events = _charger_events(root) if filtres["source"] in ("tout", "annonces") else []
     flux = _charger_flux(root) if filtres["source"] in ("tout", "annonces") else []
-    # Ni la RAM ni les vendus masqués n'auront de fiche : leur lecture serait perdue.
-    _prechauffer_analyses(
-        [
-            item
-            for item in [*inventaire, *events, *flux]
-            if (filtres["historique"] or str(item.get("statut") or "").strip().lower() not in STATUTS_HISTORIQUE)
-            and est_telephone(item)
-        ]
-    )
+    # Les annonces n'ont pas de diagnostic d'atelier. On vérifie leur type une
+    # seule fois, en gardant la priorité des événements sur le journal du flux.
+    annonces = [item for item in [*events, *flux] if est_telephone(item)]
+    stock_eligible = [item for item in inventaire if est_telephone(item)]
+    _prechauffer_analyses([
+        item for item in [*stock_eligible, *annonces]
+        if filtres["historique"] or str(item.get("statut") or "").strip().lower() not in STATUTS_HISTORIQUE
+    ])
 
     if filtres["source"] in ("tout", "stock"):
         for item in inventaire:
@@ -1729,26 +1741,14 @@ def collecter_opportunites(root, cfg=None, query=None):
                 )
 
     if filtres["source"] in ("tout", "annonces"):
-        for item in events:
+        for item in annonces:
             if _url_deja_retenue(item):
                 continue
             _ajouter(
                 _fiche_depuis_item(
                     item,
                     source="annonces",
-                    taux=taux,
-                    stock_index=stock_index,
-                    historique=filtres["historique"],
-                    couts_reels=couts_reels,
-                )
-            )
-        for item in flux:
-            if _url_deja_retenue(item):
-                continue
-            _ajouter(
-                _fiche_depuis_item(
-                    item,
-                    source="annonces",
+                    telephone_confirme=True,
                     taux=taux,
                     stock_index=stock_index,
                     historique=filtres["historique"],
