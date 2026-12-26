@@ -326,13 +326,16 @@ async function refresh() {
     $('statusbar').className = 'statusbar ok';
     $('env-dot').className = 'dot ok';
     $('env-txt').textContent = head.dry ? 'En ligne · simulation' : 'En ligne · assistance';
+    if (!FLUX.alertesReglees) {
+      $('flux-notif').checked = !!head.notify && window.Notification?.permission === 'granted';
+    }
     if (!head.rows) head.rows = S.state.rows;
     const fresh = head.rows.filter(x => x.id > S.last && x.latest && !x.motif);
     if (S.last !== null && fresh.length) {
       const msg = fresh.length + ' nouvelle(s) fiche(s) ou modification(s) · ' + fresh[0].titre;
       fresh.forEach(x => S.freshIds.add(x.id));
       toast(msg, 9000);
-      if (head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
+      if (S.view !== 'cockpit' && $('flux-notif').checked && head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
     }
     S.last = head.rows[0] ? head.rows[0].id : 0;
     const key = [head.token, S.before, S.archive, head.dry].join('/');
@@ -695,12 +698,59 @@ for (const s of STATUTS) {
 $('s-statut').onchange = () => loadView(true);
 if ($('s-reparer')) $('s-reparer').onchange = () => loadView(true);
 let dragId = null;
+function afficherRotation(r) {
+  S.argus = r?.argus || [];
+  const lignes = r?.bilan || [];
+  const afficher = (v, unite) => v == null ? '—' : num(v) + unite;
+  const montant = v => v == null ? '—' : euro(v);
+  $('rotation').replaceChildren(...lignes.map(x => h('tr', {},
+    [x.niche.toUpperCase(), euro(x.stock), x.ventes, afficher(x.delai, ' j'),
+     afficher(x.roi, ' %'), montant(x.prix), montant(x.marge)].map(v => el('td', v)))));
+  $('dormants').textContent = r?.dormants.length ? 'En stock depuis 30 jours ou plus · ' +
+    r.dormants.map(x => x.titre + ' (' + x.jours + ' j)').join(' · ') : '';
+  const fonds = $('fonds');
+  fonds.oninput = () => {
+    const capital = euros(fonds.value);
+    const stock = lignes.reduce((a, x) => a + x.stock, 0);
+    const gains = lignes.reduce((a, x) => a + x.resultat, 0);
+    $('liquidites').textContent = r ? 'Immobilisé ' + euro(stock) + ' · Disponible estimé ' +
+      (capital != null && capital >= 0 ? euro(Math.round(capital * 100) + gains - stock) : '—') : 'Rotation indisponible';
+  };
+  fonds.oninput();
+}
+
+function outilsAnnonce(titre, niche, prix, marge, source, defauts = []) {
+  const sortie = h('div');
+  const generer = plateforme => {
+    const nom = titre.trim().replace(/\s+/g, ' ');
+    const objet = nom.toLowerCase().includes(niche) ? nom : niche.toUpperCase() + ' ' + nom;
+    const etat = niche === 'iphone' ? 'Batterie, écran et Face ID : [tests à indiquer].' :
+      'Format, capacité et fréquence : [à préciser].';
+    const texte = [objet.slice(0, 80), '', 'Je vends ' + objet + '.', etat,
+      defauts.length ? 'Points à vérifier avant vente : ' + defauts.join(', ') + '.' : 'État et défauts : [à compléter].',
+      plateforme === 'Vinted' ? 'Écrivez-moi sur Vinted pour toute question.' :
+        'Contact via la messagerie Leboncoin. Remise ou livraison à convenir.'].join('\n');
+    const champ = h('textarea', { rows: 7, 'aria-label': 'Brouillon ' + plateforme });
+    champ.value = texte;
+    sortie.replaceChildren(h('label', { class: 'field' }, plateforme + ' · À relire avant publication', champ),
+      h('button', { type: 'button', class: 'btn sm', text: 'Copier le texte', on: { click: async () => {
+        try { await navigator.clipboard.writeText(champ.value); toast('Texte copié'); }
+        catch { champ.select(); toast('Utilise Ctrl+C'); }
+      } } }));
+  };
+  return h('div', {}, h('p', { class: 'muted', text: prix > 0 ?
+    source + ' · ' + euro(prix) + ' · Marge estimée ' + (Number.isFinite(marge) ? signe(marge) : '—') : 'Prix à vérifier' }),
+    ['Vinted', 'Leboncoin'].map(p => h('button', { type: 'button', class: 'btn ghost sm',
+      text: 'Brouillon ' + p, on: { click: () => generer(p) } })), sortie);
+}
+
 async function loadStock() {
-  let [rows, o, kan, rp, sc, rh] = await settle([
+  let [rows, o, kan, rp, sc, rh, rotation] = await settle([
     api('api/crm/inventaire' + ($('s-statut').value ? '?statut=' + $('s-statut').value : '')),
     api('api/crm/overview'), api('api/stock/kanban'), api('api/stock/repricing'),
-    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire')
+    api('api/colis/suivi' + (SC.filtre === 'actifs' ? '?actifs=1' : '')), api('api/rentabilite/horaire'), api('api/crm/rotation')
   ], 'stock');
+  afficherRotation(rotation);
   renderRentabilite(rh);
   const veille = renderVeilleStock(rp);
   renderSuiviColis(sc, rows || S.inventaire);
@@ -961,6 +1011,12 @@ function apercuDeal() {
   const reel = euros(f.elements.prix_revente_reel_cts.value);
   const rev = reel !== null && !isNaN(reel) ? reel : v('prix_revente_estime_cts');
   const marge = rev - cout;
+  const titre = f.elements.titre.value.trim(), niche = f.elements.niche.value;
+  const ref = S.argus?.find(x => x.niche === niche && x.titre === titre.toLowerCase().replace(/\s+/g, ' '));
+  const prix = ref?.prix ?? Math.round(v('prix_revente_estime_cts') * 100);
+  $('annonce-stock').replaceChildren();
+  if (titre) $('annonce-stock').append(outilsAnnonce(titre, niche, prix, prix - Math.round(cout * 100),
+    ref ? 'Argus · ' + ref.nombre + ' vente(s) de même titre' : 'Estimation saisie'));
   $('deal-preview').replaceChildren('Coût total ', h('b', { text: eur(cout) }), h('br'), 'Marge ', h('b', { class: tone(marge), text: signeE(marge) }), cout ? ' · ROI ' + pct(marge / cout * 100) : '');
 }
 $('deal-form').addEventListener('input', apercuDeal);
@@ -987,7 +1043,45 @@ $('deal-form').onsubmit = async e => {
 /* =====================================================================
    Studio revente
    ===================================================================== */
+function centimesOffre(v) {
+  if (!/^\d{1,6}([.,]\d{1,2})?$/.test(v.trim())) throw Error('Montant invalide');
+  const [unites, decimales = ''] = v.trim().split(/[.,]/);
+  return Number(unites) * 100 + Number(decimales.padEnd(2, '0'));
+}
+async function suivreOffres(demande) {
+  try {
+    const r = await api('api/crm/offres', demande);
+    const liste = $('offre-liste'), choix = liste.value;
+    liste.replaceChildren(...r.annonces.map(a => h('option', { value: String(a.id), text: a.titre + ' · ' + euro(a.prix) })));
+    if (r.annonces.some(a => String(a.id) === choix)) liste.value = choix;
+    $('offre-form').hidden = !r.annonces.length;
+    $('offre-suivi').replaceChildren(r.annonces.length ? '' : el('p', 'Aucune nouvelle annonce admissible avec vendeur identifié.'),
+      ...r.offres.map(x => h('article', { class: 'card' },
+        h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.titre }),
+        el('p', x.etat + ' · Plafond ' + euro(x.plafond) + (x.contre ? ' · Contre-offre ' + euro(x.contre) : '')),
+        el('p', x.message),
+        x.suites.map(etat => h('button', { type: 'button', class: 'btn ghost sm', text: 'Marquer · ' + etat,
+          on: { click: () => {
+            const d = { id: x.id, annonce: x.annonce, version: x.version, empreinte: x.empreinte, etat };
+            if (etat === 'contre-offre') {
+              const prix = prompt('Montant de la contre-offre en euros');
+              if (prix === null) return;
+              try { d.contre = centimesOffre(prix); } catch (e) { return toast(e.message); }
+            }
+            suivreOffres(d);
+          } } })))));
+  } catch (e) { toast(e.message); }
+}
+$('offre-form').onsubmit = e => {
+  e.preventDefault();
+  const d = { id: Number($('offre-liste').value), etat: 'préparée' };
+  try { for (const [k,v] of new FormData(e.target)) d[k] = centimesOffre(v); }
+  catch (err) { return toast(err.message); }
+  suivreOffres(d);
+};
+
 async function loadRevente() {
+  suivreOffres();
   const [deals, brouillons, ia, cal] = await settle([api('api/crm/inventaire'), api('api/revente/brouillons'), api('api/ia/statut'), api('api/revente/calendrier')], 'revente');
   renderCalendrier(cal);
   if (deals) {
@@ -1339,6 +1433,8 @@ function simulerReparation() {
           h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) }))
         )
       ];
+      blocs.push(outilsAnnonce(r.modele, 'iphone', Math.round(r.prix_revente_eur * 100),
+        r.benefice_net_eur == null ? null : Math.round(r.benefice_net_eur * 100), 'Simulation après cotisations', r.pannes_libelles));
       if (r.a_eviter) blocs.push(h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }));
       blocs.push(h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f }))));
       out.replaceChildren(...blocs);
@@ -2259,6 +2355,13 @@ async function loadNiches() {
    ===================================================================== */
 async function loadSysteme(force) {
   const [o, s, alertes, sec] = await settle([api('api/crm/overview'), api('api/systeme/sante'), api('api/crm/alertes'), api('api/securite/vinted')], 'alertes');
+  const profils = $('sys-profils');
+  try {
+    const lignes = await api('api/crm/profils');
+    profils.hidden = !lignes.length;
+    profils.replaceChildren(el('h2', 'Profils · quotas du jour'), ...lignes.map(x =>
+      el('p', x.nom + ' · ' + x.sante + ' · ' + x.utilise + ' / ' + x.quota)));
+  } catch { profils.hidden = false; profils.textContent = 'Profils indisponibles'; }
   renderSecuriteSysteme(sec);
   // Vue live (5 s) : la liste des backups recalcule chaque SHA-256, on la relit au plus toutes les 60 s.
   if (force || Date.now() - GARDE.at > 60000) chargerGarde().catch(() => {});
@@ -2513,7 +2616,7 @@ $('next').onclick = () => { S.before = S.state.rows.at(-1).id; refresh(); };
 $('close').onclick = () => $('dialog').close();
 $('import-open').onclick = () => { $('in').querySelector('output').textContent = ''; $('import-dialog').showModal(); };
 $('import-close').onclick = () => $('import-dialog').close();
-$('notify').onclick = async () => { toast(window.Notification ? 'Permission Edge · ' + await Notification.requestPermission() : 'Notifications non prises en charge'); };
+$('notify').onclick = () => $('flux-notif').click();
 $('stop').onclick = async () => {
   try {
     await api('stop', {});
@@ -2734,7 +2837,7 @@ function creerCarteFlux(a, estNouveau) {
   }
 
   const badgesTop = h('div', { class: 'flux-badges-top' });
-  badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : 'DDR5' }));
+  badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : a.niche === 'ddr4' ? 'DDR4' : 'DDR5' }));
   if (a.score_affaire) {
     const cls = a.score_affaire === 'EXCELLENTE' ? 'ok' : (a.score_affaire === 'BONNE' ? 'info' : 'neutral');
     badgesTop.append(h('span', { class: 'badge ' + cls, text: a.score_affaire }));
@@ -2867,22 +2970,27 @@ function afficherFluxComplet() {
   majCompteurFlux();
 }
 
-async function chargerFluxDelta(reinitialiser) {
-  if (S.stopped || FLUX.enCours) return;
-  if (S.view !== 'cockpit' && !reinitialiser) return;
-  FLUX.enCours = true;
-  const t0 = performance.now();
-  try {
-    const depuis = reinitialiser ? 0 : FLUX.dernierId;
-    const qs = 'api/flux/annonces?depuis_id=' + encodeURIComponent(String(depuis))
-      + '&niche=' + encodeURIComponent(FLUX.niche)
-      + '&limit=40&admissibles=' + (FLUX.admissibles ? '1' : '0');
-    const data = await api(qs);
-    if (S.stopped || !data || !data.ok) return;
-    const dt = Math.max(1, Math.round(performance.now() - t0));
+let contexteSon;
+function alerterFlux(lignes) {
+  const titre = lignes.length === 1 ? lignes[0].titre : lignes.length + ' nouvelles annonces';
+  if ($('flux-notif').checked && window.Notification?.permission === 'granted') {
+    try { new Notification('Flux CRM', { body: titre, tag: 'flux-crm' }); }
+    catch { $('flux-notif').checked = false; toast('Notifications indisponibles'); }
+  }
+  if ($('flux-son').checked && contexteSon?.state === 'running') {
+    const onde = contexteSon.createOscillator(), gain = contexteSon.createGain();
+    gain.gain.value = 0.05;
+    gain.gain.exponentialRampToValueAtTime(0.001, contexteSon.currentTime + 0.16);
+    onde.connect(gain).connect(contexteSon.destination);
+    onde.start();
+    onde.stop(contexteSon.currentTime + 0.17);
+  }
+}
+
+function afficherDelta(data, reinitialiser) {
     const lat = $('flux-latence');
     if (lat) {
-      const txt = data.mode_pause ? 'Flux en pause' : 'Flux direct · 1 s';
+      const txt = data.mode_pause ? 'Flux en pause' : (FLUX.source ? 'Direct SSE' : 'Secours · 1 s');
       if (lat.textContent !== txt) lat.textContent = txt;
       const cls = data.mode_pause ? 'badge warn' : 'badge info';
       if (lat.className !== cls) lat.className = cls;
@@ -2902,6 +3010,7 @@ async function chargerFluxDelta(reinitialiser) {
     const nouvelles = recues.filter(x => !FLUX.vu.has(x.id));
     if (!nouvelles.length) return; // Zéro mutation DOM si rien de neuf !
 
+    if (!data.mode_pause) alerterFlux(nouvelles);
     const box = $('flux-live-cards');
     if (!box) return;
     if (!FLUX.items.length) box.replaceChildren();
@@ -2918,10 +3027,53 @@ async function chargerFluxDelta(reinitialiser) {
       if (box.lastElementChild) box.lastElementChild.remove();
     }
     majCompteurFlux();
-  } catch (e) {
-    // Silencieux en cas de PC occupé ; reconnexion automatique au prochain tick.
+}
+
+function fermerFlux() {
+  FLUX.source?.close();
+  FLUX.source = null;
+  FLUX.generation = (FLUX.generation || 0) + 1;
+  FLUX.enCours = false;
+}
+
+async function chargerFluxDelta(reinitialiser) {
+  if (reinitialiser) {
+    fermerFlux();
+    FLUX.initialise = false;
+    FLUX.dernierId = 0;
+    FLUX.reprise = 0;
+  }
+  if (S.stopped || S.view !== 'cockpit') {
+    if (FLUX.source || FLUX.enCours) fermerFlux();
+    return;
+  }
+  if (FLUX.source || FLUX.enCours) return;
+  const generation = FLUX.generation;
+  const qs = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche,
+    limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
+  if (window.EventSource && Date.now() >= (FLUX.reprise || 0)) {
+    const source = FLUX.source = new EventSource('api/flux/direct' + qs);
+    source.onmessage = e => {
+      if (source === FLUX.source && !S.stopped && S.view === 'cockpit')
+        afficherDelta(JSON.parse(e.data), false);
+    };
+    source.onerror = () => {
+      if (source !== FLUX.source) return;
+      fermerFlux();
+      FLUX.reprise = Date.now() + 15000;
+      chargerFluxDelta(false);
+    };
+    return;
+  }
+  FLUX.enCours = true;
+  try {
+    const data = await api('api/flux/annonces' + qs);
+    if (generation === FLUX.generation && !S.stopped && S.view === 'cockpit' && data?.ok)
+      afficherDelta(data, false);
+  } catch {
+    if (generation === FLUX.generation) $('flux-latence').textContent = 'Reconnexion…';
   } finally {
-    FLUX.enCours = false;
+    if (generation === FLUX.generation) FLUX.enCours = false;
   }
 }
 
@@ -2937,6 +3089,7 @@ async function chargerReglagesCrm() {
     $('reg-format-ram').value = r.format_ram || 'tous';
     const niches = Array.isArray(r.niches_actives) ? r.niches_actives : ['ddr5'];
     $('reg-niche-iphone').checked = niches.includes('iphone');
+    $('reg-niche-ddr4').checked = niches.includes('ddr4');
     $('reg-niche-ddr5').checked = niches.includes('ddr5');
     $('reg-autocop').checked = !!r.autocop;
     $('reg-pause').checked = !!r.pause;
@@ -2948,8 +3101,32 @@ async function chargerReglagesCrm() {
   } catch (e) { /* ignore */ }
 }
 
+function initAlertesFlux() {
+  $('flux-son').onchange = async function () {
+    if (!this.checked) return;
+    try {
+      contexteSon ??= new AudioContext();
+      await contexteSon.resume();
+    } catch { this.checked = false; toast('Son indisponible'); }
+  };
+  $('flux-notif').onchange = async function () {
+    // Une préférence explicite remplace les anciennes alertes globales du tableau.
+    FLUX.alertesReglees = true;
+    if (!this.checked) { toast('Notifications désactivées'); return; }
+    try {
+      if (await Notification.requestPermission() === 'granted') {
+        if (this.checked) toast('Notifications du flux activées');
+        return;
+      }
+    } catch {}
+    this.checked = false;
+    toast('Notifications non autorisées');
+  };
+  window.addEventListener('pagehide', fermerFlux);
+}
+
 function initFluxEtReglages() {
-  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5')];
+  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5'), $('flux-f-ddr4')];
   boutons.forEach(btn => {
     if (!btn) return;
     btn.onclick = () => {
@@ -2975,6 +3152,7 @@ function initFluxEtReglages() {
       const saveBtn = $('reg-save');
       const niches = [];
       if ($('reg-niche-iphone').checked) niches.push('iphone');
+      if ($('reg-niche-ddr4').checked) niches.push('ddr4');
       if ($('reg-niche-ddr5').checked) niches.push('ddr5');
       if (!niches.length) {
         msg.textContent = 'Sélectionne au moins une niche.';
@@ -3015,6 +3193,7 @@ function initFluxEtReglages() {
   setInterval(() => chargerFluxDelta(false), 1000);
 }
 
+initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
 })();

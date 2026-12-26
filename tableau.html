@@ -118,7 +118,10 @@
           <button type="button" class="flux-pill is-phone on" data-niche="iphone" id="flux-f-iphone">Téléphones (iPhone)</button>
           <button type="button" class="flux-pill" data-niche="tous" id="flux-f-tous">Tous</button>
           <button type="button" class="flux-pill" data-niche="ddr5" id="flux-f-ddr5">DDR5</button>
+          <button type="button" class="flux-pill" data-niche="ddr4" id="flux-f-ddr4">DDR4</button>
           <label class="check flux-adm"><input type="checkbox" id="flux-f-admissibles"> Admissibles uniquement</label>
+          <label class="check"><input type="checkbox" id="flux-son"> Son</label>
+          <label class="check"><input type="checkbox" id="flux-notif"> Notifications</label>
           <span class="muted flux-count" id="flux-compteur"></span>
         </div>
         <div id="flux-live-cards" class="flux-grid" aria-live="polite"></div>
@@ -154,6 +157,7 @@
               <div class="reg-checks">
                 <label class="check"><input type="checkbox" id="reg-niche-iphone"> iPhone</label>
                 <label class="check"><input type="checkbox" id="reg-niche-ddr5" checked> DDR5</label>
+                <label class="check"><input type="checkbox" id="reg-niche-ddr4"> DDR4</label>
               </div>
             </div>
           </div>
@@ -232,6 +236,15 @@
     <span class="muted hint">Glisse une carte d'une colonne à l'autre pour changer son statut.</span>
   </div>
   <div class="kpis" id="pnl"></div>
+  <section class="card">
+    <div class="card-head"><h2>Rotation et argus · tout le stock</h2>
+      <label class="field inline"><span>Capital de départ (€)</span><input id="fonds" inputmode="decimal" placeholder="À renseigner"></label>
+    </div>
+    <p id="liquidites"></p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Niche</th><th>Immobilisé</th><th>Ventes</th><th>Délai moyen</th><th>ROI/jour</th><th>Prix médian</th><th>Marge médiane</th></tr></thead><tbody id="rotation"></tbody></table></div>
+    <p class="muted">Depuis l’entrée au CRM. ROI moyen par vente datée, sur un jour minimum. Marges après achat, frais Vinted et réparation, hors fiscalité. Disponible estimé hors retraits et apports.</p>
+    <p class="warn" id="dormants"></p>
+  </section>
   <div class="veille-stock" id="stock-veille" hidden>
     <div class="card" id="colis-card" hidden><div class="card-head"><div class="card-title"><svg class="ico warn-ico"><use href="#i-alert"/></svg><h2>Colis en retard</h2><span class="muted" id="colis-sub"></span></div><span class="badge warn" id="colis-count"></span></div><div id="colis"></div></div>
     <div class="card" id="reprice-card" hidden><div class="card-head"><div class="card-title"><h2>Baisses de prix conseillées</h2><span class="muted" id="reprice-sub"></span></div><span class="badge neutral">jamais appliquées seules</span></div><div id="reprice"></div></div>
@@ -263,6 +276,20 @@
 <!-- ============ STUDIO ============ -->
 <section class="view" id="view-revente" data-title="Studio Revente" hidden>
   <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</span><span class="badge neutral" id="ia-statut"></span></div>
+  <div class="card">
+    <h2>Offres Leboncoin</h2>
+    <p class="muted">Suivi manuel. Aucun envoi automatique. Une proposition par vendeur sur 24 h, dix au total sur cette période.</p>
+    <form id="offre-form">
+      <label class="field"><span>Annonce disponible</span><select id="offre-liste" required></select></label>
+      <div class="form-grid three">
+        <label class="field"><span>Revente (€)</span><input name="revente" required inputmode="decimal"></label>
+        <label class="field"><span>Frais et pièces (€)</span><input name="frais" required inputmode="decimal"></label>
+        <label class="field"><span>Marge cible (€)</span><input name="marge" required inputmode="decimal"></label>
+      </div>
+      <button class="btn primary" type="submit">Préparer l’offre</button>
+    </form>
+    <div id="offre-suivi"></div>
+  </div>
   <div class="card" id="chatgpt-gratuit-carte">
     <div class="card-head"><div class="card-title"><h2>ChatGPT gratuit</h2><span class="muted">négociation et génération d'annonces, sans clé API</span></div></div>
     <p class="muted" id="chatgpt-gratuit-aide">Active ChatGPT gratuit si tu n'as plus de tokens payants. Une connexion manuelle unique dans le profil Edge-ChatGPT suffit. Captcha ou limite : tu les gères toi-même, le texte local prend le relais.</p>
@@ -556,6 +583,7 @@
 <!-- ============ ALERTES ============ -->
 <section class="view" id="view-alertes" data-title="Santé &amp; alertes" hidden>
   <div class="banner" id="sec-banner" hidden><svg class="ico"><use href="#i-shield"/></svg><span id="sec-banner-txt"></span></div>
+  <div class="card" hidden id="sys-profils"></div>
   <div class="kpis" id="sys-kpis"></div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Quota &amp; cadence anti-ban</h2><span class="muted" id="sys-sec-jour"></span></div></div><div id="sys-securite"></div></div>
@@ -640,7 +668,7 @@
       <input type="hidden" name="id">
       <div class="form-grid">
         <label class="field span-2"><span>Titre</span><input name="titre" required maxlength="250"></label>
-        <label class="field"><span>Niche</span><select name="niche"><option>ddr5</option><option>iphone</option></select></label>
+        <label class="field"><span>Niche</span><select name="niche"><option>ddr5</option><option>ddr4</option><option>iphone</option></select></label>
         <label class="field"><span>Statut</span><select name="statut"></select></label>
         <label class="field"><span>URL de la fiche</span><input name="url" maxlength="200"></label>
         <label class="field"><span>Vendeur</span><input name="vendeur" maxlength="80"></label>
@@ -652,6 +680,7 @@
         <label class="field"><span>Revente estimée (€)</span><input name="prix_revente_estime_cts" inputmode="decimal" data-euros value="0"></label>
         <label class="field"><span>Revente réelle (€)</span><input name="prix_revente_reel_cts" inputmode="decimal" data-euros></label>
         <div class="deal-preview" id="deal-preview"></div>
+        <div class="span-2" id="annonce-stock"></div>
       </div>
       <label class="field"><span>Notes</span><textarea name="notes" maxlength="2000" rows="2"></textarea></label>
     </div>

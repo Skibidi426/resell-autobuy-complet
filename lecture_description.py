@@ -26,7 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 
 LOG = logging.getLogger("autobuy.lecture")
-NICHES = ("iphone", "ddr5")
+NICHES = ("iphone", "ddr5", "ddr4")
 GROS_FILTRE = Path(__file__).resolve().parent / "sources" / "chasseur-iphone" / "analyse.py"
 EXTRAIT_MAX = 90
 TEXTE_MAX = 6000
@@ -224,7 +224,7 @@ _REFUS_IPHONE = tuple((nom, re.compile(motif)) for nom, motif in (
 _REFUS_RAM = tuple((nom, re.compile(motif)) for nom, motif in (
     ("ce n'est pas de la vraie RAM", r"\bfactice\b|\bfausse? (?:ram|barrette|memoire)|\bdummy\b|\bdecorati\w*|\b(?:autocollants?|stickers?|boite|emballage|dissipateurs?|radiateurs?|coque) (?:seule?s?|vides?|uniquement)\b|\brgb uniquement\b"),
     ("ce n'est pas de la vraie RAM", r"\b(?:boites?|emballages?|blisters?) (?:seule?s?|vides?)\b|^(?:lot de )?(?:stickers?|autocollants?)\b|\bprovenance inconnue\b"),
-    ("mauvais type de RAM", r"\bddr ?[1-4]\b(?! (?:non|pas))|\bregistered\b|\brdimm\b|\blrdimm\b|\becc\b(?= (?:reg|serveur|server))"),
+    ("mauvais type de RAM", r"\bregistered\b|\brdimm\b|\blrdimm\b|\becc\b(?= (?:reg|serveur|server))"),
     ("vient d'une machine en panne", r"\b(?:pc|ordinateur|portable|machine|tour) (?:\w+ ){0,3}(?:en panne|hs|mort|qui (?:ne |s'))"),
     ("prix à l'unité", r"\b\d+ ?(?:€|euros?|e|eur) (?:la|l'|par|chaque|chacune?|piece|l'une)\b|\bpiece$"),
     ("incomplet", r"\ben single\b|\bperdue?s?\b|\bil manque\b|\bdepareill\w*"),
@@ -396,7 +396,9 @@ def lire(titre, description="", niche="iphone", filet=True):
     ``filet=False`` saute les notes « À lire » du gros filtre : le verdict
     refus / les défauts restent ceux du diagnostic, seuls les doutes baissent.
     """
-    niche = "ddr5" if str(niche or "").strip().lower() == "ddr5" else "iphone"
+    niche = str(niche or "").strip().lower()
+    if niche not in NICHES:
+        niche = "iphone"
     return copy.deepcopy(
         _lire(str(titre or ""), str(description or ""), niche, bool(filet))
     )
@@ -422,7 +424,11 @@ def _lire(titre, description, niche, filet=True):
         if _premier(_PAS_A_VENDRE, phrase.strip(" :-*")):
             noter(refus, "pas à vendre", phrase.strip())
     for morceau, sauf in _morceaux(texte):
-        organe = _organes_cites(morceau, niche)
+        organe = _organes_cites(morceau, "ddr5" if niche == "ddr4" else niche)
+        if niche != "iphone":
+            autres = r"\bddr[ -]?[1235]\b" if niche == "ddr4" else r"\bddr[ -]?[1-4]\b"
+            if _premier(re.compile(autres + r"(?! (?:non|pas))"), morceau):
+                noter(refus, "mauvais type de RAM", morceau, organe or ["autre_panne"])
         inconnu = organe or ["autre_panne"]
         avant, avant_doutes = len(refus), len(doutes)
         for nom, motif in _REFUS:
@@ -477,7 +483,7 @@ def _lire(titre, description, niche, filet=True):
                 if note.startswith(("À lire", "⚠", "L'annonce parle d'un dommage")):
                     noter(doutes, "à lire", note)
     a_lire = list(dict.fromkeys(a_lire))
-    if niche == "ddr5":
+    if niche != "iphone":
         for passage in a_lire:
             noter(doutes, "phrase à vérifier", passage)
     if not preuves:

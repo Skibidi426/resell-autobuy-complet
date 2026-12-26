@@ -163,6 +163,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _flux_direct(self):
+        """Un instantané puis les changements, sans transaction ouverte entre deux lectures."""
+        from flux_crm import payload_flux_annonces
+
+        s = self.server
+        filtres = self._qs()
+        donnees = payload_flux_annonces(s.root, s.cfg, filtres)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.end_headers()
+        precedent = None
+        self.connection.settimeout(5)
+        try:
+            while True:
+                etat = donnees["dernier_id"], donnees["mode_pause"]
+                if etat != precedent:
+                    trame = f"data: {json.dumps(donnees)}\n\n"
+                    precedent = etat
+                    filtres["depuis_id"] = etat[0]
+                else:
+                    trame = ": veille\n\n"
+                self.wfile.write(trame.encode())
+                self.wfile.flush()
+                time.sleep(1)
+                donnees = payload_flux_annonces(s.root, s.cfg, filtres)
+        except (ConnectionError, TimeoutError):
+            return
+
     def dispatch(self):
         s = self.server
         if self.headers.get("Host") != s.origin[7:]:
@@ -185,6 +215,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({}, 404)
                 cible, mime = trouve
                 return self.reply(cible.read_bytes(), content_type=mime)
+            if chemin == "/api/flux/direct":
+                if self.headers.get("Origin", s.origin) != s.origin:
+                    return self.reply({}, 403)
+                return self._flux_direct()
             if chemin == "/api/flux/annonces":
                 from flux_crm import payload_flux_annonces
 
@@ -397,6 +431,10 @@ class Handler(BaseHTTPRequestHandler):
 
         s = self.server
         q = self._qs()
+        if chemin == "/api/crm/rotation":
+            from rotation_crm import rotation
+
+            return self.reply(rotation(crm.lister_inventaire(s.root)))
         if chemin == "/api/crm/overview":
             return self.reply(crm.overview(s.root, s.cfg))
         if chemin == "/api/crm/reglages":
@@ -417,8 +455,16 @@ class Handler(BaseHTTPRequestHandler):
             )
         if chemin == "/api/crm/niches":
             return self.reply(lister(s.cfg))
+        if chemin == "/api/crm/offres":
+            from offres_leboncoin import suivi
+
+            return self.reply(suivi(s.root))
         if chemin == "/api/crm/alertes":
             return self.reply(crm.lister_alertes(s.root))
+        if chemin == "/api/crm/profils":
+            from profils_crm import bilan
+
+            return self.reply(bilan(s.root, s.cfg))
         if chemin == "/api/crm/export.csv":
             body = crm.export_csv(s.root).encode("utf-8")
             return self.reply(body, content_type="text/csv; charset=utf-8")
@@ -428,6 +474,10 @@ class Handler(BaseHTTPRequestHandler):
         import crm
 
         s = self.server
+        if chemin == "/api/crm/offres" and self.command == "POST":
+            from offres_leboncoin import suivi
+
+            return self.reply(suivi(s.root, data))
         if chemin == "/api/crm/reglages" and self.command == "POST":
             from flux_crm import enregistrer_reglages_crm
 

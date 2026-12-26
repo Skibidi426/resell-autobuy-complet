@@ -151,11 +151,11 @@ def valider(mises_a_jour):
     if "niches_actives" in mises_a_jour:
         brut_n = mises_a_jour["niches_actives"]
         if not isinstance(brut_n, list) or not brut_n:
-            raise ValueError("niches_actives doit contenir au moins ddr5 ou iphone")
+            raise ValueError("niches_actives doit contenir au moins une niche")
         propres_n = []
         for x in brut_n:
             n = str(x).strip().lower()
-            if n not in ("ddr5", "iphone"):
+            if n not in ("ddr5", "iphone", "ddr4"):
                 raise ValueError("niche inconnue : " + n)
             if n not in propres_n:
                 propres_n.append(n)

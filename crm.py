@@ -25,7 +25,7 @@ STATUTS = (
     "vendu",
     "annule",
 )
-NICHES_OK = {"ddr5", "iphone"}
+NICHES_OK = {"ddr5", "iphone", "ddr4"}
 
 
 def _maintenant():
