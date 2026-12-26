@@ -910,6 +910,12 @@ def enregistrer_commandes(client, owner_getter, root_getter, cfg_getter=None, gu
     except Exception:
         pass
     try:
+        from controle_terrain import enregistrer_commande_terrain
+
+        enregistrer_commande_terrain(client, owner_getter, root_getter, cfg_getter, guild)
+    except Exception:
+        pass
+    try:
         from assistant_nego import enregistrer_commande_nego
 
         enregistrer_commande_nego(client, owner_getter, root_getter, cfg_getter, guild)

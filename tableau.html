@@ -93,6 +93,7 @@
     <span class="sync" id="sync" title="Dernière synchronisation"></span>
     <button type="button" class="btn ghost icon-only" id="theme" title="Basculer le thème" aria-label="Basculer le thème"><svg class="ico theme-sun"><use href="#i-sun"/></svg><svg class="ico theme-moon"><use href="#i-moon"/></svg></button>
     <button type="button" class="btn ghost icon-only" id="notify" title="Notifications Edge" aria-label="Notifications Edge"><svg class="ico"><use href="#i-bell"/></svg></button>
+    <button type="button" class="btn" id="terrain-ouvrir" title="Contrôler un iPhone en main propre et recalculer le prix sur place">Mode Terrain</button>
     <button type="button" class="btn danger" id="stop"><svg class="ico"><use href="#i-power"/></svg>Arrêt d'urgence</button>
   </div>
 </header>
@@ -368,6 +369,25 @@
 
 <!-- ============ RÉPARATION ============ -->
 <section class="view" id="view-reparation" data-title="Réparation" hidden>
+  <div class="card terrain" id="mode-terrain">
+    <div class="card-head"><div class="card-title"><h2>Mode Terrain (Main propre)</h2><span class="muted">contrôle en 60 s avant de payer, puis prix recalculé sur place</span></div><span class="badge neutral" id="mt-badge">Prêt</span></div>
+    <div class="banner" id="mt-erreur" role="alert" hidden></div>
+    <form id="mt-form" autocomplete="off">
+      <div class="form-grid three">
+        <label class="field"><span>Modèle</span><select id="mt-modele" name="modele"></select></label>
+        <label class="field"><span>Prix convenu (€)</span><input id="mt-prix" name="prix" inputmode="decimal" placeholder="120" required></label>
+        <label class="field"><span>IMEI (facultatif)</span><input id="mt-imei" name="imei" inputmode="numeric" maxlength="20" placeholder="15 chiffres, *#06#"></label>
+      </div>
+      <div class="mt-groupes">
+        <fieldset class="mt-groupe mt-stop"><legend>Contrôles STOP (coche si échec)</legend><div id="mt-bloquants"></div></fieldset>
+        <fieldset class="mt-groupe"><legend>Pannes déjà prévues</legend><div id="mt-prevues"></div></fieldset>
+        <fieldset class="mt-groupe"><legend>Défauts découverts sur place</legend><div id="mt-decouverts"></div></fieldset>
+      </div>
+      <div class="actions"><button type="submit" class="btn primary" id="mt-calculer">Vérifier sur place</button><span class="muted hint">Calcul seulement : aucun achat, aucun message envoyé.</span></div>
+    </form>
+    <div id="mt-resultat" class="mt-resultat" aria-live="polite" hidden></div>
+    <details class="mt-checklist" id="mt-checklist"><summary>Checklist 60 secondes</summary><div id="mt-checklist-corps"></div></details>
+  </div>
   <div class="card flush" id="at-card">
     <div class="card-head pad"><div class="card-title"><h2>Atelier</h2><span class="muted" id="at-sub">téléphones achetés, de la commande des pièces à la vente</span></div><button type="button" class="btn sm" id="at-ajouter"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un téléphone</button></div>
     <div id="at-alertes" hidden></div>

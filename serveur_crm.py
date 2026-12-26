@@ -1212,6 +1212,14 @@ def _routes_post(handler, chemin, data):
     if chemin.startswith("/api/nego/"):
         handler.reply({}, 404)
         return True
+    if chemin == "/api/terrain/verifier":
+        from controle_terrain import payload_verifier
+
+        handler.reply(payload_verifier(data, root=handler.server.root))
+        return True
+    if chemin.startswith("/api/terrain/"):
+        handler.reply({"error": "Route inconnue"}, 404)
+        return True
     if chemin != "/api/argus/backtest":
         return False
     import argus_vinted
