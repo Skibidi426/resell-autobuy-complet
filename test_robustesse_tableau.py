@@ -136,6 +136,7 @@ class ReponseLente(Base):
             try:
                 page = nav.new_page()
                 page.goto(self.httpd.origin, timeout=OUVERTURE_MS)
+                page.locator(".flux-raw-details > summary").click(timeout=45000)
                 page.locator("#list article").wait_for(timeout=OUVERTURE_MS)
                 self.assertEqual(suivi["empilees"], 0, "la première demande a été abandonnée puis relancée")
                 self.assertIn("Searcher local actif", page.inner_text("#status"))
@@ -151,6 +152,7 @@ class ReponseLente(Base):
                 page = nav.new_page()
                 page.set_default_timeout(10000)
                 page.goto(self.httpd.origin, timeout=OUVERTURE_MS)
+                page.locator(".flux-raw-details > summary").click(timeout=45000)
                 page.click("#list article button", timeout=OUVERTURE_MS)
                 page.fill("#verify [name=titre]", "déjà saisi")
                 retard = dict(actif=True, vus=0)

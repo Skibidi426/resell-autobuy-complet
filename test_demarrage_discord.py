@@ -44,8 +44,8 @@ class Erreurs(logging.Handler):
         self.lignes.append(ligne.getMessage())
 
 
-def tableau_sans_navigateur(root, cfg, ouvrir, pret):
-    assistant_ram.serve(root, cfg, False, pret)
+def tableau_sans_navigateur(root, cfg, ouvrir, pret, moteur=None, file_achat=None):
+    assistant_ram.serve(root, cfg, False, pret, moteur, file_achat)
 
 
 def port_libre():
