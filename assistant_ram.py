@@ -143,6 +143,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, obj, code=200, content_type=None, entetes=None):
+        # Refus avant lecture du corps (403, 413...) : drainer le corps, borne, avant de repondre.
+        from serveur_crm import drainer_corps_borne
+
+        drainer_corps_borne(self)
         html = isinstance(obj, bytes)
         body = obj if html else json.dumps(obj).encode()
         self.send_response(code)
@@ -372,6 +376,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= limite:
                 return self.reply({}, 413)
             d = json.loads(self.rfile.read(size))
+            self._corps_lu = True
             if not isinstance(d, dict):
                 raise ValueError()
         if chemin == "/stop":
@@ -450,11 +455,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
         if chemin == "/api/crm/inventaire":
-            return self.reply(
-                crm.lister_inventaire(
-                    s.root, niche=q.get("niche"), statut=q.get("statut"), q=q.get("q")
-                )
+            deals = crm.lister_inventaire(
+                s.root, niche=q.get("niche"), statut=q.get("statut"), q=q.get("q")
             )
+            # Recherche par IMEI : ?imei=490154203237518 (espaces et tirets tolérés).
+            imei = "".join(c for c in str(q.get("imei") or "") if c not in " -")
+            if imei:
+                deals = [d for d in deals if imei in str(d.get("imei") or "")]
+            return self.reply(deals)
         if chemin == "/api/crm/niches":
             return self.reply(lister(s.cfg))
         if chemin == "/api/crm/offres":
@@ -473,6 +481,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({}, 404)
 
     def _crm_write(self, chemin, data):
+        import crm
+
+        s = self.server
+        try:
+            return self._crm_write_route(chemin, data)
+        except ValueError as exc:
+            code = getattr(exc, "code_http", None)
+            if code is None:
+                raise
+            return self.reply({"error": str(exc)[:160]}, code)
+
+    def _crm_write_route(self, chemin, data):
         import crm
 
         s = self.server
@@ -664,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.dispatch()
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as e:
-            self.reply({"error": str(e)[:120] or "Valeurs incorrectes"}, 400)
+            self.reply({"error": str(e)[:120] or "Valeurs incorrectes"}, getattr(e, "code_http", None) or 400)
         except (ConnectionError, TimeoutError):
             logging.warning("Client déconnecté")
         except Exception:

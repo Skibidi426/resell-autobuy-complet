@@ -758,6 +758,12 @@ async function loadStock() {
   S.inventaire = rows;
   const filtreReparer = $('s-reparer') && $('s-reparer').checked;
   if (filtreReparer) rows = rows.filter(estTelephoneAReparer);
+  const recherche = $('s-q') ? $('s-q').value.trim().toLowerCase() : '';
+  if (recherche) {
+    const compact = recherche.replace(/[\s-]/g, '');
+    rows = rows.filter(r => [r.titre, r.vendeur, r.notes].some(v => String(v || '').toLowerCase().includes(recherche))
+      || (compact && /^\d+$/.test(compact) && String(r.imei || '').includes(compact)));
+  }
   if (!$('s-statut').value) $('nav-stock').textContent = S.inventaire.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length || '';
   const actifs = rows.filter(r => r.statut !== 'vendu' && r.statut !== 'annule').length;
   const investi = filtreReparer ? rows.reduce((a, r) => a + (r.cout_total_cts || 0), 0) : (o && o.investi_cts);
@@ -991,12 +997,14 @@ $('colis-form').onsubmit = async e => {
   } catch (err) { out.textContent = err.message; out.className = 'bad'; }
 };
 
+let DEAL_EDITE = null;
 const CTS_FIELDS = ['prix_achat_cts', 'frais_vinted_cts', 'cout_reparation_cts', 'prix_revente_estime_cts', 'prix_revente_reel_cts'];
 function ouvrirDeal(x) {
   const f = $('deal-form'); f.reset();
   f.querySelector('output').textContent = '';
   $('deal-title').textContent = x ? 'Modifier le deal' : 'Nouveau deal';
-  if (x) for (const k of ['id', 'titre', 'niche', 'statut', 'url', 'vendeur', 'notes']) if (f.elements[k]) f.elements[k].value = x[k] ?? '';
+  if (x) for (const k of ['id', 'titre', 'niche', 'statut', 'url', 'vendeur', 'notes', 'imei', 'plateforme_vente']) if (f.elements[k]) f.elements[k].value = x[k] ?? '';
+  DEAL_EDITE = x || null;
   for (const k of CTS_FIELDS) {
     const v = x ? x[k] : (k === 'prix_revente_reel_cts' ? null : 0);
     f.elements[k].value = v === null || v === undefined ? '' : String((v / 100).toFixed(2)).replace('.', ',');
@@ -1020,6 +1028,24 @@ function apercuDeal() {
   $('deal-preview').replaceChildren('Coût total ', h('b', { text: eur(cout) }), h('br'), 'Marge ', h('b', { class: tone(marge), text: signeE(marge) }), cout ? ' · ROI ' + pct(marge / cout * 100) : '');
 }
 $('deal-form').addEventListener('input', apercuDeal);
+if ($('s-q')) $('s-q').addEventListener('input', () => { if (S.view === 'stock') loadView(true); });
+if ($('at-identite')) $('at-identite').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = f.querySelector('output'), t = AT.tel;
+  if (!t) return;
+  out.textContent = '';
+  try {
+    const r = await api('api/crm/inventaire/' + t.id, {
+      imei: f.elements.imei.value, plateforme_vente: f.elements.plateforme_vente.value,
+      version: Number(t.version) || 0,
+    }, 'PATCH');
+    f.elements.imei.value = r.imei || '';
+    out.className = 'ok';
+    out.textContent = 'Enregistré';
+    toast('IMEI et plateforme de vente enregistrés');
+    loadView(true);
+  } catch (err) { out.className = 'bad'; out.textContent = err.message; }
+};
 $('add-deal').onclick = () => ouvrirDeal(null);
 $('deal-close').onclick = $('deal-x').onclick = () => $('deal-modal').close();
 $('deal-form').onsubmit = async e => {
@@ -1033,7 +1059,11 @@ $('deal-form').onsubmit = async e => {
     d[k] = Math.round(n * 100);
   }
   try {
-    if (d.id) await api('api/crm/inventaire/' + d.id, d, 'PATCH'); else await api('api/crm/inventaire', d);
+    if (d.id) {
+      // Écriture contrôlée : version lue à l'ouverture, refus 409 si la fiche a changé entre-temps.
+      if (DEAL_EDITE && String(DEAL_EDITE.id) === String(d.id) && DEAL_EDITE.version !== null && DEAL_EDITE.version !== undefined) d.version = Number(DEAL_EDITE.version) || 0;
+      await api('api/crm/inventaire/' + d.id, d, 'PATCH');
+    } else await api('api/crm/inventaire', d);
     $('deal-modal').close();
     toast(d.id ? 'Deal mis à jour' : 'Deal ajouté');
     loadView(true);
@@ -1906,6 +1936,12 @@ $('at-alerte-forcer').onclick = async () => {
 };
 function ouvrirAtelier(t, pan) {
   AT.tel = t;
+  const ident = $('at-identite');
+  if (ident) {
+    ident.elements.imei.value = t.imei || '';
+    ident.elements.plateforme_vente.value = t.plateforme_vente || '';
+    ident.querySelector('output').textContent = '';
+  }
   dessinerPieces();
   dessinerQc();
   const mesure = t.qc.points.batterie;
@@ -3648,6 +3684,12 @@ function creerCarteFlux(a, estNouveau) {
   if (a.donneur_pieces) {
     metrics.append(h('span', { class: 'badge info', text: 'Donneur pièces' }));
   }
+  const cash = a.tresorerie;
+  if (cash && cash.budget_prochain_achat_cts !== undefined && cash.budget_prochain_achat_cts !== null) {
+    metrics.append(cash.financable
+      ? h('span', { class: 'badge ok', text: 'Finançable cash libre (budget ' + formaterCentimes(cash.budget_prochain_achat_cts) + ')' })
+      : h('span', { class: 'badge warn', text: 'Dépasse ton cash libre (manque ' + formaterCentimes(cash.manque_cts || 0) + ')' }));
+  }
   if (a.niche === 'iphone' && a.exclu_reparation) {
     badgesTop.append(h('span', { class: 'badge bad', text: 'Exclu' }));
   } else if (a.niche === 'iphone' && a.est_pepite_reparation) {
@@ -4010,6 +4052,14 @@ function negoLigne(label, valeur, cls) {
   return h('div', { class: 'nego-stat' }, h('span', { class: 'muted', text: label }), h('b', { class: cls || '', text: valeur }));
 }
 
+/** Badge « Finançable cash libre » : offre d'ouverture comparée au budget du prochain achat. */
+function badgeCashLibre(t) {
+  if (!t || t.budget_prochain_achat_cts === null || t.budget_prochain_achat_cts === undefined) return null;
+  if (t.offre_ouverture_cts === null || t.offre_ouverture_cts === undefined) return null;
+  if (t.financable_offre) return badge('Finançable cash libre (budget ' + formaterCentimes(t.budget_prochain_achat_cts) + ')', 'ok');
+  return badge('Dépasse ton cash libre (manque ' + formaterCentimes(t.manque_offre_cts || 0) + ')', 'warn');
+}
+
 function rendreNego(plan) {
   const corps = $('nego-corps');
   const sortie = $('nego-sortie');
@@ -4056,6 +4106,8 @@ function rendreNego(plan) {
     enfants.push(h('div', { class: 'nego-msg' },
       h('div', { class: 'nego-msg-head' }, h('b', { text: msg.libelle }), copierBtn), zone));
   });
+  const badgeCash = badgeCashLibre(plan.tresorerie);
+  if (badgeCash) enfants.splice(1, 0, h('div', { class: 'nego-cash' }, badgeCash));
   enfants.push(h('p', { class: 'muted', text: "Préparation locale : copie le message et envoie-le toi-même depuis Vinted ou Leboncoin." }));
   corps.replaceChildren(...enfants);
 }
