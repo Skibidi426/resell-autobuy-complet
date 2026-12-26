@@ -1132,7 +1132,8 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .pepites-card { margin-bottom: 16px; }
 .pepites-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pepite { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md, 10px); background: var(--surface); }
-.pepite.hors-cash { opacity: 0.85; }
+/* Hors cash : bordure pointillée plutôt qu'opacité, qui faisait passer les badges sous 4,5:1. */
+.pepite.hors-cash { border-style: dashed; }
 .pepite-main { min-width: 0; display: grid; gap: 6px; }
 .pepite-badges, .pepite-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pepite-actions { flex-shrink: 0; }
@@ -1222,3 +1223,9 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .mt-cl li { font-size: 13px; padding: 2px 0; }
 html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06); }
 @media (max-width: 760px) { .mt-groupes, .mt-chiffres { grid-template-columns: 1fr; } .mt-verdict { font-size: 20px; } }
+
+/* Téléphone : le bouton « Mode Terrain » (boucle nuit 12) poussait « Arrêt d'urgence » hors de l'écran 390 px. */
+@media (max-width: 480px) {
+  .top-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; padding: 4px 0; }
+  .topbar { height: auto; min-height: 52px; }
+}
