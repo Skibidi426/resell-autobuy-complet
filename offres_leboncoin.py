@@ -85,6 +85,8 @@ def suivi(root, demande=None):
                 db.execute("INSERT INTO offres VALUES (?,?,?,?)",
                            (a["annonce"], a["vendeur"], maintenant, json.dumps(preparer(a, demande))))
             else:
+                if type(demande.get("version")) is not int:
+                    raise ValueError("Version invalide")
                 cle = str(demande.get("annonce"))
                 ligne = db.execute("SELECT contenu FROM offres WHERE annonce=?", (cle,)).fetchone()
                 if not ligne or empreinte(ligne[0]) != demande.get("empreinte"):
