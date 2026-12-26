@@ -30,8 +30,9 @@ Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
 et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
 Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
 suit le même schéma. L'atelier (`/api/reparations/atelier`, `…/annonce`, POST `…/etape`,
-`…/piece`, `…/piece/supprimer`, `…/piece/recue`, `…/qc`) est traité par `atelier_crm`, les
-tarifs de pièces (`/api/reparations/fournisseurs`, POST `…/enregistrer`, `…/supprimer`)
+`…/piece`, `…/piece/supprimer`, `…/piece/recue`, `…/piece/garantie`, `…/piece/sav`, `…/qc`)
+est traité par `atelier_crm` ; les tarifs, fiches et paniers des fournisseurs
+(`/api/reparations/fournisseurs`, `…/panier`, POST `…/enregistrer`, `…/supprimer`, `…/fiche`)
 par `fournisseurs_pieces`.
 """
 from __future__ import annotations
@@ -889,7 +890,7 @@ def _routes_get(handler, chemin):
     if chemin.startswith("/api/reparations/fournisseurs"):
         from fournisseurs_pieces import route_get
 
-        payload = route_get(chemin, racine)
+        payload = route_get(chemin, racine, handler.server.cfg, q)
         handler.reply(payload or {}, 200 if payload else 404)
         return True
     if chemin.startswith("/api/reparations/"):

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -10,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import crm
+import reparation_crm
 from assistant_ram import Handler, Serveur
 from couts_reparation import cout_pieces
 from fiscalite_resell import TAUX_COTISATIONS, enregistrer_taux_urssaf
@@ -772,6 +775,101 @@ class ExactitudeEtPerformance(unittest.TestCase):
         self.assertEqual(encore["opportunites"], payload["opportunites"])
         self.assertLess(chaud, 1.0, f"réponse chaude trop lente: {chaud:.3f}s")
         self.assertFalse(any("DDR5" in (x.get("titre") or "") for x in payload["opportunites"]))
+
+
+class ModeleJamaisDansLesNotes(unittest.TestCase):
+    """Le modèle, la capacité et le tri téléphone / DDR5 viennent du titre et de la description."""
+
+    ECHANGE = "échangé contre un iPhone 12 64 Go"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        vider_cache_analyse()
+        self.addCleanup(vider_cache_analyse)
+
+    def fiches(self):
+        return collecter_opportunites(self.root, cfg={"taux_urssaf": 0.0}, query={"source": "stock"})["opportunites"]
+
+    def test_modele(self):
+        for item, attendu in (
+            (dict(titre="iPhone SE", notes=self.ECHANGE), ""),
+            (dict(titre="iPhone", notes="iPhone 13 128 Go"), ""),
+            (dict(titre="iPhone", raison="règle iPhone 13 sous 200 €"), ""),
+            (dict(titre="iPhone 11", notes=self.ECHANGE), "iPhone 11"),
+            (dict(titre="iPhone", description="iPhone 13 Pro 128 Go"), "iPhone 13 Pro"),
+            (dict(titre="Écran cassé", modele="iPhone 14"), "iPhone 14"),
+        ):
+            with self.subTest(item=item):
+                self.assertEqual(reparation_crm.detecter_modele_item(dict(item, niche="iphone")), attendu)
+                analyse = reparation_crm._analyse_crm(dict(item, niche="iphone"))
+                if "modele" not in item:
+                    self.assertEqual(analyse["modele"], attendu)
+
+    def test_tri_telephone_ddr5(self):
+        for item, telephone in (
+            (dict(niche="iphone", titre="iPhone SE", notes="payé avec la vente de la DDR5"), True),
+            (dict(niche="ddr5", titre="iPhone 12", notes="barrette DDR5 du même vendeur"), True),
+            (dict(niche="ddr5", titre="Kit Corsair 32 Go 6000", notes="payé avec la vente iPhone 12"), False),
+            (dict(niche="ddr5", titre="Kit Corsair 32 Go DDR5", notes=self.ECHANGE), False),
+        ):
+            with self.subTest(item=item):
+                self.assertIs(reparation_crm.est_telephone(item), telephone)
+                self.assertIs(reparation_crm.est_ddr5(item), not telephone)
+
+    def test_cache_ne_melange_pas_description_et_notes(self):
+        publique = dict(titre="iPhone", description="iPhone 12 64 Go", prix_euros=50)
+        privee = dict(titre="iPhone", notes="iPhone 12 64 Go", prix_euros=50)
+        for ordre in ((publique, privee), (privee, publique)):
+            vider_cache_analyse()
+            lus = {id(x): reparation_crm._analyse_crm(x) for x in ordre}
+            self.assertEqual((lus[id(publique)]["modele"], lus[id(publique)]["stockage_go"]), ("iPhone 12", 64))
+            self.assertEqual((lus[id(privee)]["modele"], lus[id(privee)]["stockage_go"]), ("", 0))
+
+    def test_capacite_et_cote(self):
+        for notes in ("", "acheté avec un iPhone 13 256 Go"):
+            _deal(self.root, titre="iPhone 12 écran cassé", notes=notes, prix_revente_estime_cts=0, statut="en_reparation")
+        fiches = self.fiches()
+        self.assertEqual([(f["modele"], f["stockage_go"]) for f in fiches], [("iPhone 12", 0)] * 2)
+        self.assertEqual(len({(f["prix_revente_eur"], f["cote_marche_eur"]) for f in fiches}), 1)
+
+    def test_modele_hors_grille_absent_des_reparations_chiffrees(self):
+        _deal(self.root, titre="iPhone SE écran cassé", notes=self.ECHANGE, statut="en_reparation")
+        self.assertEqual(self.fiches(), [])
+
+    def test_simulateur(self):
+        base = dict(modele="iPhone 12", defauts=["ecran_casse"], prix_achat=50)
+        sans, avec = payload_simuler(base), payload_simuler(dict(base, notes="échange iPhone 13 256 Go"))
+        self.assertEqual(avec["prix_revente_eur"], sans["prix_revente_eur"])
+        public = payload_simuler(dict(base, titre="iPhone 12 256 Go"))
+        self.assertGreater(public["prix_revente_eur"], sans["prix_revente_eur"])
+
+    def test_pannes_et_icloud_toujours_lus_dans_les_notes(self):
+        _deal(self.root, titre="iPhone 13 128 Go", notes="Écran cassé, bloqué iCloud", statut="recu")
+        fiche = self.fiches()[0]
+        self.assertIn("ecran_casse", fiche["pannes"])
+        self.assertTrue(fiche["a_eviter"])
+
+    @unittest.skipUnless(shutil.which("node"), "node absent")
+    def test_filtre_du_tableau(self):
+        script = r"""
+const src = require('fs').readFileSync(process.argv[1], 'utf8');
+const sansAccent = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+eval(src.slice(src.indexOf('function detecterModeleTelephone'), src.indexOf('function queryReparation')));
+const cas = JSON.parse(process.argv[2]);
+console.log(JSON.stringify(cas.map(x => [detecterModeleTelephone(x), Boolean(estTelephoneAReparer(x))])));
+"""
+        cas = [
+            dict(titre="iPhone SE écran cassé", niche="iphone", notes=self.ECHANGE),
+            dict(titre="Kit 32 Go", notes="iPhone 12 écran cassé"),
+            dict(titre="iPhone 12", notes="écran cassé, payé avec la ddr5"),
+        ]
+        js = Path(reparation_crm.__file__).with_name("static") / "app.js"
+        r = subprocess.run([shutil.which("node"), "-e", script, str(js), json.dumps(cas)],
+                           capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [["", True], ["", False], ["iphone 12", True]])
 
 
 if __name__ == "__main__":

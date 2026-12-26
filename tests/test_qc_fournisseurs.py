@@ -103,7 +103,8 @@ class Migration(Base):
         inventaire, piece = self.sql("SELECT * FROM inventaire"), self.sql("SELECT * FROM pieces_posees")[0]
         self.assertEqual(self.tel(7)["pieces"][0]["recue_le"], None)
         self.assertEqual(self.sql("SELECT * FROM inventaire"), inventaire)
-        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece + (None,)])
+        # Réception, garantie, état SAV, date et motif de panne, remboursement : vides.
+        self.assertEqual(self.sql("SELECT * FROM pieces_posees"), [piece + (None,) * 6])
 
     def test_rejouable_et_sans_ecriture_une_fois_faite(self):
         self.deal()
@@ -627,7 +628,7 @@ class ApiFournisseurs(Requetes):
         code, r = self.req("POST", "/fournisseurs/enregistrer", {**self.BON, **marque, "prix_cts": 7500})
         self.assertEqual((code, r["tarif"]["prix_cts"]), (200, 7500))
         code, p = self.req("GET", "/fournisseurs")
-        self.assertEqual((code, len(p["tarifs"]), len(p["types"])), (200, 1, 6))
+        self.assertEqual((code, len(p["tarifs"]), len(p["types"])), (200, 1, 7))
         self.assertIn("script-src 'self';", self.csp)
         marque = {k: p["tarifs"][0][k] for k in marque}
         self.assertEqual(self.req("POST", "/fournisseurs/supprimer", marque)[0], 200)

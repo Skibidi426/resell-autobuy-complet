@@ -1259,18 +1259,19 @@ const RP = { source: 'tout', pannes: new Set(['ecran_casse']), pret: false };
 const MENTION_URSSAF_ZERO = 'Marge avant URSSAF (taux à 0 % — à configurer)';
 function mentionUrssaf(taux, sinon) { return Number(taux || 0) <= 0 ? MENTION_URSSAF_ZERO : sinon; }
 const RISQUE_TONE = { faible: 'ok', moyen: 'warn', eleve: 'bad' };
+/* Comme le serveur : ni les notes privées ni la raison d'une décision ne disent quel téléphone c'est. */
 function detecterModeleTelephone(x) {
-  if (!x) return '';
-  const champs = [x.modele, x.modele_iphone, x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' ');
-  const texte = sansAccent(champs);
-  const m = texte.match(/\bi\s*phone\s*(11|12|13|14|15)\s*(pro\s*max|pro|plus|mini)?\b/);
+  const m = texteIdentite(x).match(/\bi\s*phone\s*(11|12|13|14|15)\s*(pro\s*max|pro|plus|mini)?\b/);
   return m ? m[0] : '';
+}
+function texteIdentite(x) {
+  return x ? sansAccent([x.modele, x.modele_iphone, x.titre, x.description].filter(Boolean).join(' ')) : '';
 }
 function estTelephoneAReparer(x) {
   if (!x) return false;
   const niche = String(x.niche || '').toLowerCase();
   const texte = sansAccent([x.modele, x.modele_iphone, x.titre, x.notes, x.description, x.raison].filter(Boolean).join(' '));
-  if (niche === 'ddr5' || niche === 'ram' || niche === 'ram_ddr5' || (/\bddr\s*5\b|\bram\b/.test(texte) && !detecterModeleTelephone(x) && niche !== 'iphone')) return false;
+  if (niche === 'ddr5' || niche === 'ram' || niche === 'ram_ddr5' || (/\bddr\s*5\b|\bram\b/.test(texteIdentite(x)) && !detecterModeleTelephone(x) && niche !== 'iphone')) return false;
   const tel = niche === 'iphone' || Boolean(detecterModeleTelephone(x));
   if (!tel) return false;
   if (x.statut === 'vendu' || x.statut === 'annule') return false;
@@ -1298,7 +1299,7 @@ function queryReparation() {
 async function loadReparation() {
   // L'atelier s'affiche dès qu'il est lu, sans attendre l'analyse des annonces.
   const [data] = await settle([
-    api('api/reparations/opportunites?' + queryReparation()), api('api/reparations/atelier').then(renderAtelier)
+    api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier()
   ], 'reparation');
   if (!data) return;
   renderReparation(data);
@@ -1328,7 +1329,6 @@ function renderReparation(p) {
   const tb = $('rp-table').querySelector('tbody');
   const rows = p.opportunites || [];
   renderDonneurs(rows);
-  renderCommandes(p.pieces_a_commander || {});
   if (!rows.length) { emptyRow(tb, 9, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.'); return; }
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null, badgeDonneur(x)),
@@ -1385,8 +1385,6 @@ function renderCommandes(liste) {
   const tb = $('rp-commandes') && $('rp-commandes').querySelector('tbody');
   if (!tb) return;
   const lignes = liste.lignes || [];
-  const sub = $('rp-commandes-sub');
-  if (sub) sub.textContent = (liste.nb_a_commander || 0) + ' pièce(s) à commander · total ' + eur(liste.cout_total_eur || 0);
   if (!lignes.length) { emptyRow(tb, 7, 'Aucune pièce à commander pour les téléphones achetés.'); return; }
   tb.replaceChildren(...lignes.map(l => h('tr', {},
     h('td', { class: 'title', text: l.modele || '—' }),
@@ -1398,6 +1396,93 @@ function renderCommandes(liste) {
     h('td', { class: 'num', text: l.cout_total_eur == null ? '—' : eur(l.cout_total_eur) })
   )));
 }
+/* Panier par fournisseur (/api/reparations/fournisseurs/panier) : calculé par le serveur, rien n'est commandé. */
+const PN = { mode: 'prix', choix: new Map(), lecture: 0 }; // choix : « modèle|pièce » → tarif imposé
+const clePanier = l => l.modele + '|' + l.piece;
+async function chargerPanier() {
+  const n = ++PN.lecture, q = new URLSearchParams({ mode: PN.mode });
+  if (PN.choix.size) q.set('choix', [...PN.choix.values()].join(','));
+  let p;
+  try { p = await api('api/reparations/fournisseurs/panier?' + q); }
+  catch (err) {
+    if (n === PN.lecture) $('rp-panier').replaceChildren(empty('Panier illisible : ' + err.message));
+    return;
+  }
+  if (n !== PN.lecture) return; // une lecture plus récente est en route
+  for (const [cle, id] of PN.choix) if (!p.choix.includes(id)) PN.choix.delete(cle);
+  renderPanier(p);
+}
+function choixTarif(l) {
+  const s = h('select', { 'aria-label': 'Tarif pour ' + l.libelle + ' ' + l.modele, on: { change: () => {
+    if (s.value) PN.choix.set(clePanier(l), Number(s.value)); else PN.choix.delete(clePanier(l));
+    chargerPanier();
+  } } },
+  h('option', { value: '', text: l.tarif_id ? 'Recommandé' : 'Choisir un tarif' }),
+  l.options.map(o => h('option', { value: String(o.id), text: o.fournisseur + ' · ' + o.libelle + ' ' + o.qualite_libelle + ' · ' + euro(o.prix_cts) + ' · ' + num(o.delai_jours) + ' j' })));
+  s.value = l.impose ? String(l.tarif_id) : '';
+  return s;
+}
+function messagePort(p) {
+  if (!p.port_connu) return 'Port non renseigné : prix comptés comme livrés.';
+  if (p.manque_franco_cts) return 'Il manque ' + euro(p.manque_franco_cts) + ' pour économiser ' + euro(p.port_cts) + ' de port (offert dès ' + euro(p.franco_cts) + ').';
+  if (p.franco_cts && !p.port_cts && p.frais_port_cts) return 'Port offert : seuil de ' + euro(p.franco_cts) + ' atteint.';
+  return p.franco_cts || !p.frais_port_cts ? '' : 'Ce fournisseur n’offre jamais le port.';
+}
+function cartePanier(p) {
+  const texte = h('textarea', { rows: String(Math.min(12, p.lignes.length + 6)), readOnly: true, 'aria-label': 'Commande ' + p.nom, text: p.texte });
+  const detail = h('details', {}, h('summary', { text: 'Voir le texte' }), texte);
+  return h('section', { class: 'pn', dataset: { fournisseur: p.cle } },
+    h('div', { class: 'pn-tete' },
+      h('strong', { text: p.nom }),
+      h('small', { class: 'muted', text: num(p.nb_pieces) + ' pièce(s) · ' + num(p.delai_jours) + ' j ' + (p.delai_observe ? 'observés' : 'annoncés') }),
+      h('button', { type: 'button', class: 'btn primary sm', dataset: { action: 'copier' }, on: { click: () => {
+        detail.open = true; // le champ doit être visible si la copie se rabat sur la sélection
+        copierChamp(texte, 'Commande ' + p.nom + ' copiée');
+      } } }, icon('copy'), 'Copier la commande')),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Modèle', 'Pièce', 'Quantité', 'Prix', 'Total', 'Tarif retenu'].map((t, i) => h('th', { class: i > 1 && i < 5 ? 'num' : '', text: t })))),
+      h('tbody', {}, p.lignes.map(l => h('tr', {},
+        h('td', { class: 'title', text: l.modele }),
+        h('td', {}, l.libelle, h('small', { class: 'muted', text: ' ' + l.qualite_libelle }), l.port_a_verifier ? h('div', {}, badge('Prix à revérifier hors port', 'warn')) : null),
+        h('td', { class: 'num', text: num(l.quantite) }),
+        h('td', { class: 'num', text: euro(l.prix_cts) }),
+        h('td', { class: 'num', text: euro(l.total_cts) }),
+        h('td', {}, choixTarif(l))))))),
+    h('p', { class: 'pn-total' },
+      h('span', { text: 'Pièces ' + euro(p.sous_total_cts) }),
+      h('span', { text: p.port_connu ? (p.port_cts || !p.frais_port_cts ? 'Port ' + euro(p.port_cts) : 'Port offert') : 'Port inclus' }),
+      h('b', { text: 'Total ' + euro(p.total_cts) })),
+    h('p', { class: p.manque_franco_cts ? 'pn-franco' : 'muted', text: messagePort(p) }),
+    detail);
+}
+function renderPanier(p) {
+  renderCommandes(p.pieces_a_commander);
+  $('rp-commandes-sub').textContent = p.nb_pieces
+    ? num(p.nb_pieces) + ' pièce(s) · ' + euro(p.total_cts) + ' dont ' + euro(p.port_cts) + ' de port' + (p.sans_tarif.length ? ', hors pièces sans tarif' : '') + (p.exact ? '' : ' · bonne répartition, pas forcément la meilleure')
+    : 'rien à commander pour les téléphones achetés';
+  $('rp-panier').replaceChildren(...p.paniers.map(cartePanier),
+    p.sans_tarif.length ? h('section', { class: 'pn', dataset: { sansTarif: '' } },
+      h('div', { class: 'pn-tete' }, h('strong', { text: 'Sans tarif' }), h('small', { class: 'muted', text: 'à ajouter au carnet des fournisseurs, ou à choisir parmi les variantes' })),
+      h('ul', { class: 'at-carnet' }, p.sans_tarif.map(l => h('li', {},
+        h('div', {}, h('b', { text: l.quantite + ' × ' + l.libelle + ' ' + l.modele }), h('small', { class: 'muted', text: l.estimation_cts === null ? 'prix inconnu' : 'environ ' + euro(l.estimation_cts) })),
+        l.options.length ? choixTarif(l) : null,
+        h('button', { type: 'button', class: 'btn sm', text: 'Ajouter un tarif', on: { click: () => preparerTarif(l) } }))))) : '',
+    p.nb_pieces ? '' : empty('Aucune pièce à commander pour les téléphones achetés.'));
+}
+/** Ouvre le carnet des fournisseurs avec le modèle et la pièce déjà choisis. */
+async function preparerTarif(l) {
+  await chargerTarifs();
+  modifierTarif(null);
+  $('at-fournisseurs').open = true;
+  $('at-tf-modele').value = l.modele;
+  $('at-tf-type').value = l.piece === 'ecran_lcd' ? 'ecran_incell' : l.piece;
+  $('at-tf-form').elements.fournisseur.focus();
+}
+document.querySelectorAll('#rp-panier-mode button').forEach(b => b.onclick = () => {
+  PN.mode = b.dataset.mode;
+  document.querySelectorAll('#rp-panier-mode button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+  chargerPanier();
+});
 function preparerSimulateur(p) {
   const sel = $('rp-sim-modele');
   if (!sel.options.length) {
@@ -1465,9 +1550,12 @@ if ($('rp-sim-revente')) $('rp-sim-revente').oninput = simulerReparation;
 const AT = {
   data: null, tel: null, annonce: null, site: 'vinted', occupe: false,
   tarifs: [], tarif: null, // carnet des fournisseurs, tarif en cours de modification
+  fournisseurs: [], fiche: null, // port et garantie par fournisseur, fiche en cours de modification
+  suivi: null, tousVendus: false, // id de la pièce suivie dans le volet
   ecrits: new Map(), // id → dernière fiche écrite ici : une lecture partie avant ne la remplace pas
   qcAttente: new Map(), qcVol: null, qcEnvoi: null // coches rapides : à envoyer, en cours d'envoi, envoi en cours
 };
+const urlAtelier = () => 'api/reparations/atelier' + (AT.tousVendus ? '?vendus=tous' : '');
 const libelleAt = (liste, cle) => (((AT.data || {})[liste] || []).find(x => x.cle === cle) || {}).libelle || cle;
 const VENTE_AT = { reelle: 'vente réelle', estimee: 'vente estimée', cote: 'vente estimée, cote prudente', manquante: 'prix de vente à saisir' };
 function etapeSuivante(t) {
@@ -1497,6 +1585,7 @@ function ligneAtelier(t) {
       h('strong', { text: t.titre }),
       t.bloque ? h('span', { class: 'badge bad' }, icon('alert'), 'Bloqué depuis ' + t.jours + ' j') : null,
       badgeQc(t),
+      t.modele ? null : h('span', { class: 'badge warn', dataset: { modele: 'inconnu' }, title: 'Sans modèle reconnu : ni cote, ni pièces à commander. Les notes ne sont pas lues.', text: 'Modèle à préciser dans le titre' }),
       h('small', { class: 'muted', text: '#' + t.id + ' · étape ' + ilya(t.depuis) })),
     h('ol', { class: 'at-etapes' }, AT.data.etapes.map((e, i) => h('li', {
       class: i < rang ? 'fait' : i === rang ? 'ici' : '', 'aria-current': i === rang ? 'step' : null, text: e.libelle }))),
@@ -1521,9 +1610,29 @@ function renderAtelier(p) {
     (p.nb_bloques ? ' · ' + num(p.nb_bloques) + ' bloqué(s) depuis plus de 7 jours' : '');
   $('at-liste').replaceChildren(...(p.telephones.length ? p.telephones.map(ligneAtelier)
     : [empty('Aucun téléphone acheté pour l’instant. Ajoute le premier pour suivre ses pièces et sa marge.')]));
-  for (const [id, liste] of [['at-type', p.types], ['at-piece-etat', p.etats]]) {
+  $('at-vendus').hidden = !p.nb_vendus_masques && !AT.tousVendus;
+  $('at-vendus').textContent = AT.tousVendus ? 'Masquer les anciens vendus' : 'Voir ' + num(p.nb_vendus_masques) + ' autre(s) vendu(s)';
+  renderSav(p);
+  for (const [id, liste] of [['at-type', p.types], ['at-piece-etat', p.etats], ['at-suivi-motif', p.motifs_panne]]) {
     if (!$(id).options.length) $(id).append(...liste.map(x => h('option', { value: x.cle, text: x.libelle })));
   }
+}
+$('at-vendus').onclick = () => { AT.tousVendus = !AT.tousVendus; loadView(true); };
+function texteGarantie(p) {
+  const j = p.garantie_restante;
+  if (j === null) return p.garantie_jours === null ? 'garantie non renseignée' : 'garantie sans date de départ';
+  return j > 0 ? 'garantie : ' + j + ' j restants' : j === 0 ? 'dernier jour de garantie' : 'garantie finie depuis ' + -j + ' j';
+}
+/** Pièces en panne ou renvoyées, vendus compris : celles que le fournisseur doit encore rembourser d'abord. */
+function renderSav(p) {
+  $('at-sav').hidden = !p.sav.length;
+  $('at-sav').replaceChildren(
+    h('h3', {}, 'Pièces en panne', p.nb_remboursables ? badge(num(p.nb_remboursables) + ' à renvoyer sous garantie · ' + euro(p.remboursable_cts), 'bad') : null),
+    h('ul', { class: 'at-carnet' }, p.sav.map(l => h('li', { dataset: { sav: String(l.piece_id) } },
+      h('div', {}, h('b', { text: libelleAt('types', l.type) + ' · ' + l.titre }),
+        h('small', { class: 'muted', text: [l.fournisseur, libelleAt('motifs_panne', l.panne_motif), 'panne le ' + jourFr(l.panne_le), euro(l.cout_cts)].filter(Boolean).join(' · ') })),
+      badge(l.etat_sav === 'rma_envoye' ? 'Renvoyée, remboursement attendu' : texteGarantie(l), l.remboursable ? 'bad' : l.etat_sav === 'rma_envoye' ? 'info' : 'neutral'),
+      h('button', { type: 'button', class: 'btn sm', text: 'Suivre', on: { click: () => { const t = telAtelier(l.deal_id); if (t) { ouvrirAtelier(t, 'pieces'); ouvrirSuivi(l.piece_id); } } } })))));
 }
 const telAtelier = id => AT.data.telephones.find(x => x.id === id);
 /** Écrit puis relit. 409 : la fiche a changé ailleurs, on montre la version à jour sans rien rejouer. */
@@ -1544,7 +1653,7 @@ async function ecrireAtelier(route, t, champs) {
     return r.telephone;
   } catch (err) {
     if (err.status === 409) {
-      const p = await api('api/reparations/atelier').catch(() => null);
+      const p = await api(urlAtelier()).catch(() => null);
       if (p) {
         AT.ecrits.delete(t.id);
         renderAtelier(p);
@@ -1582,14 +1691,74 @@ function dessinerPieces() {
   $('at-titre').textContent = t.titre;
   $('at-etat').textContent = libelleAt('etapes', t.etape) + ' · coût de revient ' + euro(t.revient_cts) + (t.revient_reel ? '' : ' (estimé)');
   $('at-pieces').replaceChildren(t.pieces.length ? h('ul', { class: 'at-carnet' }, t.pieces.map(p => h('li', {},
-    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, jourFr(p.date), p.recue_le ? 'reçue le ' + jourFr(p.recue_le) : '', p.note].filter(Boolean).join(' · ') })),
-    h('span', { class: 'num', text: euro(p.cout_cts) }),
+    h('div', {}, h('b', { text: libelleAt('types', p.type) }), h('small', { class: 'muted', text: [libelleAt('etats', p.etat), p.fournisseur, jourFr(p.date), p.recue_le ? 'reçue le ' + jourFr(p.recue_le) : '', p.garantie_jours === null ? '' : texteGarantie(p), p.note].filter(Boolean).join(' · ') }), badgeSav(p)),
+    h('span', { class: 'num', text: euro(p.cout_net_cts) }),
     p.fournisseur ? boutonRecue(p) : null,
+    h('button', { type: 'button', class: 'btn sm', dataset: { action: 'suivi' }, title: 'Panne, retour au fournisseur, remboursement et garantie', text: 'Panne / garantie', on: { click: () => ouvrirSuivi(p.id) } }),
     boutonConfirm('Supprimer cette pièce', async () => {
       if (await ecrireAtelier('piece/supprimer', AT.tel, { piece_id: p.id })) { dessinerPieces(); toast('Pièce supprimée'); }
     })))) : empty('Carnet vide : note ici chaque pièce achetée pour ce téléphone.'));
   $('at-etape').replaceChildren(...AT.data.etapes.map(e => h('option', { value: e.cle, text: e.libelle })));
   $('at-etape').value = t.etape;
+}
+/* Suivi d'une pièce : panne, retour, remboursement, garantie. Rien de tout cela n'entre dans l'annonce. */
+const ECHANGEE = 'echangee';
+/** Choix affiché : une pièce échangée est « ok » en base, avec sa panne passée. */
+const choixSav = p => p.etat_sav === 'ok' && p.panne_le ? ECHANGEE : p.etat_sav;
+const pieceSuivie = () => AT.tel && AT.tel.pieces.find(p => p.id === AT.suivi);
+function badgeSav(p) {
+  const c = choixSav(p);
+  if (c === 'ok') return null;
+  if (c === ECHANGEE) return badge('Échangée par le fournisseur', 'ok');
+  return badge(libelleAt('etats_sav', c) + ' · ' + libelleAt('motifs_panne', p.panne_motif) + (c === 'remboursee' ? ' · ' + euro(p.rembourse_cts) : ''), c === 'defectueuse' ? 'bad' : 'info');
+}
+function fermerSuivi() { AT.suivi = null; $('at-suivi').hidden = true; }
+function ouvrirSuivi(id) {
+  AT.suivi = id;
+  const p = pieceSuivie(), f = $('at-suivi').elements;
+  if (!p) return fermerSuivi();
+  const actuel = choixSav(p), ouvert = p.etat_sav === 'defectueuse' || p.etat_sav === 'rma_envoye';
+  $('at-suivi').reset(); $('at-suivi').querySelector('output').textContent = '';
+  $('at-suivi-titre').textContent = 'Suivi : ' + libelleAt('types', p.type) + (p.fournisseur ? ' · ' + p.fournisseur : '');
+  f.etat.replaceChildren(...AT.data.etats_sav.map(e => h('option', { value: e.cle, text: e.cle === 'ok' && actuel !== 'ok' ? 'En service (annuler la panne)' : e.libelle })));
+  if (ouvert || actuel === ECHANGEE) f.etat.append(h('option', { value: ECHANGEE, text: 'Échangée par le fournisseur' }));
+  // L'état actuel, jamais « En panne » d'office : corriger la garantie ne déclare pas une panne.
+  f.etat.value = actuel;
+  f.garantie.value = p.garantie_jours === null ? '' : String(p.garantie_jours);
+  if (p.etat_sav !== 'ok') { f.motif.value = p.panne_motif; f.jour.value = p.panne_le; }
+  if (p.rembourse_cts !== null) f.rembourse.value = enEuros(p.rembourse_cts);
+  $('at-suivi').hidden = false;
+  adapterSuivi();
+  f.etat.focus();
+}
+function adapterSuivi() {
+  const etat = $('at-suivi-etat').value, enPanne = etat !== 'ok' && etat !== ECHANGEE;
+  $('at-suivi').querySelectorAll('[data-panne]').forEach(x => { x.hidden = !enPanne; });
+  $('at-suivi').querySelector('[data-rembourse]').hidden = etat !== 'remboursee';
+  $('at-suivi-aide').textContent = {
+    ok: (pieceSuivie() || {}).panne_le ? 'La panne est effacée, statistiques du fournisseur comprises.' : 'Choisis « En panne » si elle a lâché.',
+    [ECHANGEE]: 'La pièce est de nouveau en service. Sa panne reste comptée pour ce fournisseur.',
+    remboursee: 'Le coût du téléphone baisse du montant remboursé.'
+  }[etat] || 'La pièce revient dans les pièces à commander, sauf si une autre la remplace déjà.';
+}
+$('at-suivi-etat').onchange = adapterSuivi;
+$('at-suivi-fermer').onclick = fermerSuivi;
+function joursGarantie(texte) {
+  const t = (texte || '').trim();
+  if (!t) return null;
+  if (!/^\d{1,4}$/.test(t)) throw Error('Garantie invalide : un nombre entier de jours');
+  return Number(t);
+}
+/** Champs à envoyer, null si l'état ne change pas. */
+function changementSav(p, d) {
+  if (d.etat === choixSav(p) && (d.etat === 'ok' || d.etat === ECHANGEE)) return null;
+  if (d.etat === 'ok') return p.panne_le ? { etat_sav: 'ok' } : null;
+  if (d.etat === ECHANGEE) return { etat_sav: 'ok', echangee: true };
+  const c = { etat_sav: d.etat, panne_motif: d.motif };
+  if (d.jour) c.panne_le = d.jour;
+  if (d.etat === 'remboursee') c.rembourse_cts = d.rembourse.trim() ? centimesOffre(d.rembourse) : p.cout_cts;
+  const pareil = c.etat_sav === p.etat_sav && c.panne_motif === p.panne_motif && d.jour === p.panne_le && (c.rembourse_cts === undefined || c.rembourse_cts === p.rembourse_cts);
+  return pareil ? null : c;
 }
 /* Contrôle qualité : dix points, trois états. Les critiques manquants s'affichent partout où le téléphone apparaît. */
 const nomQc = cle => libelleAt('points_qc', cle);
@@ -1705,6 +1874,8 @@ function ouvrirAtelier(t, pan) {
   $('at-vente').hidden = pan !== 'vente';
   $('at-pan-annonce').hidden = pan !== 'annonce';
   for (const f of [$('at-form'), $('at-vente')]) { f.reset(); f.querySelector('output').textContent = ''; }
+  fermerSuivi();
+  $('at-port-info').hidden = true;
   if (pan === 'pieces') { dessinerPuces(); chargerTarifs(); }
   if (!$('at-modal').open) $('at-modal').showModal();
   const champ = { pieces: 'at-type', vente: 'at-prix', alerte: 'at-alerte-controle' }[pan];
@@ -1722,11 +1893,23 @@ function envoiAtelier(form, envoyerForm) {
   };
 }
 envoiAtelier($('at-form'), async d => {
-  const { cout, ...champs } = d;
-  if (!await ecrireAtelier('piece', AT.tel, { ...champs, cout_cts: centimesOffre(cout) })) return;
+  const { cout, garantie, ...champs } = d;
+  if (!await ecrireAtelier('piece', AT.tel, { ...champs, cout_cts: centimesOffre(cout), garantie_jours: joursGarantie(garantie) })) return;
   $('at-form').reset();
+  $('at-port-info').hidden = true;
   dessinerPieces();
   toast('Pièce ajoutée au carnet');
+});
+envoiAtelier($('at-suivi'), async d => {
+  const p = pieceSuivie();
+  if (!p) throw Error('Pièce supprimée entre-temps');
+  const jours = joursGarantie(d.garantie), sav = changementSav(p, d);
+  // Tout est vérifié avant le premier envoi ; la garantie part d'abord, l'état ensuite.
+  if (jours !== p.garantie_jours && !await ecrireAtelier('piece/garantie', AT.tel, { piece_id: p.id, garantie_jours: jours })) return;
+  if (sav && !await ecrireAtelier('piece/sav', AT.tel, { piece_id: p.id, ...sav })) return;
+  fermerSuivi();
+  dessinerPieces();
+  toast('Suivi de la pièce enregistré');
 });
 envoiAtelier($('at-vente'), async d => {
   const t = await ecrireAtelier('etape', AT.tel, { etape: 'vendu', prix_vente_cts: centimesOffre(d.prix) });
@@ -1746,6 +1929,9 @@ async function chargerTarifs() {
   let p;
   try { p = await api('api/reparations/fournisseurs'); } catch (err) { toast('Tarifs illisibles : ' + err.message); return; }
   AT.tarifs = p.tarifs;
+  AT.fournisseurs = p.fournisseurs;
+  if (AT.fiche) AT.fiche = p.fournisseurs.find(x => x.cle === AT.fiche.cle) || null;
+  renderFournisseurs();
   if (AT.tarif) AT.tarif = p.tarifs.find(x => x.id === AT.tarif.id) || null;
   libellerTarif();
   for (const [id, liste] of [['at-tf-modele', p.modeles.map(m => ({ cle: m, libelle: m }))], ['at-tf-type', p.types], ['at-tf-qualite', p.qualites]]) {
@@ -1758,7 +1944,7 @@ async function chargerTarifs() {
     h('td', { class: 'title', text: t.modele }),
     h('td', {}, t.libelle, h('small', { class: 'muted', text: ' ' + libelleAt('etats', t.qualite) })),
     h('td', { text: t.fournisseur }),
-    h('td', { class: 'num', text: euro(t.prix_cts) }),
+    h('td', { class: 'num' }, euro(t.prix_cts), t.port_a_verifier ? h('div', {}, badge('À revérifier hors port', 'warn')) : null),
     h('td', { text: delaiTarif(t) }),
     h('td', { class: 'row-actions' },
       h('button', { type: 'button', class: 'btn ghost sm', title: 'Modifier ce tarif', on: { click: () => modifierTarif(t) } }, icon('edit'), 'Modifier'),
@@ -1775,13 +1961,53 @@ function dessinerPuces() {
     on: { click: () => {
       const f = $('at-form').elements;
       f.type.value = t.type_piece; f.etat.value = t.qualite; f.cout.value = enEuros(t.prix_cts); f.fournisseur.value = t.fournisseur;
+      const fiche = AT.fournisseurs.find(x => x.cle === t.cle_fournisseur);
+      $('at-port-info').hidden = !(fiche && fiche.frais_port_cts);
+      if (fiche && fiche.frais_port_cts) $('at-port-info').textContent = 'Prix hors port : ajoute au coût livré ta part des ' + euro(fiche.frais_port_cts) + ' de port de ' + fiche.nom + '.';
       $('at-form').querySelector('button.primary').focus();
     } } }, t.libelle + ' · ' + t.fournisseur, h('b', { text: euro(t.prix_cts) }))));
 }
 async function ecrireTarif(route, champs) {
   try { return await api('api/reparations/fournisseurs/' + route, champs); }
-  finally { await chargerTarifs(); }
+  finally { await chargerTarifs(); chargerPanier(); }
 }
+const pannesFournisseur = b => b.nb_pieces ? b.nb_pannes + ' sur ' + b.nb_pieces + ' (' + num(b.taux_panne_pct) + ' %)' : 'aucune pièce reçue';
+function renderFournisseurs() {
+  const tb = $('at-fr-table').querySelector('tbody');
+  if (!AT.fournisseurs.length) { emptyRow(tb, 7, 'Aucun fournisseur : il apparaît dès son premier tarif ou sa première pièce.'); return; }
+  tb.replaceChildren(...AT.fournisseurs.map(f => h('tr', { dataset: { fournisseur: f.cle } },
+    h('td', { class: 'title', text: f.nom }),
+    h('td', { text: f.frais_port_cts === null ? 'non renseigné' : euro(f.frais_port_cts) + (f.franco_cts ? ', offert dès ' + euro(f.franco_cts) : '') }),
+    h('td', { text: f.garantie_jours === null ? '—' : f.garantie_jours + ' j' }),
+    h('td', { text: f.delai_reel_jours === null ? '—' : num(f.delai_reel_jours) + ' j (' + f.nb_livraisons + ')' }),
+    h('td', {}, pannesFournisseur(f), f.perte_cts ? h('div', {}, h('small', { class: 'muted', text: euro(f.perte_cts) + ' non remboursés' })) : null),
+    h('td', { class: 'num' }, f.cout_moyen_reel_cts === null ? '—' : euro(f.cout_moyen_reel_cts),
+      f.par_type.map(b => h('div', {}, h('small', { class: 'muted', text: b.libelle + ' : ' + (b.cout_moyen_reel_cts === null ? 'aucune en service' : euro(b.cout_moyen_reel_cts)) })))),
+    h('td', { class: 'row-actions' }, h('button', { type: 'button', class: 'btn ghost sm', on: { click: () => modifierFiche(f) } }, icon('edit'), f.id === null ? 'Renseigner' : 'Modifier')))));
+}
+function modifierFiche(fiche) {
+  const form = $('at-fr-form'), f = form.elements;
+  AT.fiche = fiche;
+  form.reset(); form.querySelector('output').textContent = '';
+  $('at-fr-annuler').hidden = !fiche;
+  f.nom.readOnly = Boolean(fiche); // tarifs et pièces portent ce nom
+  if (!fiche) return;
+  f.nom.value = fiche.nom;
+  if (fiche.id !== null) {
+    f.port.value = enEuros(fiche.frais_port_cts);
+    f.franco.value = fiche.franco_cts ? enEuros(fiche.franco_cts) : '';
+    f.garantie.value = fiche.garantie_jours === null ? '' : String(fiche.garantie_jours);
+  }
+  f.port.focus();
+}
+$('at-fr-annuler').onclick = () => modifierFiche(null);
+envoiAtelier($('at-fr-form'), async d => {
+  const f = AT.fiche;
+  await ecrireTarif('fiche', { nom: d.nom, frais_port_cts: centimesOffre(d.port), franco_cts: d.franco.trim() ? centimesOffre(d.franco) : 0,
+    garantie_jours: joursGarantie(d.garantie), ...(f && f.id !== null ? { id: f.id, version: f.version, empreinte: f.empreinte } : {}) });
+  modifierFiche(null);
+  toast('Fournisseur enregistré');
+});
 function modifierTarif(t) {
   const f = $('at-tf-form');
   AT.tarif = t;
