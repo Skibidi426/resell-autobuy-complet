@@ -69,6 +69,12 @@ Rien ne se relance tout seul, y compris après une coupure : le projet n’insta
 
 « Un service Discord est déjà actif » : l’autre fenêtre tourne encore. Fermer les panneaux avec `Arreter-Panneaux.bat` (l’autobuy avec Ctrl+C), attendre quelques secondes, puis relancer.
 
+## Application Resell V1
+
+Pour le CRM V1 : `Lancer-Resell.bat` démarre le CRM, les chercheurs et Discord ; `Statut-Resell.bat` et `Diagnostic-Resell.bat` vérifient le service ; `Redemarrer-Resell.bat` relance l’ensemble ; `Arreter-Resell.bat` arrête tous les composants. Détails dans `DEMARRAGE-CRM.md`.
+
+`Resell.exe` (construit par `build_exe.bat` dans `dist\`) ouvre le CRM dans une vraie fenêtre d’application et démarre ces mêmes services ; sa fermeture arrête tout proprement. Voir `DEMARRAGE-CRM.md`.
+
 ## Arrêt
 
 `Urgence.bat`, le bouton Pause, le fichier `STOP` ou Ctrl+C. Un ordre déjà envoyé ne s’annule pas : vérifier Edge et Vinted.
