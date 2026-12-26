@@ -318,6 +318,7 @@ def _cout_chassis_cts(modele: str) -> int:
 
 
 SOURCE_FOURNISSEUR = "Tarif fournisseur réel"
+SOURCE_FOURNISSEUR_ANCIEN = SOURCE_FOURNISSEUR + " — à rafraîchir"
 SOURCE_GRILLE = "Grille fixe"
 
 
@@ -325,20 +326,29 @@ def resumer_sources(lignes) -> dict:
     """D'où vient le coût des pièces. ``lignes`` : (libellé, centimes, tarif réel ou None).
 
     ``source_pieces`` vaut ``fournisseur``, ``grille``, ``mixte``, ou '' sans pièce à changer.
+    Un tarif de plus de 60 jours est signalé, il reste compté tel quel.
     Le port reste à part : au plus un envoi par fournisseur, jamais compté dans le coût.
     """
-    detail, ports = [], {}
+    detail, ports, anciens = [], {}, set()
     for libelle, cout_cts, tarif in lignes:
         nom = tarif["fournisseur"] if tarif else ""
+        ancien = bool(tarif and tarif.get("ancien"))
         if tarif:
             ports[nom] = max(ports.get(nom, 0), int(tarif["port_seul_cts"]))
+        if ancien:
+            anciens.add(nom)
         detail.append(
-            dict(libelle=libelle, cout_cts=int(cout_cts), source="fournisseur" if tarif else "grille", fournisseur=nom)
+            dict(libelle=libelle, cout_cts=int(cout_cts), source="fournisseur" if tarif else "grille",
+                 fournisseur=nom, ancien=ancien)
         )
     sources = {d["source"] for d in detail}
     morceaux = []
-    if ports:
-        morceaux.append(f"{SOURCE_FOURNISSEUR} ({', '.join(ports)})")
+    for source, noms in (
+        (SOURCE_FOURNISSEUR, [nom for nom in ports if nom not in anciens]),
+        (SOURCE_FOURNISSEUR_ANCIEN, [nom for nom in ports if nom in anciens]),
+    ):
+        if noms:
+            morceaux.append(f"{source} ({', '.join(noms)})")
     if "grille" in sources:
         morceaux.append(SOURCE_GRILLE)
     return dict(

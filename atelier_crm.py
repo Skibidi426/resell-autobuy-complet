@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import argus_vinted
@@ -465,6 +465,58 @@ def _controle(db, ident):
     return db.execute("SELECT * FROM qc_points WHERE deal_id=? ORDER BY point", (ident,)).fetchall()
 
 
+def _jour_fr(valeur):
+    """« 2026-01-05 » -> « 05/01/2026 » ; '' si la date manque ou ne se lit pas."""
+    try:
+        return date.fromisoformat(valeur or "").strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return ""
+
+
+def message_sav(piece, modele):
+    """Réclamation prête à envoyer au fournisseur. Fonction pure ; ``piece`` vient de ``vue_piece``.
+
+    N'y entrent que le fournisseur, le modèle reconnu, la pièce, sa qualité, ses dates et le motif
+    de la liste fermée. Ni montant, ni note, ni titre, ni IMEI, ni numéro interne : ils ne sont
+    même pas lus. La garantie n'est affirmée que si ses dates le prouvent.
+    """
+    libelle = "Joints, adhésif ou visserie" if piece["type"] == "autre" else TYPES_PIECES.get(piece["type"], "Pièce détachée")
+    qualite = ETATS_PIECES.get(piece["etat"])
+    commandee, recue, panne = (_jour_fr(piece[c]) for c in ("date", "recue_le", "panne_le"))
+    motif = piece["panne_motif"] if piece["panne_motif"] in MOTIFS_PANNE else "autre_defaut"
+    manquante, reste = motif == MANQUANTE, piece["garantie_restante"]
+    garantie_ok = not manquante and reste is not None and reste >= 0
+
+    faits = ["- Pièce : " + libelle]
+    if modele in couts_reparation.COUTS_PIECES:
+        faits[0] += f" pour {modele}"
+    if qualite:
+        faits[0] += f" (pièce {qualite})"
+    if commandee:
+        faits.append(f"- Commandée le {commandee}")
+    if recue and not manquante:
+        faits.append(f"- Reçue le {recue}")
+    constat = f" constaté le {panne}" if panne else ""
+    faits.append(f"- Absente du colis,{constat}".rstrip(",") if manquante else f"- Défaut{constat} : {MOTIFS_PANNE[motif]}")
+    if garantie_ok:
+        fin = date.fromisoformat(piece["recue_le"] or piece["date"]) + timedelta(days=piece["garantie_jours"])
+        faits.append(f"- Sous garantie jusqu'au {fin.strftime('%d/%m/%Y')}")
+
+    au_titre = " au titre de la garantie" if garantie_ok else ""
+    if manquante:
+        debut = "Une pièce de ma commande manquait dans le colis :"
+        demande = "Pouvez-vous me l'envoyer, ou établir un avoir ?"
+    elif etat_sav(piece) == "rma_envoye":
+        debut = "Je vous ai renvoyé une pièce défectueuse :"
+        demande = f"Pouvez-vous me confirmer sa réception, puis son échange ou un avoir{au_titre} ?"
+    else:
+        debut = "Une pièce commandée chez vous est défectueuse :"
+        demande = f"Pouvez-vous m'indiquer comment vous la retourner, pour un échange ou un avoir{au_titre} ?"
+    fournisseur = " ".join(str(piece["fournisseur"] or "").split())[:80]
+    salut = f"Bonjour {fournisseur}".strip() + ","
+    return "\n".join([salut, "", debut, *faits, "", demande, "", "Merci d'avance,", "Cordialement"])
+
+
 def pieces_en_sav(fiches):
     """Pièces en panne ou renvoyées, tous téléphones confondus : les plus pressées d'abord."""
     lignes = [
@@ -478,6 +530,7 @@ def pieces_en_sav(fiches):
                 "garantie_restante", "remboursable",
             )},
             attendu_cts=crm.cout_hors_port_cts(p),
+            message_sav=message_sav(p, f["modele"]),
         )
         for f in fiches
         for p in f["pieces"]
@@ -1114,6 +1167,10 @@ def route_get(chemin, root, cfg=None, query=None):
         return payload_atelier(root, cfg, tous_les_vendus=(query or {}).get("vendus") == "tous")
     if chemin == "/api/reparations/atelier/annonce":
         return annonce(root, (query or {}).get("id"), cfg)
+    if chemin == "/api/reparations/atelier/prevu-reel":
+        from bilan_prevu_reel import payload_prevu_reel
+
+        return payload_prevu_reel(root, cfg)
     return None
 
 

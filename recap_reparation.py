@@ -275,6 +275,10 @@ def _colis_en_retard(telephones, carnets, tarifs, aujourdhui) -> list:
     return sorted(colis.values(), key=lambda c: (c["delai_jours"] - c["jours"], c["fournisseur"]))
 
 
+def _garantie_urgente(piece, reste) -> bool:
+    return piece["etat_sav"] == "defectueuse" and reste is not None and 0 <= reste <= GARANTIE_URGENTE_J
+
+
 def alertes_atelier(telephones, carnets, tarifs, maintenant) -> dict:
     """Ce qui demande une action ce matin : quatre listes, les plus pressées d'abord.
 
@@ -300,7 +304,7 @@ def alertes_atelier(telephones, carnets, tarifs, maintenant) -> dict:
             )
             if p["etat_sav"] == "rma_envoye":
                 remboursements.append((p["panne_le"] or "", p["id"], ligne))
-            elif p["etat_sav"] == "defectueuse" and reste is not None and 0 <= reste <= GARANTIE_URGENTE_J:
+            elif _garantie_urgente(p, reste):
                 garanties.append((reste, p["id"], dict(ligne, garantie_restante=reste)))
     alertes = dict(
         bloques=telephones_bloques(telephones, maintenant),
@@ -314,6 +318,23 @@ def alertes_atelier(telephones, carnets, tarifs, maintenant) -> dict:
         garanties_cts=sum(ligne["montant_cts"] for ligne in alertes["garanties"]),
         remboursements_cts=sum(ligne["montant_cts"] for ligne in alertes["remboursements"]),
     )
+
+
+def messages_sav_urgents(telephones, carnets, maintenant) -> list:
+    """Réclamations à envoyer avant la fin de garantie, la plus pressée d'abord.
+
+    À part de ``alertes_atelier``, d'où aucun motif de panne ne sort : ces textes en citent un.
+    """
+    from atelier_crm import _modele, message_sav, vue_piece
+
+    aujourdhui, urgents = date.fromtimestamp(maintenant), []
+    for d in telephones:
+        for p in carnets.get(d["id"], ()):
+            vue = vue_piece(_complet(p, "pieces_posees"), aujourdhui)
+            reste = vue["garantie_restante"]
+            if _garantie_urgente(vue, reste):
+                urgents.append((reste, vue["id"], dict(garantie_restante=reste, message=message_sav(vue, _modele(d)))))
+    return [ligne for *_, ligne in sorted(urgents, key=lambda x: x[:2])]
 
 
 def resume_atelier(root, *, maintenant=None) -> dict:
@@ -335,6 +356,7 @@ def resume_atelier(root, *, maintenant=None) -> dict:
         alerte_dormant=False,
         carnet_pieces=False,
         alertes=None,
+        messages_sav=[],
     )
     db = _ouvrir(Path(root) / "crm.sqlite")
     if db is None:
@@ -398,6 +420,7 @@ def resume_atelier(root, *, maintenant=None) -> dict:
     resultat["alerte_dormant"] = resultat["nb_dormants"] > 0
     try:
         resultat["alertes"] = alertes_atelier(suivis, carnets, tarifs, maintenant)
+        resultat["messages_sav"] = messages_sav_urgents(suivis, carnets, maintenant)
     except Exception:
         pass
     return resultat
@@ -517,6 +540,21 @@ def texte_atelier(atelier) -> str:
     return "\n".join(lignes)[:CHAMP_DISCORD_MAX]
 
 
+def ajouter_message_sav(carte, atelier):
+    """Champ « à copier » avec la réclamation la plus pressée, seulement s'il y en a une.
+
+    Réservé aux messages privés du propriétaire : le rapport de nuit ne l'affiche pas.
+    """
+    messages = (atelier or {}).get("messages_sav") or []
+    if not messages:
+        return
+    autres = len(messages) - 1
+    suite = f"\n+ {autres} autre(s) à copier dans l'onglet Réparation du CRM." if autres else ""
+    # Sans accent grave, un nom de fournisseur ne peut pas fermer le bloc de code.
+    corps = messages[0]["message"].replace("`", "'")[: CHAMP_DISCORD_MAX - len(suite) - 8]
+    carte.add_field(name="✉️ Message SAV à copier", value=f"```\n{corps}\n```{suite}", inline=False)
+
+
 def embed_reparation(recap):
     """Embed Discord de /reparation."""
     from style_discord import embed_systeme
@@ -532,6 +570,7 @@ def embed_reparation(recap):
         inline=False,
     )
     carte.add_field(name="🧰 Atelier", value=texte_atelier(recap.get("atelier")), inline=False)
+    ajouter_message_sav(carte, recap.get("atelier"))
     return carte
 
 
@@ -545,6 +584,7 @@ def embed_point_matin(atelier):
         niche="systeme",
     )
     carte.add_field(name="🧰 Atelier", value=texte_atelier(atelier), inline=False)
+    ajouter_message_sav(carte, atelier)
     return carte
 
 
