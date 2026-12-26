@@ -587,6 +587,52 @@ def _montant_optionnel(donnees, cles_cts, cles_eur, nom, defaut):
     return defaut
 
 
+
+def attacher_risque(plan: dict, titre="", description="") -> dict:
+    """Ajoute le risque d'arnaque au plan. Ne change aucun montant, n'envoie rien."""
+    from anti_arnaque import evaluer_risque_annonce, risque_public
+
+    titre = str(titre or plan.get("titre_affiche") or "")
+    description = str(description or "")
+    type_annonce = str(plan.get("type_annonce") or "iphone")
+    revente = 0
+    try:
+        if type_annonce in ("ddr4", "ddr5"):
+            revente, _ = revente_ram_negociation(type_annonce, int(plan.get("ram_go") or 0))
+        else:
+            from diagnostic_reparation import diagnostiquer_annonce_iphone
+
+            texte_titre = titre
+            diag = diagnostiquer_annonce_iphone(texte_titre, description, int(plan.get("prix_annonce_centimes") or 0) or 1)
+            revente = int(diag.get("prix_revente_estime_cts") or 0)
+    except Exception:
+        revente = 0
+    try:
+        risque = risque_public(
+            evaluer_risque_annonce(
+                titre,
+                description,
+                prix_cts=int(plan.get("prix_annonce_centimes") or 0),
+                prix_revente_cts=int(revente or 0),
+                pannes=list(plan.get("pannes") or []),
+                categorie=type_annonce if type_annonce in ("ddr4", "ddr5") else "iphone",
+            )
+        )
+    except Exception:
+        risque = dict(niveau="ambre", score_risque=30, signaux=["Analyse de risque indisponible : vérifie l'annonce à la main"], questions_vendeur=[], message_verif="")
+    plan["risque"] = risque
+    if risque.get("niveau") == "rouge":
+        plan["verdict_risque"] = "Risque d'arnaque élevé : vérifie l'annonce avant toute offre."
+        plan["alerte_risque"] = True
+    elif risque.get("niveau") == "ambre":
+        plan["verdict_risque"] = "Vigilance : points à vérifier avec le vendeur avant d'acheter."
+        plan["alerte_risque"] = False
+    else:
+        plan["verdict_risque"] = ""
+        plan["alerte_risque"] = False
+    return plan
+
+
 def payload_calculer(data, root=None, cfg=None) -> dict:
     """Valide le corps JSON de POST /api/nego/calculer et calcule le plan."""
     if not isinstance(data, dict):
@@ -636,7 +682,10 @@ def payload_calculer(data, root=None, cfg=None) -> dict:
         cfg=cfg,
     )
     plan["ok"] = True
-    return plan
+    titre_risque = titre or ""
+    if modele_txt := (data.get("modele") or ""):
+        titre_risque = f"{modele_txt} {titre_risque}".strip()
+    return attacher_risque(plan, titre_risque, data.get("description") or "")
 
 
 SUIVI_FICHIER = "nego_suivi.sqlite"
@@ -741,6 +790,7 @@ def embed_nego(plan: dict):
     carte.set_footer(text="Préparation locale uniquement · aucun message envoyé")
     if not plan.get("faisable"):
         carte.add_field(name="⛔ À éviter", value=str(plan.get("motif_refus") or "Annonce exclue")[:1024], inline=False)
+        _champ_risque(carte, plan)
         return carte
     if plan.get("type_annonce") in ("ddr4", "ddr5"):
         pannes = "RAM " + str(plan.get("ram_go") or "") + " Go"
@@ -776,7 +826,24 @@ def embed_nego(plan: dict):
             value=f"{BLOC_CODE}\n{argumente[:900]}\n{BLOC_CODE}",
             inline=False,
         )
+    _champ_risque(carte, plan)
     return carte
+
+
+def _champ_risque(carte, plan) -> None:
+    """Champ Discord « 🛡️ Risque / Vérif » si vigilance ou risque élevé."""
+    risque = plan.get("risque") or {}
+    niveau = risque.get("niveau")
+    if niveau not in ("rouge", "ambre"):
+        return
+    tete = "🔴 Risque élevé" if niveau == "rouge" else "⚠️ Vigilance"
+    lignes = [tete]
+    for sig in (risque.get("signaux") or [])[:3]:
+        lignes.append("• " + str(sig))
+    questions = risque.get("questions_vendeur") or []
+    if questions:
+        lignes.append("Question à poser : " + str(questions[0]))
+    carte.add_field(name="🛡️ Risque / Vérif", value="\n".join(lignes)[:1024], inline=False)
 
 
 def plan_depuis_commande(prix, annonce, plateforme=None, root=None, cfg=None) -> dict:
@@ -795,7 +862,7 @@ def plan_depuis_commande(prix, annonce, plateforme=None, root=None, cfg=None) ->
         cfg=cfg,
     )
     plan["titre_affiche"] = annonce
-    return plan
+    return attacher_risque(plan, annonce, "")
 
 
 def enregistrer_commande_nego(client, owner_getter, root_getter, cfg_getter=None, guild=None):

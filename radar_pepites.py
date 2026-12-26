@@ -413,6 +413,38 @@ def _pepite_ram(item, generation, taux, root, cfg):
     )
 
 
+def _avis_vendeur(item):
+    for cle in ("avis_vendeur", "vendeur_avis", "nb_avis_vendeur"):
+        v = item.get(cle)
+        if v not in (None, "") and not isinstance(v, bool):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def evaluer_risque_pepite(p, item=None) -> dict:
+    """Risque d'arnaque d'une pépite (anti_arnaque). Ne lève jamais."""
+    from anti_arnaque import evaluer_risque_annonce, risque_public
+
+    item = item or {}
+    categorie = "iphone" if p.get("categorie") == "reparation" else str(p.get("categorie") or "iphone")
+    try:
+        risque = evaluer_risque_annonce(
+            p.get("titre") or "",
+            p.get("description") or item.get("description") or "",
+            prix_cts=int(p.get("prix_annonce_cts") or 0),
+            prix_revente_cts=int(p.get("prix_revente_estime_cts") or 0),
+            pannes=list(p.get("pannes") or []),
+            categorie=categorie,
+            avis_vendeur=_avis_vendeur(item),
+        )
+    except Exception:
+        risque = dict(niveau="ambre", score_risque=30, signaux=["Analyse de risque indisponible : vérifie l'annonce à la main"], questions_vendeur=[], message_verif="")
+    return risque_public(risque)
+
+
 def _cle_dedup(p) -> tuple:
     cle = _cle_url(p.get("url"))
     if cle:
@@ -456,7 +488,14 @@ def valider_query(query) -> dict:
     except (TypeError, ValueError):
         raise ErreurRadar("limite doit être un entier.")
     limite = max(1, min(LIMITE_MAX, limite))
-    return dict(filtre=filtre, cash_only=cash_only, limite=limite)
+    brut_risques = str(q.get("inclure_risques", "0") if q.get("inclure_risques") not in (None, "") else "0").strip().lower()
+    if brut_risques in ("0", "false", "non"):
+        inclure_risques = False
+    elif brut_risques in ("1", "true", "oui"):
+        inclure_risques = True
+    else:
+        raise ErreurRadar("inclure_risques doit être 0 ou 1.")
+    return dict(filtre=filtre, cash_only=cash_only, limite=limite, inclure_risques=inclure_risques)
 
 
 def radar_pepites(root, cfg=None, query=None) -> dict:
@@ -492,6 +531,7 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
         p["manque_cash_cts"] = max(0, int(p["cout_total_cts"]) - budget)
         p["mention_marge_urssaf"] = mention if taux <= 0 else ""
         p["score_action"] = _score(p)
+        p["risque"] = evaluer_risque_pepite(p, item)
         for cle_cts in ("prix_annonce_cts", "cout_total_cts", "marge_nette_cts", "offre_ouverture_cts", "cout_pieces_cts"):
             p[cle_cts.replace("_cts", "_texte")] = _euros(p.get(cle_cts))
         pepites.append(p)
@@ -503,6 +543,11 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
         pepites = [p for p in pepites if p["categorie"] in ("ddr4", "ddr5")]
     if params["cash_only"]:
         pepites = [p for p in pepites if p["financable_cash"]]
+    nb_risques_exclus = 0
+    if not params["inclure_risques"]:
+        avant = len(pepites)
+        pepites = [p for p in pepites if (p.get("risque") or {}).get("niveau") != "rouge"]
+        nb_risques_exclus = avant - len(pepites)
     pepites.sort(
         key=lambda p: (
             0 if p["financable_cash"] else 1,
@@ -515,12 +560,15 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
     retenues = pepites[: params["limite"]]
     for i, p in enumerate(retenues, 1):
         p["rang"] = i
-        p.pop("description", None)
+        # La description reste disponible pour les questions de vérification de la modale Négocier.
+        p["description"] = str(p.get("description") or "")[:1500]
     return dict(
         ok=True,
         lecture_seule=True,
         filtre=params["filtre"],
         cash_only=params["cash_only"],
+        inclure_risques=params["inclure_risques"],
+        nb_risques_exclus=nb_risques_exclus,
         limite=params["limite"],
         budget_prochain_achat_cts=budget,
         budget_prochain_achat_texte=_euros(budget),
@@ -560,6 +608,13 @@ def embed_pepites(payload: dict):
         )
         if p.get("source_cout_pieces"):
             detail += f"\nPièces : {p['source_cout_pieces']}"
+        risque = p.get("risque") or {}
+        if risque.get("niveau") == "ambre":
+            motif = (risque.get("signaux") or ["à vérifier avant achat"])[0]
+            detail += f"\n⚠️ Vigilance : {motif}"
+        elif risque.get("niveau") == "rouge":
+            motif = (risque.get("signaux") or ["risque élevé"])[0]
+            detail += f"\n🔴 Risque élevé : {motif}"
         lignes.append(detail)
     texte = "\n\n".join(lignes) if lignes else "Aucune pépite active pour ce filtre."
     carte.add_field(name="Top 5 des meilleures affaires actives", value=texte[:1024], inline=False)
