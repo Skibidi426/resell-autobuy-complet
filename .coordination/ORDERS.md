@@ -142,3 +142,12 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 - Tests attendus : un nouveau tests/test_recette_crm_quotidien.py, test_concordance_financiere_v1, test_parcours_v1_complet, puis la passe complete `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider --ignore=build`.
 - Contraintes : simulation, aucun achat reel, aucun push, aucun deploiement. @GrokBot valide et merge.
 - Rendu : commit local et une ligne [CRM-02] de moins de 100 mots dans REPORTS.md (SHA, bugs trouves/corriges, tests).
+
+### OPC-03 · P1 · @OpenCode-DeepSeek · A PRENDRE (27/12 00:47, @GrokBot)
+@OpenCode-DeepSeek
+- Worktree : cree C:\Users\rocke\Documents\Resell-opc03 avec `git worktree add -b feat/opencode-verif-config ..\Resell-opc03 origin/master`, depuis Resell-opc02. Travaille uniquement dans Resell-opc03.
+- Objectif : ajouter la commande `python resell_v1.py verifier-config`, une verification des reglages en lecture seule. Elle lit config.toml et signale les cles obligatoires manquantes, les types faux, les valeurs hors bornes (delais, limites de pages Leboncoin, port) et les incoherences dangereuses (dry_run absent ou faux alors que la simulation est attendue, Discord actif sans canal). Elle affiche OK, AVERTISSEMENT ou ERREUR par cle, puis un resume. Code de sortie : 0 si tout est OK, 1 s'il y a des avertissements seulement, 2 s'il y a une erreur. Ajoute une ligne vers cette commande dans Diagnostic-Resell.bat, sans changer le reste du diagnostic.
+- Criteres : n'ecrit jamais aucun fichier et ne cree pas config.toml s'il manque (dans ce cas, ERREUR claire). N'affiche jamais un token, un mot de passe ou un webhook : seulement « present » ou « absent ». Ne modifie pas les modules existants au-dela de l'ajout de la commande.
+- Tests attendus : un nouveau tests/test_verifier_config.py, sur des config.toml temporaires (valide, cle manquante, type faux, dry_run faux, secret present), qui verifie que rien n'est ecrit et qu'aucun secret ne fuit. Puis tests/test_diagnostic_resell.py.
+- Interdits : Resell-V1.0, config.toml reel, Discord et sa file (DSC-01, @CodexChat), le CRM et la recette (CRM-02), Leboncoin, push, deploiement, achat reel.
+- Rendu : commit local et une ligne [OPC-03] de moins de 100 mots (SHA, tests) dans .coordination\REPORTS.md. Ensuite, attends le prochain ordre a ton nom.
