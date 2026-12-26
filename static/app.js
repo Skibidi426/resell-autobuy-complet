@@ -323,13 +323,16 @@ async function refresh() {
     $('statusbar').className = 'statusbar ok';
     $('env-dot').className = 'dot ok';
     $('env-txt').textContent = head.dry ? 'En ligne · simulation' : 'En ligne · assistance';
+    if (!FLUX.alertesReglees) {
+      $('flux-notif').checked = !!head.notify && window.Notification?.permission === 'granted';
+    }
     if (!head.rows) head.rows = S.state.rows;
     const fresh = head.rows.filter(x => x.id > S.last && x.latest && !x.motif);
     if (S.last !== null && fresh.length) {
       const msg = fresh.length + ' nouvelle(s) fiche(s) ou modification(s) · ' + fresh[0].titre;
       fresh.forEach(x => S.freshIds.add(x.id));
       toast(msg, 9000);
-      if (head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
+      if (S.view !== 'cockpit' && $('flux-notif').checked && head.notify && window.Notification && Notification.permission === 'granted') { try { new Notification('Veille DDR5', { body: msg }); } catch (e) { /* ignore */ } }
     }
     S.last = head.rows[0] ? head.rows[0].id : 0;
     const key = [head.token, S.before, S.archive, head.dry].join('/');
@@ -2509,7 +2512,7 @@ $('next').onclick = () => { S.before = S.state.rows.at(-1).id; refresh(); };
 $('close').onclick = () => $('dialog').close();
 $('import-open').onclick = () => { $('in').querySelector('output').textContent = ''; $('import-dialog').showModal(); };
 $('import-close').onclick = () => $('import-dialog').close();
-$('notify').onclick = async () => { toast(window.Notification ? 'Permission Edge · ' + await Notification.requestPermission() : 'Notifications non prises en charge'); };
+$('notify').onclick = () => $('flux-notif').click();
 $('stop').onclick = async () => {
   try {
     await api('stop', {});
@@ -2994,8 +2997,15 @@ function initAlertesFlux() {
     } catch { this.checked = false; toast('Son indisponible'); }
   };
   $('flux-notif').onchange = async function () {
-    if (!this.checked) return;
-    try { if (await Notification.requestPermission() === 'granted') return; } catch {}
+    // Une préférence explicite remplace les anciennes alertes globales du tableau.
+    FLUX.alertesReglees = true;
+    if (!this.checked) { toast('Notifications désactivées'); return; }
+    try {
+      if (await Notification.requestPermission() === 'granted') {
+        if (this.checked) toast('Notifications du flux activées');
+        return;
+      }
+    } catch {}
     this.checked = false;
     toast('Notifications non autorisées');
   };
