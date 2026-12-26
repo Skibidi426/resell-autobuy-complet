@@ -4882,7 +4882,133 @@ async function loadSuiviVentes() {
   }
 }
 
+
+/* Mode Terrain (main propre) : contrôle avant paiement et recalcul du prix sur place. */
+const MT_MODELES = ['iPhone 11', 'iPhone 11 Pro', 'iPhone 11 Pro Max', 'iPhone 12', 'iPhone 12 mini', 'iPhone 12 Pro', 'iPhone 12 Pro Max', 'iPhone 13', 'iPhone 13 mini', 'iPhone 13 Pro', 'iPhone 13 Pro Max', 'iPhone 14', 'iPhone 14 Plus', 'iPhone 14 Pro', 'iPhone 14 Pro Max', 'iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max'];
+const MT_BLOQUANTS = [['icloud_off', 'iCloud / Localiser encore actif'], ['imei_ok', 'IMEI incohérent ou invalide'], ['sans_mdm', 'Blocage opérateur / profil MDM']];
+const MT_DEFAUTS = [['batterie', 'Batterie < 80 %'], ['face_id', 'Face ID / Touch ID HS'], ['ecran', 'Écran'], ['camera', 'Caméra / micro / haut-parleur'], ['connecteur_charge', 'Connecteur de charge'], ['vitre_arriere', 'Vitre arrière'], ['chassis', 'Châssis']];
+const MT_CHECKLIST = {
+  stop: [
+    ['Localiser / iCloud désactivé', 'Réglages : aucun identifiant Apple en haut, ou écran « Bonjour ». Le vendeur se déconnecte devant toi.'],
+    ['IMEI cohérent et valide', 'Tape *#06# : même IMEI que le tiroir SIM et la boîte.'],
+    ['Aucun blocage opérateur ni MDM', 'Réglages > Général > Informations : pas de « Gestion à distance ». Ta SIM doit capter un réseau.'],
+  ],
+  rapides: [
+    ['Face ID / Touch ID fonctionnel', 'Configure un visage devant toi.'],
+    ['Écran d’origine bien posé', 'True Tone présent, dalle bien ajustée, tactile partout.'],
+    ['Santé batterie >= 80 %', 'Réglages > Batterie > État de la batterie.'],
+    ['Caméras, micro et haut-parleur OK', 'Photo avant/arrière, vidéo avec son, haut-parleur au volume max.'],
+    ['Charge réactive, vis et châssis sains', 'La charge démarre tout de suite ; vis du bas présentes, châssis droit.'],
+  ],
+};
+function mtCases(zone, liste, prefixe) {
+  if (!zone) return;
+  zone.replaceChildren(...liste.map(([code, lib]) => h('label', { class: 'mt-case' },
+    h('input', { type: 'checkbox', value: code, dataset: { mt: prefixe } }),
+    h('span', { text: lib }))));
+}
+function mtCoches(prefixe) {
+  return [...document.querySelectorAll('#mt-form input[type=checkbox][data-mt="' + prefixe + '"]:checked')].map(c => c.value);
+}
+function mtPrixCentimes(txt) {
+  const t = String(txt || '').trim().replace(/\s|€/g, '').replace(',', '.');
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(t)) return null;
+  const [e, d = ''] = t.split('.');
+  return Number(e) * 100 + Number((d + '00').slice(0, 2));
+}
+function mtChecklist() {
+  const corps = $('mt-checklist-corps');
+  if (!corps || corps.childNodes.length) return;
+  const bloc = (titre, lignes, cls) => h('div', { class: 'mt-cl ' + cls },
+    h('b', { text: titre }),
+    h('ol', {}, ...lignes.map(([l, c]) => h('li', {}, h('span', { text: l }), h('span', { class: 'muted small', text: ' — ' + c })))));
+  corps.replaceChildren(
+    bloc('3 contrôles éliminatoires : un échec = STOP, on n’achète pas', MT_CHECKLIST.stop, 'stop'),
+    bloc('5 contrôles rapides : un KO = décote automatique', MT_CHECKLIST.rapides, ''));
+}
+function renderTerrain(r) {
+  const zone = $('mt-resultat');
+  if (!zone) return;
+  const v = r.verdict;
+  const cls = v === 'ACHETER' ? 'acheter' : v === 'RENEGOCIER' ? 'renegocier' : 'stop';
+  const badgeEtat = $('mt-badge');
+  badgeEtat.textContent = r.verdict_libelle || v || '';
+  badgeEtat.className = 'badge ' + (v === 'ACHETER' ? 'ok' : v === 'RENEGOCIER' ? 'warn' : 'bad');
+  const chiffres = h('div', { class: 'mt-chiffres' },
+    h('div', {}, h('span', { class: 'muted small', text: 'Prix convenu' }), h('b', { text: ctsE(r.prix_convenu_cts) })),
+    h('div', {}, h('span', { class: 'muted small', text: 'Prix max recommandé' }), h('b', { text: ctsE(r.prix_max_recommande_cts) })),
+    h('div', {}, h('span', { class: 'muted small', text: 'Pièces à prévoir' }), h('b', { text: ctsE(r.cout_pieces_cts) + (Number(r.decote_pieces_cts) > 0 ? ' (+' + ctsE(r.decote_pieces_cts) + ' sur place)' : '') })),
+    h('div', {}, h('span', { class: 'muted small', text: 'Marge au prix convenu (pour toi)' }), h('b', { text: r.marge_au_prix_convenu_cts === null || r.marge_au_prix_convenu_cts === undefined ? '—' : ctsE(r.marge_au_prix_convenu_cts) })));
+  const phrase = h('div', { class: 'mt-phrase' },
+    h('span', { class: 'muted small', text: 'À dire au vendeur' }),
+    h('p', { text: '« ' + (r.phrase_vendeur || '') + ' »' }));
+  const copier = h('button', { type: 'button', class: 'btn sm', text: 'Copier la phrase' });
+  copier.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(r.phrase_vendeur || ''); copier.textContent = 'Copié'; }
+    catch (e) { copier.textContent = 'Copie impossible'; }
+  });
+  phrase.append(copier);
+  zone.className = 'mt-resultat ' + cls;
+  zone.replaceChildren(
+    h('div', { class: 'mt-verdict', text: (r.verdict_libelle || v || '') + ' · ' + (r.modele || '') }),
+    h('p', { class: 'mt-raison', text: r.raison || '' }),
+    chiffres,
+    phrase);
+  zone.hidden = false;
+}
+async function calculerTerrain() {
+  const err = $('mt-erreur');
+  err.hidden = true;
+  const prix = mtPrixCentimes($('mt-prix').value);
+  if (prix === null) {
+    err.hidden = false;
+    err.textContent = 'Prix convenu invalide : indique un montant en euros, par exemple 120 ou 95,50.';
+    return;
+  }
+  const corps = {
+    modele: $('mt-modele').value,
+    prix_convenu_cts: prix,
+    bloquants_ko: mtCoches('bloquant'),
+    pannes_prevues: mtCoches('prevue'),
+    defauts_decouverts: mtCoches('decouvert'),
+  };
+  const imei = $('mt-imei').value.trim();
+  if (imei) corps.imei = imei;
+  const b = $('mt-calculer');
+  b.disabled = true;
+  try {
+    renderTerrain(await api('api/terrain/verifier', corps, 'POST'));
+  } catch (e) {
+    err.hidden = false;
+    err.textContent = 'Vérification impossible : ' + ((e && e.message) || 'serveur indisponible') + '.';
+  } finally {
+    b.disabled = false;
+  }
+}
+function initTerrain() {
+  const form = $('mt-form');
+  if (!form) return;
+  const sel = $('mt-modele');
+  sel.replaceChildren(...MT_MODELES.map(m => h('option', { value: m, text: m })));
+  sel.value = 'iPhone 13';
+  mtCases($('mt-bloquants'), MT_BLOQUANTS, 'bloquant');
+  mtCases($('mt-prevues'), MT_DEFAUTS, 'prevue');
+  mtCases($('mt-decouverts'), MT_DEFAUTS, 'decouvert');
+  mtChecklist();
+  form.addEventListener('submit', e => { e.preventDefault(); calculerTerrain(); });
+  const ouvrir = $('terrain-ouvrir');
+  if (ouvrir) ouvrir.addEventListener('click', () => {
+    go('reparation');
+    const carte = $('mode-terrain');
+    if (carte) carte.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const prix = $('mt-prix');
+    if (prix) setTimeout(() => prix.focus({ preventScroll: true }), 250);
+  });
+}
+
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
 else initPepites();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initTerrain);
+else initTerrain();
 
 })();
