@@ -347,7 +347,9 @@
 <section class="view" id="view-reparation" data-title="Réparation" hidden>
   <div class="card flush" id="at-card">
     <div class="card-head pad"><div class="card-title"><h2>Atelier</h2><span class="muted" id="at-sub">téléphones achetés, de la commande des pièces à la vente</span></div><button type="button" class="btn sm" id="at-ajouter"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un téléphone</button></div>
+    <div id="at-sav" hidden></div>
     <div id="at-liste"></div>
+    <div class="at-plus"><button type="button" class="btn sm" id="at-vendus" hidden>Voir tous les vendus</button></div>
     <details id="at-fournisseurs">
       <summary>Fournisseurs et tarifs <span class="muted" id="at-tf-sub">tes vrais prix, repris en un clic dans une pièce</span></summary>
       <div class="table-wrap"><table class="table" id="at-tf-table"><thead><tr><th>Modèle</th><th>Pièce</th><th>Fournisseur</th><th class="num">Prix</th><th>Délai</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -357,10 +359,22 @@
           <label class="field"><span>Pièce</span><select name="type" id="at-tf-type"></select></label>
           <label class="field"><span>Qualité</span><select name="qualite" id="at-tf-qualite"></select></label>
           <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" required placeholder="Mobilax"></label>
-          <label class="field"><span>Prix livré (€)</span><input name="prix" inputmode="decimal" required placeholder="54,90"></label>
+          <label class="field"><span>Prix unitaire (€)</span><input name="prix" inputmode="decimal" required placeholder="54,90" title="Hors port si tu renseignes le port de ce fournisseur plus bas, livré sinon"></label>
           <label class="field"><span>Délai annoncé (jours)</span><input name="delai" inputmode="numeric" required maxlength="3" placeholder="3"></label>
         </div>
         <div class="at-actions"><button class="btn primary" id="at-tf-envoi">Ajouter le tarif</button><button type="button" class="btn" id="at-tf-annuler" hidden>Annuler</button><output></output></div>
+      </form>
+      <h3>Port, garantie et fiabilité</h3>
+      <p class="muted">Sans port renseigné, les prix d'un fournisseur comptent comme livrés. Une fois renseigné, saisis ses prix hors port.</p>
+      <div class="table-wrap"><table class="table" id="at-fr-table"><thead><tr><th>Fournisseur</th><th>Port</th><th>Garantie</th><th>Délai réel</th><th>Pannes</th><th class="num">Coût réel par pièce</th><th></th></tr></thead><tbody></tbody></table></div>
+      <form id="at-fr-form" autocomplete="off">
+        <div class="form-grid three">
+          <label class="field"><span>Fournisseur</span><input name="nom" maxlength="80" required placeholder="Mobilax"></label>
+          <label class="field"><span>Frais de port (€)</span><input name="port" inputmode="decimal" required placeholder="5,90"></label>
+          <label class="field"><span>Port offert dès (€)</span><input name="franco" inputmode="decimal" placeholder="Vide : jamais offert"></label>
+          <label class="field"><span>Garantie (jours)</span><input name="garantie" inputmode="numeric" maxlength="4" placeholder="Vide : pas connue"></label>
+        </div>
+        <div class="at-actions"><button class="btn primary">Enregistrer le fournisseur</button><button type="button" class="btn" id="at-fr-annuler" hidden>Annuler</button><output></output></div>
       </form>
     </details>
   </div>
@@ -387,8 +401,13 @@
     <div class="table-wrap"><table class="table" id="rp-donneurs"><thead><tr><th>Téléphone</th><th>Statut</th><th>Motif</th><th class="num">Valeur des pièces</th><th class="num">Prix max donneur</th></tr></thead><tbody></tbody></table></div>
   </div>
   <div class="card flush" id="rp-commandes-card">
-    <div class="card-head pad"><div class="card-title"><h2>Pièces à commander</h2><span class="muted" id="rp-commandes-sub">téléphones achetés encore à l’atelier, groupés par modèle et pièce</span></div></div>
-    <div class="table-wrap"><table class="table" id="rp-commandes"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Besoin</th><th class="num">En stock</th><th class="num">À commander</th><th class="num">Prix unitaire</th><th class="num">Total</th></tr></thead><tbody></tbody></table></div>
+    <div class="card-head pad"><div class="card-title"><h2>Pièces à commander</h2><span class="muted" id="rp-commandes-sub">téléphones achetés encore à l’atelier, un panier par fournisseur</span></div>
+      <div class="segmented" id="rp-panier-mode" role="group" aria-label="Affectation recommandée"><button type="button" data-mode="prix" class="on" aria-pressed="true">Moins cher, port compris</button><button type="button" data-mode="delai" aria-pressed="false">Plus rapide</button></div></div>
+    <div id="rp-panier"></div>
+    <details id="rp-besoins">
+      <summary>Besoin et stock, pièce par pièce</summary>
+      <div class="table-wrap"><table class="table" id="rp-commandes"><thead><tr><th>Modèle</th><th>Pièce</th><th class="num">Besoin</th><th class="num">En stock</th><th class="num">À commander</th><th class="num">Prix estimé</th><th class="num">Total estimé</th></tr></thead><tbody></tbody></table></div>
+    </details>
   </div>
   <div class="grid-2 grid-calc">
     <div class="card">
@@ -712,15 +731,29 @@
   <div class="modal-body">
     <div id="at-pan-pieces">
       <div id="at-pieces"></div>
+      <form id="at-suivi" autocomplete="off" hidden>
+        <h3 id="at-suivi-titre">Suivi de la pièce</h3>
+        <div class="form-grid">
+          <label class="field"><span>État</span><select name="etat" id="at-suivi-etat"></select></label>
+          <label class="field"><span>Garantie (jours)</span><input name="garantie" inputmode="numeric" maxlength="4" placeholder="Vide : pas connue"></label>
+          <label class="field" data-panne><span>Motif de la panne</span><select name="motif" id="at-suivi-motif"></select></label>
+          <label class="field" data-panne><span>Panne constatée le</span><input name="jour" type="date"></label>
+          <label class="field" data-rembourse><span>Montant remboursé (€)</span><input name="rembourse" inputmode="decimal" placeholder="Vide : tout le coût"></label>
+        </div>
+        <p class="muted" id="at-suivi-aide"></p>
+        <div class="at-actions"><button class="btn primary">Enregistrer le suivi</button><button type="button" class="btn" id="at-suivi-fermer">Annuler</button><output></output></div>
+      </form>
       <form id="at-form" autocomplete="off">
         <div class="chips selectable" id="at-tarifs"></div>
+        <p class="muted" id="at-port-info" hidden></p>
         <div class="form-grid">
           <label class="field"><span>Pièce</span><select name="type" id="at-type"></select></label>
           <label class="field"><span>État de la pièce</span><select name="etat" id="at-piece-etat"></select></label>
           <label class="field"><span>Coût livré (€)</span><input name="cout" inputmode="decimal" required placeholder="54,90"></label>
           <label class="field"><span>Commandée le</span><input name="date" type="date"></label>
           <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" placeholder="Optionnel"></label>
-          <label class="field"><span>Note</span><input name="note" maxlength="240" placeholder="Pour toi, pas dans l'annonce"></label>
+          <label class="field"><span>Garantie (jours)</span><input name="garantie" inputmode="numeric" maxlength="4" placeholder="Vide : celle du fournisseur"></label>
+          <label class="field span-2"><span>Note</span><input name="note" maxlength="240" placeholder="Pour toi, pas dans l'annonce"></label>
         </div>
         <div class="at-actions"><button class="btn primary">Ajouter la pièce</button><output></output></div>
       </form>

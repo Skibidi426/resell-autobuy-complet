@@ -13,6 +13,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from crm import cout_net_cts
+
 MENTION_URSSAF_ZERO = "Marge avant URSSAF (taux à 0 % — à configurer)"
 MENTION_URSSAF_APRES = "Marge nette après cotisations URSSAF"
 PLAFOND_PEPITE_CTS = 23000
@@ -227,9 +229,9 @@ def resume_atelier(root, *, maintenant=None) -> dict:
             pieces = {}
             if "pieces_posees" in tables:
                 resultat["carnet_pieces"] = True
-                for r in db.execute("SELECT deal_id, cout_cts FROM pieces_posees"):
+                for r in db.execute("SELECT * FROM pieces_posees"):
                     did = int(r["deal_id"])
-                    pieces[did] = pieces.get(did, 0) + int(r["cout_cts"] or 0)
+                    pieces[did] = pieces.get(did, 0) + cout_net_cts(r)
         except sqlite3.Error:
             return resultat
     resultat["disponible"] = True

@@ -269,6 +269,16 @@ def _texte_item(item):
     return " ".join(str(x) for x in morceaux if x)
 
 
+def _texte_identite(item):
+    """Seul texte qui dit QUEL téléphone c'est : titre et description publique.
+
+    Jamais les notes privées (« échangé contre un iPhone 12 64 Go »), ni la raison d'une
+    décision, qui peut citer une règle. Elles restent lues pour les pannes et l'iCloud.
+    """
+    item = item or {}
+    return " ".join(str(x) for x in (item.get("titre"), item.get("description")) if x)
+
+
 # « Coque iPhone 13 » n'est pas un téléphone ; « iPhone 13 cassé + coque » en est un.
 _ACCESSOIRE_TITRE = re.compile(
     r"^(?:(?!iphone).)*\b(?:coque|etui|verre trempe|protection ecran|film protection|chargeur|cable)\b.*iphone"
@@ -277,7 +287,7 @@ _ACCESSOIRE_TITRE = re.compile(
 
 def est_ddr5(item):
     niche = str((item or {}).get("niche") or "").strip().lower()
-    texte = filtre_iphone.normaliser(_texte_item(item))
+    texte = filtre_iphone.normaliser(_texte_identite(item))
     if niche in ("ddr5", "ram", "ram_ddr5"):
         # Anciennes lignes : un iPhone refusé était noté niche=ddr5 par défaut.
         # Sans mention DDR5 et avec un modèle iPhone lu, c'est un téléphone.
@@ -296,7 +306,7 @@ def detecter_modele_item(item):
                 return couts_reparation.normaliser_modele(brut)
             except ValueError:
                 pass
-    return filtre_iphone.detecter_modele(_texte_item(item))
+    return filtre_iphone.detecter_modele(_texte_identite(item))
 
 
 def est_telephone(item):
@@ -542,15 +552,22 @@ def calculer_fiche(
     statut="",
     url="",
     historique=False,
+    texte_identite=None,
 ):
-    """Calcule coût, temps, risque et bénéfice net d'un téléphone."""
+    """Calcule coût, temps, risque et bénéfice net d'un téléphone.
+
+    ``texte`` peut contenir des notes privées (pannes, iCloud) : la capacité, donc la
+    cote, se lit alors dans ``texte_identite``.
+    """
     nom = couts_reparation.normaliser_modele(modele)
     pannes = normaliser_pannes(pannes)
     achat_inconnu = prix_achat in (None, "")
     achat = None if achat_inconnu else _nombre(prix_achat, None)
     if not achat_inconnu and (achat is None or achat < 0):
         raise ValueError("Prix d'achat invalide")
-    stockage = int(stockage_go or 0) or filtre_iphone.detecter_stockage(texte or titre)
+    if texte_identite is None:
+        texte_identite = texte or titre
+    stockage = int(stockage_go or 0) or filtre_iphone.detecter_stockage(texte_identite)
     cote_marche = _arrondi(filtre_iphone.prix_revente_conseille(nom, stockage))
     if prix_revente in (None, ""):
         # Décision sur la cote prudente ; la cote marché n'est qu'affichée.
@@ -759,31 +776,39 @@ def _analyse_crm(item):
     Si l'ingest y a ajouté ``vendeur_suspect`` / ``vendeur_scoring``, on
     recalcule : ces drapeaux vendeur ne doivent pas changer le verdict.
     Batterie, modèle et stockage restent recalculés comme ``analyser_iphone``.
+
+    Modèle et capacité ne passent jamais par le cache : sa clé confond une description
+    publique et des notes privées au même texte.
     """
+    slim = _analyse_etat(item)
+    identite = _texte_identite(item)
+    slim["modele"] = filtre_iphone.detecter_modele(identite)
+    slim["stockage_go"] = filtre_iphone.detecter_stockage(identite)
+    return slim
+
+
+def _analyse_etat(item):
+    """Drapeaux et batterie ; les notes comptent ici, elles décrivent les pannes."""
     titre, description, prix = _texte_analyse(item)
-    brut = f"{titre} {description}"
     if _red_flags_reutilisables(item):
         return dict(
             red_flags=_flags_produit(item.get("red_flags")),
-            batterie_pct=filtre_iphone.detecter_batterie(brut),
-            modele=filtre_iphone.detecter_modele(brut),
-            stockage_go=filtre_iphone.detecter_stockage(brut),
+            batterie_pct=filtre_iphone.detecter_batterie(f"{titre} {description}"),
         )
     cle = (titre, description, float(prix or 0))
     cached = _CACHE_ANALYSE.get(cle)
     if cached is not None:
         return dict(cached)
-    flags, batterie, modele, stockage = _flags_comme_filtre(titre, description)
-    slim = dict(
-        red_flags=flags,
-        batterie_pct=batterie,
-        modele=modele or "",
-        stockage_go=stockage or 0,
-    )
+    flags, batterie, _, _ = _flags_comme_filtre(titre, description)
+    slim = dict(red_flags=flags, batterie_pct=batterie)
     if len(_CACHE_ANALYSE) >= _CACHE_ANALYSE_MAX:
         _CACHE_ANALYSE.clear()
     _CACHE_ANALYSE[cle] = slim
     return dict(slim)
+
+
+def _analyser_lot(items):
+    return [_analyse_etat(item) for item in items]
 
 
 def _prechauffer_analyses(items):
@@ -807,11 +832,20 @@ def _prechauffer_analyses(items):
     try:
         from concurrent.futures import ProcessPoolExecutor
 
+        lots = [candidats[i : i + 8] for i in range(0, len(candidats), 8)]
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            resultats = list(pool.map(_analyse_crm, candidats, chunksize=8))
-        for item, slim in zip(candidats, resultats):
-            titre, description, prix = _texte_analyse(item)
-            _CACHE_ANALYSE[(titre, description, float(prix or 0))] = slim
+            taches = [pool.submit(_analyser_lot, lot) for lot in lots]
+            # Démarrer un processus est long sous Windows : au lieu d'attendre, celui-ci
+            # reprend les lots pas encore distribués, en partant de la fin.
+            for tache, lot in zip(reversed(taches), reversed(lots)):
+                if tache.cancel():
+                    _analyser_lot(lot)  # range lui-même ses résultats dans le cache
+            for tache, lot in zip(taches, lots):
+                if tache.cancelled():
+                    continue
+                for item, slim in zip(lot, tache.result()):
+                    titre, description, prix = _texte_analyse(item)
+                    _CACHE_ANALYSE[(titre, description, float(prix or 0))] = slim
     except Exception:
         return
 
@@ -1243,7 +1277,7 @@ def _fiche_depuis_item(
     if diagnostic is None and not est_telephone(item):
         return None
     pannes, flags, analyse, texte = _pannes_item(item, diagnostic)
-    modele = detecter_modele_item(item) or (analyse.get("modele") if analyse else "")
+    modele = detecter_modele_item(item)
     donneur = classer_donneur(item, modele=modele, flags=flags, texte=texte)
     # Un donneur de pièces (ou un probable donneur à vérifier) a sa place dans la
     # liste même sans panne chiffrable ; les autres fiches sont inchangées.
@@ -1276,6 +1310,7 @@ def _fiche_depuis_item(
             prix_revente=revente,
             frais_annexes=frais,
             texte=texte,
+            texte_identite=_texte_identite(item),
             flags=flags,
             taux_urssaf=taux,
             stock_index=stock_index,
@@ -1435,24 +1470,27 @@ def _kpis(fiches):
 
 
 
-def pieces_a_commander_depuis_fiches(fiches, root=None):
+def pieces_a_commander_depuis_fiches(fiches, root=None, avec_sav=False):
     """R5 : pièces manquantes des téléphones achetés encore à l'atelier, groupées.
 
     Seules les fiches du stock atelier (téléphones achetés) comptent, pas les
     annonces pas encore achetées. Un donneur de pièces n'est pas réparé : il
     n'ajoute aucun besoin. Un téléphone testé ou en vente non plus, ni une pièce
-    déjà notée dans son carnet d'atelier.
+    déjà notée dans son carnet d'atelier. Une pièce du carnet en panne ne compte pas :
+    il en faut une autre. ``avec_sav`` ajoute aussi celles dont aucune panne n'est écrite
+    dans la fiche ; il faut alors toutes les fiches du stock.
     """
-    from atelier_crm import pieces_deja_prevues
+    from atelier_crm import etat_carnets
     from stock_pieces import liste_pieces_a_commander
 
-    besoins = []
-    prevues = pieces_deja_prevues(root)
+    besoins, vus, donneurs = [], set(), set()
+    prevues, a_remplacer = etat_carnets(root)
     for fiche in fiches or []:
         if fiche.get("source") != "stock" or fiche.get("historique"):
             continue
         donneur = fiche.get("donneur") or {}
         if donneur.get("classe") in ("donneur", "a_verifier"):
+            donneurs.add(fiche.get("id"))
             continue
         carnet = prevues.get(fiche.get("id"), ())
         if fiche.get("statut") == "en_vente" or carnet is None:
@@ -1463,11 +1501,19 @@ def pieces_a_commander_depuis_fiches(fiches, root=None):
             if not piece or ("ecran" if piece.startswith("ecran_") else piece) in carnet:
                 continue
             besoins.append((fiche.get("modele"), piece))
+            vus.add((fiche.get("id"), piece))
+    if avec_sav:
+        for ident, (modele, types) in a_remplacer.items():
+            for type_ in sorted(types):
+                # Châssis et visserie n'existent pas dans le stock : ils restent au bloc SAV.
+                piece = _type_ecran(modele) if type_ == "ecran" else type_
+                if ident not in donneurs and (ident, piece) not in vus:
+                    besoins.append((modele, piece))
     return liste_pieces_a_commander(besoins, root=root)
 
 
 def _pieces_reelles_par_deal(root):
-    """{id du deal: coût réel des pièces du carnet d'atelier, en centimes}.
+    """{id du deal: coût réel des pièces du carnet, remboursements déduits, en centimes}.
 
     Vide si l'atelier (table pieces_posees) n'est pas encore présent.
     """
@@ -1481,14 +1527,16 @@ def _pieces_reelles_par_deal(root):
         import sqlite3
         from contextlib import closing
 
+        from crm import cout_net_cts
+
         with closing(sqlite3.connect(f"file:{chemin.as_posix()}?mode=ro", uri=True, timeout=5)) as db:
             tables = {x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "pieces_posees" not in tables:
                 return {}
-            for deal_id, total in db.execute(
-                "SELECT deal_id, SUM(cout_cts) FROM pieces_posees GROUP BY deal_id"
-            ):
-                reels[int(deal_id)] = int(total or 0)
+            db.row_factory = sqlite3.Row
+            for piece in db.execute("SELECT * FROM pieces_posees"):
+                deal_id = int(piece["deal_id"])
+                reels[deal_id] = reels.get(deal_id, 0) + cout_net_cts(piece)
     except Exception:
         return {}
     return reels
@@ -1570,7 +1618,15 @@ def collecter_opportunites(root, cfg=None, query=None):
     inventaire = _charger_inventaire(root) if filtres["source"] in ("tout", "stock") else []
     events = _charger_events(root) if filtres["source"] in ("tout", "annonces") else []
     flux = _charger_flux(root) if filtres["source"] in ("tout", "annonces") else []
-    _prechauffer_analyses(list(inventaire) + list(events) + list(flux))
+    # Ni la RAM ni les vendus masqués n'auront de fiche : leur lecture serait perdue.
+    _prechauffer_analyses(
+        [
+            item
+            for item in [*inventaire, *events, *flux]
+            if (filtres["historique"] or str(item.get("statut") or "").strip().lower() not in STATUTS_HISTORIQUE)
+            and est_telephone(item)
+        ]
+    )
 
     if filtres["source"] in ("tout", "stock"):
         for item in inventaire:
@@ -1648,6 +1704,8 @@ def collecter_opportunites(root, cfg=None, query=None):
             )
 
     appliquer_couts_pieces_reels(fiches, root)
+    # Avant les filtres et la limite d'affichage : ils ne changent pas ce qu'il faut acheter.
+    commandes = pieces_a_commander_depuis_fiches(fiches, root, avec_sav=filtres["source"] != "annonces")
     if filtres["modele"]:
         fiches = [f for f in fiches if f.get("modele") == filtres["modele"]]
     if filtres["risque_max"]:
@@ -1679,7 +1737,7 @@ def collecter_opportunites(root, cfg=None, query=None):
         kpis=kpis,
         nb=len(fiches),
         opportunites=fiches,
-        pieces_a_commander=pieces_a_commander_depuis_fiches(fiches, root),
+        pieces_a_commander=commandes,
         modeles=list(couts_reparation.COUTS_PIECES),
         pannes=[
             dict(cle=cle, libelle=LIBELLES_PANNES[cle], minutes=MINUTES_PANNE[cle])
@@ -1730,6 +1788,7 @@ def payload_simuler(data, root=None, cfg=None):
         prix_revente=data.get("prix_revente_estime", data.get("prix_revente")),
         frais_annexes=data.get("frais_annexes"),
         texte=texte,
+        texte_identite=_texte_identite(data),
         flags=flags,
         taux_urssaf=taux,
         stock_index=stock_index,

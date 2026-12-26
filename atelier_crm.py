@@ -45,6 +45,28 @@ ETATS_PIECES = {
     "neuve_origine": "neuve d'origine",
     "occasion": "d'occasion",
 }
+# Suivi après la pose. En base, NULL vaut « ok ». Rien de tout cela n'entre dans une annonce.
+ETATS_SAV = {
+    "ok": "En service",
+    "defectueuse": "En panne",
+    "rma_envoye": "Renvoyée au fournisseur",
+    "remboursee": "Remboursée",
+}
+SAV_OUVERTS = ("defectueuse", "rma_envoye")
+# Liste fermée : sans texte libre, rien de privé ne peut fuiter.
+MOTIFS_PANNE = {
+    "ecran_noir": "Écran noir",
+    "tactile_hs": "Tactile en panne",
+    "lignes_pixels": "Lignes ou pixels morts",
+    "batterie_gonflee": "Batterie gonflée",
+    "autonomie_faible": "Autonomie trop faible",
+    "charge_hs": "Ne charge pas",
+    "micro_hp_hs": "Micro ou haut-parleur en panne",
+    "camera_hs": "Caméra en panne",
+    "casse_livraison": "Cassée à la livraison",
+    "autre_defaut": "Autre défaut",
+}
+GARANTIE_MAX_J = 3650
 
 # Contrôle qualité avant vente, dans l'ordre d'affichage et de l'annonce.
 POINTS_QC = {
@@ -180,6 +202,16 @@ def _jour(valeur, maintenant):
     return jour.isoformat()
 
 
+def garantie(valeur):
+    """Durée de garantie en jours, None si elle n'est pas connue."""
+    return None if valeur is None else _entier(valeur, f"Garantie (1 à {GARANTIE_MAX_J} jours)", 1, GARANTIE_MAX_J)
+
+
+def cle_fournisseur(nom):
+    """Un même fournisseur, quelles que soient la casse et les espaces."""
+    return " ".join(str(nom or "").split()).casefold()
+
+
 # ------------------------------------------------------------------ Étapes et calculs
 
 
@@ -227,6 +259,32 @@ def vue_qc(lignes, pieces):
         points=points,
         score=sum(p["etat"] == "valide" for p in points.values()),
         critiques_manquants=[c for c in POINTS_CRITIQUES if points[c]["etat"] != "valide"],
+    )
+
+
+def etat_sav(piece):
+    return piece["etat_sav"] or "ok"
+
+
+def vue_piece(piece, aujourdhui):
+    """Pièce du carnet avec son état, son coût net et ses jours de garantie restants.
+
+    La garantie court depuis la réception, sinon depuis la commande ; le dernier jour
+    compte (0 restant = encore couverte), un nombre négatif dit depuis quand elle est finie.
+    """
+    reste = None
+    if piece["garantie_jours"] is not None:
+        try:
+            debut = date.fromisoformat(piece["recue_le"] or piece["date"] or "")
+            reste = piece["garantie_jours"] - (aujourdhui - debut).days
+        except ValueError:
+            pass  # date absente ou illisible : durée restante inconnue
+    return dict(
+        dict(piece),
+        etat_sav=etat_sav(piece),
+        cout_net_cts=crm.cout_net_cts(piece),
+        garantie_restante=reste,
+        remboursable=etat_sav(piece) == "defectueuse" and reste is not None and reste >= 0,
     )
 
 
@@ -301,10 +359,10 @@ def fiche(item, pieces, taux, maintenant, qc=()):
         depuis=depuis,
         jours=int(ecoule // 86400),
         bloque=etape in ETAPES_ATELIER and ecoule > BLOCAGE_S,
-        pieces=pieces,
+        pieces=[vue_piece(p, date.fromtimestamp(maintenant)) for p in pieces],
         qc=vue_qc(qc, pieces),
         achat_frais_cts=base,
-        pieces_cts=sum(p["cout_cts"] for p in pieces),
+        pieces_cts=sum(crm.cout_net_cts(p) for p in pieces),
         revient_cts=revient,
         revient_reel=bool(pieces) or etape == "vendu",
         revient_estime_cts=estime,
@@ -328,8 +386,39 @@ def _controle(db, ident):
     return db.execute("SELECT * FROM qc_points WHERE deal_id=? ORDER BY point", (ident,)).fetchall()
 
 
-def payload_atelier(root, cfg=None, maintenant=None):
-    """GET /api/reparations/atelier : téléphones achetés, les bloqués d'abord."""
+def pieces_en_sav(fiches):
+    """Pièces en panne ou renvoyées, tous téléphones confondus : les plus pressées d'abord."""
+    lignes = [
+        dict(
+            deal_id=f["id"],
+            titre=f["titre"],
+            etape=f["etape"],
+            piece_id=p["id"],
+            **{c: p[c] for c in (
+                "type", "fournisseur", "cout_cts", "etat_sav", "panne_le", "panne_motif",
+                "garantie_restante", "remboursable",
+            )},
+        )
+        for f in fiches
+        for p in f["pieces"]
+        if p["etat_sav"] in SAV_OUVERTS
+    ]
+
+    def rang(ligne):
+        reste = ligne["garantie_restante"]
+        # À renvoyer, puis garantie à renseigner, puis déjà renvoyées, puis garantie finie.
+        groupe = 0 if ligne["remboursable"] else 2 if ligne["etat_sav"] == "rma_envoye" else 1 if reste is None else 3
+        return groupe, reste if reste is not None else 0, ligne["piece_id"]
+
+    return sorted(lignes, key=rang)
+
+
+def payload_atelier(root, cfg=None, maintenant=None, tous_les_vendus=False):
+    """GET /api/reparations/atelier : téléphones achetés, les bloqués d'abord.
+
+    Un téléphone vendu dont une pièce est en SAV reste toujours affiché : sinon sa panne
+    ne pourrait plus être suivie.
+    """
     maintenant = time.time() if maintenant is None else float(maintenant)
     taux = resoudre_taux_urssaf(root=root, cfg=cfg)
     with crm.database(root) as db:
@@ -353,6 +442,9 @@ def payload_atelier(root, cfg=None, maintenant=None):
         key=lambda f: (not f["bloque"], ordre[f["etape"]], f["depuis"]),
     )
     vendus = sorted((f for f in fiches if f["etape"] == "vendu"), key=lambda f: -f["depuis"])
+    sav = pieces_en_sav(fiches)
+    suivis = {ligne["deal_id"] for ligne in sav}
+    affiches = [f for i, f in enumerate(vendus) if tous_les_vendus or i < VENDUS_AFFICHES or f["id"] in suivis]
     return dict(
         ok=True,
         etapes=[dict(cle=c, libelle=l) for c, l in ETAPES],
@@ -364,7 +456,13 @@ def payload_atelier(root, cfg=None, maintenant=None):
         nb_bloques=sum(f["bloque"] for f in fiches),
         # Argent vraiment sorti : achats, frais et pièces du carnet, sans les estimations.
         immobilise_cts=sum(f["achat_frais_cts"] + f["pieces_cts"] for f in encours),
-        telephones=encours + vendus[:VENDUS_AFFICHES],
+        telephones=encours + affiches,
+        nb_vendus_masques=len(vendus) - len(affiches),
+        etats_sav=[dict(cle=c, libelle=l) for c, l in ETATS_SAV.items()],
+        motifs_panne=[dict(cle=c, libelle=l) for c, l in MOTIFS_PANNE.items()],
+        sav=sav,
+        nb_remboursables=sum(ligne["remboursable"] for ligne in sav),
+        remboursable_cts=sum(ligne["cout_cts"] for ligne in sav if ligne["remboursable"]),
     )
 
 
@@ -388,6 +486,14 @@ def _relire(db, data):
     if not reparation_crm.est_telephone(dict(item)):
         raise ValueError("Ce deal n'est pas un téléphone")
     return item, pieces
+
+
+def _piece(pieces, data):
+    piece_id = _ident(data.get("piece_id"), "Pièce")
+    piece = next((p for p in pieces if p["id"] == piece_id), None)
+    if piece is None:
+        raise _erreur("Pièce introuvable", 404)
+    return piece
 
 
 def _ecrire(root, cfg, data, action, maintenant):
@@ -461,21 +567,30 @@ def ajouter_piece(root, data, cfg=None, maintenant=None):
 
     def action(db, item, pieces, maintenant):
         cout = montant_cts(data.get("cout_cts"), "Coût de la pièce")
+        fournisseur = _texte(data.get("fournisseur"), "Fournisseur", 80)
+        duree = garantie(data.get("garantie_jours"))
+        if duree is None and fournisseur:
+            # Copiée comme le coût : changer la fiche du fournisseur ne change pas une pièce achetée.
+            fiche_f = db.execute(
+                "SELECT garantie_jours FROM fournisseurs WHERE cle=?", (cle_fournisseur(fournisseur),)
+            ).fetchone()
+            duree = fiche_f["garantie_jours"] if fiche_f else None
         db.execute(
-            """INSERT INTO pieces_posees(deal_id,type,etat,fournisseur,cout_cts,note,date,created_at)
-               VALUES(?,?,?,?,?,?,?,?)""",
+            """INSERT INTO pieces_posees(deal_id,type,etat,fournisseur,cout_cts,note,date,created_at,garantie_jours)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
             (
                 item["id"],
                 _choix(data.get("type"), TYPES_PIECES, "Type de pièce"),
                 _choix(data.get("etat"), ETATS_PIECES, "État de la pièce"),
-                _texte(data.get("fournisseur"), "Fournisseur", 80),
+                fournisseur,
                 cout,
                 _texte(data.get("note"), "Note", 240),
                 _jour(data.get("date"), maintenant),
                 maintenant,
+                duree,
             ),
         )
-        propre = dict(cout_reparation_cts=sum(p["cout_cts"] for p in pieces) + cout)
+        propre = dict(cout_reparation_cts=sum(crm.cout_net_cts(p) for p in pieces) + cout)
         if not pieces:
             propre["cout_estime_cts"] = int(item["cout_reparation_cts"] or 0)
         return propre
@@ -496,7 +611,7 @@ def retirer_piece(root, data, cfg=None, maintenant=None):
             raise _erreur("Pièce introuvable", 404)
         db.execute("DELETE FROM pieces_posees WHERE id=? AND deal_id=?", (piece_id, item["id"]))
         if restantes:
-            return dict(cout_reparation_cts=sum(p["cout_cts"] for p in restantes))
+            return dict(cout_reparation_cts=sum(crm.cout_net_cts(p) for p in restantes))
         return dict(cout_reparation_cts=int(item["cout_estime_cts"] or 0), cout_estime_cts=None)
 
     return _ecrire(root, cfg, data, action, maintenant)
@@ -506,12 +621,10 @@ def recevoir_piece(root, data, cfg=None, maintenant=None):
     """POST …/atelier/piece/recue. Date de réception, ou son annulation (``recue`` faux)."""
 
     def action(db, item, pieces, maintenant):
-        piece_id, recue = _ident(data.get("piece_id"), "Pièce"), data.get("recue")
+        recue = data.get("recue")
         if type(recue) is not bool:
             raise ValueError("Réception invalide")
-        piece = next((p for p in pieces if p["id"] == piece_id), None)
-        if piece is None:
-            raise _erreur("Pièce introuvable", 404)
+        piece = _piece(pieces, data)
         jour = None
         if recue:
             jour = _jour(data.get("date"), maintenant)
@@ -519,8 +632,79 @@ def recevoir_piece(root, data, cfg=None, maintenant=None):
                 raise ValueError("Réception avant la commande : corrige la date")
             if jour > date.fromtimestamp(maintenant).isoformat():
                 raise ValueError("Réception dans le futur : corrige la date")
-        db.execute("UPDATE pieces_posees SET recue_le=? WHERE id=? AND deal_id=?", (jour, piece_id, item["id"]))
+        db.execute("UPDATE pieces_posees SET recue_le=? WHERE id=? AND deal_id=?", (jour, piece["id"], item["id"]))
         return {}
+
+    return _ecrire(root, cfg, data, action, maintenant)
+
+
+def changer_garantie(root, data, cfg=None, maintenant=None):
+    """POST …/atelier/piece/garantie. ``garantie_jours`` null : durée inconnue."""
+
+    def action(db, item, pieces, maintenant):
+        piece = _piece(pieces, data)
+        if "garantie_jours" not in data:
+            raise ValueError("Garantie requise")
+        db.execute(
+            "UPDATE pieces_posees SET garantie_jours=? WHERE id=? AND deal_id=?",
+            (garantie(data["garantie_jours"]), piece["id"], item["id"]),
+        )
+        return {}
+
+    return _ecrire(root, cfg, data, action, maintenant)
+
+
+def suivre_sav(root, data, cfg=None, maintenant=None):
+    """POST …/atelier/piece/sav. Le coût du deal suit le remboursement.
+
+    « ok » avec ``echangee`` : le fournisseur a remplacé la pièce, sa panne reste dans les
+    statistiques. « ok » seul annule la panne, comme si elle n'avait pas été déclarée.
+    """
+
+    def action(db, item, pieces, maintenant):
+        piece = _piece(pieces, data)
+        avant, etat = etat_sav(piece), _choix(data.get("etat_sav"), ETATS_SAV, "État SAV")
+        echangee, rembourse = data.get("echangee"), data.get("rembourse_cts")
+        if echangee is not None and type(echangee) is not bool:
+            raise ValueError("Échange invalide")
+        if echangee and etat != "ok":
+            raise ValueError("Une pièce échangée est de nouveau en service")
+        if rembourse is not None and etat != "remboursee":
+            raise ValueError("Le montant remboursé va avec l'état « Remboursée »")
+        champs = dict(etat_sav=None, panne_le=None, panne_motif=None, rembourse_cts=None)
+        if etat == "ok":
+            if piece["panne_le"] is None:
+                raise ValueError("Cette pièce n'est pas en panne")
+            if echangee:
+                if avant not in SAV_OUVERTS:
+                    raise ValueError("Seule une pièce en panne ou renvoyée peut être échangée")
+                champs.update(etat_sav="ok", panne_le=piece["panne_le"], panne_motif=piece["panne_motif"])
+        else:
+            # Une pièce déjà échangée peut retomber en panne : c'est une nouvelle panne.
+            connue = avant != "ok"
+            jour = data.get("panne_le")
+            if jour in (None, "") and connue:
+                jour = piece["panne_le"]
+            jour = _jour(jour, maintenant)
+            if jour < (piece["date"] or ""):
+                raise ValueError("Panne avant la commande : corrige la date")
+            if jour > date.fromtimestamp(maintenant).isoformat():
+                raise ValueError("Panne dans le futur : corrige la date")
+            motif = data.get("panne_motif")
+            if motif is None and connue:
+                motif = piece["panne_motif"]
+            champs.update(etat_sav=etat, panne_le=jour, panne_motif=_choix(motif, MOTIFS_PANNE, "Motif de panne"))
+            if etat == "remboursee":
+                if rembourse is None:
+                    rembourse = piece["rembourse_cts"] if avant == "remboursee" else piece["cout_cts"]
+                if montant_cts(rembourse, "Remboursement") > piece["cout_cts"]:
+                    raise ValueError("Remboursement supérieur au coût de la pièce")
+                champs["rembourse_cts"] = rembourse
+        db.execute(
+            f"UPDATE pieces_posees SET {', '.join(f'{c}=?' for c in champs)} WHERE id=? AND deal_id=?",
+            [*champs.values(), piece["id"], item["id"]],
+        )
+        return dict(cout_reparation_cts=sum(crm.cout_net_cts(p) for p in _carnet(db, item["id"])))
 
     return _ecrire(root, cfg, data, action, maintenant)
 
@@ -556,18 +740,31 @@ def noter_qc(root, data, cfg=None, maintenant=None):
     return _ecrire(root, cfg, data, action, maintenant)
 
 
-def pieces_deja_prevues(root):
-    """{id du deal: types au carnet}, ou None à la place des types si le téléphone est testé."""
+def etat_carnets(root):
+    """(prévues, à remplacer) d'après les carnets.
+
+    Prévues : {id du deal: types en service}, None à la place des types si le téléphone est
+    testé. À remplacer : {id du deal: (modèle, types en panne sans remplaçante)}, avant
+    l'étape « Testé » seulement.
+    """
     if root is None or not (Path(root) / "crm.sqlite").is_file():
-        return {}
-    prevues = {}
+        return {}, {}
+    prevues, pannes, remplacer = {}, {}, {}
     with crm.database(root) as db:
-        for ligne in db.execute("SELECT deal_id,type FROM pieces_posees"):
-            prevues.setdefault(ligne["deal_id"], set()).add(ligne["type"])
-        for item in db.execute("SELECT id,statut,etape FROM inventaire WHERE etape='teste'"):
-            if etape_de(item) == "teste":
-                prevues[item["id"]] = None
-    return prevues
+        db.execute("BEGIN")
+        for piece in db.execute("SELECT deal_id,type,etat_sav FROM pieces_posees"):
+            types = prevues if etat_sav(piece) == "ok" else pannes
+            types.setdefault(piece["deal_id"], set()).add(piece["type"])
+        for item in db.execute("SELECT * FROM inventaire").fetchall():
+            etape, ident = etape_de(item), item["id"]
+            if etape == "teste":
+                prevues[ident] = None
+            elif etape in ETAPES_ATELIER and ident in pannes:
+                types = pannes[ident] - prevues.get(ident, set())
+                modele = _modele(dict(item))
+                if types and modele and reparation_crm.est_telephone(dict(item)):
+                    remplacer[ident] = (modele, types)
+    return prevues, remplacer
 
 
 # ------------------------------------------------------------------ Annonce
@@ -711,13 +908,17 @@ def annonce(root, ident, cfg=None):
         details.append("Contrôlé avant vente : " + ", ".join(bons) + ".")
     a_confirmer += [_QC_A_CONFIRMER[cle] for cle in POINTS_CRITIQUES if not verifie(cle)]
 
-    # Joints et visserie comptent dans le coût, pas dans l'argumentaire.
-    posees = list(dict.fromkeys((p["type"], p["etat"]) for p in pieces if p["type"] != "autre"))
+    # Joints et visserie comptent dans le coût, pas dans l'argumentaire. Une pièce en panne,
+    # renvoyée ou remboursée n'est pas annoncée ; le rappel reste hors du texte à publier.
+    en_service = [p for p in pieces if etat_sav(p) == "ok"]
+    posees = list(dict.fromkeys((p["type"], p["etat"]) for p in en_service if p["type"] != "autre"))
     if posees:
         details.append("Pièces remplacées :")
         details += [f"- {TYPES_PIECES[t]} : pièce {ETATS_PIECES[e]}" for t, e in posees]
-    else:
+    elif len(en_service) == len(pieces):
         a_confirmer.append("pièces remplacées (carnet vide)")
+    if {p["type"] for p in pieces} - {p["type"] for p in en_service}:
+        a_confirmer.append("pièce en panne au carnet, sans remplaçante")
     rates = [_QC_DEFAUT[cle] for cle, p in points.items() if p["etat"] == "defaut"]
     rates += [
         DEFAUTS_ANNONCE.get(cle) or f"{LIBELLES_POINTS[cle]} : non conforme"
@@ -775,6 +976,8 @@ _POST = {
     "/api/reparations/atelier/piece": ajouter_piece,
     "/api/reparations/atelier/piece/supprimer": retirer_piece,
     "/api/reparations/atelier/piece/recue": recevoir_piece,
+    "/api/reparations/atelier/piece/garantie": changer_garantie,
+    "/api/reparations/atelier/piece/sav": suivre_sav,
     "/api/reparations/atelier/qc": noter_qc,
 }
 
@@ -782,7 +985,7 @@ _POST = {
 def route_get(chemin, root, cfg=None, query=None):
     """Payload d'un GET de l'atelier, None si la route n'existe pas."""
     if chemin == "/api/reparations/atelier":
-        return payload_atelier(root, cfg)
+        return payload_atelier(root, cfg, tous_les_vendus=(query or {}).get("vendus") == "tous")
     if chemin == "/api/reparations/atelier/annonce":
         return annonce(root, (query or {}).get("id"), cfg)
     return None
