@@ -64,10 +64,11 @@ SITE = "https://www.leboncoin.fr"
 COMPOSANT = "leboncoin"
 REQUETES = {
     "ddr5": ("ddr5", "ram ddr5"),
+    "ddr4": ("ddr4 sodimm", "ram ddr4"),
     "iphone": ("iphone 11", "iphone 12", "iphone 13", "iphone 14", "iphone 15"),
 }
 # Écarte coques et câbles dès la recherche, sans lire davantage de pages.
-PRIX_MIN_EUROS = {"ddr5": 10, "iphone": 20}
+PRIX_MIN_EUROS = {"ddr5": 10, "ddr4": 10, "iphone": 20}
 
 INTERVALLE_S = (90.0, 150.0)
 FACTEUR_NUIT = 3.0

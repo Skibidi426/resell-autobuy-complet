@@ -345,6 +345,10 @@
 
 <!-- ============ RÉPARATION ============ -->
 <section class="view" id="view-reparation" data-title="Réparation" hidden>
+  <div class="card flush" id="at-card">
+    <div class="card-head pad"><div class="card-title"><h2>Atelier</h2><span class="muted" id="at-sub">téléphones achetés, de la commande des pièces à la vente</span></div><button type="button" class="btn sm" id="at-ajouter"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un téléphone</button></div>
+    <div id="at-liste"></div>
+  </div>
   <div class="kpis" id="rp-kpis"></div>
   <div class="toolbar">
     <div class="segmented" id="rp-source" role="group" aria-label="Source">
@@ -686,6 +690,39 @@
     </div>
     <div class="modal-foot"><button class="btn primary">Enregistrer</button><button type="button" class="btn" id="deal-close">Fermer</button><output></output></div>
   </form>
+</dialog>
+
+<dialog id="at-modal" class="modal">
+  <div class="modal-head"><div><h2 id="at-titre">Téléphone</h2><p class="muted" id="at-etat"></p></div><button type="button" class="btn ghost icon-only" id="at-x" aria-label="Fermer"><svg class="ico"><use href="#i-x"/></svg></button></div>
+  <div class="modal-body">
+    <div id="at-pan-pieces">
+      <div id="at-pieces"></div>
+      <form id="at-form" autocomplete="off">
+        <div class="form-grid">
+          <label class="field"><span>Pièce</span><select name="type" id="at-type"></select></label>
+          <label class="field"><span>État de la pièce</span><select name="etat" id="at-piece-etat"></select></label>
+          <label class="field"><span>Coût livré (€)</span><input name="cout" inputmode="decimal" required placeholder="54,90"></label>
+          <label class="field"><span>Date</span><input name="date" type="date"></label>
+          <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" placeholder="Optionnel"></label>
+          <label class="field"><span>Note</span><input name="note" maxlength="240" placeholder="Pour toi, pas dans l'annonce"></label>
+        </div>
+        <div class="at-actions"><button class="btn primary">Ajouter la pièce</button><output></output></div>
+      </form>
+      <label class="field"><span>Corriger l'étape</span><select id="at-etape"></select></label>
+    </div>
+    <form id="at-vente" autocomplete="off">
+      <label class="field"><span>Prix de vente encaissé (€)</span><input name="prix" id="at-prix" inputmode="decimal" required placeholder="189"></label>
+      <div class="at-actions"><button class="btn primary">Marquer vendu</button><output></output></div>
+    </form>
+    <div id="at-pan-annonce">
+      <div class="segmented seg-full" id="at-site" role="group" aria-label="Site de vente"><button type="button" data-site="vinted" class="on">Vinted</button><button type="button" data-site="leboncoin">Leboncoin</button></div>
+      <div id="at-prix-info"></div>
+      <label class="field"><span>Titre</span><input id="at-annonce-titre" maxlength="80"></label>
+      <label class="field"><span>Description</span><textarea id="at-annonce-texte" rows="11"></textarea></label>
+      <div class="at-actions"><button type="button" class="btn primary" id="at-copier-texte"><svg class="ico"><use href="#i-copy"/></svg>Copier la description</button><button type="button" class="btn" id="at-copier-titre"><svg class="ico"><use href="#i-copy"/></svg>Copier le titre</button></div>
+    </div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn" id="at-close">Fermer</button></div>
 </dialog>
 
 <dialog id="colis-modal" class="modal">

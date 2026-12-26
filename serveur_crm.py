@@ -29,7 +29,8 @@ Allocation du capital (`/api/capital/allocation`) et diagnostics iPhone
 Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
 et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
 Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
-suit le même schéma.
+suit le même schéma. L'atelier (`/api/reparations/atelier`, `…/annonce`, POST `…/etape`,
+`…/piece`, `…/piece/supprimer`) est traité par `atelier_crm`.
 """
 from __future__ import annotations
 
@@ -877,6 +878,12 @@ def _routes_get(handler, chemin):
 
         handler.reply(payload_pieces_a_commander(racine, cfg=handler.server.cfg, query=q))
         return True
+    if chemin.startswith("/api/reparations/atelier"):
+        from atelier_crm import route_get
+
+        payload = route_get(chemin, racine, handler.server.cfg, q)
+        handler.reply(payload or {}, 200 if payload else 404)
+        return True
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)
         return True
@@ -966,6 +973,12 @@ def _routes_post(handler, chemin, data):
         if not isinstance(data, dict):
             raise ValueError("Corps JSON attendu")
         handler.reply(payload_simuler(data, root=handler.server.root, cfg=handler.server.cfg))
+        return True
+    if chemin.startswith("/api/reparations/atelier"):
+        from atelier_crm import route_post
+
+        payload = route_post(chemin, data, handler.server.root, handler.server.cfg)
+        handler.reply(payload or {}, 200 if payload else 404)
         return True
     if chemin.startswith("/api/reparations/"):
         handler.reply({}, 404)
