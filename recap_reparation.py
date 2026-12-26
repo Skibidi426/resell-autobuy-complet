@@ -182,6 +182,9 @@ def pepites_reparation_recentes(
                 score_confiance=int(diag.get("score_confiance") or 0),
                 url=str(item.get("url") or ""),
                 ts=item.get("_ts"),
+                temps_estime_min=int(diag.get("temps_estime_min") or 0),
+                difficulte=diag.get("difficulte") or "",
+                rentabilite_horaire_cts=int(diag.get("rentabilite_horaire_cts") or 0),
             )
         )
     pepites.sort(key=lambda p: (-p["marge_nette_estimee_cts"], p["cout_total_estime_cts"]))
@@ -446,6 +449,17 @@ def _discord(texte, maxi) -> str:
     return escape_markdown(texte)
 
 
+def _temps_discord(p) -> str:
+    """« · ~40 min · 90 €/h » à côté de la marge nette, vide si le temps est inconnu."""
+    if not p.get("temps_estime_min"):
+        return ""
+    from guides_reparation import euros_horaire
+
+    texte = f" · ~{int(p['temps_estime_min'])} min"
+    horaire = euros_horaire(p.get("rentabilite_horaire_cts"))
+    return texte + (f" · {horaire}" if horaire else "")
+
+
 def texte_pepites(pepites) -> str:
     if not pepites:
         return "Aucune pépite réparation récente sous 230 € tout compris."
@@ -456,6 +470,7 @@ def texte_pepites(pepites) -> str:
         lignes.append(
             f"**{i}.** {titre} · {pannes} · tout compris {euros_cts(p.get('cout_total_estime_cts'))}"
             f" · marge nette estimée {euros_cts(p.get('marge_nette_estimee_cts'))}"
+            + _temps_discord(p)
         )
     return "\n".join(lignes)[:1024]
 

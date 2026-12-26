@@ -313,7 +313,7 @@ def _pepite_iphone(item, couts, taux, root, cfg):
     else:
         source_courte = SOURCE_GRILLE
     offre, statut = _offre_ouverture(titre, description, prix, plateforme, "iphone", root, cfg)
-    return dict(
+    pepite = dict(
         categorie="reparation",
         categorie_libelle=LIBELLES_CATEGORIE["reparation"],
         titre=titre[:240],
@@ -340,6 +340,10 @@ def _pepite_iphone(item, couts, taux, root, cfg):
         description=description[:5000],
         niche="iphone",
     )
+    # Ajout : temps estimé, difficulté, rentabilité horaire (sur la marge nette après URSSAF) et guide.
+    from guides_reparation import enrichir as _enrichir_guide
+
+    return _enrichir_guide(pepite, pannes, marge)
 
 
 def _pepite_ram(item, generation, taux, root, cfg):
@@ -495,7 +499,37 @@ def valider_query(query) -> dict:
         inclure_risques = True
     else:
         raise ErreurRadar("inclure_risques doit être 0 ou 1.")
-    return dict(filtre=filtre, cash_only=cash_only, limite=limite, inclure_risques=inclure_risques)
+    brut_tri = str(q.get("tri", "") if q.get("tri") is not None else "").strip().lower()
+    if brut_tri in ("", "defaut"):
+        tri = ""  # tri historique : finançables d'abord, puis marge nette
+    elif brut_tri in TRIS:
+        tri = brut_tri
+    else:
+        raise ErreurRadar("tri doit être score, marge ou horaire.")
+    return dict(filtre=filtre, cash_only=cash_only, limite=limite, inclure_risques=inclure_risques, tri=tri)
+
+
+TRIS = ("score", "marge", "horaire")
+
+
+def _cle_tri(tri):
+    if tri == "score":
+        return lambda p: (
+            0 if p["financable_cash"] else 1,
+            -int(p.get("score_action") or 0),
+            -int(p["marge_nette_cts"]),
+        )
+    if tri == "horaire":
+        return lambda p: (
+            -int(p.get("rentabilite_horaire_cts") or 0),
+            -int(p["marge_nette_cts"]),
+        )
+    return lambda p: (
+        0 if p["financable_cash"] else 1,
+        -int(p["marge_nette_cts"]),
+        -float(p["roi_pct"]),
+        -int(p["score_action"]),
+    )
 
 
 def radar_pepites(root, cfg=None, query=None) -> dict:
@@ -548,14 +582,7 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
         avant = len(pepites)
         pepites = [p for p in pepites if (p.get("risque") or {}).get("niveau") != "rouge"]
         nb_risques_exclus = avant - len(pepites)
-    pepites.sort(
-        key=lambda p: (
-            0 if p["financable_cash"] else 1,
-            -int(p["marge_nette_cts"]),
-            -float(p["roi_pct"]),
-            -int(p["score_action"]),
-        )
-    )
+    pepites.sort(key=_cle_tri(params["tri"]))
     nb_financables = sum(1 for p in pepites if p["financable_cash"])
     retenues = pepites[: params["limite"]]
     for i, p in enumerate(retenues, 1):
@@ -568,6 +595,7 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
         filtre=params["filtre"],
         cash_only=params["cash_only"],
         inclure_risques=params["inclure_risques"],
+        tri=params["tri"] or "marge",
         nb_risques_exclus=nb_risques_exclus,
         limite=params["limite"],
         budget_prochain_achat_cts=budget,
@@ -580,6 +608,17 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
         nb_financables=nb_financables,
         pepites=retenues,
     )
+
+
+def _temps_discord(p) -> str:
+    """« · ~40 min · 90 €/h » pour une pépite réparation, vide sinon."""
+    if p.get("categorie") != "reparation" or not p.get("temps_estime_min"):
+        return ""
+    from guides_reparation import euros_horaire
+
+    texte = f" · ~{int(p['temps_estime_min'])} min"
+    horaire = euros_horaire(p.get("rentabilite_horaire_cts"))
+    return texte + (f" · {horaire}" if horaire else "")
 
 
 def embed_pepites(payload: dict):
@@ -603,7 +642,8 @@ def embed_pepites(payload: dict):
         detail = (
             f"**{p.get('rang')}. [{p.get('plateforme_libelle')}] {p.get('categorie_libelle')}** · {lien}\n"
             f"Prix {_euros(p.get('prix_annonce_cts'))} · tout compris {_euros(p.get('cout_total_cts'))} · "
-            f"marge nette estimée **{_euros(p.get('marge_nette_cts'))}** (ROI {str(p.get('roi_pct')).replace('.', ',')} %)\n"
+            f"marge nette estimée **{_euros(p.get('marge_nette_cts'))}** (ROI {str(p.get('roi_pct')).replace('.', ',')} %)"
+            + _temps_discord(p) + "\n"
             f"Offre d'ouverture conseillée : **{offre}** · {cash}"
         )
         if p.get("source_cout_pieces"):

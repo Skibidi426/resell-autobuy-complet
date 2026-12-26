@@ -431,7 +431,30 @@ def fiche(item, pieces, taux, maintenant, qc=()):
         imei=item.get("imei") or "",
         plateforme_vente=item.get("plateforme_vente") or "",
         plateforme_vente_libelle=crm.libelle_plateforme_vente(item.get("plateforme_vente")),
+        # Guide rapide interne (temps, difficulté, outils, vigilances) : jamais dans l'annonce.
+        **_guide_atelier(item, pieces, None if vente is None else vente - revient - cotisations),
     )
+
+
+def _guide_atelier(item, pieces, marge_cts):
+    """Guide calculé depuis les pièces posées, sinon depuis les pannes détectées dans le titre et les notes."""
+    from guides_reparation import enrichir
+
+    types = [p.get("type") for p in pieces if p.get("type") and p.get("type") != "autre"]
+    if types:
+        pannes, source = types, "pieces"
+    else:
+        texte = f"{item.get('titre') or ''} {item.get('notes') or ''}"
+        try:
+            pannes = list(filtre_iphone.defauts_reparables(texte, filtre_iphone.detecter_batterie(texte)) or [])
+        except Exception:
+            pannes = []
+        source = "pannes"
+    vue = enrichir({}, pannes, marge_cts or 0)
+    vue["guide"] = dict(vue["guide"], source=source, temps_estime_min=vue["temps_estime_min"],
+                        difficulte=vue["difficulte"], difficulte_libelle=vue["difficulte_libelle"],
+                        rentabilite_horaire_cts=vue["rentabilite_horaire_cts"])
+    return vue
 
 
 def _carnet(db, ident):

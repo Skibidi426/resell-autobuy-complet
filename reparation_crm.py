@@ -1403,6 +1403,9 @@ def _valider_query(query):
         "euro_heure": "euro_heure",
         "eur_h": "euro_heure",
         "€/h": "euro_heure",
+        "horaire": "euro_heure",
+        "marge": "benefice_net",
+        "score": "score",
         "risque": "risque",
         "cout_total": "cout_total",
         "cout": "cout_total",
@@ -1451,6 +1454,16 @@ def _valider_query(query):
 
 
 def _trier(fiches, tri):
+    if tri == "score":
+        # Score d'action : bénéfice net élevé et risque faible d'abord.
+        return sorted(
+            fiches,
+            key=lambda f: (
+                f.get("benefice_net_eur") is None,
+                -(float(f.get("benefice_net_eur") or 0) * (100 - int(f.get("score_risque") or 0)) / 100.0),
+                f.get("titre") or "",
+            ),
+        )
     if tri == "euro_heure":
         return sorted(fiches, key=lambda f: (-float(f.get("euro_par_heure") or 0), f.get("titre") or ""))
     if tri == "risque":
@@ -1744,6 +1757,12 @@ def collecter_opportunites(root, cfg=None, query=None):
             )
 
     appliquer_couts_pieces_reels(fiches, root)
+    # Ajout : temps estimé (ouverture mutualisée), difficulté, rentabilité horaire et guide.
+    from guides_reparation import enrichir as _enrichir_guide
+
+    for fiche in fiches:
+        benef = fiche.get("benefice_net_eur")
+        _enrichir_guide(fiche, fiche.get("pannes") or [], 0 if benef is None else int(round(float(benef) * 100)))
     # Avant les filtres et la limite d'affichage : ils ne changent pas ce qu'il faut acheter.
     commandes = pieces_a_commander_depuis_fiches(fiches, root, avec_sav=filtres["source"] != "annonces")
     if filtres["modele"]:

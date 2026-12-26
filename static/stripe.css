@@ -1153,3 +1153,11 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 .nego-risque-verdict { margin: 0; font-weight: 600; }
 .nego-risque-signaux { margin: 0; padding-left: 18px; font-size: 13px; }
 .nego-risque-actions { display: flex; gap: 8px; }
+
+/* Guides de réparation : pastille temps / €/h et bloc « Guide rapide & outils » */
+.pastille-temps { margin-top: 4px; font-weight: 500; }
+.rp-pastille { margin-top: 3px; }
+.pepites-tri { display: inline-flex; align-items: center; gap: 4px; }
+.at-guide { margin: 8px 0 12px; padding: 8px 12px; border: 1px solid var(--border, #e3e8ee); border-radius: 8px; }
+.at-guide summary { cursor: pointer; font-weight: 600; }
+.at-guide-liste { margin: 4px 0 8px 18px; padding: 0; }
