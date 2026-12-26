@@ -41,7 +41,7 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 
 ## Ordres Codex — 26/12 22:47 (Grok Bot)
 
-### LBC-04 · P0 · Codex · EN COURS
+### LBC-04 · P0 · Codex · FAIT (f19abb5, integre b21c1c8, deploye 7dd0723)
 - Worktree : C:\Users\rocke\Documents\Resell-lbc04, branche feat/codex-lbc-bouton (base d1cb273, LBC-03).
 - Objectif : bouton CRM « Valider Leboncoin » (vue chercheurs ou flux) qui lance la validation manuelle (équivalent de `python leboncoin_searcher.py --validation`, profil Edge-Leboncoin), et affichage de l'état LBC : actif / en pause / validation requise, avec la date de dernière validation.
 - Fichiers : leboncoin_searcher.py (lecture d'état seulement si possible), routes API du CRM, static/app.js, index.html.
