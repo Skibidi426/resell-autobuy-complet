@@ -771,6 +771,10 @@ def _validation_lbc(server, lancer=False):
 def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
+    if chemin == "/api/stock/audit-reparations":
+        from crm import audit_reparations
+        handler.reply(audit_reparations(racine))
+        return True
     if chemin == "/api/leboncoin/etat":
         from leboncoin_searcher import etat_crm
 
@@ -1083,6 +1087,10 @@ def routes_post(handler, chemin, data):
 
 def _routes_post(handler, chemin, data):
     """Traite un POST Argus / réparation / colis ; renvoie True si la route est prise en charge."""
+    if chemin == "/api/stock/corriger-reparation":
+        from crm import corriger_reparation
+        handler.reply(corriger_reparation(handler.server.root, data))
+        return True
     if chemin == "/api/leboncoin/validation":
         try:
             validation = _validation_lbc(handler.server, lancer=True)

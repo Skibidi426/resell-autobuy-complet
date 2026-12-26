@@ -460,6 +460,81 @@ def empreinte_deal(item):
     return hashlib.sha256(_json.dumps(brut, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def audit_reparations(root):
+    """Lecture seule. Sans carnet, le coût manuel ou estimé reste légitime."""
+    fichier = Path(root) / "crm.sqlite"
+    vide = {"nombre": 0, "ecarts": []}
+    if not fichier.is_file():
+        return vide
+    with closing(sqlite3.connect(fichier.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        colonnes = {r[1] for r in db.execute("PRAGMA table_info(pieces_posees)")}
+        if not colonnes or not db.execute("PRAGMA table_info(inventaire)").fetchone():
+            return vide
+        remboursement = "COALESCE(rembourse_cts,0)" if "rembourse_cts" in colonnes else "0"
+        lignes = db.execute(f"""
+            SELECT i.*, p.net AS somme_pieces_cts FROM inventaire i
+            JOIN (SELECT deal_id, SUM(cout_cts - {remboursement}) AS net
+                  FROM pieces_posees GROUP BY deal_id) p ON p.deal_id=i.id
+            WHERE COALESCE(i.cout_reparation_cts,0) != p.net ORDER BY i.id
+        """)
+        ecarts = []
+        for ligne in lignes:
+            item = dict(ligne)
+            net = item.pop("somme_pieces_cts")
+            cout = item["cout_reparation_cts"] or 0
+            ecarts.append(dict(id=item["id"], titre=item["titre"], cout_cts=cout,
+                               pieces_cts=net, ecart_cts=net-cout, empreinte=empreinte_deal(item)))
+        return {"nombre": len(ecarts), "ecarts": ecarts}
+
+
+def auditer_demarrage(root):
+    try:
+        nombre = audit_reparations(root)["nombre"]
+    except sqlite3.Error:
+        logging.warning("Audit des réparations indisponible au démarrage", exc_info=True)
+        return
+    if nombre:
+        logging.warning("Réparations : %d écart(s) de coût à vérifier dans le cockpit", nombre)
+
+
+def corriger_reparation(root, data):
+    """Recalcul explicite sous verrou. Le client ne fixe jamais le coût."""
+    if not isinstance(data, dict) or data.get("confirmer") is not True:
+        raise _erreur_deal("Confirmation explicite requise", 400)
+    ident = _ident_inventaire(data.get("id"))
+    if type(data.get("pieces_cts")) is not int or not isinstance(data.get("empreinte"), str):
+        raise _erreur_deal("Audit préalable requis", 400)
+    with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        item = db.execute("SELECT * FROM inventaire WHERE id=?", (ident,)).fetchone()
+        if item is None:
+            raise _erreur_deal("Article introuvable", 404)
+        pieces = db.execute("SELECT cout_cts, rembourse_cts FROM pieces_posees WHERE deal_id=?",
+                            (ident,)).fetchall()
+        if not pieces:
+            raise _erreur_deal("Aucune pièce posée, coût manuel conservé", 409)
+        if any(type(p["cout_cts"]) is not int or type(p["rembourse_cts"] or 0) is not int
+               or not 0 <= (p["rembourse_cts"] or 0) <= p["cout_cts"] for p in pieces):
+            raise _erreur_deal("Montants des pièces invalides, contrôlez le carnet", 409)
+        net = sum(cout_net_cts(p) for p in pieces)
+        avant = item["cout_reparation_cts"] or 0
+        if avant == net:
+            return dict(id=ident, corrige=False, cout_cts=net)
+        if net != data["pieces_cts"] or empreinte_deal(item) != data["empreinte"]:
+            raise _erreur_deal("Fiche ou pièces modifiées, relancez le contrôle", 409)
+        maintenant = _maintenant()
+        maj = ecrire_deal(db, item, {"cout_reparation_cts": net}, maintenant)
+        db.execute("""CREATE TABLE IF NOT EXISTS journal_corrections_reparations(
+            id INTEGER PRIMARY KEY, deal_id INTEGER NOT NULL, avant_cts INTEGER NOT NULL,
+            apres_cts INTEGER NOT NULL, version INTEGER NOT NULL, ts REAL NOT NULL)""")
+        db.execute("""INSERT INTO journal_corrections_reparations
+            (deal_id, avant_cts, apres_cts, version, ts) VALUES(?,?,?,?,?)""",
+            (ident, avant, net, maj["version"], maintenant))
+        return dict(id=ident, corrige=True, cout_cts=net)
+
+
 def modifier_inventaire(root, ident, data):
     ident = _ident_inventaire(ident)
     propre = valider_deal(data, partiel=True)
