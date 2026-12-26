@@ -212,7 +212,8 @@ def embed_autobuy_alerte(x, cfg, action, extra=None, latence=""):
         footer_extra=("Valable 90 secondes après import · Clic unique" + (latence or "")),
         url=None if cfg.get("dry_run", True) else x.get("url"),
     )
-    return carte
+    plafond_rep = int(cfg.get("budget_reparation_cts", 23000)) if isinstance(cfg, dict) else 23000
+    return _enrichir_embed_reparation(carte, x, plafond_total_cts=plafond_rep)
 
 
 def embed_achat_manuel(x, action, extra=None):
@@ -231,7 +232,7 @@ def embed_achat_manuel(x, action, extra=None):
         + escape(str(x.get("description") or "")[:550])
         + f"\n\n**{action}**\n{x['url']}"
     )
-    return _embed(
+    carte = _embed(
         "REJET_INFO",
         f"Leboncoin · {tete}{go} · {x['prix'] / 100:.2f} €{suffix}",
         description,
@@ -239,6 +240,109 @@ def embed_achat_manuel(x, action, extra=None):
         footer_extra="Achat manuel · aucun paiement par le bot",
         url=x["url"],
     )
+    return _enrichir_embed_reparation(carte, x)
+
+
+
+def _format_euros_cts(centimes):
+    return f"{int(centimes or 0) / 100:.2f} €"
+
+
+def _obtenir_diagnostic_reparation(x, plafond_total_cts=23000):
+    diag = x.get("diagnostic_reparation")
+    if isinstance(diag, dict) and "cout_total_estime_cts" in diag:
+        return diag
+    try:
+        from diagnostic_reparation import diagnostiquer_annonce_iphone
+
+        plateforme = "leboncoin" if "leboncoin" in str(x.get("url") or "").lower() else "vinted"
+        prix_cts = int(x.get("prix_annonce_cts") or x.get("prix") or 0)
+        return diagnostiquer_annonce_iphone(
+            str(x.get("titre") or ""),
+            str(x.get("description") or ""),
+            prix_cts,
+            plateforme=plateforme,
+            plafond_total_cts=int(plafond_total_cts),
+        )
+    except Exception:
+        return None
+
+
+def _enrichir_embed_reparation(carte, x, *, plafond_total_cts=23000):
+    """Enrichit un embed iPhone réparable sans toucher aux embeds RAM."""
+    if str(x.get("niche") or "").strip().lower() != "iphone":
+        return carte
+    diag = _obtenir_diagnostic_reparation(x, plafond_total_cts=plafond_total_cts)
+    if not diag or diag.get("exclu") or not diag.get("modele"):
+        return carte
+    pannes_txt = ", ".join(diag.get("pannes_libelles") or []) or "Aucune panne détectée"
+    plafond_cts = int(diag.get("plafond_total_cts") or plafond_total_cts or 23000)
+    cout_pieces_cts = int(diag.get("cout_pieces_estime_cts") or 0)
+    cout_total_cts = int(diag.get("cout_total_estime_cts") or 0)
+    revente_cts = int(diag.get("prix_revente_estime_cts") or 0)
+    marge_cts = int(diag.get("marge_nette_estimee_cts") or 0)
+    score = int(diag.get("score_confiance") or 0)
+    est_pepite = bool(diag.get("est_pepite_reparation"))
+    if est_pepite:
+        titre_actuel = str(carte.title or "")
+        if "Pépite réparation" not in titre_actuel:
+            carte.title = f"🔥 Pépite réparation · {titre_actuel}"[:256]
+        desc_actuelle = str(carte.description or "")
+        if "Pépite réparation" not in desc_actuelle:
+            carte.description = ("🔥 **Pépite réparation**\n" + desc_actuelle)[:4096]
+    signe = "+" if marge_cts >= 0 else ""
+    carte.add_field(name="🔧 Pannes détectées", value=pannes_txt[:1024], inline=False)
+    carte.add_field(name="🧩 Coût pièces estimé", value=_format_euros_cts(cout_pieces_cts), inline=True)
+    carte.add_field(
+        name="💳 Coût tout compris",
+        value=f"{_format_euros_cts(cout_total_cts)} / {_format_euros_cts(plafond_cts)} max",
+        inline=True,
+    )
+    carte.add_field(name="🏷️ Revente estimée", value=_format_euros_cts(revente_cts), inline=True)
+    carte.add_field(
+        name="💰 Marge nette estimée",
+        value=f"{signe}{_format_euros_cts(marge_cts)} (confiance {score}/100)",
+        inline=True,
+    )
+    return carte
+
+
+def embed_pepite_reparation(x, *, diagnostic=None, plafond_total_cts=23000, action="", quand=None):
+    """Embed Discord dédié aux alertes iPhone réparables / Pépites réparation."""
+    data = dict(x or {})
+    data["niche"] = "iphone"
+    if isinstance(diagnostic, dict):
+        data["diagnostic_reparation"] = diagnostic
+    diag = _obtenir_diagnostic_reparation(data, plafond_total_cts=plafond_total_cts) or {}
+    est_pepite = bool(diag.get("est_pepite_reparation"))
+    modele = diag.get("modele") or data.get("modele") or "iPhone"
+    go = diag.get("stockage_go") or data.get("go") or data.get("stockage") or 0
+    prix_cts = int(diag.get("prix_annonce_cts") or data.get("prix") or 0)
+    tete = f"{modele}" + (f" · {go} Go" if go else "")
+    prefixe = "🔥 Pépite réparation · " if est_pepite else "🔧 iPhone réparable · "
+    titre = f"{prefixe}{tete} · {_format_euros_cts(prix_cts)}"[:256]
+    escape = _discord().utils.escape_markdown
+    badges = ["🔥 Pépite réparation"] if est_pepite else ["🔧 Réparation iPhone"]
+    if diag.get("score_confiance") is not None:
+        badges.append(badge_confiance(diag["score_confiance"]))
+    if diag.get("marge_nette_estimee_cts") is not None:
+        badges.append(badge_marge(diag["marge_nette_estimee_cts"] / 100))
+    corps = (
+        " · ".join(badges)
+        + f"\n\n**{escape(str(data.get('titre') or modele))}**\n"
+        + escape(str(data.get("description") or "")[:500])
+    )
+    if action:
+        corps += f"\n\n**{action}**"
+    carte = _embed(
+        "AUTOCOP_PEPITE" if est_pepite else "AUTOBUY_ALERTE",
+        titre,
+        corps,
+        niche="iphone",
+        url=data.get("url") if not data.get("dry_run", True) else None,
+        quand=quand,
+    )
+    return _enrichir_embed_reparation(carte, data, plafond_total_cts=plafond_total_cts)
 
 
 def embed_urgent(texte, *, niche=None, quand=None):
