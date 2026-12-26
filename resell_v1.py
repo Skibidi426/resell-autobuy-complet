@@ -5,6 +5,7 @@ import logging
 import multiprocessing as mp
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -40,6 +41,105 @@ def lire():
         return json.loads(STATE.read_text("utf8"))
     except (OSError, ValueError):
         return {}
+
+
+def port_en_ecoute(port, hote="127.0.0.1"):
+    """Vrai si un service local écoute sur ce port. Lecture seule, sans requête externe."""
+    try:
+        with socket.create_connection((hote, int(port)), timeout=0.5):
+            return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def file_discord_en_attente(root=None):
+    """Nombre d'alertes valides en attente dans la file lue par Discord."""
+    chemin = Path(root if root is not None else ROOT) / "alertes_vinted.jsonl"
+    try:
+        lignes = chemin.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    total, vus = 0, set()
+    for brut in lignes:
+        if not brut.strip():
+            continue
+        try:
+            item = json.loads(brut)
+        except ValueError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        ident = str(item.get("id") or "").strip()
+        if not ident or ident in vus:
+            continue
+        vus.add(ident)
+        total += 1
+    return total
+
+
+def executable_resell(base=None):
+    """Chemin relatif de Resell.exe s'il existe dans dist\\ ou à la racine."""
+    base = Path(base if base is not None else BASE)
+    for rel in (Path("dist") / "Resell.exe", Path("Resell.exe")):
+        if (base / rel).is_file():
+            return str(rel)
+    return None
+
+
+def lignes_diagnostic(cfg, root=None, base=None, ecoute=None):
+    """Cinq lignes lisibles, une par point, en lecture seule et sans secret."""
+    root = Path(root if root is not None else ROOT)
+    base = Path(base if base is not None else BASE)
+    port = int(cfg.get("port", 47832))
+    if ecoute is None:
+        ecoute = port_en_ecoute(port)
+    simulation = os.environ.get("RESELL_SIMULATION_V1") == "1"
+    dry_run = bool(cfg.get("dry_run"))
+    lignes = [
+        f"CRM : port {port} {'en écoute' if ecoute else 'non en écoute'}",
+        f"Mode simulation : {'oui' if simulation else 'non'} · dry_run : {'oui' if dry_run else 'non'}",
+    ]
+    try:
+        from leboncoin_searcher import etat_crm
+
+        etat_lbc = etat_crm(root, cfg)
+    except Exception:
+        etat_lbc = {}
+    statut_lbc = str(etat_lbc.get("statut") or "indisponible")
+    ts = etat_lbc.get("derniere_validation_ts")
+    if isinstance(ts, (int, float)) and ts > 0:
+        validation = "dernière validation : " + time.strftime("%d/%m/%Y %H:%M", time.localtime(ts))
+    else:
+        validation = "dernière validation : aucune"
+    lignes.append(f"Collecte Leboncoin : {statut_lbc} · {validation}")
+    lignes.append(f"File Discord : {file_discord_en_attente(root)} élément(s) en attente")
+    exe = executable_resell(base)
+    lignes.append(f"Exécutable Resell : {'présent (' + exe + ')' if exe else 'absent'}")
+    return lignes
+
+
+def sante_lecture_seule(root):
+    """Lire les signaux sans initialiser ni migrer la base CRM."""
+    import sqlite3
+    from contextlib import closing
+
+    fichier = Path(root) / "crm.sqlite"
+    if not fichier.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(fichier.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT composant, statut, heartbeat FROM sante").fetchall()
+    except sqlite3.Error:
+        return {}
+    resultat = {}
+    for nom, statut, ts in rows:
+        age = round(time.time() - ts, 1) if isinstance(ts, (int, float)) else None
+        if statut not in ("ok", "ko", "pause", "bloque", "stale", "off"):
+            statut = "inconnu"
+        if statut == "ok" and (age is None or age > 180):
+            statut = "stale"
+        resultat[nom] = {"statut": statut, "age_s": age}
+    return resultat
 
 
 def publier(discord, **details):
@@ -261,10 +361,12 @@ def main():
     environnement()
     from searcher import config
     import reglages
-    ROOT.mkdir(exist_ok=True)
-    if not reglages.FICHIER.exists():
-        reglages.enregistrer({"niches_actives": ["ddr4", "ddr5", "iphone"],
-                              "dry_run": True, "source_annonces": "dossier"}, cfg=config())
+    lecture_seule = action in ("status", "diagnostic")
+    if not lecture_seule:
+        ROOT.mkdir(exist_ok=True)
+        if not reglages.FICHIER.exists():
+            reglages.enregistrer({"niches_actives": ["ddr4", "ddr5", "iphone"],
+                                  "dry_run": True, "source_annonces": "dossier"}, cfg=config())
     cfg = config()
     if not cfg["dry_run"] or cfg["autocop"]:
         raise RuntimeError("simulation requise")
@@ -287,8 +389,7 @@ def main():
             if not api:
                 print("Mode réel en transition ou absent. Vérifier la console.")
                 return 1
-            import crm
-            print("CRM RÉEL", url, "· Discord :", crm.lire_sante(HISTORIQUE).get("discord", {}).get("statut"))
+            print("CRM RÉEL", url, "· Discord :", sante_lecture_seule(HISTORIQUE).get("discord", {}).get("statut"))
             return 0
     if action == "service":
         servir(cfg, url, "--local" in sys.argv)
@@ -320,23 +421,34 @@ def main():
                 break
             time.sleep(.5)
     info, api = lire(), etat(url)
+    if action in ("status", "diagnostic"):
+        for ligne in lignes_diagnostic(cfg, ROOT, BASE):
+            print(ligne)
+    if lecture_seule and api and not info:
+        print("CRM V1 actif en simulation · état Discord indisponible dans ce dossier.")
+        return 2
     if not api or not info:
         print("CRM V1 arrêté ou port occupé par une autre instance.")
         return 1
-    if info["discord"] == "connecté" and time.time() - info["date"] > 25:
+    if info.get("discord") not in ("connecté", "local", "connexion", "reconnexion", "erreur"):
+        info["discord"] = "indisponible"
+    if info["discord"] == "connecté" and time.time() - info.get("date", 0) > 25:
         info["discord"] = "signal expiré"
     print("CRM et worker actifs · paiements en simulation ·", url)
-    print("Discord :", info["discord"], "· commandes :", info.get("commandes", 0), "/",
-          info.get("inscrites", 0), "· canal privé :", info.get("alertes", False))
+    def compteur(source, cle):
+        valeur = source.get(cle, 0)
+        return valeur if type(valeur) is int else "?"
+
+    print("Discord :", info["discord"], "· commandes :", compteur(info, "commandes"), "/",
+          compteur(info, "inscrites"), "· canal privé :", info.get("alertes") is True)
     if action == "diagnostic":
         import sqlite3
-        import crm
-        for nom, item in crm.lire_sante(ROOT).items():
+        for nom, item in sante_lecture_seule(ROOT).items():
             if nom in ("edge_recherche", "leboncoin", "searcher"):
                 print(nom, item.get("statut"), "· dernier signal (s) :", item.get("age_s"))
         from contextlib import closing
-        print("Niches :", cfg["niches_actives"], "· erreurs import :", api["errors"],
-              "· notifications :", info.get("envois", 0), "· erreurs :", info.get("erreurs", 0))
+        print("Niches actives :", len(cfg.get("niches_actives", [])), "· erreurs import :", compteur(api, "errors"),
+              "· notifications :", compteur(info, "envois"), "· erreurs :", compteur(info, "erreurs"))
         for db in ROOT.glob("*.sqlite"):
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                 print(db.name, "OK" if conn.execute("PRAGMA quick_check").fetchone()[0] == "ok" else "ERREUR")
