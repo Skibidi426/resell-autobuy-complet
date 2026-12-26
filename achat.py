@@ -1082,7 +1082,11 @@ class Achat:
         defi = await self.defi_visible(p)
         if defi:
             return "defi:" + defi
-        args = dict(id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=x.get("titre"))
+        args = dict(
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=x.get("titre"),
+            # Lecture seule du benchmark : autorise un checkout sans lien /items/, jamais un paiement.
+            simulation=bool(self.arret_avant_payer or self.cfg.get("dry_run", True)),
+        )
         fin = time.monotonic() + DELAI_CHECKOUT_DIRECT_S
         while time.monotonic() < fin:
             if not CHECKOUT.match(getattr(p, "url", "") or ""):
@@ -1289,7 +1293,9 @@ class Achat:
             except Exception:
                 pass
         args = dict(
-            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=(f["titre"] if f else x.get("titre"))
+            id=ident, prix=x["prix"], max=cap_livre, payer=False, attendu=None, titre=(f["titre"] if f else x.get("titre")),
+            # Lecture seule du benchmark : autorise un checkout sans lien /items/, jamais un paiement.
+            simulation=bool(self.arret_avant_payer or self.cfg.get("dry_run", True)),
         )
         # Total stable : lectures rapprochées (0,08 s) bornées à 20 s de rendu.
         # Limite en temps réel : sur un PC chargé, une lecture prend plus de 0,1 s.
