@@ -4529,7 +4529,6 @@ async function loadNegos() {
 initAlertesFlux();
 initFluxEtReglages();
 setInterval(() => loadView(false), 5000);
-})();
 
 /* ---- Radar unifié « Pépites du jour » (lecture seule) ---- */
 const PEPITES = { filtre: 'tout', cashOnly: false, donnees: null, chargement: false };
@@ -4672,3 +4671,4 @@ function initPepites() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPepites);
 else initPepites();
+})();
