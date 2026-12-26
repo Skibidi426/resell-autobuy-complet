@@ -1078,6 +1078,21 @@ def _routes_post(handler, chemin, data):
     if chemin.startswith("/api/rentabilite/"):
         handler.reply({}, 404)
         return True
+    if chemin == "/api/nego/calculer":
+        from assistant_nego import payload_calculer
+
+        handler.reply(payload_calculer(data, root=handler.server.root, cfg=handler.server.cfg))
+        return True
+    if chemin == "/api/nego/suivi":
+        from assistant_nego import suivi_nego
+
+        if not isinstance(data, dict):
+            raise ValueError("Corps JSON attendu")
+        handler.reply(suivi_nego(handler.server.root, data if data.get("enregistrer") else None))
+        return True
+    if chemin.startswith("/api/nego/"):
+        handler.reply({}, 404)
+        return True
     if chemin != "/api/argus/backtest":
         return False
     import argus_vinted

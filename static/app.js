@@ -1339,7 +1339,8 @@ function renderReparation(p) {
     h('td', { class: 'num', text: num(x.temps_minutes) + ' min' }),
     h('td', {}, badge((x.niveau_risque_libelle || x.niveau_risque) + ' · ' + num(x.score_risque), RISQUE_TONE[x.niveau_risque] || 'neutral'), h('small', { class: 'muted', text: (x.facteurs_risque || []).slice(0, 2).join(' · ') })),
     h('td', { class: 'num ' + tone(x.benefice_net_eur), title: coteReparation(x) }, x.benefice_net_eur == null ? '—' : signeE(x.benefice_net_eur), h('div', {}, h('small', { class: 'muted', text: coteReparation(x) }))),
-    h('td', { class: 'num', text: eur(x.euro_par_heure) })
+    h('td', { class: 'num', text: eur(x.euro_par_heure) }),
+    h('td', { class: 'nego-cell' }, (x.source !== 'stock' && !x.historique && x.prix_achat_eur != null && Number(x.prix_achat_eur) > 0) ? boutonNegocier(demandeNegoReparation(x)) : null)
   )));
   $('rp-risque-aide').replaceChildren(
     h('p', { text: 'Le score va de 0 à 100. Un iCloud / FMI bloqué, une carte mère suspecte ou un flip non rentable passe en risque élevé et « À éviter ».' }),
@@ -3354,6 +3355,7 @@ function creerCarteFlux(a, estNouveau) {
     ext.rel = 'noopener noreferrer';
     actions.append(ext);
   }
+  if (a.niche === 'iphone' || a.niche === 'ddr4' || a.niche === 'ddr5') actions.append(boutonNegocier(demandeNegoFlux(a), { ghost: true }));
   actions.append(resOut);
   body.append(actions);
 
@@ -3603,6 +3605,143 @@ function initFluxEtReglages() {
   chargerReglagesCrm();
   chargerFluxDelta(true);
   setInterval(() => chargerFluxDelta(false), 1000);
+}
+
+
+/* =====================================================================
+   Assistant de négociation (Boucle nuit 3) : préparation locale, copie
+   1 clic et suivi local. Aucun message n'est envoyé automatiquement.
+   ===================================================================== */
+const NEGO = { demande: null, plan: null };
+const NEGO_TONES = { deja_pepite: 'ok', negociable: 'accent', trop_cher: 'warn', a_eviter: 'bad' };
+const NEGO_PANNES = ['ecran', 'vitre_arriere', 'batterie', 'chassis', 'face_id', 'camera', 'connecteur_charge'];
+
+function negoDialogue() {
+  let d = $('nego-modal');
+  if (d) return d;
+  d = h('dialog', { id: 'nego-modal', class: 'modal nego-modal', 'aria-labelledby': 'nego-titre' },
+    h('div', { class: 'modal-head' },
+      h('div', {}, h('h2', { id: 'nego-titre', text: 'Négocier' }), h('p', { class: 'muted', id: 'nego-sous-titre' })),
+      h('button', { type: 'button', class: 'btn ghost icon-only', id: 'nego-x', 'aria-label': 'Fermer', text: '✕', on: { click: () => d.close() } })),
+    h('div', { class: 'modal-body', id: 'nego-corps' }),
+    h('div', { class: 'modal-foot' },
+      h('button', { type: 'button', class: 'btn primary', id: 'nego-enregistrer', text: "Enregistrer dans le suivi d'offres" }),
+      h('button', { type: 'button', class: 'btn', text: 'Fermer', on: { click: () => d.close() } }),
+      h('output', { id: 'nego-sortie' })));
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.querySelector('#nego-enregistrer').addEventListener('click', enregistrerNego);
+  document.body.append(d);
+  return d;
+}
+
+function boutonNegocier(demande, opts) {
+  opts = opts || {};
+  return h('button', { type: 'button', class: 'btn sm nego-btn' + (opts.ghost ? ' ghost' : ''), text: 'Négocier',
+    title: "Préparer une offre et des messages à copier (aucun envoi)",
+    on: { click: ev => { ev.stopPropagation(); ouvrirNego(demande); } } });
+}
+
+function negoLigne(label, valeur, cls) {
+  return h('div', { class: 'nego-stat' }, h('span', { class: 'muted', text: label }), h('b', { class: cls || '', text: valeur }));
+}
+
+function rendreNego(plan) {
+  const corps = $('nego-corps');
+  const sortie = $('nego-sortie');
+  sortie.textContent = '';
+  const btnSave = $('nego-modal').querySelector('#nego-enregistrer');
+  if (!plan.faisable) {
+    btnSave.hidden = true;
+    corps.replaceChildren(
+      h('div', { class: 'nego-verdict' }, badge(plan.statut_libelle || 'À éviter', 'bad')),
+      h('p', { class: 'nego-refus', text: plan.motif_refus || 'Annonce à éviter.' }),
+      h('p', { class: 'muted', text: "Aucun message n'est proposé pour une annonce exclue." }));
+    return;
+  }
+  btnSave.hidden = false;
+  const pannes = plan.type_annonce === 'iphone'
+    ? ((plan.pannes_libelles || []).join(', ') || 'aucune panne détectée')
+    : ('RAM ' + (plan.ram_go || '?') + ' Go');
+  const stats = h('div', { class: 'nego-stats' },
+    negoLigne('Pannes détectées', pannes),
+    negoLigne('Coût pièces estimé', plan.cout_pieces_texte || '—'),
+    negoLigne('Plafond rentable', plan.prix_max_rentable_texte, 'accent'),
+    negoLigne("Offre d'ouverture", plan.offre_ouverture_texte, 'pos'),
+    negoLigne("Contre-offre max", plan.contre_offre_max_texte),
+    negoLigne("Marge nette à l'ouverture", plan.marge_ouverture_texte, tone((plan.marge_ouverture_centimes || 0) / 100)),
+    negoLigne('Marge nette au plafond', plan.marge_plafond_texte, tone((plan.marge_plafond_centimes || 0) / 100)),
+    negoLigne('Budget tout compris', formaterCentimes(plan.budget_max_centimes)));
+  const enfants = [
+    h('div', { class: 'nego-verdict' }, badge(plan.statut_libelle, NEGO_TONES[plan.statut_prix] || 'neutral'),
+      h('span', { class: 'muted', text: plan.statut_prix === 'deja_pepite' ? 'Le prix affiché est déjà sous le plafond rentable : une offre reste possible.'
+        : plan.statut_prix === 'negociable' ? 'Réduction à obtenir : ' + String(plan.reduction_necessaire_pct).replace('.', ',') + ' %.'
+        : 'Le prix demandé est très au-dessus du plafond : tente une offre basse.' })),
+    stats,
+    h('p', { class: 'muted nego-mention', text: plan.mention_marge_urssaf || '' }),
+  ];
+  (plan.messages || []).forEach(msg => {
+    const zone = h('textarea', { class: 'nego-texte', rows: 3, readonly: true, 'aria-label': msg.libelle });
+    zone.value = msg.texte;
+    const copierBtn = h('button', { type: 'button', class: 'btn sm', text: 'Copier' });
+    copierBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(msg.texte); copierBtn.textContent = 'Copié'; }
+      catch (e) { zone.focus(); zone.select(); copierBtn.textContent = 'Sélectionné'; }
+      setTimeout(() => { copierBtn.textContent = 'Copier'; }, 1800);
+    });
+    enfants.push(h('div', { class: 'nego-msg' },
+      h('div', { class: 'nego-msg-head' }, h('b', { text: msg.libelle }), copierBtn), zone));
+  });
+  enfants.push(h('p', { class: 'muted', text: "Préparation locale : copie le message et envoie-le toi-même depuis Vinted ou Leboncoin." }));
+  corps.replaceChildren(...enfants);
+}
+
+async function ouvrirNego(demande) {
+  const d = negoDialogue();
+  NEGO.demande = demande;
+  NEGO.plan = null;
+  $('nego-sous-titre').textContent = (demande.titre || 'Annonce') + ' · ' + (demande.plateforme === 'leboncoin' ? 'Leboncoin' : 'Vinted');
+  $('nego-corps').replaceChildren(h('p', { class: 'muted', text: 'Calcul du plan de négociation…' }));
+  $('nego-sortie').textContent = '';
+  d.querySelector('#nego-enregistrer').hidden = true;
+  if (!d.open) d.showModal();
+  try {
+    const plan = await api('api/nego/calculer', demande);
+    NEGO.plan = plan;
+    rendreNego(plan);
+  } catch (e) {
+    $('nego-corps').replaceChildren(h('p', { class: 'nego-refus', text: e.message || 'Calcul impossible' }));
+  }
+}
+
+async function enregistrerNego() {
+  const sortie = $('nego-sortie');
+  if (!NEGO.demande || !NEGO.plan || !NEGO.plan.faisable) return;
+  try {
+    const corps = Object.assign({}, NEGO.demande, { enregistrer: true, ton: 'argumente' });
+    const r = await api('api/nego/suivi', corps);
+    sortie.textContent = 'Offre enregistrée dans le suivi local (' + (r.offres || []).length + ' offre(s) préparée(s)). Rien n’a été envoyé.';
+  } catch (e) { sortie.textContent = e.message || 'Enregistrement impossible'; }
+}
+
+function demandeNegoFlux(a) {
+  const d = { titre: String(a.titre || '').slice(0, 300), plateforme: a.plateforme === 'leboncoin' ? 'leboncoin' : 'vinted' };
+  if (a.niche) d.niche = a.niche;
+  if (a.url && /^https:\/\/(www\.)?(vinted\.fr|leboncoin\.fr)\//.test(a.url)) d.url = a.url;
+  const cts = a.diagnostic_reparation && Number.isInteger(a.diagnostic_reparation.prix_annonce_cts) ? a.diagnostic_reparation.prix_annonce_cts : null;
+  if (cts && cts > 0) d.prix_annonce_centimes = cts;
+  else d.prix_annonce_euros = String(Math.round(Number(a.prix || 0) * 100) / 100);
+  return d;
+}
+
+function demandeNegoReparation(x) {
+  const d = { titre: String(x.titre || x.modele || '').slice(0, 300), niche: 'iphone' };
+  if (x.modele) d.modele = String(x.modele).slice(0, 60);
+  const pannes = (Array.isArray(x.pannes) ? x.pannes : []).filter(p => NEGO_PANNES.includes(p));
+  if (pannes.length) d.pannes = pannes;
+  d.plateforme = /leboncoin/i.test(String(x.url || '')) ? 'leboncoin' : 'vinted';
+  if (x.url && /^https:\/\/(www\.)?(vinted\.fr|leboncoin\.fr)\//.test(x.url)) d.url = x.url;
+  d.prix_annonce_euros = String(x.prix_achat_eur);
+  return d;
 }
 
 initAlertesFlux();
