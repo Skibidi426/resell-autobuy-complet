@@ -159,7 +159,7 @@ def _prix_conseille(article):
     if estime > 0:
         return estime
     niche = str(article.get("niche") or "ddr5").lower()
-    titre = f"{article.get('titre') or article.get('modele') or ''} {article.get('notes') or ''}"
+    titre = f"{article.get('titre') or article.get('modele') or ''} {_extraire_notes_publiques(article)}"
     if niche == "iphone":
         modele, stockage = _detecter_iphone(titre)
         stockage = _capacite(article.get("stockage")) or stockage
@@ -221,19 +221,104 @@ def _defaut_ecrit(texte):
     )
 
 
+_CLES_NOTES_INTERNES = frozenset(
+    (
+        "notes_internes",
+        "notes_privees",
+        "note_interne",
+        "note_privee",
+        "notes_deal",
+        "notes_crm",
+        "commentaire_interne",
+        "commentaires_internes",
+        "memo_interne",
+    )
+)
+
+_CLES_DEAL_CRM = frozenset(
+    (
+        "id",
+        "cree_le",
+        "modifie_le",
+        "date_achat",
+        "frais_port_cts",
+        "frais_vinted_cts",
+        "etape",
+        "etape_at",
+        "vendeur",
+        "url_annonce",
+    )
+)
+
+_LIGNE_INTERNE_RE = re.compile(
+    r"(?:^|\b)(?:"
+    r"\[\s*(?:interne|prive|privee|crm|deal|perso)\s*\]|"
+    r"(?:note(?:s)?\s+)?(?:interne|prive|privee)(?:s)?\s*:|"
+    r"(?:prix\s+d['’]achat|achete(?:e)?|paye(?:e)?|negocie(?:e)?|marge\s+(?:visee|cible|nette|estimee)|objectif\s+marge)\s*[:=]?\s*\d+|"
+    r"(?:tel|telephone|whatsapp|iban)\s*[:=]?\s*[+\d]"
+    r")",
+    re.IGNORECASE,
+)
+
+_CONTACT_PRIVE_RE = re.compile(
+    r"(?:\b(?:\+33|0[67])(?:[\s.-]?\d{2}){4}\b|\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b)",
+    re.IGNORECASE,
+)
+
+
+def _est_deal_crm(data):
+    """Détecte un dictionnaire issu du CRM (où notes est une note interne privée)."""
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("statut")) and any(k in data for k in _CLES_DEAL_CRM)
+
+
+def nettoyer_notes_publiques(texte):
+    """Retire toute ligne ou mention interne/privée avant insertion dans une annonce publique."""
+    brut = str(texte or "")
+    if not brut.strip():
+        return ""
+    propres = []
+    for ligne in brut.splitlines():
+        segment = ligne.strip()
+        if not segment:
+            continue
+        if _LIGNE_INTERNE_RE.search(_simple(segment)):
+            continue
+        segment = _CONTACT_PRIVE_RE.sub("", segment).strip(" ·-|;,")
+        if segment:
+            propres.append(segment)
+    return _texte(" ".join(propres), 2000)
+
+
+def _extraire_notes_publiques(data):
+    """Extrait uniquement des notes publiques sûres, jamais les notes internes du deal."""
+    if not isinstance(data, dict):
+        return ""
+    explicite = data.get("notes_publiques") or data.get("description_publique")
+    if explicite not in (None, ""):
+        return nettoyer_notes_publiques(explicite)
+    if _est_deal_crm(data):
+        return ""
+    return nettoyer_notes_publiques(data.get("notes") or data.get("description") or "")
+
+
 def generer_annonce_revente(article=None, **kwargs):
     """Titre ≤ 80, description structurée, catégorie et prix conseillé.
 
     Rien n'est inventé : ce que le propriétaire n'a pas écrit part dans
-    `a_confirmer`, jamais dans l'annonce.
+    `a_confirmer`, jamais dans l'annonce. Les notes internes privées d'un deal
+    ne fuient jamais dans l'annonce générée.
     """
     data = dict(article or {})
     data.update({k: v for k, v in kwargs.items() if v is not None})
+    for cle_interne in _CLES_NOTES_INTERNES:
+        data.pop(cle_interne, None)
     niche = str(data.get("niche") or "ddr5").strip().lower()
     if niche not in ("ddr5", "iphone"):
         niche = "iphone" if "iphone" in str(data.get("titre") or "").lower() else "ddr5"
     titre_src = _texte(data.get("titre") or data.get("modele") or "Article", 250)
-    notes = _texte(data.get("notes") or data.get("description") or "", 2000)
+    notes = _extraire_notes_publiques(data)
     etat = _texte(data.get("etat") or "", 80)
     dit = f"{titre_src} . {notes} . {etat}"
     teste = est_teste(dit)

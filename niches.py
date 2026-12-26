@@ -400,6 +400,15 @@ def analyse_iphone(d, cfg):
         attacher_evaluation(item, d)
     except Exception:
         pass
+    try:
+        from diagnostic_reparation import attacher_diagnostic_reparation
+
+        attacher_diagnostic_reparation(
+            item,
+            plafond_total_cts=int(cfg.get("budget_reparation_cts", 23000)),
+        )
+    except Exception:
+        pass
     return verrouiller_leboncoin(item, d)
 
 
