@@ -1,8 +1,10 @@
 """CRM SQLite, P&L, export CSV et API locale 127.0.0.1."""
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,6 +82,161 @@ class CrmSqlite(unittest.TestCase):
             self.assertIn(cle, vue)
         self.assertEqual(vue["bought"], 1)
         self.assertEqual(vue["pnl_latent_cts"], 1500)
+
+    def test_edition_persistante_apres_reouverture(self):
+        deal = crm.ajouter_inventaire(
+            self.root,
+            dict(niche="iphone", titre="iPhone 12", prix_achat_cts=4000, notes="achat initial"),
+        )
+        maj = crm.modifier_inventaire(
+            self.root,
+            deal["id"],
+            dict(
+                titre="iPhone 12 128 Go",
+                statut="vendu",
+                prix_revente_reel_cts=5500,
+                notes="vendu sur Vinted",
+                plateforme_vente="vinted",
+            ),
+        )
+        self.assertEqual(maj["statut"], "vendu")
+        self.assertEqual(maj["marge_realisee_cts"], 1500)
+
+        # Relecture sur disque par une connexion SQLite neuve, hors du contexte d'écriture.
+        with closing(sqlite3.connect(self.root / "crm.sqlite")) as db:
+            brut = db.execute(
+                "SELECT titre, statut, prix_achat_cts, prix_revente_reel_cts, notes, "
+                "plateforme_vente, vendu_at, version FROM inventaire WHERE id=?",
+                (deal["id"],),
+            ).fetchone()
+        self.assertIsNotNone(brut)
+        self.assertEqual(
+            brut[:6],
+            ("iPhone 12 128 Go", "vendu", 4000, 5500, "vendu sur Vinted", "vinted"),
+        )
+        self.assertIsNotNone(brut[6])
+        self.assertEqual(brut[7], 1)
+
+        relu = crm.lister_inventaire(self.root)
+        self.assertEqual(len(relu), 1)
+        self.assertEqual(relu[0]["notes"], "vendu sur Vinted")
+        self.assertEqual(relu[0]["marge_realisee_cts"], 1500)
+
+    def test_saisie_invalide_sans_perte(self):
+        a = crm.ajouter_inventaire(
+            self.root,
+            dict(
+                niche="iphone",
+                titre="iPhone 13",
+                statut="vendu",
+                prix_achat_cts=4000,
+                prix_revente_reel_cts=6000,
+                notes="facture n°1",
+            ),
+        )
+        crm.ajouter_inventaire(
+            self.root,
+            dict(niche="ddr5", titre="Kit DDR5", prix_achat_cts=3500, notes="stock"),
+        )
+        avant = crm.lister_inventaire(self.root)
+
+        cas_invalides = (
+            dict(statut=None),
+            dict(statut=""),
+            dict(statut="en_stock"),
+            dict(niche=None),
+            dict(niche=""),
+            dict(niche="ddr3"),
+            dict(titre=None),
+            dict(titre=""),
+            dict(titre="   "),
+            dict(prix_achat_cts=True),
+            dict(prix_achat_cts=False),
+            dict(prix_achat_cts=-1),
+            dict(prix_achat_cts="abc"),
+            dict(prix_achat_cts="12,50"),
+            dict(prix_achat_cts=12.5),
+            dict(prix_achat_cts=float("inf")),
+            dict(prix_achat_cts=float("nan")),
+            dict(prix_achat_cts=[4000]),
+            dict(prix_achat_cts=10**30),
+            dict(prix_revente_reel_cts=-5),
+            dict(frais_vinted_cts=True),
+            # Un champ valide mélangé à un champ invalide ne doit pas être écrit non plus.
+            dict(notes="ne doit pas passer", prix_achat_cts=-100),
+            dict(notes="ne doit pas passer", statut=""),
+            dict(),
+        )
+        for corps in cas_invalides:
+            with self.subTest(corps=corps):
+                with self.assertRaises(ValueError) as ctx:
+                    crm.modifier_inventaire(self.root, a["id"], corps)
+                self.assertEqual(getattr(ctx.exception, "code_http", 400), 400)
+                self.assertEqual(crm.lister_inventaire(self.root), avant)
+
+        # Un booléen identifiant vaut 1 pour int() : ne doit jamais viser le deal #1.
+        for mauvais_id in (True, False, None, 0, -1, 1.5, "abc", "1.5", ""):
+            with self.subTest(ident=mauvais_id):
+                with self.assertRaises(ValueError) as ctx:
+                    crm.modifier_inventaire(self.root, mauvais_id, dict(notes="pirate"))
+                self.assertEqual(getattr(ctx.exception, "code_http", 400), 400)
+                with self.assertRaises(ValueError):
+                    crm.supprimer_inventaire(self.root, mauvais_id)
+                self.assertEqual(crm.lister_inventaire(self.root), avant)
+
+        for appel in (
+            lambda: crm.modifier_inventaire(self.root, 99999, dict(notes="x")),
+            lambda: crm.supprimer_inventaire(self.root, 99999),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                appel()
+            self.assertEqual(getattr(ctx.exception, "code_http", None), 404)
+        self.assertEqual(crm.lister_inventaire(self.root), avant)
+
+    def test_conflit_version_empreinte_sans_perte(self):
+        deal = crm.ajouter_inventaire(self.root, dict(titre="RAM DDR5", prix_achat_cts=3000))
+        emp_initial = crm.empreinte_deal(deal)
+        version_initiale = deal.get("version") or 0
+
+        # Contrat valide : l'empreinte calculée depuis la fiche renvoyée par le CRM est acceptée.
+        m1 = crm.modifier_inventaire(
+            self.root,
+            deal["id"],
+            dict(notes="premier", version=version_initiale, empreinte=emp_initial),
+        )
+        self.assertEqual(m1["notes"], "premier")
+        self.assertEqual(m1["version"], 1)
+        emp1 = crm.empreinte_deal(m1)
+        avant = crm.lister_inventaire(self.root)
+
+        # Perdu si l'empreinte périmée n'est pas contrôlée sans version, ou si bool/float passe.
+        conflits = (
+            dict(notes="écrasé", version=version_initiale, empreinte=emp_initial),
+            dict(notes="écrasé", empreinte=emp_initial),
+            dict(notes="écrasé", version=None, empreinte=emp_initial),
+        )
+        for corps in conflits:
+            with self.subTest(corps=corps):
+                with self.assertRaises(ValueError) as ctx:
+                    crm.modifier_inventaire(self.root, deal["id"], corps)
+                self.assertEqual(getattr(ctx.exception, "code_http", None), 409)
+                self.assertEqual(crm.lister_inventaire(self.root), avant)
+
+        for mauvaise_version in (True, 1.5, "abc"):
+            with self.subTest(version=mauvaise_version):
+                with self.assertRaises(ValueError) as ctx:
+                    crm.modifier_inventaire(
+                        self.root, deal["id"], dict(notes="écrasé", version=mauvaise_version)
+                    )
+                self.assertEqual(getattr(ctx.exception, "code_http", None), 400)
+                self.assertEqual(crm.lister_inventaire(self.root), avant)
+
+        # Empreinte seule (sans version) et à jour : acceptée, puis périmée.
+        m2 = crm.modifier_inventaire(
+            self.root, deal["id"], dict(notes="second", empreinte=emp1)
+        )
+        self.assertEqual(m2["notes"], "second")
+        self.assertEqual(m2["version"], 2)
 
 
 class CrmHttp(unittest.TestCase):
@@ -159,6 +316,92 @@ class CrmHttp(unittest.TestCase):
         code, body, _ = self._req("POST", "/stop", {})
         self.assertTrue(json.loads(body)["stop"])
         self.assertTrue((self.root / "STOP").exists())
+
+    def test_http_stock_erreurs_et_reouverture_serveur(self):
+        # Créations invalides : 400 avec message d'erreur, rien en stock.
+        for corps in (
+            dict(titre="", prix_achat_cts=2500),
+            dict(titre="Invalide", prix_achat_cts=True),
+            dict(titre="Invalide", prix_achat_cts="abc"),
+            dict(titre="Invalide", statut=""),
+            dict(titre="Invalide", niche=""),
+        ):
+            code, body, _ = self._req("POST", "/api/crm/inventaire", corps)
+            self.assertEqual(code, 400, body)
+            self.assertIn("error", json.loads(body))
+        code, body, _ = self._req("GET", "/api/crm/inventaire")
+        self.assertEqual(json.loads(body), [])
+
+        code, body, _ = self._req(
+            "POST",
+            "/api/crm/inventaire",
+            dict(titre="iPhone 11", niche="iphone", prix_achat_cts=2500, notes="état RAS"),
+        )
+        self.assertEqual(code, 201)
+        deal = json.loads(body)
+
+        # Édition valide persistée, puis fautive sans perte.
+        code, body, _ = self._req(
+            "PATCH",
+            f"/api/crm/inventaire/{deal['id']}",
+            dict(notes="écran changé", prix_achat_cts=2600),
+        )
+        self.assertEqual(code, 200)
+        apres_maj = json.loads(body)
+        self.assertEqual(apres_maj["notes"], "écran changé")
+
+        for corps in (
+            dict(notes="pirate", statut=""),
+            dict(notes="pirate", prix_achat_cts=-5),
+            dict(notes="pirate", niche=""),
+        ):
+            code, body, _ = self._req(
+                "PATCH", f"/api/crm/inventaire/{deal['id']}", corps
+            )
+            self.assertEqual(code, 400, body)
+            self.assertIn("error", json.loads(body))
+            code, body, _ = self._req("GET", "/api/crm/inventaire")
+            ligne = json.loads(body)[0]
+            self.assertEqual(ligne["notes"], "écran changé")
+            self.assertEqual(ligne["prix_achat_cts"], 2600)
+            self.assertEqual(ligne["statut"], apres_maj["statut"])
+            self.assertEqual(ligne["version"], apres_maj["version"])
+
+        # Identifiants : inexistant 404, non numérique 400.
+        code, body, _ = self._req("PATCH", "/api/crm/inventaire/99999", dict(notes="x"))
+        self.assertEqual(code, 404, body)
+        self.assertEqual(json.loads(body)["error"], "Deal introuvable")
+        code, _, _ = self._req("DELETE", "/api/crm/inventaire/99999")
+        self.assertEqual(code, 404)
+        code, _, _ = self._req("PATCH", "/api/crm/inventaire/abc", dict(notes="x"))
+        self.assertEqual(code, 400)
+        code, _, _ = self._req("DELETE", "/api/crm/inventaire/abc")
+        self.assertEqual(code, 400)
+
+        # Réouverture : un nouveau serveur sur le même dossier relit l'édition sur disque.
+        autre = Serveur(("127.0.0.1", 0), Handler)
+        autre.origin = f"http://127.0.0.1:{autre.server_port}"
+        autre.instance = "test-reouverture"
+        autre.root = self.root
+        autre.cfg = dict(config(), port=autre.server_port)
+        autre.worker = SimpleNamespace(is_alive=lambda: True)
+        fil = threading.Thread(target=autre.serve_forever, daemon=True)
+        fil.start()
+        try:
+            conn = HTTPConnection("127.0.0.1", autre.server_port, timeout=10)
+            conn.request("GET", "/api/crm/inventaire", headers={"Host": autre.origin.split("//")[1]})
+            resp = conn.getresponse()
+            brut = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            lignes = json.loads(brut)
+            self.assertEqual(len(lignes), 1)
+            self.assertEqual(lignes[0]["notes"], "écran changé")
+            self.assertEqual(lignes[0]["prix_achat_cts"], 2600)
+        finally:
+            autre.shutdown()
+            autre.server_close()
+            fil.join(timeout=5)
 
 
 if __name__ == "__main__":
