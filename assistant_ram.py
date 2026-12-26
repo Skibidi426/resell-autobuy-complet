@@ -415,6 +415,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(lister(s.cfg))
         if chemin == "/api/crm/alertes":
             return self.reply(crm.lister_alertes(s.root))
+        if chemin == "/api/crm/profils":
+            from profils_crm import bilan
+
+            return self.reply(bilan(s.root, s.cfg))
         if chemin == "/api/crm/export.csv":
             body = crm.export_csv(s.root).encode("utf-8")
             return self.reply(body, content_type="text/csv; charset=utf-8")
