@@ -46,7 +46,20 @@ SCHEMA = {
         id INTEGER PRIMARY KEY,
         deal_id INTEGER NOT NULL, type TEXT NOT NULL, etat TEXT NOT NULL,
         fournisseur TEXT, cout_cts INTEGER NOT NULL, note TEXT, date TEXT,
-        created_at REAL)""",
+        created_at REAL, recue_le TEXT)""",
+    # Contrôle qualité avant vente : pas de ligne = point non contrôlé (atelier_crm).
+    # Aucun texte libre ici : l'annonce lit cette table.
+    "qc_points": """CREATE TABLE IF NOT EXISTS qc_points(
+        deal_id INTEGER NOT NULL, point TEXT NOT NULL, ok INTEGER NOT NULL,
+        valeur INTEGER, controle_at REAL NOT NULL,
+        PRIMARY KEY(deal_id, point)) WITHOUT ROWID""",
+    # Tarifs de pièces relevés chez les fournisseurs (fournisseurs_pieces).
+    "tarifs_pieces": """CREATE TABLE IF NOT EXISTS tarifs_pieces(
+        id INTEGER PRIMARY KEY,
+        modele TEXT NOT NULL, type TEXT NOT NULL, qualite TEXT NOT NULL,
+        fournisseur TEXT NOT NULL, prix_cts INTEGER NOT NULL,
+        delai_jours INTEGER NOT NULL, created_at REAL, updated_at REAL,
+        version INTEGER NOT NULL DEFAULT 0)""",
     "flux_annonces": """CREATE TABLE IF NOT EXISTS flux_annonces(
         id INTEGER PRIMARY KEY,
         niche TEXT, titre TEXT, prix_cts INTEGER, go INTEGER,
@@ -68,13 +81,21 @@ SCHEMA = {
 INDEX = {
     "idx_pieces_posees_deal_id": """CREATE INDEX IF NOT EXISTS idx_pieces_posees_deal_id
         ON pieces_posees(deal_id)""",
+    "idx_tarifs_pieces_unique": """CREATE UNIQUE INDEX IF NOT EXISTS idx_tarifs_pieces_unique
+        ON tarifs_pieces(modele, type, qualite, fournisseur COLLATE NOCASE)""",
+    # SQLite réutilise les id : le contrôle part avec son deal, même effacé par une
+    # ancienne version du CRM, sinon le suivant hériterait de son « iCloud désactivé ».
+    "qc_points_suppression": """CREATE TRIGGER IF NOT EXISTS qc_points_suppression
+        AFTER DELETE ON inventaire
+        BEGIN DELETE FROM qc_points WHERE deal_id=OLD.id; END""",
 }
 # Colonnes ajoutées après coup : une base plus ancienne les reçoit vides, sans réécriture.
 COLONNES = dict(
     inventaire=dict(
         vendu_at="REAL", etape="TEXT", etape_at="REAL",
         cout_estime_cts="INTEGER", version="INTEGER",
-    )
+    ),
+    pieces_posees=dict(recue_le="TEXT"),
 )
 
 

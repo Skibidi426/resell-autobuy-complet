@@ -349,6 +349,21 @@
   <div class="card flush" id="at-card">
     <div class="card-head pad"><div class="card-title"><h2>Atelier</h2><span class="muted" id="at-sub">téléphones achetés, de la commande des pièces à la vente</span></div><button type="button" class="btn sm" id="at-ajouter"><svg class="ico"><use href="#i-plus"/></svg>Ajouter un téléphone</button></div>
     <div id="at-liste"></div>
+    <details id="at-fournisseurs">
+      <summary>Fournisseurs et tarifs <span class="muted" id="at-tf-sub">tes vrais prix, repris en un clic dans une pièce</span></summary>
+      <div class="table-wrap"><table class="table" id="at-tf-table"><thead><tr><th>Modèle</th><th>Pièce</th><th>Fournisseur</th><th class="num">Prix</th><th>Délai</th><th></th></tr></thead><tbody></tbody></table></div>
+      <form id="at-tf-form" autocomplete="off">
+        <div class="form-grid three">
+          <label class="field"><span>Modèle</span><select name="modele" id="at-tf-modele"></select></label>
+          <label class="field"><span>Pièce</span><select name="type" id="at-tf-type"></select></label>
+          <label class="field"><span>Qualité</span><select name="qualite" id="at-tf-qualite"></select></label>
+          <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" required placeholder="Mobilax"></label>
+          <label class="field"><span>Prix livré (€)</span><input name="prix" inputmode="decimal" required placeholder="54,90"></label>
+          <label class="field"><span>Délai annoncé (jours)</span><input name="delai" inputmode="numeric" required maxlength="3" placeholder="3"></label>
+        </div>
+        <div class="at-actions"><button class="btn primary" id="at-tf-envoi">Ajouter le tarif</button><button type="button" class="btn" id="at-tf-annuler" hidden>Annuler</button><output></output></div>
+      </form>
+    </details>
   </div>
   <div class="kpis" id="rp-kpis"></div>
   <div class="toolbar">
@@ -705,11 +720,12 @@
     <div id="at-pan-pieces">
       <div id="at-pieces"></div>
       <form id="at-form" autocomplete="off">
+        <div class="chips selectable" id="at-tarifs"></div>
         <div class="form-grid">
           <label class="field"><span>Pièce</span><select name="type" id="at-type"></select></label>
           <label class="field"><span>État de la pièce</span><select name="etat" id="at-piece-etat"></select></label>
           <label class="field"><span>Coût livré (€)</span><input name="cout" inputmode="decimal" required placeholder="54,90"></label>
-          <label class="field"><span>Date</span><input name="date" type="date"></label>
+          <label class="field"><span>Commandée le</span><input name="date" type="date"></label>
           <label class="field"><span>Fournisseur</span><input name="fournisseur" maxlength="80" placeholder="Optionnel"></label>
           <label class="field"><span>Note</span><input name="note" maxlength="240" placeholder="Pour toi, pas dans l'annonce"></label>
         </div>
@@ -717,7 +733,17 @@
       </form>
       <label class="field"><span>Corriger l'étape</span><select id="at-etape"></select></label>
     </div>
+    <div id="at-pan-qc">
+      <p class="at-qc-tete"><b id="at-qc-score"></b> <span class="muted">Un clic note le point, un second clic sur le même bouton l'annule.</span></p>
+      <div id="at-qc-points"></div>
+    </div>
+    <div id="at-pan-alerte">
+      <div id="at-alerte-points" role="alert"></div>
+      <label class="check" id="at-alerte-icloud-bloc"><input type="checkbox" id="at-alerte-icloud"> Je mets en vente sans avoir vérifié qu'iCloud est désactivé</label>
+      <div class="at-actions"><button type="button" class="btn primary" id="at-alerte-controle">Faire le contrôle</button><button type="button" class="btn danger-soft" id="at-alerte-forcer">Mettre en vente quand même</button><output id="at-alerte-erreur"></output></div>
+    </div>
     <form id="at-vente" autocomplete="off">
+      <p class="at-attention" id="at-vente-qc"></p>
       <label class="field"><span>Prix de vente encaissé (€)</span><input name="prix" id="at-prix" inputmode="decimal" required placeholder="189"></label>
       <div class="at-actions"><button class="btn primary">Marquer vendu</button><output></output></div>
     </form>
