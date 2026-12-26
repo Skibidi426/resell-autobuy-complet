@@ -72,14 +72,23 @@ def enregistrer_commandes_planning_horaire(
         client, owner_getter, root_getter, cfg_getter=cfg_getter, guild=guild
     )
 
+
+def avertissement_demarrage(cfg):
+    """Affiche la configuration initiale sans présumer de l’armement du pilote."""
+    if cfg["dry_run"]:
+        return "Simulation, aucun paiement réel."
+    message = (
+        "PAIEMENT RÉEL possible sur clic AUTOBUY. "
+        f"Plafond livré de {plafond_livre_centimes(cfg) / 100:.2f} EUR."
+    )
+    if cfg.get("autocop"):
+        return message + " AUTOCOP activé dans la configuration. Achat sans clic possible si le pilote est armé et les conditions remplies."
+    return message + " AUTOCOP désactivé dans la configuration initiale."
+
+
 if __name__ == "__main__":
     cfg = config()
-    print(
-        "Simulation"
-        if cfg["dry_run"]
-        else "PAIEMENT RÉEL sur clic AUTOBUY uniquement, plafond livré "
-        + f"{plafond_livre_centimes(cfg) / 100:.2f} EUR"
-    )
+    print(avertissement_demarrage(cfg))
     with socket.socket() as sock:
         if sock.connect_ex(("127.0.0.1", cfg["port"])) == 0:
             input(
