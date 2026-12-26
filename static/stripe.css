@@ -545,10 +545,19 @@ svg .spark-area { fill: var(--series-1); opacity: .10; }
 #at-prix-info p.warn { color: var(--warn-tx); }
 #at-form { margin-bottom: 14px; }
 #at-tarifs { margin-bottom: 12px; }
-#at-fournisseurs { padding: 12px 20px 16px; border-top: 1px solid var(--border); }
-#at-fournisseurs summary { font-weight: 600; cursor: pointer; }
-#at-fournisseurs summary .muted { margin-left: 6px; font-weight: 400; }
-#at-fournisseurs .table-wrap { margin: 10px 0 14px; }
+#at-fournisseurs, #at-prevu-reel { padding: 12px 20px 16px; border-top: 1px solid var(--border); }
+#at-fournisseurs summary, #at-prevu-reel summary { font-weight: 600; cursor: pointer; }
+#at-fournisseurs summary .muted, #at-prevu-reel summary .muted { margin-left: 6px; font-weight: 400; }
+#at-fournisseurs .table-wrap, #at-prevu-reel .table-wrap { margin: 10px 0 14px; }
+#at-imp { margin-top: 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r); }
+#at-imp p { margin: 10px 0; font-size: 12.5px; }
+#at-imp-form > .field { margin-top: 12px; }
+#at-imp-form .at-actions { margin-top: 12px; }
+#at-imp-appliquer[hidden] { display: none; }
+#at-pr-contenu { margin-top: 12px; }
+#at-pr-contenu h3 { margin: 16px 0 0; font-size: 14px; }
+#at-pr-contenu > p { margin: 10px 0; font-size: 12.5px; }
+#at-pr-contenu .at-carnet { margin-top: 10px; }
 #at-tf-form .at-actions { margin-top: 12px; }
 #at-form .at-actions, #at-vente .at-actions { margin-top: 12px; }
 #at-pan-annonce:not([hidden]) { display: grid; gap: 12px; }
@@ -583,6 +592,9 @@ svg .spark-area { fill: var(--series-1); opacity: .10; }
 #at-colis[hidden], #at-colis [hidden], #at-alertes[hidden], #at-sav[hidden], #at-suivi[hidden], #at-suivi [hidden] { display: none; }
 #at-sav h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 4px; font-size: 14px; }
 #at-sav .at-carnet { margin: 0; }
+#at-sav .at-carnet li { flex-wrap: wrap; }
+#at-sav .at-carnet li > div { flex-basis: 220px; }
+#at-sav .at-carnet textarea { flex: 1 1 100%; }
 #at-sav .at-carnet li:last-child { border-bottom: 0; }
 .at-plus { padding: 0 20px 12px; }
 .at-plus:not(:has(button:not([hidden]))) { display: none; }

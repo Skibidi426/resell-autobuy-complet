@@ -1329,7 +1329,7 @@ function queryReparation() {
 async function loadReparation() {
   // L'atelier s'affiche dès qu'il est lu, sans attendre l'analyse des annonces.
   const [data] = await settle([
-    api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier(), chargerColis()
+    api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier(), chargerColis(), chargerPrevuReel()
   ], 'reparation');
   if (!data) return;
   renderReparation(data);
@@ -1341,7 +1341,7 @@ const coteReparation = x => 'revente ' + eur(x.prix_revente_eur) + (x.cote_march
 // D'où vient le coût des pièces ; le port est à part, il n'est pas déduit du prix max.
 const sourcePieces = x => x.source_pieces_libelle || '';
 const portPieces = x => x.port_pieces_max_cts ? 'port non compté : jusqu’à ' + euro(x.port_pieces_max_cts) + ' en plus' : '';
-const detailPieces = x => (x.detail_cout_pieces || []).map(d => d.libelle + ' ' + euro(d.cout_cts) + ' (' + (d.fournisseur || 'grille') + ')').join(' · ');
+const detailPieces = x => (x.detail_cout_pieces || []).map(d => d.libelle + ' ' + euro(d.cout_cts) + ' (' + (d.fournisseur || 'grille') + (d.ancien ? ', tarif >60 j' : '') + ')').join(' · ');
 function renderReparation(p) {
   p = p || {};
   const k = p.kpis || {}, risque = k.risque || {};
@@ -1797,6 +1797,26 @@ async function recevoirColis(c) {
     loadView(true);
   }
 }
+/** Copie la réclamation préparée par le serveur ; presse-papiers refusé : le texte s'affiche, déjà sélectionné. */
+function boutonMessageSav(l) {
+  const bouton = h('button', { type: 'button', class: 'btn sm', dataset: { action: 'message-sav' }, title: 'Réclamation à coller dans ton message au fournisseur', text: 'Copier message SAV' });
+  bouton.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(l.message_sav); bouton.textContent = 'Copié'; }
+    catch (e) {
+      const ligne = bouton.closest('li');
+      let zone = ligne.querySelector('textarea');
+      if (!zone) {
+        zone = h('textarea', { rows: 12, readonly: true, 'aria-label': 'Message SAV à copier' });
+        zone.value = l.message_sav;
+        ligne.append(zone);
+      }
+      zone.focus(); zone.select();
+      bouton.textContent = 'Fais Ctrl+C';
+    }
+    setTimeout(() => { bouton.textContent = 'Copier message SAV'; }, 1800);
+  });
+  return bouton;
+}
 /** Pièces en panne ou renvoyées, vendus compris : celles que le fournisseur doit encore rembourser d'abord. */
 function renderSav(p) {
   $('at-sav').hidden = !p.sav.length;
@@ -1806,6 +1826,7 @@ function renderSav(p) {
       h('div', {}, h('b', { text: libelleAt('types', l.type) + ' · ' + l.titre }),
         h('small', { class: 'muted', text: [l.fournisseur, libelleAt('motifs_panne', l.panne_motif), 'panne le ' + jourFr(l.panne_le), euro(l.cout_cts)].filter(Boolean).join(' · ') })),
       badge(l.etat_sav === 'rma_envoye' ? 'Renvoyée, remboursement attendu' : texteGarantie(l), l.remboursable ? 'bad' : l.etat_sav === 'rma_envoye' ? 'info' : 'neutral'),
+      boutonMessageSav(l),
       h('button', { type: 'button', class: 'btn sm', text: 'Suivre', on: { click: () => { const t = telAtelier(l.deal_id); if (t) { ouvrirAtelier(t, 'pieces'); ouvrirSuivi(l.piece_id); } } } })))));
 }
 const telAtelier = id => AT.data.telephones.find(x => x.id === id);
@@ -2104,6 +2125,13 @@ $('at-etape').onchange = async () => {
   catch (err) { toast(err.message); }
   dessinerPieces();
 };
+/** Un tarif de plus de 60 jours sert encore au prix max d'achat : à revérifier. */
+function badgeAncien(t) {
+  if (!t.ancien) return null;
+  const b = badge('Tarif >60 j', 'warn');
+  b.title = t.maj_le ? 'Mis à jour le ' + jourFr(t.maj_le) + ', il y a ' + num(t.age_jours) + ' jours' : 'Date de mise à jour inconnue';
+  return h('div', {}, b);
+}
 /* Carnet des fournisseurs (/api/reparations/fournisseurs) : tarifs saisis à la main, rien n'est commandé. */
 async function chargerTarifs() {
   let p;
@@ -2124,7 +2152,7 @@ async function chargerTarifs() {
     h('td', { class: 'title', text: t.modele }),
     h('td', {}, t.libelle, h('small', { class: 'muted', text: ' ' + libelleAt('etats', t.qualite) })),
     h('td', { text: t.fournisseur }),
-    h('td', { class: 'num' }, euro(t.prix_cts), t.port_a_verifier ? h('div', {}, badge('À revérifier hors port', 'warn')) : null),
+    h('td', { class: 'num' }, euro(t.prix_cts), t.port_a_verifier ? h('div', {}, badge('À revérifier hors port', 'warn')) : null, badgeAncien(t)),
     h('td', { text: delaiTarif(t) }),
     h('td', { class: 'row-actions' },
       h('button', { type: 'button', class: 'btn ghost sm', title: 'Modifier ce tarif', on: { click: () => modifierTarif(t) } }, icon('edit'), 'Modifier'),
@@ -2239,6 +2267,120 @@ envoiAtelier($('at-tf-form'), async d => {
   $('at-tf-modele').value = champs.modele;
   toast(t ? 'Tarif modifié' : 'Tarif ajouté');
 });
+/* Liste de prix collée (/api/reparations/fournisseurs/importer) : lue par le serveur, rien n'est écrit avant « Appliquer ». */
+const IMP = { demande: null, empreinte: '', saisie: 0, envoi: false }; // saisie : change à chaque frappe, périme l'aperçu
+const ACTIONS_IMPORT = { creation: ['Nouveau', 'info'], maj: ['Mis à jour', 'warn'], confirme: ['Inchangé, date rafraîchie', 'ok'] };
+function oublierImport() {
+  IMP.demande = null; IMP.empreinte = '';
+  $('at-imp-appliquer').hidden = true;
+  $('at-imp-apercu').replaceChildren();
+}
+function dessinerImport(r) {
+  const nb = r.lignes.length;
+  $('at-imp-appliquer').hidden = !nb;
+  $('at-imp-appliquer').textContent = 'Appliquer ' + num(nb) + ' tarif(s)';
+  $('at-imp-apercu').replaceChildren(
+    h('p', { class: 'muted', text: r.fournisseur + ' : ' + [num(r.nb_creations) + ' nouveau(x)', num(r.nb_maj) + ' mis à jour', num(r.nb_confirmes) + ' inchangé(s)',
+      num(r.nb_invalides) + ' ligne(s) invalide(s)', num(r.nb_ignorees) + ' ignorée(s)'].join(' · ') }),
+    nb ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'num', text: 'Ligne' }), h('th', { text: 'Modèle' }), h('th', { text: 'Pièce' }), h('th', { class: 'num', text: 'Ancien prix' }),
+        h('th', { class: 'num', text: 'Nouveau prix' }), h('th', { text: 'Délai' }), h('th', {}))),
+      h('tbody', {}, r.lignes.map(l => h('tr', { dataset: { action: l.action } },
+        h('td', { class: 'num', text: num(l.ligne) }),
+        h('td', { class: 'title', text: l.modele }),
+        h('td', {}, l.libelle, h('small', { class: 'muted', text: ' ' + l.qualite_libelle })),
+        h('td', { class: 'num', text: l.ancien_prix_cts === null ? '—' : euro(l.ancien_prix_cts) }),
+        h('td', { class: 'num' }, euro(l.prix_cts), l.ecart_cts ? h('div', {}, h('small', { class: l.ecart_cts > 0 ? 'neg' : 'pos', text: signe(l.ecart_cts) })) : null),
+        h('td', { text: num(l.delai_jours) + ' j' }),
+        h('td', {}, badge(...ACTIONS_IMPORT[l.action]))))))) : empty('Aucune ligne valide : rien à appliquer.'),
+    r.rejets.length ? h('ul', { class: 'at-carnet' }, r.rejets.map(x => h('li', { dataset: { rejet: x.statut } },
+      badge(x.statut === 'invalide' ? 'Invalide' : 'Ignorée', x.statut === 'invalide' ? 'bad' : 'neutral'),
+      h('div', { text: 'Ligne ' + num(x.ligne) + ' : ' + x.raison })))) : '');
+}
+$('at-imp-form').oninput = () => { IMP.saisie++; oublierImport(); };
+envoiAtelier($('at-imp-form'), async d => {
+  if (IMP.envoi) return;
+  const saisie = IMP.saisie, delai = d.delai.trim();
+  if (delai && !/^\d{1,3}$/.test(delai)) throw Error('Délai invalide : un nombre entier de jours');
+  oublierImport();
+  // Pas de maxlength sur le champ : il couperait la liste collée sans rien dire.
+  if (d.texte.length > 40000) throw Error('Liste trop longue : 200 lignes au plus par import');
+  const demande = { fournisseur: d.fournisseur, texte: d.texte, ...(delai ? { delai_jours: Number(delai) } : {}) };
+  const r = await api('api/reparations/fournisseurs/importer', { ...demande, previsualiser: true });
+  if (saisie !== IMP.saisie) return; // la liste a changé pendant la lecture : cet aperçu ne vaut plus rien
+  IMP.demande = demande; IMP.empreinte = r.empreinte;
+  dessinerImport(r);
+});
+/** Le serveur refait le calcul et refuse si un tarif a bougé depuis l'aperçu ; renvoyer la même liste ne l'écrit pas deux fois. */
+async function appliquerImport() {
+  if (IMP.envoi || !IMP.demande) return;
+  const form = $('at-imp-form'), out = form.querySelector('output'), saisie = IMP.saisie;
+  IMP.envoi = true;
+  $('at-imp-appliquer').disabled = $('at-imp-voir').disabled = true;
+  out.textContent = '';
+  try {
+    const r = await ecrireTarif('importer', { ...IMP.demande, appliquer: true, empreinte: IMP.empreinte });
+    toast(r.deja ? 'Liste ' + r.fournisseur + ' déjà enregistrée' : r.fournisseur + ' : ' + num(r.nb_creations) + ' tarif(s) ajouté(s), ' + num(r.nb_maj) + ' mis à jour, ' + num(r.nb_confirmes) + ' confirmé(s)');
+    if (saisie === IMP.saisie) { form.reset(); oublierImport(); }
+  } catch (err) {
+    if (err.status === 409) oublierImport();
+    out.textContent = err.message; out.className = 'bad';
+  } finally {
+    IMP.envoi = false;
+    $('at-imp-appliquer').disabled = $('at-imp-voir').disabled = false;
+  }
+}
+$('at-imp-appliquer').onclick = appliquerImport;
+/* Prévu contre réel (/api/reparations/atelier/prevu-reel) : téléphones vendus avec un carnet, lecture seule. */
+const TON_PREVU = { plus_cher: 'bad', proche: 'neutral', moins_cher: 'ok' };
+function tableauPrevu(titre, lignes, verdicts) {
+  return [h('h3', { text: titre }), h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+    h('thead', {}, h('tr', {}, h('th', { text: titre }), h('th', { class: 'num', text: 'Prévu' }), h('th', { class: 'num', text: 'Réel' }),
+      h('th', { class: 'num', text: 'Écart' }), h('th', { class: 'num', text: 'Marge nette moyenne' }), h('th', {}))),
+    h('tbody', {}, lignes.map(l => h('tr', { dataset: { verdict: l.verdict } },
+      h('td', { class: 'title' }, l.libelle, h('small', { class: 'muted', text: ' ' + num(l.nb) + ' vente(s)' + (l.indicatif ? ', indicatif' : '') })),
+      h('td', { class: 'num', text: euro(l.prevu_cts) }),
+      h('td', { class: 'num', text: euro(l.reel_cts) }),
+      h('td', { class: 'num ' + (l.ecart_cts > 0 ? 'neg' : l.ecart_cts < 0 ? 'pos' : ''), text: signe(l.ecart_cts) + (l.ecart_pct === null ? '' : ' (' + (l.ecart_pct > 0 ? '+' : '') + pct(l.ecart_pct) + ')') }),
+      h('td', { class: 'num ' + tone(l.marge_moyenne_cts), text: l.marge_moyenne_cts === null ? '—' : signe(l.marge_moyenne_cts) }),
+      h('td', {}, badge(verdicts[l.verdict], TON_PREVU[l.verdict])))))))];
+}
+function appareilPrevu(a) {
+  const etat = !a.modele ? 'modèle à préciser dans le titre, hors totaux'
+    : a.pannes_sans_piece.length ? 'carnet incomplet, hors totaux : ' + a.pannes_sans_piece.join(', ') + ' sans pièce notée'
+      : a.source_prevu === 'annonce' ? 'prévu d’après les pannes annoncées' : 'prévu d’après les pièces posées';
+  return h('li', { dataset: { vendu: String(a.id) } },
+    h('div', {}, h('b', { text: a.titre }), h('small', { class: 'muted', text: '#' + a.id + ' · ' + etat + (a.sav_ouvert ? ' · remboursement encore possible' : '') })),
+    h('div', {}, h('small', { class: 'muted', text: 'pièces ' + euro(a.reel_cts) + (a.prevu_cts === null ? '' : ' pour ' + euro(a.prevu_cts) + ' prévus') }),
+      h('small', { class: tone(a.marge_nette_cts), text: a.marge_nette_cts === null ? 'prix de vente manquant' : 'marge nette ' + signe(a.marge_nette_cts) })));
+}
+function dessinerPrevuReel(p) {
+  const zone = $('at-pr-contenu');
+  if (!p.disponible) { zone.replaceChildren(empty('Bilan illisible : la base du CRM ne répond pas.')); return; }
+  if (!p.nb_vendus) { zone.replaceChildren(empty('Aucune vente avec un carnet atelier pour l’instant.')); return; }
+  const verdicts = Object.fromEntries(p.verdicts.map(v => [v.cle, v.libelle]));
+  const avant = (titre, liste, ton) => liste.length ? h('li', {}, badge(titre, ton),
+    h('div', { text: liste.map(l => l.libelle + ' (' + signe(l.ecart_cts) + (l.indicatif ? ', indicatif' : '') + ')').join(' · ') })) : null;
+  const ecartes = [p.nb_carnets_incomplets ? num(p.nb_carnets_incomplets) + ' carnet(s) incomplet(s)' : '', p.nb_sans_modele ? num(p.nb_sans_modele) + ' sans modèle' : ''].filter(Boolean);
+  zone.replaceChildren(
+    h('div', { class: 'at-chiffres' },
+      chiffreAt('Pièces prévues', euro(p.total.prevu_cts), num(p.nb_compares) + ' vente(s) comparée(s)'),
+      chiffreAt('Pièces payées', euro(p.total.reel_cts), 'port compris, remboursements déduits'),
+      chiffreAt('Écart', signe(p.total.ecart_cts), p.total.ecart_cts > 0 ? 'plus cher que prévu' : 'dans le prévu', p.total.ecart_cts > 0 ? 'neg' : p.total.ecart_cts < 0 ? 'pos' : ''),
+      chiffreAt('Marge nette réelle', signe(p.total.marge_nette_cts), 'URSSAF ' + pct(p.taux_urssaf * 100) + (p.nb_sans_prix ? ' · ' + num(p.nb_sans_prix) + ' sans prix de vente' : ''), tone(p.total.marge_nette_cts))),
+    p.pieges.length || p.meilleures.length ? h('ul', { class: 'at-carnet' }, avant('Pièges à éviter', p.pieges, 'bad'), avant('Meilleures affaires', p.meilleures, 'ok')) : '',
+    ...(p.nb_compares ? [...tableauPrevu('Par modèle', p.par_modele, verdicts), ...tableauPrevu('Par panne', p.par_panne, verdicts)] : []),
+    h('p', { class: 'muted', text: 'Prévu : grille fixe. « Indicatif » sous ' + num(p.ventes_min) + ' ventes. Un téléphone à deux pannes compte dans les deux lignes : leurs marges ne s’additionnent pas.'
+      + (ecartes.length ? ' Hors totaux : ' + ecartes.join(', ') + '.' : '') }),
+    h('ul', { class: 'at-carnet' }, p.appareils.map(appareilPrevu)),
+    p.nb_appareils_masques ? h('p', { class: 'muted', text: 'et ' + num(p.nb_appareils_masques) + ' vente(s) plus ancienne(s), comptées dans les totaux' }) : '');
+}
+async function chargerPrevuReel() {
+  if (!$('at-prevu-reel').open) return;
+  try { dessinerPrevuReel(await api('api/reparations/atelier/prevu-reel')); }
+  catch (err) { $('at-pr-contenu').replaceChildren(empty('Bilan illisible : ' + err.message)); }
+}
+$('at-prevu-reel').ontoggle = () => { chargerPrevuReel(); };
 async function ouvrirAnnonce(t, bouton) {
   bouton.disabled = true;
   try { AT.annonce = await api('api/reparations/atelier/annonce?id=' + t.id); ouvrirAtelier(t, 'annonce'); dessinerAnnonce(); }
