@@ -75,9 +75,7 @@
     document.getElementById('ia-achat').checked = !!c.achat_auto_pepite_100;
     document.getElementById('ia-timeout').value = c.timeout_ia;
     const lignes = (c.journal || []).map(v => (v.grade || v.erreur || '?') + ' · ' + (v.justification || '') + ' · ' + v.cle);
-    document.getElementById('ia-journal').textContent = (c.quota_bloque ? 'Quota Claude indisponible, verdicts reportés.
-' : '') + (lignes.join('
-') || 'Aucun verdict IA');
+    document.getElementById('ia-journal').textContent = (c.quota_bloque ? 'Quota Claude indisponible, verdicts reportés.\n' : '') + (lignes.join('\n') || 'Aucun verdict IA');
   }).catch(() => {});
   document.getElementById('ia-save').onclick = () => fetch('/api/autocop/ia', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
     ia_actif: document.getElementById('ia-actif').checked,

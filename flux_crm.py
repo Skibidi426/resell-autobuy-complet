@@ -567,7 +567,7 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
         else:
             reglages.reprendre(root)
 
-    extra = {k: data[k] for k in data if k in ("leboncoin_actif", "leboncoin_intervalle_s", "budget_jour", "antispam_max_par_minute", "plateformes_autobuy", "canal_discord", "pilote_arme")}
+    extra = {k: data[k] for k in data if k in ("leboncoin_actif", "leboncoin_intervalle_s", "leboncoin_sonde_restreint_s", "leboncoin_lent_min_s", "leboncoin_lent_max_s", "leboncoin_recherches_par_cycle", "budget_jour", "antispam_max_par_minute", "plateformes_autobuy", "canal_discord", "pilote_arme")}
     if extra:
         from reglages_extra import ecrire_toml
         pilote_arme = extra.pop("pilote_arme", None)
