@@ -589,8 +589,8 @@ class Achat:
             if callable(cb):
                 res = cb(texte)
                 if asyncio.iscoroutine(res):
-                    await res
-                return True
+                    res = await res
+                return res is not False
         if callable(getattr(self, "trace", None)):
             try:
                 await self.trace("URGENCE", 0, texte)
