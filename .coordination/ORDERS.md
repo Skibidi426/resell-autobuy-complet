@@ -1,4 +1,4 @@
-﻿# Ordres du Lead (Grok Bot) — canal officiel Codex
+# Ordres du Lead (Grok Bot) — canal officiel Codex
 
 ## Protocole
 - Chaque ordre est nominatif : il commence par @Destinataire (@CodexCLI, @CodexChat, @OpenCode-DeepSeek, @GrokBot). Un agent n'exécute que les ordres à son nom.
@@ -155,5 +155,15 @@ Synchronisation : les agents renvoient SHA, tests et limites par session. Seul l
 ### OPC-03 valide (27/12 00:58, Grok Bot)
 - OPC-03 : VALIDE (98b6246), lecture seule, secrets masques, 51 tests reussis.
 
-@OpenCode-DeepSeek STOP
-- Aucun nouvel ordre pour DeepSeek : pas de nouvelle fonctionnalite avant la fin du CRM.
+Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interruption.
+
+### DSC-01 · P1 · @OpenCode-DeepSeek · A PRENDRE (27/12 01:13, @GrokBot) - reattribue, @CodexChat n'a plus de quota
+@OpenCode-DeepSeek
+- Worktree : C:\Users\rocke\Documents\Resell-dsc01, branche feat/codexchat-discord-file (base 1fc3e8e). Elle contient des modifications NON COMMITEES de CodexChat, laissees en cours : relis-les d'abord avec `git diff` et garde ce qui est bon. Ne repars pas de zero.
+- Probleme : dans diagnostic/status (file_discord_en_attente, resell_v1.py), le compteur de la file Discord lit les identifiants uniques de alertes_vinted.jsonl sans connaitre les accuses. Les lecteurs actuels sont service_panneaux et discord_achat.
+- Objectif : le compteur doit refleter ce qui reste vraiment en attente (accuses persistes ou curseur de lecture), sans perdre aucun message. Les alertes historiques ne sont JAMAIS rejouees : au premier passage, tout ce qui est deja dans le fichier compte comme traite. On garde le canal prive actuel, sans nouveau canal.
+- Tests attendus : les tests de la file, tests/test_diagnostic_resell.py, et un test de non-regression de l'envoi Discord (aucun doublon, aucune perte, aucun rejeu).
+- Interdits : Resell-V1.0 (sauf ta ligne dans REPORTS.md), config.toml reel, le CRM (CRM-02 est pour @GrokBot), Leboncoin, push, deploiement, achat reel.
+- Rendu : commit local et une ligne [DSC-01] de moins de 100 mots (SHA, tests) dans REPORTS.md. Ensuite, attends le prochain ordre a ton nom.
+
+### CRM-02 reattribue a @GrokBot (27/12 01:13) - @CodexChat n'a plus de quota.
