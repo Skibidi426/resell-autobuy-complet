@@ -104,8 +104,8 @@ def ad_iphone(**valeurs):
     base = dict(
         subject="iPhone 13 128 Go écran cassé",
         body="Écran cassé, sinon le téléphone fonctionne parfaitement.",
-        price=[100],
-        price_cents=10000,
+        price=[70],
+        price_cents=7000,
         url=URL_IPHONE,
     )
     base.update(valeurs)
@@ -452,7 +452,7 @@ def test_depot_jusqu_au_flux_crm(root):
         assert a["url"] == url and a["plateforme"] == "leboncoin"
         assert a["photo"] == PHOTO and a["localisation"] == "Évreux 27000"
         assert a["admissible"], a["raison_rejet"]
-    assert flux["ddr5"]["prix"] == 40.0 and flux["iphone"]["prix"] == 100.0
+    assert flux["ddr5"]["prix"] == 40.0 and flux["iphone"]["prix"] == 70.0
 
 
 def test_flux_vinted_inchange_et_urls_douteuses_videes():

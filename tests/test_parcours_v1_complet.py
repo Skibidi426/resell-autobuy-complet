@@ -22,7 +22,7 @@ def iphone():
         url="https://www.vinted.fr/items/130013",
         titre="iPhone 13 128 Go écran cassé",
         description="Écran cassé, fonctionne, batterie 86 %.",
-        prix="110.37", disponible=True, vendeur="alice", note_vendeur=4.9, avis_vendeur=80,
+        prix="90.00", disponible=True, vendeur="alice", note_vendeur=4.9, avis_vendeur=80,
     )
 
 
@@ -51,13 +51,13 @@ def test_parcours_v1_complet(racine, monkeypatch, iphone, boucle):
     monkeypatch.setattr(Achat, "assurer_page", interdit)
     cfg = dict(dry_run=True, autorisation_plateforme=False, autocop=False,
                niches_actives=["iphone"], plafond_euros=200, capacites=[16, 32])
-    achat, port, pieces, frais, vente = 11037, 489, 6273, 571, 25999
+    achat, port, pieces, frais, vente = 9000, 489, 6273, 571, 25999
 
     assert searcher.ingest(racine, iphone, cfg)
     annonce, = flux_crm.payload_flux_annonces(racine, cfg)["annonces"]
-    assert annonce["admissible"]  # 110,37 EUR : profit 50,23 EUR >= 40 EUR
+    assert annonce["admissible"]  # 90 EUR : marge >= 60 EUR
     assert annonce["url"] == iphone["url"]
-    assert annonce["prix"] == 110.37
+    assert annonce["prix"] == 90.0
     with searcher.database(racine) as db:
         brut, ts = db.execute("SELECT data, ts FROM events WHERE id=?", (annonce["id"],)).fetchone()
     item = dict(json.loads(brut), id=annonce["id"], ts=ts)

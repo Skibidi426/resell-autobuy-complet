@@ -17,9 +17,9 @@ def test_12_fonctionnel_219_rejete():
 
 def test_13_ecran_casse_80_profit():
     r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse, le reste fonctionne", "prix": 80}, cfg=defauts(), prix_euros=80)
-    assert r["profit"] == 80.60
-    assert r["pepite"] is True
-    assert r["statut"] == "confirmee"
+    assert r["profit"] == 59.22
+    assert r["pepite"] is False
+    assert r["statut"] == "rejet"
 
 
 def test_13_ecran_casse_120_rejete():
@@ -61,10 +61,10 @@ def test_doublon_notification(tmp_path):
 def test_changement_prix_recalcule(tmp_path):
     annonce = {"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}
     avant = evaluer(annonce, root=tmp_path, prix_euros=80)
-    assert avant["profit"] == 80.60
+    assert avant["profit"] == 59.22
     sauver(tmp_path, {"revente": {"iPhone 13|128": 150}})
     apres = evaluer(annonce, root=tmp_path, prix_euros=80)
-    assert apres["profit"] == 30.60
+    assert apres["profit"] == 9.22
     assert apres["statut"] == "rejet"
 
 
@@ -75,15 +75,15 @@ def test_accessoires_et_recherche_rejetes():
 
 def test_profit_minimum_defaut_40_et_port_5():
     d = defauts()
-    assert d["profit_min"] == 40.0
+    assert d["profit_min"] == 60.0
     assert d["frais_port"] == 5.0
     assert d["frais_actifs"] is True
-    assert d["seuil_pepite"] == 70.0
-    assert d["seuil_batterie_pct"] == 82
+    assert d["seuil_pepite"] == 90.0
+    assert d["seuil_batterie_pct"] == 85
     assert d["fraction_prix_suspect"] == 0.60
     r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}, cfg=d, prix_euros=80)
-    assert r["prix_max"] == 120
-    assert r["pepite"] is True
+    assert r["prix_max"] == 79
+    assert r["pepite"] is False
     r12 = evaluer({"titre": "iPhone 12 128 Go", "description": "Fonctionne parfaitement, batterie 90%", "prix": 219}, cfg=d, prix_euros=219)
     assert r12["statut"] == "rejet"
-    assert r12["prix_max"] == 110
+    assert r12["prix_max"] is None
