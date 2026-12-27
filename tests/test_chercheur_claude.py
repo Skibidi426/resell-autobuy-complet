@@ -232,3 +232,26 @@ def test_verdict_ia_grok_cli_et_prompt_sans_autocop(monkeypatch, tmp_path):
     res_ok = verdict_ia.appeler_grok("test", 10)
     assert res_ok["grade"] == "pépite 100%"
     assert verdict_ia.action(res_ok, verdict_ia.defauts()) == "achat_et_ping"
+
+
+def test_toutes_recherches_iphone_13_14_et_plafonds_modele():
+    from vinted_searcher import requetes_catalogue
+    cfg = {
+        "niches_actives": ["ddr4", "ddr5", "iphone"],
+        "recherche_vinted": "ddr5 ram",
+        "plafond_euros": 220,
+    }
+    qs = [q.lower() for q in requetes_catalogue(cfg)]
+    for attendu in (
+        "iphone 12", "iphone 13", "iphone 13 pro", "iphone 13 pro max",
+        "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
+        "iphone écran cassé",
+    ):
+        assert attendu in qs, (attendu, qs)
+    # Un plafond de recherche à 220 € ne rabaisse pas les plafonds par modèle.
+    assert "price_to=280.00" in url_recherche(cfg, query="iphone 13")
+    assert "price_to=280.00" in url_recherche(cfg, query="iphone 13 pro max")
+    assert "price_to=250.00" in url_recherche(cfg, query="iphone 14 plus")
+    assert "price_to=280.00" in url_recherche(cfg, query="iphone 14 pro")
+    assert "price_to=340.00" in url_recherche(cfg, query="iphone 14 pro max")
+    assert "price_to=200.00" in url_recherche(cfg, query="iphone 12")

@@ -485,6 +485,14 @@ def requetes_catalogue(cfg):
         texte = str(q).strip()
         if texte and texte not in propres:
             propres.append(texte)
+    if iphone_qs:
+        # La fusion à 16 places coupait iPhone 14 Plus / 14 Pro / 14 Pro Max
+        # et « iphone écran cassé ». Toutes les recherches iPhone restent.
+        for q in iphone_qs:
+            texte = str(q).strip()
+            if texte and texte not in propres:
+                propres.append(texte)
+        return propres
     return propres[:16]
 
 
@@ -517,7 +525,9 @@ def url_recherche(cfg, query=None):
     if "iphone" in texte.lower():
         prix_min, max_modele = _bornes_recherche_iphone(cfg, texte)
         if max_modele > 0:
-            prix_max = min(prix_max, max_modele) if prix_max > 0 else max_modele
+            # Le plafond de recherche DDR/preset (souvent 220 €) ne doit pas
+            # abaisser le plafond propre au modèle (280 € famille 13, 340 € 14 Pro Max).
+            prix_max = max_modele
     params = {
         "search_text": texte,
         "order": "newest_first",
