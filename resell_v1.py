@@ -57,27 +57,9 @@ def port_en_ecoute(port, hote="127.0.0.1"):
 
 def file_discord_en_attente(root=None):
     """Nombre d'alertes valides en attente dans la file lue par Discord."""
-    chemin = Path(root if root is not None else ROOT) / "alertes_vinted.jsonl"
-    try:
-        lignes = chemin.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return 0
-    total, vus = 0, set()
-    for brut in lignes:
-        if not brut.strip():
-            continue
-        try:
-            item = json.loads(brut)
-        except ValueError:
-            continue
-        if not isinstance(item, dict):
-            continue
-        ident = str(item.get("id") or "").strip()
-        if not ident or ident in vus:
-            continue
-        vus.add(ident)
-        total += 1
-    return total
+    from vinted_searcher import lire_alertes_ipc
+
+    return len(lire_alertes_ipc(root if root is not None else ROOT))
 
 
 def executable_resell(base=None):

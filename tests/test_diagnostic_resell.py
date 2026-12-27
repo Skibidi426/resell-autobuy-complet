@@ -21,6 +21,8 @@ def test_port_en_ecoute_local():
 
 def test_file_discord_en_attente(tmp_path):
     assert v1.file_discord_en_attente(tmp_path) == 0
+    from vinted_searcher import initialiser_file_ipc
+    initialiser_file_ipc(tmp_path)
     chemin = tmp_path / "alertes_vinted.jsonl"
     chemin.write_text(
         "\n".join([
