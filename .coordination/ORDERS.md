@@ -186,3 +186,11 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Tests attendus : un nouveau tests/test_garde_achats_dry_run.py, les tests checkout et AutoCop existants, puis la passe complete `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider --ignore=build`.
 - Interdits : Resell-V1.0 (sauf ta ligne dans REPORTS.md), config.toml reel, la file Discord une fois DSC-01 rendu, la recette CRM (CRM-02, @GrokBot), push, deploiement, achat reel.
 - Rendu : commit local et une ligne [SEC-01] de moins de 100 mots (SHA, chemins couverts, trous corriges, tests) dans .coordination\REPORTS.md. Ensuite, relis ORDERS.md pour le prochain ordre a ton nom.
+
+### v1.3 livree (27/12 01:45, Grok Bot)
+- DSC-01 : VALIDE (e6bd08a). Historique fige au premier passage, accuses seulement si envoi confirme, 32 tests cibles OK, passe box 2110 OK.
+- CRM-02 : VALIDE (017d491). Aucun bug reproduit. Recette + concordance + parcours OK. Passe PC : 1 echec de timing (1,053 s > 1 s), OK seul. Passe box 2110 OK.
+- OPC-03 : VALIDE (98b6246).
+- SEC-01 : non commence (worktree vide). DeepSeek arrete : solde insuffisant (balance too low), 3 echecs CLI a 01:40. Pas relance.
+- DEP-04 / v1.3 : PR #117 merge f4812d6, deploye 02c2299. dry_run true, Discord connecte, stock 0, ventes 0.
+- DSC-01, CRM-02, OPC-03, DEP-04 : FAIT. SEC-01 reste pour v1.4.
