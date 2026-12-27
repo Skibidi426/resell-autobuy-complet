@@ -704,9 +704,10 @@ def test_argus_et_bilan_ignorent_leboncoin(root):
 
 
 def test_requetes_des_niches_actives_seulement():
-    assert {n for n, _ in L.recherches(cfg(niches_actives=["ddr5"]))} == {"ddr5"}
+    # Leboncoin : uniquement les iPhone écran cassé 12–14 Pro Max, quelle que soit la niche.
+    assert L.recherches(cfg(niches_actives=["ddr5"])) == L.recherches(cfg())
     toutes = L.recherches(cfg())
-    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) > sum(n != "iphone" for n, _ in toutes)
+    assert len(toutes) == 12 and all(n == "iphone" and q.endswith(" écran cassé") for n, q in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr5", "ram ddr5")
     assert url == "https://www.leboncoin.fr/recherche?text=ram+ddr5&price=10-50&sort=time&order=desc"
 
@@ -719,7 +720,7 @@ def test_chaque_niche_cherchee_a_un_prix_minimum():
 def test_recherche_ddr4_seulement_si_active():
     assert "ddr4" not in {n for n, _ in L.recherches(cfg())}
     seule = L.recherches(cfg(niches_actives=["ddr4"]))
-    assert seule == [("ddr4", "ddr4 sodimm"), ("ddr4", "ram ddr4")]
+    assert seule and all(n == "iphone" for n, _ in seule)
     toutes = L.recherches(cfg(niches_actives=["ddr5", "ddr4", "iphone"]))
     # iPhone actif : uniquement les recherches « écran cassé », sans DDR.
     assert {n for n, _ in toutes} == {"iphone"}
@@ -735,7 +736,9 @@ def test_annonce_ddr4_deposee_sans_achat_automatique(root):
     config = cfg(niches_actives=["ddr4"], format_ram="tous", capacites=[16, 32])
     p = FaussePage((200, page(ad(subject="RAM DDR4 16 Go SO-DIMM", price=[25], price_cents=2500))))
     code, _ = L.une_fois(root, config, p.ouvrir)
-    assert code == L.CODE_OK and "ddr4" in p.demandes[0]
+    assert code == L.CODE_OK and "iphone" in p.demandes[0]
+    # Une fiche DDR4 déposée (import manuel) reste traitée comme DDR4.
+    L.importer_fichier(root, _page_ddr4(root))
     x = importer(root, entrees(root)[0], config)
     assert x["niche"] == "ddr4" and x["plateforme"] == "leboncoin"
     assert not x["motif"] and x["blocage_autocop"] is True
@@ -1139,3 +1142,28 @@ def test_mode_lent_configurable():
     assert 240 <= min(valeurs) and max(valeurs) <= 360
     assert L.delai_sonde(cfg(leboncoin_sonde_restreint_s=10800)) == 10800
     assert L.delai_sonde({}) == 7200
+
+
+def _page_ddr4(root):
+    chemin = Path(root) / "ddr4.html"
+    chemin.write_text(page(ad(id=987654, subject="RAM DDR4 16 Go SO-DIMM", price=[25], price_cents=2500)), encoding="utf-8")
+    return chemin
+
+
+def test_recherches_par_cycle_fenetre_glissante():
+    c = cfg(leboncoin_recherches_par_cycle=4)
+    premiers = [q for _, q in L.recherches(c, 0)]
+    suivants = [q for _, q in L.recherches(c, 4)]
+    assert len(premiers) == 4 and len(suivants) == 4 and not set(premiers) & set(suivants)
+    vus = set()
+    for r in range(0, 12, 4):
+        vus |= {q for _, q in L.recherches(c, r)}
+    assert len(vus) == 12
+
+
+def test_captcha_resolu_sort_de_restreint(root):
+    L.maj_etat(root, restreint=1, validation_requise=1, motif="CAPTCHA affiché")
+    p = FaussePage((200, page(ad())))
+    assert L._attendre_validation_humaine(root, lambda _: None, ouvrir=p.ouvrir) is True
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 0 and etat["validation_requise"] == 0

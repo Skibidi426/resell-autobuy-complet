@@ -570,53 +570,28 @@ def importer_fichier(root, chemin):
 # ---------------------------------------------------------------- Recherche
 
 
-def requetes_iphone_ecran_casse():
-    """« iphone <modèle> écran cassé », depuis la liste iPhone des niches si elle existe."""
+MODELES_ECRAN_CASSE = (
+    "iphone 12", "iphone 12 mini", "iphone 12 pro", "iphone 12 pro max",
+    "iphone 13", "iphone 13 mini", "iphone 13 pro", "iphone 13 pro max",
+    "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
+)
+
+
+def recherches(cfg, rotation=0):
+    """[(niche, texte), …] : uniquement « iphone <modèle> écran cassé », 12 → 14 Pro Max.
+
+    leboncoin_recherches_par_cycle (0 = tous) limite le nombre de modèles par cycle ;
+    la fenêtre glisse d'un cycle à l'autre pour que tous les modèles passent.
+    """
+    liste = [("iphone", f"{m} écran cassé") for m in MODELES_ECRAN_CASSE]
     try:
-        from niches import REQUETES as requetes_niches
-        base = list(requetes_niches.get("iphone") or REQUETES["iphone"])
-    except Exception:
-        base = list(REQUETES["iphone"])
-    sortie = []
-    for brut in base:
-        texte = str(brut or "").strip()
-        if not texte:
-            continue
-        bas = texte.lower()
-        if "écran cassé" not in bas and "ecran casse" not in bas:
-            texte = f"{texte} écran cassé"
-        if texte not in sortie:
-            sortie.append(texte)
-    return sortie or ["iphone écran cassé"]
-
-
-def recherches(cfg):
-    """[(niche, texte), …]. iPhone actif : uniquement les recherches écran cassé 12–14."""
-    from niches import niches_actives
-
-    actives = [n for n in niches_actives(cfg) if n in REQUETES]
-    if "iphone" in actives:
-        return [("iphone", q) for q in requetes_iphone_ecran_casse()]
-    iphone = [("iphone", q) for q in REQUETES["iphone"]] if "iphone" in actives else []
-    autres_listes = [[(n, q) for q in REQUETES[n]] for n in actives if n != "iphone"]
-    autres = [
-        liste[i]
-        for i in range(max(map(len, autres_listes), default=0))
-        for liste in autres_listes
-        if i < len(liste)
-    ]
-    if not iphone or not autres:
-        return iphone or autres
-    sortie, ia = [], 0
-    for i, item in enumerate(iphone):
-        sortie.append(item)
-        if i % 2 == 1:
-            sortie.append(autres[ia % len(autres)])
-            ia += 1
-    while ia < len(autres):
-        sortie.append(autres[ia])
-        ia += 1
-    return sortie
+        n = int(float((cfg or {}).get("leboncoin_recherches_par_cycle", 0) or 0))
+    except (TypeError, ValueError):
+        n = 0
+    if 0 < n < len(liste):
+        debut = ((int(rotation) // n) * n) % len(liste)
+        liste = [liste[(debut + i) % len(liste)] for i in range(n)]
+    return liste
 
 
 def url_recherche(cfg, niche, texte):
@@ -681,14 +656,30 @@ def lire_retry_after(valeur, maintenant=None):
     return max(0.0, min(float(RETRY_AFTER_MAX_S), secondes))
 
 
+def texte_page(page):
+    """HTML de la page et de ses iframes, pour reconnaître la page « accès restreint »."""
+    morceaux = []
+    try:
+        morceaux.append(page.content() or "")
+    except Exception:
+        pass
+    try:
+        cadres = list(page.frames or [])
+    except Exception:
+        cadres = []
+    for cadre in cadres:
+        try:
+            morceaux.append(cadre.content() or "")
+        except Exception:
+            pass
+    return "\n".join(morceaux)
+
+
 def lire_page(page, url):
     """Ouvre UNE page de recherche publique et renvoie ses annonces."""
     reponse = page.goto(url, wait_until="domcontentloaded", timeout=30000)
     statut = reponse.status if reponse is not None else None
-    try:
-        contenu = page.content()
-    except Exception:
-        contenu = ""
+    contenu = texte_page(page)
     if RE_RESTREINT.search(contenu or ""):
         raise AccesRestreint("accès restreint")
     if statut in (401, 403, 405, 429):
@@ -877,12 +868,12 @@ def noter_refus(root, exc, cfg=None):
 
 def passe(root, cfg, page):
     """Une page de recherche → dépôts. Renvoie leur nombre, ou lève l'erreur rencontrée."""
-    liste = recherches(cfg)
+    rotation = int(lire_etat(root)["rotation"])
+    liste = recherches(cfg, rotation)
     if not liste:
         return 0
     if lire_etat(root)["validation_requise"]:
         raise RefusLeboncoin("validation requise")
-    rotation = int(lire_etat(root)["rotation"])
     noter_acces(root)
     # Écrit AVANT l'accès : un plantage ne permet pas de relire aussitôt.
     maj_etat(root, rotation=rotation + 1, dernier_appel_ts=time.time())
@@ -982,10 +973,7 @@ def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
     try:
         with (ouvrir or (lambda: ouvrir_navigateur(visible=True)))() as page:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            try:
-                contenu = page.content()
-            except Exception:
-                contenu = ""
+            contenu = texte_page(page)
             if RE_RESTREINT.search(contenu or ""):
                 # Blocage dur : rien à résoudre. Pas de ping, on repasse en sondes espacées.
                 noter_restriction(root, AccesRestreint("accès restreint"))
@@ -993,7 +981,7 @@ def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
             _ping_validation_unique(root)
             while not (root / "STOP").exists():
                 try:
-                    if RE_RESTREINT.search(page.content() or ""):
+                    if RE_RESTREINT.search(texte_page(page)):
                         noter_restriction(root, AccesRestreint("accès restreint"))
                         return True
                 except Exception:
@@ -1007,7 +995,7 @@ def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
                         return True
                 if page_validee(page):
                     maj_etat(root, derniere_validation_ts=time.time(), validation_requise=0,
-                             arret=0, refus=0, reprise_ts=0, motif="")
+                             arret=0, refus=0, reprise_ts=0, motif="", restreint=0, prochaine_sonde_ts=0)
                     (root / "leboncoin_ping_validation").unlink(missing_ok=True)
                     noter_sante(root, "ok", "session validée, collecte reprise")
                     return True
@@ -1169,6 +1157,8 @@ def page_validee(page):
         if arrivee.netloc.lower() not in HOTES_ANNONCE_LEBONCOIN:
             return False
         if page.evaluate(CAPTCHA_VISIBLE):
+            return False
+        if RE_RESTREINT.search(texte_page(page)):
             return False
         extraire_annonces(page.content())
         return True
