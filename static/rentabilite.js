@@ -60,3 +60,28 @@
   };
   charger();
 })();
+
+(function () {
+  const panel = document.getElementById('rentabilite-panel');
+  if (!panel || document.getElementById('ia-panel')) return;
+  const box = document.createElement('div');
+  box.id = 'ia-panel';
+  box.innerHTML = '<h4>Verdict IA</h4><label><input type="checkbox" id="ia-actif"> Activer IA</label> <label>Seuil IA (€) <input id="ia-seuil" type="number" step="1"></label> <label><input type="checkbox" id="ia-achat"> Achat auto sur pépite 100%</label> <label>Timeout (s) <input id="ia-timeout" type="number"></label> <button type="button" id="ia-save">Enregistrer IA</button><pre id="ia-journal"></pre>';
+  panel.appendChild(box);
+  fetch('/api/autocop/ia').then(r => r.json()).then(c => {
+    document.getElementById('ia-actif').checked = !!c.ia_actif;
+    document.getElementById('ia-seuil').value = c.seuil_ia;
+    document.getElementById('ia-achat').checked = !!c.achat_auto_pepite_100;
+    document.getElementById('ia-timeout').value = c.timeout_ia;
+    const lignes = (c.journal || []).map(v => (v.grade || v.erreur || '?') + ' · ' + (v.justification || '') + ' · ' + v.cle);
+    document.getElementById('ia-journal').textContent = (c.quota_bloque ? 'Quota Claude indisponible, verdicts reportés.
+' : '') + (lignes.join('
+') || 'Aucun verdict IA');
+  }).catch(() => {});
+  document.getElementById('ia-save').onclick = () => fetch('/api/autocop/ia', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+    ia_actif: document.getElementById('ia-actif').checked,
+    seuil_ia: Number(document.getElementById('ia-seuil').value),
+    achat_auto_pepite_100: document.getElementById('ia-achat').checked,
+    timeout_ia: Number(document.getElementById('ia-timeout').value)
+  })});
+})();

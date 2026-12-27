@@ -558,6 +558,12 @@ class Handler(BaseHTTPRequestHandler):
         if chemin == "/api/autocop/rentabilite":
             from moteur_rentabilite import charger as charger_rent
             return self.reply(charger_rent(s.root))
+        if chemin == "/api/autocop/ia":
+            from verdict_ia import charger as charger_ia, journal as journal_ia, quota_bloque
+            cfg = charger_ia(s.root)
+            cfg["quota_bloque"] = quota_bloque(s.root)
+            cfg["journal"] = journal_ia(s.root)
+            return self.reply(cfg)
         if chemin == "/api/autocop/rentabilite/historique":
             from moteur_rentabilite import historique
             return self.reply({"historique": historique(s.root)})
@@ -572,6 +578,9 @@ class Handler(BaseHTTPRequestHandler):
         from salon_autocop import simuler
 
         s = self.server
+        if chemin == "/api/autocop/ia" and self.command == "POST":
+            from verdict_ia import sauver as sauver_ia
+            return self.reply(sauver_ia(s.root, data))
         if chemin == "/api/autocop/rentabilite" and self.command == "POST":
             from moteur_rentabilite import sauver as sauver_rent
             return self.reply(sauver_rent(s.root, data))
