@@ -853,6 +853,11 @@ class Achat:
             return None
         if panneaux is None:
             return None  # pas de traçabilité => pas d'achat automatique
+        texte_iphone = f"{(x or {}).get('titre') or ''} {(x or {}).get('description') or ''}"
+        if (x or {}).get("niche") == "iphone" or "iphone" in texte_iphone.lower():
+            from grille_iphone import charger as charger_grille, decision as decision_grille
+            ok_grille, _motif_grille = decision_grille(x, charger_grille(self.root))
+            self._grille_iphone_ok = bool(ok_grille)
         import pilote as P
 
         if regle is None:
@@ -886,7 +891,7 @@ class Achat:
             motif = motif_verrou_autocop_ddr5(x, regle)
             return motif or None
         motif_niche = motif_verrou_autocop_ddr5(x, regle)
-        if motif_niche:
+        if motif_niche and not getattr(self, '_grille_iphone_ok', False):
             LOG.info("Autocop abort : %s", motif_niche)
             return motif_niche
         dispo = self.budget_autocop_disponible()

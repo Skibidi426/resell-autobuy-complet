@@ -96,9 +96,19 @@ HARD_IPHONE = re.compile(
     r")\b",
     re.I,
 )
+PRIX_MIN_IPHONE = {
+    "iPhone 11": 4000, "iPhone 11 Pro": 5000, "iPhone 11 Pro Max": 5500,
+    "iPhone 12": 4500, "iPhone 12 mini": 4000, "iPhone 12 Pro": 6000, "iPhone 12 Pro Max": 6500,
+    "iPhone 13": 6000, "iPhone 13 mini": 5500, "iPhone 13 Pro": 8000, "iPhone 13 Pro Max": 9000,
+    "iPhone 14": 8000, "iPhone 14 Plus": 8500, "iPhone 14 Pro": 11000, "iPhone 14 Pro Max": 12000,
+    "iPhone 15": 10000, "iPhone 15 Plus": 11000, "iPhone 15 Pro": 14000, "iPhone 15 Pro Max": 15000,
+}
+
 ACCESSOIRE = re.compile(
-    r"\b(?:coque|etui|verre trempe|protection ecran|film protection|"
-    r"chargeur seul|cable seul|boite seule)\b",
+    r"\b(?:coques?|etuis?|housses?|verres? trempes?|protections?(?: d ecran| ecran)?|"
+    r"proteges?[- ]?ecrans?|screen protections?|films?(?: de protection| protection)?|"
+    r"chargeurs?|cables?|adaptateurs?|adapters?|kartenetui|handschlaufe|boites?(?: vide)?|supports?|stickers?|"
+    r"pieces? detachees?|ecrans? seuls?|vitres? arrieres?|lots? d accessoires?)\b",
     re.I,
 )
 PANNES = (
@@ -343,10 +353,12 @@ def analyse_iphone(d, cfg):
         item["motif"] = "Prix nul ou négatif"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
-    elif ACCESSOIRE.search(t):
+    elif ACCESSOIRE.search(clean(item["titre"])) or ACCESSOIRE.search(t):
         item["motif"] = "Accessoire hors cible"
     elif HARD_IPHONE.search(t):
         item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
+    elif modele and item["prix"] < PRIX_MIN_IPHONE.get(modele, 2500):
+        item["motif"] = "Prix trop bas pour un téléphone"
     elif not modele:
         item["motif"] = "Modèle iPhone hors liste 11–15"
     else:

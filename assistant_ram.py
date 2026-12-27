@@ -553,6 +553,10 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         if chemin == "/api/autocop/regles":
             return self.reply(R.snapshot(s.root))
+        if chemin == "/api/autocop/grille-iphone":
+            from grille_iphone import charger, MODELES, CONDITIONS
+            g = charger(s.root)
+            return self.reply({"ok": True, "modeles": list(MODELES), "conditions": list(CONDITIONS), **g})
         return self.reply({}, 404)
 
     def _autocop_write(self, chemin, data):
@@ -560,6 +564,9 @@ class Handler(BaseHTTPRequestHandler):
         from salon_autocop import simuler
 
         s = self.server
+        if chemin == "/api/autocop/grille-iphone" and self.command == "POST":
+            from grille_iphone import sauver
+            return self.reply({"ok": True, **sauver(s.root, data)})
         if chemin == "/api/autocop/regles" and self.command == "POST":
             return self.reply(R.upsert(s.root, data), 201)
         if chemin.startswith("/api/autocop/regles/") and self.command == "DELETE":
