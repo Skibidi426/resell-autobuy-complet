@@ -134,7 +134,7 @@ async def notify(channel, engine, x):
                 import asyncio as _aio
                 from verdict_ia import charger as _cfg_ia, est_candidat, evaluer_candidat, action as _action_ia, message as _msg_ia
                 _cia = _cfg_ia(engine.root)
-                if est_candidat(rent, _cia):
+                if est_candidat(rent, _cia, x):
                     _v = await _aio.to_thread(evaluer_candidat, engine.root, x, rent)
                     _act = _action_ia(_v, _cia)
                     if _act in ("ping", "achat_et_ping"):
