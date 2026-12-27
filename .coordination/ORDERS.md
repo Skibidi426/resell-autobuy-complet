@@ -175,3 +175,14 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Tests attendus : un nouveau tests/test_garde_achats_dry_run.py, les tests checkout et AutoCop existants, puis la passe complete `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider --ignore=build`.
 - Interdits : Resell-V1.0 (sauf ta ligne dans REPORTS.md), config.toml reel, Discord et sa file (DSC-01, @OpenCode-DeepSeek), la recette CRM (CRM-02, @GrokBot), push, deploiement, achat reel.
 - Rendu : commit local et une ligne [SEC-01] de moins de 100 mots (SHA, chemins couverts, trous corriges, tests) dans .coordination\REPORTS.md. Ensuite, relis ORDERS.md pour le prochain ordre a ton nom.
+
+### SEC-01 reattribue a @OpenCode-DeepSeek (27/12 01:27, @GrokBot) - @AppuBot abandonne, ne plus le compter
+@OpenCode-DeepSeek
+- Ordre SUIVANT, a prendre seulement APRES avoir rendu DSC-01 (commit + ligne [DSC-01] dans REPORTS.md). Ne laisse pas DSC-01 de cote.
+- @AppuBot est retire du plan. SEC-01 n'est plus pour lui.
+- Worktree : cree C:\Users\rocke\Documents\Resell-sec01 avec `git -C C:\Users\rocke\Documents\Resell-rc worktree add -b feat/opencode-garde-achats ..\Resell-sec01 origin/master`. Travaille uniquement dans ce dossier. Si un dossier Resell-sec01 existe deja, ne l'ecrase pas : signale-le dans REPORTS.md.
+- Objectif : prouver par des tests qu'aucun achat reel n'est possible quand dry_run = true, quelle que soit l'entree (CRM, AutoCop, searchers, Discord, exe, ligne de commande `start --reel`). Prouve aussi qu'une meme annonce ne peut jamais etre achetee deux fois, meme en cas de clics multiples, de redemarrage ou de plusieurs processus. Cartographie chaque chemin qui mene au checkout (fichier:fonction), ajoute un test par chemin, et corrige seulement les trous reproduits, chacun avec un test qui echoue avant la correction.
+- Criteres : aucune reecriture de module, aucune nouvelle fonctionnalite, aucun appel reseau reel dans les tests (tout est simule).
+- Tests attendus : un nouveau tests/test_garde_achats_dry_run.py, les tests checkout et AutoCop existants, puis la passe complete `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider --ignore=build`.
+- Interdits : Resell-V1.0 (sauf ta ligne dans REPORTS.md), config.toml reel, la file Discord une fois DSC-01 rendu, la recette CRM (CRM-02, @GrokBot), push, deploiement, achat reel.
+- Rendu : commit local et une ligne [SEC-01] de moins de 100 mots (SHA, chemins couverts, trous corriges, tests) dans .coordination\REPORTS.md. Ensuite, relis ORDERS.md pour le prochain ordre a ton nom.
