@@ -855,10 +855,12 @@ class Achat:
             return None  # pas de traçabilité => pas d'achat automatique
         texte_iphone = f"{(x or {}).get('titre') or ''} {(x or {}).get('description') or ''}"
         if (x or {}).get("niche") == "iphone" or "iphone" in texte_iphone.lower():
-            from grille_iphone import charger as charger_grille, decision as decision_grille
-            ok_grille, _motif_grille = decision_grille(x, charger_grille(self.root))
-            if not ok_grille:
-                return None
+            from pathlib import Path as _P
+            from grille_iphone import charger as charger_grille, decision as decision_grille, FICHIER as _FG
+            if (_P(self.root) / _FG).exists():
+                ok_grille, _motif_grille = decision_grille(x, charger_grille(self.root))
+                if not ok_grille:
+                    return 'Grille iPhone : case décochée, ambiguë ou prix au-dessus du max. Aucun achat.'
         import pilote as P
 
         if regle is None:
