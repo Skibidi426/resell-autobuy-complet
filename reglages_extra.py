@@ -8,6 +8,10 @@ from pathlib import Path
 CLES = {
     "leboncoin_actif": "bool",
     "leboncoin_intervalle_s": "int",
+    "leboncoin_sonde_restreint_s": "int",
+    "leboncoin_lent_min_s": "int",
+    "leboncoin_lent_max_s": "int",
+    "leboncoin_recherches_par_cycle": "int",
     "budget_jour": "montant",
     "antispam_max_par_minute": "int",
     "plateformes_autobuy": "texte",
@@ -28,6 +32,10 @@ def lire_extra(cfg=None):
             out[cle] = cfg[cle]
     out.setdefault("leboncoin_actif", False)
     out.setdefault("leboncoin_intervalle_s", 90)
+    out.setdefault("leboncoin_sonde_restreint_s", 7200)
+    out.setdefault("leboncoin_lent_min_s", 180)
+    out.setdefault("leboncoin_lent_max_s", 300)
+    out.setdefault("leboncoin_recherches_par_cycle", 0)
     out.setdefault("antispam_max_par_minute", 5)
     out.setdefault("plateformes_autobuy", "vinted")
     out.setdefault("canal_discord", "")
@@ -45,6 +53,12 @@ def _valider(cle, valeur):
             raise ValueError(f"{cle} doit être un entier.")
         if cle == "leboncoin_intervalle_s" and not 60 <= valeur <= 600:
             raise ValueError("Cadence Leboncoin hors bornes (60 à 600 s).")
+        if cle == "leboncoin_sonde_restreint_s" and not 1800 <= valeur <= 86400:
+            raise ValueError("Sonde Leboncoin hors bornes (1800 à 86400 s).")
+        if cle in ("leboncoin_lent_min_s", "leboncoin_lent_max_s") and not 180 <= valeur <= 3600:
+            raise ValueError("Mode lent Leboncoin hors bornes (180 à 3600 s).")
+        if cle == "leboncoin_recherches_par_cycle" and not 0 <= valeur <= 12:
+            raise ValueError("Recherches Leboncoin par cycle hors bornes (0 à 12).")
         if cle == "antispam_max_par_minute" and not 0 <= valeur <= 60:
             raise ValueError("Anti-spam hors bornes (0 à 60).")
         return str(valeur)

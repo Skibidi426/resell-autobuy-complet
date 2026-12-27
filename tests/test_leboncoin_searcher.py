@@ -704,9 +704,10 @@ def test_argus_et_bilan_ignorent_leboncoin(root):
 
 
 def test_requetes_des_niches_actives_seulement():
-    assert {n for n, _ in L.recherches(cfg(niches_actives=["ddr5"]))} == {"ddr5"}
+    # Leboncoin : uniquement les iPhone écran cassé 12–14 Pro Max, quelle que soit la niche.
+    assert L.recherches(cfg(niches_actives=["ddr5"])) == L.recherches(cfg())
     toutes = L.recherches(cfg())
-    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) > sum(n != "iphone" for n, _ in toutes)
+    assert len(toutes) == 12 and all(n == "iphone" and q.endswith(" écran cassé") for n, q in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr5", "ram ddr5")
     assert url == "https://www.leboncoin.fr/recherche?text=ram+ddr5&price=10-50&sort=time&order=desc"
 
@@ -719,10 +720,12 @@ def test_chaque_niche_cherchee_a_un_prix_minimum():
 def test_recherche_ddr4_seulement_si_active():
     assert "ddr4" not in {n for n, _ in L.recherches(cfg())}
     seule = L.recherches(cfg(niches_actives=["ddr4"]))
-    assert seule == [("ddr4", "ddr4 sodimm"), ("ddr4", "ram ddr4")]
+    assert seule and all(n == "iphone" for n, _ in seule)
     toutes = L.recherches(cfg(niches_actives=["ddr5", "ddr4", "iphone"]))
-    assert {n for n, _ in toutes} == {"ddr5", "ddr4", "iphone"}
-    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) >= 5
+    # iPhone actif : uniquement les recherches « écran cassé », sans DDR.
+    assert {n for n, _ in toutes} == {"iphone"}
+    assert toutes and all("écran cassé" in q for _, q in toutes)
+    assert any(q.startswith("iphone 14 pro max") for _, q in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr4", "ddr4 sodimm")
     assert url == "https://www.leboncoin.fr/recherche?text=ddr4+sodimm&price=10-50&sort=time&order=desc"
     # Plafond sous le prix minimum : la fourchette reste valide.
@@ -733,7 +736,9 @@ def test_annonce_ddr4_deposee_sans_achat_automatique(root):
     config = cfg(niches_actives=["ddr4"], format_ram="tous", capacites=[16, 32])
     p = FaussePage((200, page(ad(subject="RAM DDR4 16 Go SO-DIMM", price=[25], price_cents=2500))))
     code, _ = L.une_fois(root, config, p.ouvrir)
-    assert code == L.CODE_OK and "ddr4" in p.demandes[0]
+    assert code == L.CODE_OK and "iphone" in p.demandes[0]
+    # Une fiche DDR4 déposée (import manuel) reste traitée comme DDR4.
+    L.importer_fichier(root, _page_ddr4(root))
     x = importer(root, entrees(root)[0], config)
     assert x["niche"] == "ddr4" and x["plateforme"] == "leboncoin"
     assert not x["motif"] and x["blocage_autocop"] is True
@@ -742,8 +747,8 @@ def test_annonce_ddr4_deposee_sans_achat_automatique(root):
 def test_debit_poli():
     jour = [L.intervalle(15.0) for _ in range(200)]
     nuit = [L.intervalle(3.0) for _ in range(200)]
-    assert 60 <= min(jour) and max(jour) <= 120 and len(set(jour)) > 100
-    assert 60 <= min(nuit) and max(nuit) <= 120
+    assert 180 <= min(jour) and max(jour) <= 300 and len(set(jour)) > 100
+    assert 180 <= min(nuit) and max(nuit) <= 300
 
 
 @pytest.mark.parametrize("valeur, attendu", [
@@ -1067,3 +1072,98 @@ def test_quota_horaire(root):
     assert L.attente_quota(root, maintenant) > 3000
     assert L.attente_due(root, maintenant) > 3000
     assert L.attente_quota(root, maintenant + 3600) == 0
+
+
+# ------------------------------------------------------------------ Accès restreint (sonde 2 h)
+
+
+RESTREINT = "<html><body><h1>Accès temporairement restreint</h1></body></html>"
+
+
+def test_acces_restreint_ne_demande_pas_de_validation(root):
+    p = FaussePage((403, RESTREINT))
+    with pytest.raises(L.AccesRestreint):
+        L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1
+    assert etat["validation_requise"] == 0
+    assert etat["prochaine_sonde_ts"] > time.time() + 3600
+    assert not (root / "alertes_vinted.jsonl").exists()
+    assert L.etat_crm(root, cfg())["statut"] == "restreint"
+
+
+def test_ancien_motif_restreint_attend_la_sonde(root):
+    L.maj_etat(root, motif="acces restreint - pause 6h", reprise_ts=time.time() + 6 * 3600)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1
+    # Première sonde 2 h après le blocage, pas tout de suite.
+    assert time.time() + 3600 < etat["prochaine_sonde_ts"] < time.time() + 3 * 3600
+
+
+def test_sonde_restreint_une_fois_puis_attend(root, monkeypatch):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1,
+               validation_requise=0, arret=0)
+    p = FaussePage((403, RESTREINT), (403, RESTREINT))
+    vus = []
+
+    def dormir(_):
+        vus.append(len(p.demandes))
+        if len(p.demandes) >= 1 and len(vus) >= 2:
+            (root / "STOP").touch()
+
+    code, _ = L.boucle(root, cfg(), p.ouvrir, dormir, charger=cfg)
+    assert code == L.CODE_OK
+    assert len(p.demandes) == 1
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1 and etat["validation_requise"] == 0
+    assert etat["prochaine_sonde_ts"] > time.time() + 3600
+
+
+def test_sonde_ok_reprend_en_mode_lent(root):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1)
+    p = FaussePage((200, page(ad())))
+    L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 0 and etat["motif"] == ""
+
+
+def test_sonde_captcha_passe_en_validation(root):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1)
+    p = FaussePage((200, "<html>captcha</html>"), captcha=True)
+    with pytest.raises(L.RefusLeboncoin):
+        L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["validation_requise"] == 1
+
+
+def test_mode_lent_configurable():
+    cfg_lent = cfg(leboncoin_lent_min_s=240, leboncoin_lent_max_s=360)
+    valeurs = [L.intervalle(cfg=cfg_lent) for _ in range(50)]
+    assert 240 <= min(valeurs) and max(valeurs) <= 360
+    assert L.delai_sonde(cfg(leboncoin_sonde_restreint_s=10800)) == 10800
+    assert L.delai_sonde({}) == 7200
+
+
+def _page_ddr4(root):
+    chemin = Path(root) / "ddr4.html"
+    chemin.write_text(page(ad(id=987654, subject="RAM DDR4 16 Go SO-DIMM", price=[25], price_cents=2500)), encoding="utf-8")
+    return chemin
+
+
+def test_recherches_par_cycle_fenetre_glissante():
+    c = cfg(leboncoin_recherches_par_cycle=4)
+    premiers = [q for _, q in L.recherches(c, 0)]
+    suivants = [q for _, q in L.recherches(c, 4)]
+    assert len(premiers) == 4 and len(suivants) == 4 and not set(premiers) & set(suivants)
+    vus = set()
+    for r in range(0, 12, 4):
+        vus |= {q for _, q in L.recherches(c, r)}
+    assert len(vus) == 12
+
+
+def test_captcha_resolu_sort_de_restreint(root):
+    L.maj_etat(root, restreint=1, validation_requise=1, motif="CAPTCHA affiché")
+    p = FaussePage((200, page(ad())))
+    assert L._attendre_validation_humaine(root, lambda _: None, ouvrir=p.ouvrir) is True
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 0 and etat["validation_requise"] == 0
