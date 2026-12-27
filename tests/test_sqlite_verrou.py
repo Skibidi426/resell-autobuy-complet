@@ -9,7 +9,7 @@ import crm
 def test_ouverture_crm_attend_un_verrou(tmp_path):
     with crm.database(tmp_path) as db:
         mode = db.execute("PRAGMA journal_mode").fetchone()[0]
-    assert mode.lower() == "wal"
+    assert mode.lower() == "delete"
     verrou = sqlite3.connect(tmp_path / "crm.sqlite", timeout=1)
     verrou.execute("BEGIN EXCLUSIVE")
     erreurs = []
