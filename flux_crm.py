@@ -306,6 +306,7 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
         "vendeur_avis": vendeur_avis,
         "detecte_a": _formater_ts(ts or item.get("ts")),
         "raison_rejet": motif[:200],
+        "description": str(item.get("description") or "").strip()[:5000],
     }
     if niche == "iphone":
         diag = _diagnostic_flux(item)
@@ -338,6 +339,26 @@ def _tresorerie_flux(root, annonces):
             manque_cts=max(0, cts - budget),
         )
     return dict(budget_prochain_achat_cts=budget)
+
+
+
+def _verdict_flux(fiche, rent):
+    """Libellé visible : pépite, suspect, bonne affaire, revue ou rejeté, avec la raison."""
+    statut = str((rent or {}).get("statut") or fiche.get("statut_rentabilite") or "")
+    raison = str(fiche.get("motif") or fiche.get("raison_rejet") or "").strip()
+    if (rent or {}).get("pepite"):
+        libelle, code = "Pépite", "pepite"
+    elif (rent or {}).get("suspect"):
+        libelle, code = "Suspect", "suspect"
+    elif statut == "confirmee":
+        libelle, code = "Bonne affaire", "bonne"
+    elif statut == "revue":
+        libelle, code = "Revue", "revue"
+    elif statut == "rejet":
+        libelle, code = "Rejeté", "rejet"
+    else:
+        libelle, code = (statut or "Revue"), "revue"
+    return {"code": code, "libelle": libelle, "raison": raison[:240]}
 
 
 def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> dict:
@@ -381,6 +402,9 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         if est_iphone(data):
             rent = statut_annonce(data, root)
             fiche["statut_rentabilite"] = rent.get("statut")
+            fiche["pepite"] = bool(rent.get("pepite"))
+            fiche["suspect"] = bool(rent.get("suspect"))
+            fiche["verdict"] = _verdict_flux(fiche, rent)
             if rent.get("statut") != "confirmee":
                 fiche["admissible"] = False
                 if not fiche.get("motif"):
