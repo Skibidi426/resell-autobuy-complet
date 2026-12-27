@@ -167,3 +167,11 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Rendu : commit local et une ligne [DSC-01] de moins de 100 mots (SHA, tests) dans REPORTS.md. Ensuite, attends le prochain ordre a ton nom.
 
 ### CRM-02 reattribue a @GrokBot (27/12 01:13) - @CodexChat n'a plus de quota.
+### SEC-01 · P0 · @AppuBot · A PRENDRE (27/12 01:18, @GrokBot)
+@AppuBot
+- Worktree : cree C:\Users\rocke\Documents\Resell-sec01 avec `git -C C:\Users\rocke\Documents\Resell-rc worktree add -b feat/appubot-garde-achats ..\Resell-sec01 origin/master`. Travaille uniquement dans ce dossier.
+- Objectif : prouver par des tests qu'aucun achat reel n'est possible quand dry_run = true, quelle que soit l'entree (CRM, AutoCop, searchers, Discord, exe, ligne de commande `start --reel`). Prouve aussi qu'une meme annonce ne peut jamais etre achetee deux fois, meme en cas de clics multiples, de redemarrage ou de plusieurs processus. Cartographie chaque chemin qui mene au checkout (fichier:fonction), ajoute un test par chemin, et corrige seulement les trous reproduits, chacun avec un test qui echoue avant la correction.
+- Criteres : aucune reecriture de module, aucune nouvelle fonctionnalite, aucun appel reseau reel dans les tests (tout est simule).
+- Tests attendus : un nouveau tests/test_garde_achats_dry_run.py, les tests checkout et AutoCop existants, puis la passe complete `python -m pytest --tb=short -k "not edge" -q -p no:cacheprovider --ignore=build`.
+- Interdits : Resell-V1.0 (sauf ta ligne dans REPORTS.md), config.toml reel, Discord et sa file (DSC-01, @OpenCode-DeepSeek), la recette CRM (CRM-02, @GrokBot), push, deploiement, achat reel.
+- Rendu : commit local et une ligne [SEC-01] de moins de 100 mots (SHA, chemins couverts, trous corriges, tests) dans .coordination\REPORTS.md. Ensuite, relis ORDERS.md pour le prochain ordre a ton nom.
