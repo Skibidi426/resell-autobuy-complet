@@ -35,3 +35,9 @@ def test_telephone_correct_non_exclu_comme_accessoire():
     got = item("iPhone 13 128 Go", "Téléphone en bon état, fonctionne parfaitement, batterie 91%", "180.00")
     assert got["motif"] != "Accessoire hors cible", got["motif"]
     assert got["motif"] != "Prix trop bas pour un téléphone", got["motif"]
+
+
+def test_accessoires_etrangers_exclus():
+    for titre in ("iPhone Adapter für Kopfhörer & Ladekabel gleichzeitig (2-in-1)", "Guess Kartenetui & Handschlaufe"):
+        got = item(titre, titre, "6.00")
+        assert got["motif"] == "Accessoire hors cible", (titre, got["motif"])

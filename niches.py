@@ -107,7 +107,7 @@ PRIX_MIN_IPHONE = {
 ACCESSOIRE = re.compile(
     r"\b(?:coques?|etuis?|housses?|verres? trempes?|protections?(?: d ecran| ecran)?|"
     r"proteges?[- ]?ecrans?|screen protections?|films?(?: de protection| protection)?|"
-    r"chargeurs?|cables?|adaptateurs?|boites?(?: vide)?|supports?|stickers?|"
+    r"chargeurs?|cables?|adaptateurs?|adapters?|kartenetui|handschlaufe|boites?(?: vide)?|supports?|stickers?|"
     r"pieces? detachees?|ecrans? seuls?|vitres? arrieres?|lots? d accessoires?)\b",
     re.I,
 )
