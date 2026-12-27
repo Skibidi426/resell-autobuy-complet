@@ -179,7 +179,7 @@ async def notifier(canal, owner, cfg, annonce):
     from plateformes import est_url_leboncoin, est_url_vinted
     from style_discord import embed_achat_manuel, embed_autobuy_alerte
     if (not cfg["notifications"] or annonce.get("motif") or annonce.get("disponible") is not True
-            or not canal or not prive(canal, owner)):
+            or annonce.get("import_sans_alerte") or not canal or not prive(canal, owner)):
         return False
     url = annonce.get("url", "")
     action = "Resell V1 · alerte uniquement · aucun paiement"
@@ -213,6 +213,7 @@ async def bot(cfg, tableau, curseur):
             stats = dict(commandes=len(distantes & locales), inscrites=len(distantes),
                          alertes=bool(canal), envois=0, erreurs=0)
             prochain = 0
+            prochain_ipc = 0
             while tableau.is_alive() and not STOP.exists():
                 if gateway.done():
                     gateway.result()
@@ -227,6 +228,20 @@ async def bot(cfg, tableau, curseur):
                         except (discord.HTTPException, OSError, TypeError, KeyError, ValueError):
                             stats["erreurs"] += 1
                         curseur = ident
+                if client.is_ready() and time.monotonic() >= prochain_ipc:
+                    prochain_ipc = time.monotonic() + 5
+                    try:
+                        from vinted_searcher import transmettre_alertes_ipc
+
+                        async def _envoyer_ipc(texte):
+                            if not canal or not prive(canal, owner):
+                                return False
+                            await canal.send(f"<@{owner}> {texte}"[:1900], allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=owner)], roles=False, everyone=False))
+                            return True
+
+                        await transmettre_alertes_ipc(ROOT, _envoyer_ipc)
+                    except Exception:
+                        stats["erreurs"] += 1
                 if time.monotonic() >= prochain:
                     publier("connecté" if client.is_ready() else "reconnexion", **stats)
                     prochain = time.monotonic() + 5

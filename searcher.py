@@ -145,8 +145,10 @@ def config():
         if os.environ.get("RESELL_SIMULATION_V1") == "1":
             # Conserver le verrou dans les workers et à chaque relecture à chaud.
             collecte = os.environ.get("RESELL_COLLECTE_V1") == "1"
+            # collecte-autorisee autorise la collecte Vinted ; il ne peut jamais
+            # rallumer le chercheur Leboncoin si config.toml dit leboncoin_actif = false.
             cfg.update(dry_run=True, autorisation_plateforme=False, autocop=False,
-                       leboncoin_actif=collecte)
+                       leboncoin_actif=collecte and cfg.get("leboncoin_actif") is True)
             if not collecte:
                 cfg["source_annonces"] = "dossier"
         return cfg
@@ -781,6 +783,13 @@ def ingest(root, d, cfg, start=None):
         pass
     # Les règles viennent de recalculer decision_regle : on reverrouille.
     verrouiller_leboncoin(x)
+    if isinstance(d, dict) and d.get("source_collecte") == "codex_inbox_lbc":
+        # Import du collecteur Codex : indicateurs conservés (mise à jour sans alerte, estimation informative).
+        for cle in ("source_collecte", "id_leboncoin", "import_sans_alerte", "maj_silencieuse", "maj_alerte",
+                    "estimation_collecteur"):
+            if cle in d:
+                x[cle] = d[cle]
+        verrouiller_leboncoin(x)
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -950,6 +959,12 @@ def run(root, cfg):
             assurer_producteur(root, live)
             if not (root / "PAUSE").exists():
                 scan(root, live)
+            try:
+                from import_lbc import passe_periodique
+
+                passe_periodique(root, live)
+            except Exception:
+                logging.exception("Import Leboncoin (dossier Codex) interrompu")
             # Battement de santé borné : inutile d'écrire SQLite + JSON 10 fois
             # par seconde quand rien ne change (Windows lent / accès disque).
             maintenant = time.monotonic()
