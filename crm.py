@@ -636,9 +636,26 @@ def noter_flux(root, item, decision=None, raison=None, detection_ms=None, checko
     if not isinstance(item, dict):
         return None
     motif = item.get("motif") or ""
+    rent = item.get("rentabilite") if isinstance(item.get("rentabilite"), dict) else None
+    if rent is None:
+        try:
+            from moteur_rentabilite import est_iphone, statut_annonce
+
+            if est_iphone(item):
+                rent = statut_annonce(item, root)
+        except Exception:
+            rent = None
     if decision is None:
         if motif:
             decision = "rejete"
+        elif isinstance(rent, dict) and rent.get("statut") == "rejet":
+            decision = "rejete"
+            if raison is None:
+                raison = "; ".join(rent.get("motifs") or []) or "Rejet rentabilite"
+        elif isinstance(rent, dict) and rent.get("statut") == "revue":
+            decision = "revue"
+            if raison is None:
+                raison = "Revue manuelle : " + "; ".join(rent.get("motifs") or [])
         elif item.get("auto_eligible"):
             decision = "alerte"
         elif item.get("decision_regle") in ("autocop", "autobuy", "surveillance"):

@@ -3,7 +3,7 @@ import re
 
 import filtre_iphone as filtre
 from lecture_description import lire
-from niches import ACCESSOIRE, ACCESSOIRE_DESCRIPTION
+from analyse_claude import analyser_annonce_claude, annonce_achat, pas_un_telephone
 
 
 # Compléments linguistiques aux détecteurs communs, sans déduire un état du silence.
@@ -67,12 +67,18 @@ def _identite(sources, conflits):
     return modele, stockage, batterie
 
 
-def _rejet(titre, description):
+def _rejet(titre, description, titre_brut="", description_brut="", claude=None):
+    if claude and claude.get("rejet"):
+        return claude["rejet"]
+    if annonce_achat(titre_brut or titre, description_brut or description):
+        return "recherche"
+    if pas_un_telephone(titre_brut or titre, description_brut or description):
+        return "accessoire"
     texte = titre + " " + description
     if re.match(r"^(?:je |j )?(?:recherche|cherche|achete|looking for|wanted|suche|cerco|busco|compro)\b", titre):
         return "recherche"
     sans_negation = re.sub(
-        r"\b(?:no|sans|pas de|kein|sin|senza) (?:blocage )?icloud(?: lock)?\b|"
+        r"\b(?:no|sans|pas de|kein|sin|senza) (?:blocage |blocco |bloqueo |sperre )?icloud(?: lock)?\b|"
         r"\bicloud (?:deconnecte|retire|unlocked|off|removed|libre|clean|debloque)\b", "", texte)
     flags = filtre.red_flags(sans_negation)
     for flag in flags:
@@ -82,19 +88,15 @@ def _rejet(titre, description):
         for m in re.finditer(rf"\b(?:{expression})\b", texte):
             if not re.search(r"(?:no |not |sans |pas d[e'] ?|aucune |kein |sin |senza )$", texte[:m.start()]):
                 return motif
-    principal = re.split(r"\b(?:avec|with|mit|con|fourni|inclus)\b", titre)[0]
-    if ((ACCESSOIRE.search(principal) and not re.search(r"\bdisplay (?:defekt|kaputt|broken)\b", principal))
-            or (ACCESSOIRE_DESCRIPTION.search(description) and re.search(r"\b(?:seul[es]*|uniquement|sans telephone)\b", description))
-            or re.match(r"^(?:case|cover|hulle|funda|custodia|etui|coque|chargeur|cable)\b", principal)
-            or re.search(r"\b(?:coque|case|cover|funda|hulle|custodia) (?:seule?|only|pour|for|fur|para)\b", principal)):
-        return "accessoire"
     return None
 
 
 def classifier(titre, description, attributs=None):
     """Renvoie le motif de rejet ou None, et un indicateur de revue humaine."""
     attrs = attributs or {}
-    titre, description = _texte(titre), _texte(description)
+    titre_brut, description_brut = str(titre or ""), str(description or "")
+    claude = analyser_annonce_claude(titre_brut, description_brut)
+    titre, description = _texte(titre_brut), _texte(description_brut)
     sources = [titre, description]
     if attrs.get("modele"):
         modele = _texte(attrs["modele"])
@@ -108,9 +110,11 @@ def classifier(titre, description, attributs=None):
     texte = " ; ".join([titre, description] + [
         cle.replace("_", " ") + " " + _texte(attrs[cle]) for cle in COMPOSANTS if attrs.get(cle)
     ])
+    if batterie is None and claude.get("batterie_pct") is not None:
+        batterie = claude["batterie_pct"]
     lecture = lire(titre, description)
-    rejet = _rejet(titre, description)
-    pannes = set(lecture["defauts"]) | set(filtre.defauts_reparables(texte, batterie))
+    rejet = _rejet(titre, description, titre_brut=titre_brut, description_brut=description_brut, claude=claude)
+    pannes = set(lecture["defauts"]) | set(filtre.defauts_reparables(texte, batterie)) | set(claude.get("pannes") or ())
     composants = {}
     for cle, (organe, panne) in COMPOSANTS.items():
         prefixe = rf"\b(?:{organe})\b\s*[:=-]?\s*(?:(?:est|is|ist) )?"
@@ -154,15 +158,18 @@ def classifier(titre, description, attributs=None):
     non_origine = None
     if re.search(r"\b(?:non (?:original\w*|officiel\w*|d origine)|pas d origine|aftermarket|non-original)\b", texte):
         non_origine = True
+    elif claude.get("non_origine"):
+        non_origine = True
     elif re.search(r"\b(?:tout d origine|toutes les pieces d origine|all original)\b", texte):
         non_origine = False
     resultat = dict(modele=modele, stockage_go=stockage, etat_cosmetique=etat,
                     batterie_pct=batterie, **composants, historique_reparation=historique,
                     pieces_non_originales=non_origine)
     manque = [k for k, valeur in resultat.items() if valeur is None]
-    suspect = bool(re.search(r"\b(?:whatsapp|telegram|western union|hors plateforme|prix fictif)\b", texte))
+    suspect = bool(claude.get("suspect") or re.search(r"\b(?:whatsapp|telegram|western union|hors plateforme|prix fictif)\b", texte))
     sensible = {"autre_panne", "face_id_hs", "chassis_plie", "ne_demarre_plus", "pour_pieces"}
     revue = bool(conflits or not modele or not stockage or suspect or sensible.intersection(pannes)
+                 or claude.get("revue_signaux")
                  or (lecture["graves"] and not rejet) or (lecture["refus"] and not pannes and not rejet))
     score = 100 - 5 * len(manque) - 15 * len(conflits) - 15 * (not modele) - 10 * (not stockage)
     resultat.update(pannes=sorted(pannes), infos_manquantes=manque,
