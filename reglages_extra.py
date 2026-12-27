@@ -1,0 +1,84 @@
+"""Réglages supplémentaires persistés dans config.toml sans toucher aux secrets."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+CLES = {
+    "leboncoin_actif": "bool",
+    "leboncoin_intervalle_s": "int",
+    "budget_jour": "montant",
+    "antispam_max_par_minute": "int",
+    "plateformes_autobuy": "texte",
+    "canal_discord": "texte",
+    "pilote_arme": "bool",
+}
+
+
+def _toml_path():
+    return Path(__file__).resolve().parent / "config.toml"
+
+
+def lire_extra(cfg=None):
+    cfg = cfg or {}
+    out = {}
+    for cle in CLES:
+        if cle in cfg:
+            out[cle] = cfg[cle]
+    out.setdefault("leboncoin_actif", False)
+    out.setdefault("leboncoin_intervalle_s", 90)
+    out.setdefault("antispam_max_par_minute", 5)
+    out.setdefault("plateformes_autobuy", "vinted")
+    out.setdefault("canal_discord", "")
+    return out
+
+
+def _valider(cle, valeur):
+    kind = CLES[cle]
+    if kind == "bool":
+        if not isinstance(valeur, bool):
+            raise ValueError(f"{cle} doit être un booléen.")
+        return "true" if valeur else "false"
+    if kind == "int":
+        if isinstance(valeur, bool) or not isinstance(valeur, int):
+            raise ValueError(f"{cle} doit être un entier.")
+        if cle == "leboncoin_intervalle_s" and not 60 <= valeur <= 600:
+            raise ValueError("Cadence Leboncoin hors bornes (60 à 600 s).")
+        if cle == "antispam_max_par_minute" and not 0 <= valeur <= 60:
+            raise ValueError("Anti-spam hors bornes (0 à 60).")
+        return str(valeur)
+    if kind == "montant":
+        try:
+            n = float(str(valeur).replace(",", "."))
+        except (TypeError, ValueError):
+            raise ValueError(f"{cle} invalide.")
+        if n <= 0 or n > 10000:
+            raise ValueError(f"{cle} hors bornes.")
+        return f'"{n:.2f}"'
+    texte = str(valeur).strip()
+    if len(texte) > 80 or any(c in texte for c in "\n\r\""):
+        raise ValueError(f"{cle} invalide.")
+    if cle == "plateformes_autobuy" and texte.lower() not in ("vinted", "aucune"):
+        raise ValueError("Seul Vinted peut être autorisé pour l'autobuy.")
+    return json.dumps(texte, ensure_ascii=False)
+
+
+def ecrire_toml(mises, chemin=None):
+    chemin = Path(chemin) if chemin else _toml_path()
+    texte = chemin.read_text(encoding="utf-8")
+    for cle, valeur in mises.items():
+        if cle not in CLES or cle == "pilote_arme":
+            if cle != "pilote_arme":
+                raise ValueError("Clé non autorisée.")
+            continue
+        rendu = _valider(cle, valeur)
+        motif = re.compile(rf"(?m)^{re.escape(cle)}\s*=.*$")
+        if motif.search(texte):
+            texte = motif.sub(f"{cle} = {rendu}", texte, count=1)
+        else:
+            if not texte.endswith("\n"):
+                texte += "\n"
+            texte += f"{cle} = {rendu}\n"
+    chemin.write_text(texte, encoding="utf-8")
+    return True

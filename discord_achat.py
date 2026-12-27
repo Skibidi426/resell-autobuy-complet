@@ -113,6 +113,29 @@ class Ping(discord.ui.View):
 async def notify(channel, engine, x):
     if not engine.valid(x):
         return
+    from antispam_discord import AntiSpam
+    lim = getattr(engine, "_antispam", None)
+    if lim is None:
+        lim = AntiSpam(engine.cfg.get("antispam_max_par_minute", 5))
+        engine._antispam = lim
+    texte = str((x or {}).get("titre") or "")
+    ok, _ = lim.proposer(texte, cle="annonces")
+    if not ok:
+        engine._antispam_attente = True
+        if not getattr(engine, "_antispam_tache", None) or engine._antispam_tache.done():
+            async def _flush():
+                await asyncio.sleep(60)
+                resume = lim.vider_resume()
+                engine._antispam_attente = False
+                if resume:
+                    await channel.send(resume)
+            engine._antispam_tache = asyncio.create_task(_flush())
+        return
+    if getattr(engine, "_antispam_attente", False):
+        resume = lim.vider_resume()
+        engine._antispam_attente = False
+        if resume:
+            await channel.send(resume)
     cfg = engine.cfg
     owner = discord.Object(id=cfg["proprietaire_id"])
     # Le moteur ne sait acheter que sur Vinted : ailleurs, aucun bouton.

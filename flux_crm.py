@@ -535,7 +535,31 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
         else:
             reglages.reprendre(root)
 
-    return payload_reglages(root, cfg)
+    extra = {k: data[k] for k in data if k in ("leboncoin_actif", "leboncoin_intervalle_s", "budget_jour", "antispam_max_par_minute", "plateformes_autobuy", "canal_discord", "pilote_arme")}
+    if extra:
+        from reglages_extra import ecrire_toml
+        pilote_arme = extra.pop("pilote_arme", None)
+        if extra:
+            ecrire_toml(extra)
+        if pilote_arme is not None:
+            if not isinstance(pilote_arme, bool):
+                raise ValueError("pilote_arme doit être un booléen.")
+            import pilote as P
+            etat = P.charger(root)
+            etat["arme"] = pilote_arme
+            if pilote_arme:
+                etat["confirme"] = True
+            P.sauvegarder(root, etat)
+
+    rep = payload_reglages(root, cfg)
+    from reglages_extra import lire_extra
+    rep.update(lire_extra(cfg))
+    try:
+        import pilote as P
+        rep["pilote_arme"] = bool(P.charger(root).get("arme"))
+    except Exception:
+        rep["pilote_arme"] = False
+    return rep
 
 
 def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queue=None) -> tuple[dict, int]:
