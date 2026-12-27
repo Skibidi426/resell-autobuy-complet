@@ -64,6 +64,7 @@ def defauts():
         "revente": revente,
         "pieces": pieces,
         "profit_min": 50.0,
+        "fraction_prix_suspect": 0.35,
         "roi_min": None,
         "reserve": 15.0,
         "frais_protection_pct": 0.0,
@@ -331,6 +332,14 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     else:
         res["statut"] = "confirmee"
         res["motifs"] = ["bonne affaire confirmee"]
+
+    fraction = float(cfg.get("fraction_prix_suspect", 0.35))
+    if revente and prix < fraction * float(revente):
+        res["statut"] = "revue"
+        motifs = list(res.get("motifs") or [])
+        if "annonce suspecte" not in motifs:
+            motifs.append("annonce suspecte")
+        res["motifs"] = motifs
 
     res["score"] = score(res, cfg)
     if c["infos_manquantes"]:

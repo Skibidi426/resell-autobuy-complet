@@ -7,6 +7,7 @@
   form.parentNode.insertBefore(panel, form.nextSibling);
   const champs = [
     ['profit_min', 'Profit minimum (€)'],
+    ['fraction_prix_suspect', 'Fraction prix suspect (0.35)'],
     ['roi_min', 'ROI minimum (%)'],
     ['reserve', 'Réserve (€)'],
     ['frais_protection_pct', 'Protection acheteur (%)'],

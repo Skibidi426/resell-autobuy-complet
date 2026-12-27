@@ -862,7 +862,9 @@ class Achat:
             _prix_e = (float(_prix) / 100.0) if isinstance(_prix, int) else float(_prix or 0)
             _rent = _evaluer_rent(x, root=self.root, prix_euros=_prix_e)
             self._grille_iphone_ok = bool(ok_grille) and _rent.get("statut") == "confirmee"
-            if not self._grille_iphone_ok and _rent.get("statut") != "rejet":
+            _motifs_ia = " ".join(str(m) for m in (_rent.get("motifs") or []))
+            _incertain = (not _rent.get("modele")) or _rent.get("stockage_go") in (None, "", 0) or "annonce suspecte" in _motifs_ia
+            if not self._grille_iphone_ok and _rent.get("statut") != "rejet" and not _incertain:
                 try:
                     from verdict_ia import charger as _cfg_ia, lire_cache
                     _cia = _cfg_ia(self.root)
