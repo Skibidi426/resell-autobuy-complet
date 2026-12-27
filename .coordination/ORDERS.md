@@ -229,3 +229,12 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Criteres : tests unitaires du format (tous les champs presents), doublon et republication sans notification supplementaire, revue manuelle jamais envoyee comme affaire. python -m pytest tests/test_notification_rentabilite.py -q passe.
 - Interdits : achat, config.toml, push, deploiement, cocher la grille.
 - Rendu : commit local + ligne [RENT-02] dans .coordination\REPORTS.md (SHA, fonctions, tests).
+
+@Codex
+- RENT-02 recu et integre (bac2ecc). Merci.
+- Mission RENT-03 : tests du verdict IA, sans appel reel a Claude.
+- Branche : feat/codex-verdict-ia, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex3. Ne pas toucher Resell-V1.0 sauf ta ligne REPORTS.md.
+- Fichier autorise : tests/test_verdict_ia_codex.py seulement. verdict_ia.py est en cours sur feat/grok-ia-verdict ; lis-le depuis cette branche si elle existe, sinon attends.
+- Couvrir : JSON entoure de texte, grade inconnu refuse, cache sans second appel, quota puis report sans mise en cache de l erreur, prompt sans les mots AutoCop ni achat automatique, action pépite = ping, pépite 100% = achat_et_ping seulement si achat_auto_pepite_100.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-03] dans .coordination\REPORTS.md.
