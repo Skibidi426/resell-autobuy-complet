@@ -315,6 +315,13 @@ def analyse_ddr5(d, cfg):
     return item
 
 
+def _est_accessoire_iphone(titre, description=""):
+    """Porte la règle Claude : accessoire au début du titre / boîte vide / service, pas un vrai iPhone avec coque."""
+    from analyse_claude import pas_un_telephone
+
+    return pas_un_telephone(titre, description)
+
+
 def analyse_iphone(d, cfg):
     from plateformes import canonical_annonce, verrouiller_leboncoin
     from searcher import cents, clean, filtre_vendeur, _meta_vendeur
@@ -358,7 +365,7 @@ def analyse_iphone(d, cfg):
         item["motif"] = "Prix nul ou négatif"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
-    elif ACCESSOIRE.search(clean(item["titre"])) or ACCESSOIRE_DESCRIPTION.search(t):
+    elif _est_accessoire_iphone(item["titre"], item["description"]):
         item["motif"] = "Accessoire hors cible"
     elif HARD_IPHONE.search(t):
         item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
@@ -456,6 +463,21 @@ def analyse_iphone(d, cfg):
             prix_euros=prix_e,
         )
         item["rentabilite"] = rent
+        item["statut_rentabilite"] = rent.get("statut")
+        st_rent = rent.get("statut")
+        if st_rent == "confirmee":
+            prof = float(rent.get("profit") or 0)
+            item["score_affaire"] = "EXCELLENTE" if prof >= 80 else ("BONNE" if prof >= 50 else "CORRECTE")
+        elif st_rent == "rejet":
+            item["score_affaire"] = ""
+            rejets_cls = (rent.get("classification") or {}).get("rejet") or []
+            if not item.get("motif") and rejets_cls:
+                if "accessoire" in rejets_cls:
+                    item["motif"] = "Accessoire hors cible"
+                else:
+                    item["motif"] = "Rejet rentabilite : " + "; ".join(rent.get("motifs") or [])
+        elif st_rent == "revue":
+            item["score_affaire"] = ""
     except Exception:
         if not item.get("motif"):
             item["motif"] = "Moteur de rentabilite indisponible, annonce ecartee"

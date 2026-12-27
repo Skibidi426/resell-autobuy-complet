@@ -597,6 +597,7 @@ async def test_commande_du_bot_iphone_ignoree(tmp_path, caplog):
     s = await lancer(tmp_path)
     arbre = S.enregistrer_commandes(discord.Client(intents=discord.Intents(guilds=True)), lambda: s)
     i = interaction()
+    caplog.clear()
     await arbre.on_error(i, app_commands.CommandNotFound("stats", []))
     i.response.send_message.assert_not_called()
     assert not caplog.records
