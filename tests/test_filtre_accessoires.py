@@ -41,3 +41,20 @@ def test_accessoires_etrangers_exclus():
     for titre in ("iPhone Adapter für Kopfhörer & Ladekabel gleichzeitig (2-in-1)", "Guess Kartenetui & Handschlaufe"):
         got = item(titre, titre, "6.00")
         assert got["motif"] == "Accessoire hors cible", (titre, got["motif"])
+
+
+
+def test_telephone_avec_boite_dans_description_garde():
+    got = item("Iphone 11", "iPhone 11 avec boîte d'origine, très bon état", "200.00")
+    assert got["motif"] != "Accessoire hors cible", got["motif"]
+
+
+def test_telephone_45_euros_pas_prix_trop_bas():
+    got = item("iPhone 11 Pro", "iPhone 11 Pro fonctionne", "45.00")
+    assert got["motif"] != "Prix trop bas pour un téléphone", got["motif"]
+
+
+def test_ecran_seul_et_vr_exclus():
+    for titre in ("Iphone 14 Pro Max Display Reparatur 80€!!", "VR model:Q-VR8"):
+        got = item(titre, titre, "80.00")
+        assert got["motif"], titre
