@@ -853,6 +853,12 @@ class Achat:
             return None
         if panneaux is None:
             return None  # pas de traçabilité => pas d'achat automatique
+        texte_iphone = f"{(x or {}).get('titre') or ''} {(x or {}).get('description') or ''}"
+        if (x or {}).get("niche") == "iphone" or "iphone" in texte_iphone.lower():
+            from grille_iphone import charger as charger_grille, decision as decision_grille
+            ok_grille, _motif_grille = decision_grille(x, charger_grille(self.root))
+            if not ok_grille:
+                return None
         import pilote as P
 
         if regle is None:

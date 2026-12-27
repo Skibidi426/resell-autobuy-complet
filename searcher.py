@@ -191,7 +191,7 @@ def _config():
             c["autocop"] = c.get("autocop") is True and choix.get("autocop") is True
     c = fusionner(c)
     if reel:
-        c["leboncoin_actif"] = False  # Ne jamais réinitialiser la pause HTTP de la collecte.
+        # La pause HTTP reste dans l'état Leboncoin ; le réglage leboncoin_actif est conservé.
         c["max_autocops_par_jour"] = min(2, c.get("max_autocops_par_jour", 2))
         c["max_checkouts_par_jour"] = min(2, c.get("max_checkouts_par_jour", 2))
     c.setdefault("format_ram", "any")
