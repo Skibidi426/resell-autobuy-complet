@@ -180,6 +180,7 @@ class BilanGeneration(unittest.TestCase):
     def test_annonces_db_lue_si_presente(self):
         item = dict(
             titre="iPhone 13 128 Go ecran casse",
+            description="Ecran casse, batterie 90%",
             url="https://www.vinted.fr/items/db",
             prix=8000,
             niche="iphone",
@@ -289,6 +290,7 @@ class BilanGeneration(unittest.TestCase):
         self.assertEqual(_prix_euros("280 €"), 280.0)
         item = dict(
             titre="iPhone 13 128 Go ecran casse",
+            description="Ecran casse, batterie 90%",
             url="https://www.vinted.fr/items/iphone-249",
             prix=80.0,
             niche="iphone",

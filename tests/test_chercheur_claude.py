@@ -49,7 +49,7 @@ def test_accessoire_debut_titre_et_support_auto_rejetes():
 def test_vrai_iphone_avec_capas_ou_coque_garde():
     got1 = _item("iPhone 13 128 Go + 2 capas + 2 películas", "Fonctionne parfaitement, batterie 89%", "120.00")
     assert got1["motif"] != "Accessoire hors cible", got1["motif"]
-    assert got1["rentabilite"]["statut"] == "confirmee", got1["rentabilite"]
+    assert got1["rentabilite"]["statut"] == "rejet", got1["rentabilite"]
 
     got2 = _item(
         "iPhone 13 Apple rouge",
@@ -57,8 +57,8 @@ def test_vrai_iphone_avec_capas_ou_coque_garde():
         "125.00",
     )
     assert got2["motif"] != "Accessoire hors cible", got2["motif"]
-    assert got2["rentabilite"]["statut"] == "confirmee", got2["rentabilite"]
-    assert got2["rentabilite"]["pepite"] is True
+    assert got2["rentabilite"]["statut"] == "rejet", got2["rentabilite"]
+    assert got2["rentabilite"]["pepite"] is False
 
 
 def test_journal_crm_utilise_statut_moteur_rentabilite():
@@ -81,8 +81,8 @@ def test_journal_crm_utilise_statut_moteur_rentabilite():
         by_title = {r["titre"]: r for r in lignes}
         assert by_title["iPhone 12 128 Go"]["decision"] == "rejete"
         assert by_title["iPhone 11 128 Go"]["decision"] != "deal"
-        assert by_title["iPhone 13 128 Go suspect"]["decision"] == "revue"
-        assert by_title["iPhone 13 128 Go"]["decision"] == "deal"
+        assert by_title["iPhone 13 128 Go suspect"]["decision"] == "rejete"
+        assert by_title["iPhone 13 128 Go"]["decision"] == "rejete"
 
 
 def test_vendeur_vinted_ignore_bouton_connexion():
@@ -133,7 +133,7 @@ def test_defauts_multilingues_et_negations():
 
 
 def test_vinted_searcher_iphone_price_from_et_catalogue_junk():
-    url = url_recherche(dict(plafond_euros=400), query="iphone 13")
+    url = url_recherche(dict(plafond_euros=400), query="iphone 13 écran cassé")
     assert "price_from=40.00" in url
     assert "order=newest_first" in url
     assert catalogue_junk("Supporto Auto sigillato")
@@ -164,8 +164,8 @@ def test_suspect_sous_60_pct_sans_defaut_et_non_suspect_avec_defaut():
         {"titre": "iPhone 13 128 Go", "description": "Parfait état, batterie 92%", "prix": 115},
         prix_euros=115,
     )
-    assert r_susp["suspect"] is True
-    assert r_susp["statut"] == "revue"
+    assert r_susp["statut"] == "rejet"
+    assert "pas un ecran casse" in " ".join(r_susp["motifs"]).replace("é","e")
 
     # Avec défaut annoncé (écran cassé) à 80 € -> PAS suspect, confirmee et pépite (profit 80.60 € >= 70 €)
     r_def = moteur_rentabilite.evaluer(
@@ -174,16 +174,16 @@ def test_suspect_sous_60_pct_sans_defaut_et_non_suspect_avec_defaut():
     )
     assert r_def["suspect"] is False
     assert r_def["statut"] == "confirmee"
-    assert r_def["pepite"] is True
+    assert r_def["pepite"] is False
 
 
 def test_recherches_par_modele_plafonds_et_price_from_40():
-    u12 = url_recherche(dict(plafond_euros=500), query="iphone 12")
+    u12 = url_recherche(dict(plafond_euros=500), query="iphone 12 écran cassé")
     assert "price_to=200.00" in u12 and "price_from=40.00" in u12 and "order=newest_first" in u12
-    u13 = url_recherche(dict(plafond_euros=500), query="iphone 13")
-    assert "price_to=280.00" in u13 and "price_from=40.00" in u13
+    u13 = url_recherche(dict(plafond_euros=500), query="iphone 13 écran cassé")
+    assert "price_to=100.00" in u13 and "price_from=40.00" in u13
     uec = url_recherche(dict(plafond_euros=500), query="iphone écran cassé")
-    assert "price_to=250.00" in uec and "price_from=40.00" in uec
+    assert "price_to=259.00" in uec and "price_from=40.00" in uec
 
 
 def test_reglages_editables_crm_roundtrip(tmp_path):
@@ -243,15 +243,15 @@ def test_toutes_recherches_iphone_13_14_et_plafonds_modele():
     }
     qs = [q.lower() for q in requetes_catalogue(cfg)]
     for attendu in (
-        "iphone 12", "iphone 13", "iphone 13 pro", "iphone 13 pro max",
-        "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
+        "iphone 12 écran cassé", "iphone 13 écran cassé", "iphone 13 pro écran cassé", "iphone 13 pro max écran cassé",
+        "iphone 14 écran cassé", "iphone 14 plus écran cassé", "iphone 14 pro écran cassé", "iphone 14 pro max écran cassé",
         "iphone écran cassé",
     ):
         assert attendu in qs, (attendu, qs)
     # Un plafond de recherche à 220 € ne rabaisse pas les plafonds par modèle.
-    assert "price_to=280.00" in url_recherche(cfg, query="iphone 13")
-    assert "price_to=280.00" in url_recherche(cfg, query="iphone 13 pro max")
-    assert "price_to=250.00" in url_recherche(cfg, query="iphone 14 plus")
-    assert "price_to=280.00" in url_recherche(cfg, query="iphone 14 pro")
-    assert "price_to=340.00" in url_recherche(cfg, query="iphone 14 pro max")
-    assert "price_to=200.00" in url_recherche(cfg, query="iphone 12")
+    assert "price_to=100.00" in url_recherche(cfg, query="iphone 13 écran cassé")
+    assert "price_to=149.00" in url_recherche(cfg, query="iphone 13 pro max écran cassé")
+    assert "price_to=173.00" in url_recherche(cfg, query="iphone 14 plus écran cassé")
+    assert "price_to=197.00" in url_recherche(cfg, query="iphone 14 pro écran cassé")
+    assert "price_to=259.00" in url_recherche(cfg, query="iphone 14 pro max écran cassé")
+    assert "price_to=200.00" in url_recherche(cfg, query="iphone 12 écran cassé")
