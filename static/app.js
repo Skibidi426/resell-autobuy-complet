@@ -4014,6 +4014,28 @@ function ligneDiagnosticReparation(a) {
   return h('div', { class: 'flux-defauts flux-reparation', text: 'Pannes : ' + pannes + ' · pièces estimées ' + formaterCentimes(d.cout_pieces_estime_cts) + ' · tout compris ' + formaterCentimes(d.cout_total_estime_cts) + ' · marge nette estimée ' + formaterCentimes(d.marge_nette_estimee_cts) });
 }
 
+
+function verdictFlux(a) {
+  if (!a || a.niche !== 'iphone') return null;
+  const v = a.verdict && typeof a.verdict === 'object' ? a.verdict : null;
+  let code = v ? v.code : '';
+  let libelle = v ? v.libelle : '';
+  let raison = v ? (v.raison || '') : '';
+  if (!libelle) {
+    const st = String(a.statut_rentabilite || '');
+    if (a.pepite) { code = 'pepite'; libelle = 'Pépite'; }
+    else if (a.suspect) { code = 'suspect'; libelle = 'Suspect'; }
+    else if (st === 'confirmee') { code = 'bonne'; libelle = 'Bonne affaire'; }
+    else if (st === 'rejet') { code = 'rejet'; libelle = 'Rejeté'; }
+    else { code = 'revue'; libelle = 'Revue'; }
+    raison = a.motif || a.raison_rejet || '';
+  }
+  const box = h('div', { class: 'flux-verdict flux-verdict-' + code });
+  box.append(h('strong', { text: libelle }));
+  if (raison) box.append(h('span', { text: ' · ' + raison }));
+  return box;
+}
+
 function creerCarteFlux(a, estNouveau) {
   const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
 
@@ -4043,7 +4065,11 @@ function creerCarteFlux(a, estNouveau) {
   media.append(badgesTop);
 
   const body = h('div', { class: 'flux-body' });
+  const verdict = verdictFlux(a);
+  if (verdict) body.append(verdict);
   body.append(h('h3', { class: 'flux-title', text: a.titre || 'Annonce Vinted' }));
+  const description = String(a.description || '').trim();
+  body.append(h('p', { class: 'flux-description', text: description || 'Description indisponible' }));
 
   const sub = h('div', { class: 'flux-sub' });
   if (a.modele) sub.append(h('span', { text: a.modele }));
@@ -4242,6 +4268,7 @@ function afficherDelta(data, reinitialiser) {
 function fermerFlux() {
   FLUX.source?.close();
   FLUX.source = null;
+  if (FLUX.poll) { clearInterval(FLUX.poll); FLUX.poll = null; }
   FLUX.generation = (FLUX.generation || 0) + 1;
   FLUX.enCours = false;
 }
@@ -4257,7 +4284,20 @@ async function chargerFluxDelta(reinitialiser) {
     if (FLUX.source || FLUX.enCours) fermerFlux();
     return;
   }
-  if (FLUX.source || FLUX.enCours) return;
+  if (FLUX.source) {
+    // SSE peut rester ouvert sans pousser : un sondage léger rattrape les nouvelles cartes.
+    if (!FLUX.poll) {
+      FLUX.poll = setInterval(() => {
+        if (S.stopped || S.view !== 'cockpit') return;
+        const qsPoll = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche, limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
+        api('api/flux/annonces' + qsPoll).then(data => {
+          if (data && data.ok && !S.stopped && S.view === 'cockpit') afficherDelta(data, false);
+        }).catch(() => {});
+      }, 4000);
+    }
+    return;
+  }
+  if (FLUX.enCours) return;
   const generation = FLUX.generation;
   const qs = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche,
     limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });

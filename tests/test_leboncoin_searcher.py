@@ -915,14 +915,15 @@ def test_boucle_s_arrete_si_desactivee_ou_refusee_trois_fois(root, monkeypatch):
             (root / "STOP").touch()
 
     assert L.boucle(root, cfg(), p.ouvrir, dormir, charger=cfg)[0] == L.CODE_OK
-    assert len(p.demandes) == 1
+    assert len(p.demandes) == 2  # 1 lecture refusée + 1 ouverture de la fenêtre de validation
+    assert "price=" not in p.demandes[1]
     assert L.lire_etat(root)["validation_requise"] == 1
     assert "validation requise" in crm.lire_sante(root)["leboncoin"]["detail"]
     (root / "STOP").unlink()
     L.maj_etat(root, arret=0, validation_requise=0)
     inactif = dict(cfg(), leboncoin_actif=False)
     assert L.boucle(root, cfg(), p.ouvrir, charger=lambda: inactif)[0] == L.CODE_DESACTIVE
-    assert len(p.demandes) == 1  # désactivé : aucune lecture
+    assert len(p.demandes) == 2  # désactivé : aucune lecture
 
 
 def test_un_seul_chercheur_a_la_fois(root):

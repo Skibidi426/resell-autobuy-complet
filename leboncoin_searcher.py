@@ -78,7 +78,12 @@ COMPOSANT = "leboncoin"
 REQUETES = {
     "ddr5": ("ddr5", "ram ddr5"),
     "ddr4": ("ddr4 sodimm", "ram ddr4"),
-    "iphone": ("iphone 11", "iphone 12", "iphone 13", "iphone 14", "iphone 15"),
+    "iphone": (
+        "iphone 12", "iphone 12 mini", "iphone 12 pro", "iphone 12 pro max",
+        "iphone 13", "iphone 13 mini", "iphone 13 pro", "iphone 13 pro max",
+        "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
+        "iphone écran cassé",
+    ),
 }
 # Écarte coques et câbles dès la recherche, sans lire davantage de pages.
 PRIX_MIN_EUROS = {"ddr5": 10, "ddr4": 10, "iphone": 20}
@@ -564,6 +569,14 @@ def recherches(cfg):
 def url_recherche(cfg, niche, texte):
     plafond = plafond_iphone_centimes(cfg) if niche == "iphone" else plafond_article_centimes(cfg)
     maximum = max(1, plafond // 100)
+    if niche == "iphone":
+        try:
+            from vinted_searcher import _bornes_recherche_iphone
+            _mini, max_modele = _bornes_recherche_iphone(cfg, texte)
+            if max_modele > 0:
+                maximum = int(max_modele)
+        except Exception:
+            pass
     params = dict(
         text=texte,
         price=f"{min(PRIX_MIN_EUROS[niche], maximum)}-{maximum}",
@@ -833,10 +846,67 @@ def une_fois(root, cfg, ouvrir=ouvrir_navigateur):
     return CODE_OK, f"{depots} fiche(s) déposée(s)."
 
 
+
+def _ping_validation_unique(root):
+    """Un seul ping Discord par épisode de blocage."""
+    marque = Path(root) / "leboncoin_ping_validation"
+    if marque.exists():
+        return
+    try:
+        from vinted_searcher import deposer_alerte_ipc
+        deposer_alerte_ipc(
+            root,
+            "Leboncoin · CAPTCHA ou 403. Résous la vérification dans la fenêtre Edge ouverte sur ce PC. "
+            "La collecte reprend toute seule ensuite.",
+        )
+        marque.write_text(str(time.time()), encoding="utf-8")
+    except Exception as erreur:
+        log.warning("Ping Leboncoin non déposé (%s)", type(erreur).__name__)
+
+
+def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
+    """Ouvre Edge visible sur la page bloquée et reprend dès qu'une recherche est lisible.
+
+    Ne résout pas le CAPTCHA. False seulement si STOP est demandé.
+    """
+    root = Path(root)
+    etat = lire_etat(root)
+    if etat["arret"] and not etat["validation_requise"]:
+        maj_etat(root, validation_requise=1)
+    _ping_validation_unique(root)
+    noter_sante(root, "ko", "validation requise · fenêtre Edge ouverte · en attente de résolution")
+    url = f"{SITE}/recherche?" + urlencode({"text": "iphone 13", "sort": "time", "order": "desc"})
+    try:
+        with (ouvrir or (lambda: ouvrir_navigateur(visible=True)))() as page:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            while not (root / "STOP").exists():
+                ferme = getattr(page, "is_closed", None)
+                if callable(ferme):
+                    try:
+                        if ferme():
+                            return True
+                    except Exception:
+                        return True
+                if page_validee(page):
+                    maj_etat(root, derniere_validation_ts=time.time(), validation_requise=0,
+                             arret=0, refus=0, reprise_ts=0, motif="")
+                    (root / "leboncoin_ping_validation").unlink(missing_ok=True)
+                    noter_sante(root, "ok", "session validée, collecte reprise")
+                    return True
+                noter_sante(root, "ko", "validation requise · fenêtre Edge ouverte · en attente de résolution")
+                dormir(2.0)
+    except Exception as exc:
+        log.warning("Fenêtre de validation Leboncoin indisponible (%s)", type(exc).__name__)
+        return _attendre(root, 20.0, "ko", "validation requise · nouvelle ouverture de la fenêtre", dormir)
+    return not (root / "STOP").exists()
+
+
 def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=config):
     """Boucle jusqu'à STOP, désactivation ou arrêt de sécurité."""
     refus = _refus_de_depart(root, cfg)
-    if refus:
+    etat0 = lire_etat(root)
+    bloque = bool(etat0["validation_requise"] or etat0["arret"])
+    if refus and not (bloque and cfg.get("leboncoin_actif") is True and not (root / "STOP").exists()):
         return refus
     pannes = 0
     statut, detail = "ok", "démarrage"
@@ -844,14 +914,10 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
     try:
         while True:
             etat = lire_etat(root)
-            if etat["validation_requise"]:
-                statut = "ko"
-                detail = f"validation requise : {etat['motif']} · {VALIDATION_CMD}"
-                if not _attendre(root, 15.0, statut, detail, dormir):
+            if etat["validation_requise"] or etat["arret"]:
+                if not _attendre_validation_humaine(root, dormir, ouvrir=lambda: ouvrir(visible=True) if ouvrir is ouvrir_navigateur else ouvrir()):
                     return CODE_OK, "Arrêt demandé (STOP)."
                 continue
-            if etat["arret"]:
-                return _refus_de_depart(root, cfg)
             if etat["reprise_ts"] > time.time():
                 statut, detail = "ko", f"en pause après refus : {etat['motif']} · {IMPORT_MANUEL}"
             if not _attendre(root, max(reste, attente_due(root)), statut, detail, dormir):
@@ -861,6 +927,9 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
             except (OSError, ValueError):
                 pass  # réglage illisible un instant : les derniers valides restent
             refus = _refus_de_depart(root, cfg)
+            etat = lire_etat(root)
+            if refus and (etat["validation_requise"] or etat["arret"]) and cfg.get("leboncoin_actif") is True:
+                continue
             if refus:
                 return refus
             if (root / "PAUSE").exists():
