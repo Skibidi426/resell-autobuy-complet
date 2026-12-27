@@ -7,6 +7,9 @@ contrat déjà lu par searcher.scan().
 """
 from __future__ import annotations
 
+import asyncio
+import sqlite3
+from contextlib import closing
 import html
 import json
 import logging
@@ -30,7 +33,7 @@ FICHIER_ALERTES = "alertes_vinted.jsonl"
 _ALERTE = {"cb": None, "root": None}
 _ROTATION = {"i": 0}
 _ECHECS = {"n": 0}
-_ALERTES_VUES = set()
+FICHIER_ACCUSES = "alertes_discord.sqlite"
 RE_ID_LIEN = re.compile(r"/items/([1-9][0-9]{0,17})")
 RE_PRIX = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€")
 RE_IMG = re.compile(
@@ -481,6 +484,7 @@ def deposer_alerte_ipc(root, message):
     """File JSONL lue par Discord quand le Searcher tourne dans un autre processus."""
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
+    initialiser_file_ipc(root)
     ligne = {
         "id": uuid.uuid4().hex,
         "ts": time.time(),
@@ -497,28 +501,72 @@ def deposer_alerte_ipc(root, message):
     return ligne["id"]
 
 
+def initialiser_file_ipc(root):
+    """Figer l'historique une fois, avant le premier ajout ou le premier envoi."""
+    chemin = Path(root) / FICHIER_ACCUSES
+    with closing(sqlite3.connect(chemin)) as db, db:
+        if db.execute("PRAGMA table_info(recus)").fetchone():
+            return
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("PRAGMA table_info(recus)").fetchone():
+            db.execute("CREATE TABLE recus(id TEXT PRIMARY KEY)")
+            anciennes = _alertes_fichier(root, set())
+            db.executemany("INSERT INTO recus(id) VALUES (?)", ((a["id"],) for a in anciennes))
+
+
+def accuser_alerte_ipc(root, ident):
+    """Persister uniquement l'identifiant confirmé par Discord."""
+    chemin = Path(root) / FICHIER_ACCUSES
+    with closing(sqlite3.connect(chemin)) as db, db:
+        db.execute("INSERT OR IGNORE INTO recus(id) VALUES (?)", (ident,))
+
+
 def lire_alertes_ipc(root, vus=None):
-    """Lit les alertes non encore transmises. Déduplique par id."""
+    """Lecture seule. Avant la migration, tout le fichier est historique."""
+    recus = Path(root) / FICHIER_ACCUSES
+    if not recus.is_file():
+        return []
+    connus = set(vus or ())
+    with closing(sqlite3.connect(recus.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("PRAGMA table_info(recus)").fetchone():
+            return []
+        connus.update(row[0] for row in db.execute("SELECT id FROM recus"))
+    return _alertes_fichier(root, connus)
+
+
+def _alertes_fichier(root, connus):
     chemin = Path(root) / FICHIER_ALERTES
-    vus = _ALERTES_VUES if vus is None else vus
     if not chemin.is_file():
         return []
     out = []
-    try:
-        lignes = chemin.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    for brut in lignes:
-        try:
-            item = json.loads(brut)
-        except json.JSONDecodeError:
-            continue
-        ident = str(item.get("id") or "")
-        if not ident or ident in vus:
-            continue
-        vus.add(ident)
-        out.append(item)
+    with chemin.open("rb") as flux:
+        for brut in flux:
+            try:
+                item = json.loads(brut)
+            except (UnicodeError, ValueError):
+                continue
+            if not isinstance(item, dict):
+                continue
+            ident = str(item.get("id") or "").strip()
+            if not ident or ident in connus:
+                continue
+            connus.add(ident)
+            item["id"] = ident
+            out.append(item)
     return out
+
+
+async def transmettre_alertes_ipc(root, envoyer):
+    """Après une interruption, seules les alertes sans confirmation sont rejouées."""
+    await asyncio.to_thread(initialiser_file_ipc, root)
+    for alerte in await asyncio.to_thread(lire_alertes_ipc, root):
+        try:
+            ok = await envoyer(alerte.get("texte") or "URGENT · Vinted")
+        except Exception as exc:
+            log.warning("Alerte Discord non confirmée (%s)", type(exc).__name__)
+            continue
+        if ok is True and alerte.get("id"):
+            await asyncio.to_thread(accuser_alerte_ipc, root, alerte["id"])
 
 
 def alerter_blocage(message, root=None):

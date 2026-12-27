@@ -437,10 +437,9 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         if maintenant - dernier_ipc >= 1.0:
             dernier_ipc = maintenant
             try:
-                from vinted_searcher import lire_alertes_ipc
+                from vinted_searcher import transmettre_alertes_ipc
 
-                for alerte in await asyncio.to_thread(lire_alertes_ipc, engine.root):
-                    await engine.alerter_urgence(alerte.get("texte") or "URGENT · Vinted")
+                await transmettre_alertes_ipc(engine.root, engine.alerter_urgence)
             except Exception:
                 LOG.warning("File d'alertes Vinted illisible")
         if maintenant - dernier_sante >= 5.0:
