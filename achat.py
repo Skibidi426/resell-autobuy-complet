@@ -862,6 +862,22 @@ class Achat:
             _prix_e = (float(_prix) / 100.0) if isinstance(_prix, int) else float(_prix or 0)
             _rent = _evaluer_rent(x, root=self.root, prix_euros=_prix_e)
             self._grille_iphone_ok = bool(ok_grille) and _rent.get("statut") == "confirmee"
+            if not self._grille_iphone_ok and _rent.get("statut") != "rejet":
+                try:
+                    from verdict_ia import charger as _cfg_ia, lire_cache
+                    _cia = _cfg_ia(self.root)
+                    _url = str(x.get("url") or "")
+                    _v = lire_cache(self.root, x)
+                    if (
+                        _cia.get("achat_auto_pepite_100")
+                        and _v
+                        and _v.get("grade") == "pépite 100%"
+                        and not _v.get("erreur")
+                        and "vinted." in _url
+                    ):
+                        self._grille_iphone_ok = True
+                except Exception:
+                    pass
         import pilote as P
 
         if regle is None:
