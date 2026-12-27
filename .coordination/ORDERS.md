@@ -247,3 +247,12 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Couvrir GET /api/autocop/ia (defauts seuil 30, ia_actif, achat auto ON, timeout, journal) et POST qui modifie seuil_ia puis GET qui relit la valeur. Serveur de test local uniquement.
 - Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
 - Rendu : commit local + ligne [RENT-04] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-04 recu (3bdfaa0) et integre (PR #125). Merci.
+- Mission RENT-05 : tests du parcours IA, sans appel Claude reel et sans achat.
+- Branche : feat/codex-ia-parcours, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex5.
+- Fichier autorise : tests/test_ia_parcours_codex.py.
+- Couvrir : candidat IA (profit >= seuil, pas confirmee, pas rejet dur) ; verdict pépite => action ping ; pépite 100% => achat_et_ping si option ON, ping si option OFF ; moyen et achète pas => journal ; erreur ou quota => aucune action et aucun achat ; un doublon ne rappelle pas Claude.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-05] dans .coordination\REPORTS.md.
