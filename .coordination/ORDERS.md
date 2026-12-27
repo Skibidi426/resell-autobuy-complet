@@ -238,3 +238,12 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Couvrir : JSON entoure de texte, grade inconnu refuse, cache sans second appel, quota puis report sans mise en cache de l erreur, prompt sans les mots AutoCop ni achat automatique, action pépite = ping, pépite 100% = achat_et_ping seulement si achat_auto_pepite_100.
 - Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
 - Rendu : commit local + ligne [RENT-03] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-03 recu (2a35079) et integre. Merci. Le defaut achat_auto_pepite_100 = ON est voulu par l utilisateur.
+- Mission RENT-04 : tests de l API CRM du verdict IA, sans appel Claude et sans achat.
+- Branche : feat/codex-ia-crm, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex4.
+- Fichier autorise : tests/test_ia_crm_codex.py.
+- Couvrir GET /api/autocop/ia (defauts seuil 30, ia_actif, achat auto ON, timeout, journal) et POST qui modifie seuil_ia puis GET qui relit la valeur. Serveur de test local uniquement.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-04] dans .coordination\REPORTS.md.
