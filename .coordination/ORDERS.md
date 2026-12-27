@@ -229,3 +229,39 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Criteres : tests unitaires du format (tous les champs presents), doublon et republication sans notification supplementaire, revue manuelle jamais envoyee comme affaire. python -m pytest tests/test_notification_rentabilite.py -q passe.
 - Interdits : achat, config.toml, push, deploiement, cocher la grille.
 - Rendu : commit local + ligne [RENT-02] dans .coordination\REPORTS.md (SHA, fonctions, tests).
+
+@Codex
+- RENT-02 recu et integre (bac2ecc). Merci.
+- Mission RENT-03 : tests du verdict IA, sans appel reel a Claude.
+- Branche : feat/codex-verdict-ia, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex3. Ne pas toucher Resell-V1.0 sauf ta ligne REPORTS.md.
+- Fichier autorise : tests/test_verdict_ia_codex.py seulement. verdict_ia.py est en cours sur feat/grok-ia-verdict ; lis-le depuis cette branche si elle existe, sinon attends.
+- Couvrir : JSON entoure de texte, grade inconnu refuse, cache sans second appel, quota puis report sans mise en cache de l erreur, prompt sans les mots AutoCop ni achat automatique, action pépite = ping, pépite 100% = achat_et_ping seulement si achat_auto_pepite_100.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-03] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-03 recu (2a35079) et integre. Merci. Le defaut achat_auto_pepite_100 = ON est voulu par l utilisateur.
+- Mission RENT-04 : tests de l API CRM du verdict IA, sans appel Claude et sans achat.
+- Branche : feat/codex-ia-crm, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex4.
+- Fichier autorise : tests/test_ia_crm_codex.py.
+- Couvrir GET /api/autocop/ia (defauts seuil 30, ia_actif, achat auto ON, timeout, journal) et POST qui modifie seuil_ia puis GET qui relit la valeur. Serveur de test local uniquement.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-04] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-04 recu (3bdfaa0) et integre (PR #125). Merci.
+- Mission RENT-05 : tests du parcours IA, sans appel Claude reel et sans achat.
+- Branche : feat/codex-ia-parcours, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex5.
+- Fichier autorise : tests/test_ia_parcours_codex.py.
+- Couvrir : candidat IA (profit >= seuil, pas confirmee, pas rejet dur) ; verdict pépite => action ping ; pépite 100% => achat_et_ping si option ON, ping si option OFF ; moyen et achète pas => journal ; erreur ou quota => aucune action et aucun achat ; un doublon ne rappelle pas Claude.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-05] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-05 recu (bdf90bc) et integre (PR #127). L anomalie signalee est corrigee : un candidat IA bloque par quota ou timeout n est plus marque comme notifie, il peut etre reessaye.
+- Mission RENT-06 : tests du filtre des candidats IA, sans appel Claude et sans achat.
+- Branche : feat/codex-ia-candidats, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex6.
+- Fichier autorise : tests/test_ia_candidats_codex.py.
+- Couvrir est_candidat(rent, cfg, annonce) : accessoire (coque, ecran, boite, support) refuse ; titre sans iPhone refuse ; prix sous 20 EUR refuse ; vrai iPhone en revue avec profit >= 30 accepte ; annonce confirmee refusee.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-06] dans .coordination\REPORTS.md.
