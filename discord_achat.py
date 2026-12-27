@@ -129,13 +129,15 @@ async def notify(channel, engine, x):
             return
         if rent.get("statut") != "confirmee":
             engine._revue_rentabilite = getattr(engine, "_revue_rentabilite", 0) + 1
-            marquer_notifiee(engine.root, x)
+            _reporter = False
             try:
                 import asyncio as _aio
                 from verdict_ia import charger as _cfg_ia, est_candidat, evaluer_candidat, action as _action_ia, message as _msg_ia
                 _cia = _cfg_ia(engine.root)
                 if est_candidat(rent, _cia, x):
                     _v = await _aio.to_thread(evaluer_candidat, engine.root, x, rent)
+                    if _v and (_v.get("reporte") or _v.get("erreur") in ("quota", "timeout")):
+                        _reporter = True
                     _act = _action_ia(_v, _cia)
                     if _act in ("ping", "achat_et_ping"):
                         await channel.send(_msg_ia(_v, rent, x))
@@ -147,6 +149,8 @@ async def notify(channel, engine, x):
                         ids.add(str(x.get("id") or x.get("url") or ""))
             except Exception:
                 pass
+            if not _reporter:
+                marquer_notifiee(engine.root, x)
             return
         texte = notifier_si_confirmee(engine.root, rent, x, antispam=_SansLimite())
         marquer_notifiee(engine.root, x)
