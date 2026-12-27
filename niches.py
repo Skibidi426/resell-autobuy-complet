@@ -355,10 +355,10 @@ def analyse_iphone(d, cfg):
         item["motif"] = vendeur_motif
     elif ACCESSOIRE.search(clean(item["titre"])) or ACCESSOIRE.search(t):
         item["motif"] = "Accessoire hors cible"
-    elif modele and item["prix"] < PRIX_MIN_IPHONE.get(modele, 2500):
-        item["motif"] = "Prix trop bas pour un téléphone"
     elif HARD_IPHONE.search(t):
         item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
+    elif modele and item["prix"] < PRIX_MIN_IPHONE.get(modele, 2500):
+        item["motif"] = "Prix trop bas pour un téléphone"
     elif not modele:
         item["motif"] = "Modèle iPhone hors liste 11–15"
     else:
