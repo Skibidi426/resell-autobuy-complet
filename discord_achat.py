@@ -113,6 +113,18 @@ class Ping(discord.ui.View):
 async def notify(channel, engine, x):
     if not engine.valid(x):
         return
+    rent = (x or {}).get("rentabilite")
+    if isinstance(rent, dict):
+        from moteur_rentabilite import deja_notifiee, marquer_notifiee, message_discord
+        if deja_notifiee(engine.root, x):
+            return
+        if rent.get("statut") != "confirmee":
+            engine._revue_rentabilite = getattr(engine, "_revue_rentabilite", 0) + 1
+            marquer_notifiee(engine.root, x)
+            return
+        marquer_notifiee(engine.root, x)
+        x = dict(x)
+        x["description"] = message_discord(rent, x) + "\n" + str(x.get("description") or "")
     from antispam_discord import AntiSpam
     lim = getattr(engine, "_antispam", None)
     if lim is None:

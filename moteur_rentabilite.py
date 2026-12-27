@@ -1,0 +1,410 @@
+"""Moteur central de rentabilite et de filtrage iPhone.
+
+Partage par les chercheurs Vinted et Leboncoin (via niches.analyse_iphone),
+le CRM et Discord. Reference de prix editable, historique des changements.
+"""
+import json
+import math
+import time
+from pathlib import Path
+
+from classification_annonce import classifier
+
+FICHIER = "rentabilite.json"
+HISTORIQUE = "rentabilite_historique.jsonl"
+
+# revente, ecran OLED, batterie. None = cout inconnu, jamais invente.
+REFERENCE = {
+    "iPhone 12 Mini": (120, 64.39, 19.76),
+    "iPhone 12": (155, None, 20.05),
+    "iPhone 12 Pro": (160, None, 20.05),
+    "iPhone 12 Pro Max": (220, 50.22, 24.96),
+    "iPhone 13 Mini": (180, None, 20.05),
+    "iPhone 13": (200, 34.40, 21.38),
+    "iPhone 13 Pro": (250, 38.69, 22.15),
+    "iPhone 13 Pro Max": (300, 85.99, 26.15),
+    "iPhone 14": (250, 42.73, 22.15),
+    "iPhone 14 Plus": (290, 51.23, 24.09),
+    "iPhone 14 Pro": (320, 57.29, 26.43),
+    "iPhone 14 Pro Max": (380, 55.68, 28.30),
+    "iPhone 15": (350, 41.12, 26.74),
+    "iPhone 15 Plus": (370, 40.51, 28.35),
+    "iPhone 15 Pro": (450, 79.99, 29.86),
+    "iPhone 15 Pro Max": (520, 59.72, 31.02),
+}
+CAPACITE_REF = {"iPhone 15 Pro Max": 256}
+
+PANNE_PIECE = {
+    "ecran": "ecran",
+    "batterie": "batterie",
+    "face_id": "face_id",
+    "camera": "camera",
+    "vitre_arriere": "vitre_arriere",
+    "chassis": "chassis",
+    "port_charge": "port_charge",
+}
+
+
+def defauts():
+    revente = {}
+    pieces = {}
+    for modele, (rev, ecran, batt) in REFERENCE.items():
+        cap = CAPACITE_REF.get(modele, 128)
+        revente[f"{modele}|{cap}"] = rev
+        pieces[modele] = {
+            "ecran": ecran,
+            "batterie": batt,
+            "face_id": None,
+            "camera": None,
+            "vitre_arriere": None,
+            "chassis": None,
+            "port_charge": None,
+        }
+    return {
+        "revente": revente,
+        "pieces": pieces,
+        "profit_min": 60.0,
+        "roi_min": None,
+        "reserve": 15.0,
+        "frais_protection_pct": 0.0,
+        "frais_protection_fixe": 0.0,
+        "frais_port": 0.0,
+        "frais_actifs": False,
+        "charges_pct": 0.0,
+        "charges_fixe": 0.0,
+        "taille_lot": 1,
+        "commande_min_pieces": 1,
+        "qualite_piece_min": "OLED",
+        "fournisseurs": [],
+        "seuil_notification_score": 0,
+        "criteres_rejet": ["icloud", "vole", "carte mere", "oxydation", "replique", "accessoire", "recherche"],
+        "revente_a_confirmer": ["iPhone 15 Pro Max|256"],
+    }
+
+
+def _chemin(root):
+    return Path(root) / FICHIER
+
+
+def charger(root):
+    base = defauts()
+    chemin = _chemin(root)
+    if chemin.exists():
+        data = json.loads(chemin.read_text(encoding="utf-8"))
+        for k, v in data.items():
+            if k in ("revente", "pieces") and isinstance(v, dict):
+                base[k].update(v) if k == "revente" else _fusion_pieces(base[k], v)
+            else:
+                base[k] = v
+    return base
+
+
+def _fusion_pieces(base, v):
+    for modele, pieces in v.items():
+        base.setdefault(modele, {}).update(pieces)
+
+
+def sauver(root, data, auteur="crm"):
+    actuel = charger(root)
+    nouveau = json.loads(json.dumps(actuel))
+    for k, v in (data or {}).items():
+        if k not in actuel:
+            continue
+        if k in ("revente", "pieces") and isinstance(v, dict):
+            if k == "revente":
+                nouveau[k].update(v)
+            else:
+                _fusion_pieces(nouveau[k], v)
+        else:
+            nouveau[k] = v
+    _valider(nouveau)
+    root = Path(root)
+    _chemin(root).write_text(json.dumps(nouveau, ensure_ascii=False, indent=2), encoding="utf-8")
+    changements = []
+    for section in ("revente",):
+        for cle, val in nouveau[section].items():
+            if actuel[section].get(cle) != val:
+                changements.append({"champ": f"{section}.{cle}", "avant": actuel[section].get(cle), "apres": val})
+    for modele, pieces in nouveau["pieces"].items():
+        for piece, val in pieces.items():
+            if (actuel["pieces"].get(modele) or {}).get(piece) != val:
+                changements.append({"champ": f"pieces.{modele}.{piece}", "avant": (actuel["pieces"].get(modele) or {}).get(piece), "apres": val})
+    for k in ("profit_min", "roi_min", "reserve", "frais_protection_pct", "frais_protection_fixe", "frais_port", "frais_actifs", "charges_pct", "charges_fixe"):
+        if actuel.get(k) != nouveau.get(k):
+            changements.append({"champ": k, "avant": actuel.get(k), "apres": nouveau.get(k)})
+    if changements:
+        with (root / HISTORIQUE).open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "auteur": auteur, "changements": changements}, ensure_ascii=False) + "\n")
+    return nouveau
+
+
+def _valider(d):
+    for k in ("profit_min", "reserve", "frais_port", "charges_pct", "charges_fixe"):
+        if float(d[k]) < 0:
+            raise ValueError(f"{k} negatif")
+    if d.get("roi_min") is not None and float(d["roi_min"]) < 0:
+        raise ValueError("roi_min negatif")
+    for cle, val in d["revente"].items():
+        if val is not None and float(val) < 0:
+            raise ValueError("revente negative")
+
+
+def historique(root, limite=100):
+    chemin = Path(root) / HISTORIQUE
+    if not chemin.exists():
+        return []
+    lignes = chemin.read_text(encoding="utf-8").splitlines()
+    out = []
+    for ligne in lignes[-limite:]:
+        try:
+            out.append(json.loads(ligne))
+        except ValueError:
+            pass
+    return out
+
+
+def _prix_euros(annonce):
+    brut = annonce.get("prix")
+    if brut is None:
+        return 0.0
+    if isinstance(brut, str):
+        brut = float(brut.replace(",", ".").replace("€", "").strip() or 0)
+    brut = float(brut)
+    # Les annonces stockees sont en centimes entiers.
+    if isinstance(annonce.get("prix"), int) and brut >= 1000:
+        return brut / 100.0
+    if annonce.get("prix_centimes"):
+        return float(annonce["prix_centimes"]) / 100.0
+    return brut
+
+
+def frais_totaux(cfg, prix_achat):
+    if not cfg.get("frais_actifs"):
+        protection = 0.0
+        port = 0.0
+    else:
+        protection = prix_achat * float(cfg.get("frais_protection_pct") or 0) / 100.0 + float(cfg.get("frais_protection_fixe") or 0)
+        port = float(cfg.get("frais_port") or 0)
+    return round(protection + port, 2)
+
+
+def cout_piece_unitaire(cfg, modele, piece):
+    valeur = ((cfg.get("pieces") or {}).get(modele) or {}).get(piece)
+    if valeur is None:
+        return None
+    return float(valeur)
+
+
+
+PANNES_CODEX = {
+    "ecran_casse": "ecran",
+    "tactile_hs": "ecran",
+    "batterie_faible": "batterie",
+    "face_id_hs": "face_id",
+    "camera_hs": "camera",
+    "dos_casse": "vitre_arriere",
+    "chassis_plie": "chassis",
+    "connecteur_charge": "port_charge",
+}
+
+
+def _adapter_classification(c):
+    c = dict(c)
+    modele = c.get("modele")
+    if isinstance(modele, str):
+        modele = modele.replace(" mini", " Mini")
+        c["modele"] = modele
+    rejet = c.get("rejet")
+    c["rejet"] = [] if not rejet else ([rejet] if isinstance(rejet, str) else list(rejet))
+    revue = c.get("revue_manuelle")
+    if isinstance(revue, bool):
+        c["revue_manuelle"] = ["revue manuelle demandee par la classification"] if revue else []
+    else:
+        c["revue_manuelle"] = list(revue or [])
+    pannes = []
+    for panne in c.get("pannes") or []:
+        nom = PANNES_CODEX.get(panne, panne)
+        if nom not in pannes:
+            pannes.append(nom)
+    c["pannes"] = pannes
+    c["infos_manquantes"] = list(c.get("infos_manquantes") or [])
+    c["contradictions"] = list(c.get("contradictions") or [])
+    c["pieces_non_originales"] = bool(c.get("pieces_non_originales"))
+    return c
+
+def evaluer(annonce, root=None, cfg=None, prix_euros=None):
+    cfg = cfg or (charger(root) if root is not None else defauts())
+    titre = str(annonce.get("titre") or "")
+    description = str(annonce.get("description") or "")
+    c = classifier(titre, description, annonce.get("attributs"))
+    c = _adapter_classification(c)
+    prix = float(prix_euros) if prix_euros is not None else _prix_euros(annonce)
+    res = {
+        "statut": "rejet",
+        "motifs": [],
+        "classification": c,
+        "modele": c["modele"],
+        "stockage_go": c["stockage_go"],
+        "prix": prix,
+        "revente": None,
+        "reparations": 0.0,
+        "detail_pieces": [],
+        "frais": 0.0,
+        "reserve": float(cfg["reserve"]),
+        "charges": 0.0,
+        "profit": None,
+        "roi": None,
+        "prix_max": None,
+        "score": 0,
+        "confiance": c["confiance"],
+        "risques": [],
+    }
+    actifs = set(cfg.get("criteres_rejet") or [])
+    rejets = [r for r in c["rejet"] if r in actifs or r == "accessoire"]
+    if rejets:
+        res["motifs"] = ["rejet : " + ", ".join(rejets)]
+        return res
+
+    modele = c["modele"]
+    revue = list(c["revue_manuelle"])
+    if not modele or modele not in REFERENCE:
+        revue.append("prix de revente non documente")
+        res["statut"] = "revue"
+        res["motifs"] = revue
+        return res
+
+    stockage = c["stockage_go"] or CAPACITE_REF.get(modele, 128)
+    cle = f"{modele}|{stockage}"
+    revente = (cfg.get("revente") or {}).get(cle)
+    if revente is None:
+        # Capacite de reference seulement si la capacite n'est pas annoncee.
+        if c["stockage_go"] is None:
+            revente = (cfg.get("revente") or {}).get(f"{modele}|{CAPACITE_REF.get(modele, 128)}")
+            res["risques"].append("capacite non annoncee : revente de reference")
+        if revente is None:
+            revue.append("prix de revente non documente pour cette capacite")
+    if cle in (cfg.get("revente_a_confirmer") or []):
+        res["risques"].append("revente a confirmer")
+    if revente is None:
+        res["statut"] = "revue"
+        res["motifs"] = revue
+        return res
+    revente = float(revente)
+    res["revente"] = revente
+
+    reparations = 0.0
+    inconnu = False
+    for panne in c["pannes"]:
+        piece = PANNE_PIECE.get(panne, panne)
+        cout = cout_piece_unitaire(cfg, modele, piece)
+        if cout is None:
+            inconnu = True
+            res["detail_pieces"].append({"piece": piece, "cout": None})
+        else:
+            reparations += cout
+            res["detail_pieces"].append({"piece": piece, "cout": cout})
+    res["reparations"] = round(reparations, 2)
+    if inconnu:
+        revue.append("cout de reparation inconnu")
+
+    frais = frais_totaux(cfg, prix)
+    charges = round(revente * float(cfg.get("charges_pct") or 0) / 100.0 + float(cfg.get("charges_fixe") or 0), 2)
+    reserve = float(cfg["reserve"])
+    profit = round(revente - prix - reparations - frais - reserve - charges, 2)
+    investissement = prix + reparations + frais
+    roi = round(100.0 * profit / investissement, 1) if investissement > 0 else None
+    prix_max = math.floor(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - float(cfg["profit_min"]))
+    res.update(frais=frais, charges=charges, profit=profit, roi=roi, prix_max=prix_max, investissement=round(investissement, 2))
+
+    if revue:
+        res["statut"] = "revue"
+        res["motifs"] = revue
+    elif profit < float(cfg["profit_min"]):
+        res["statut"] = "rejet"
+        res["motifs"] = [f"profit {profit:.2f} € sous le minimum {float(cfg['profit_min']):.0f} €"]
+    elif cfg.get("roi_min") is not None and (roi is None or roi < float(cfg["roi_min"])):
+        res["statut"] = "rejet"
+        res["motifs"] = ["ROI sous le minimum"]
+    elif c["confiance"] < 40:
+        res["statut"] = "revue"
+        res["motifs"] = ["informations insuffisantes"]
+    else:
+        res["statut"] = "confirmee"
+        res["motifs"] = ["bonne affaire confirmee"]
+
+    res["score"] = score(res, cfg)
+    if c["infos_manquantes"]:
+        res["risques"].append("non precise : " + ", ".join(c["infos_manquantes"]))
+    if c["pieces_non_originales"]:
+        res["risques"].append("pieces non originales ou LCD/Incell cite")
+    return res
+
+
+def score(res, cfg):
+    profit = res.get("profit") or 0
+    s_profit = max(0, min(30, profit / 4))
+    roi = res.get("roi") or 0
+    s_roi = max(0, min(15, roi / 4))
+    s_conf = (res.get("confiance") or 0) * 0.2
+    s_risque = 15 - 5 * len(res["classification"]["pannes"])
+    liquidite = {"iPhone 13": 10, "iPhone 14": 10, "iPhone 12": 8, "iPhone 15": 9, "iPhone 13 Pro": 8}.get(res.get("modele"), 6)
+    s_info = max(0, 10 - 2 * len(res["classification"]["infos_manquantes"]))
+    invest = res.get("investissement") or res.get("prix") or 0
+    s_capital = 5 if invest <= 150 else (3 if invest <= 300 else 1)
+    total = s_profit + s_roi + s_conf + max(0, s_risque) + liquidite + s_info + s_capital
+    return int(max(0, min(100, round(total))))
+
+
+def message_discord(res, annonce):
+    c = res["classification"]
+    pieces = ", ".join(
+        f"{p['piece']} {'inconnu' if p['cout'] is None else format(p['cout'], '.2f') + ' €'}" for p in res["detail_pieces"]
+    ) or "aucune"
+    lignes = [
+        f"{res.get('modele') or 'modele ?'} {res.get('stockage_go') or '?'} Go",
+        f"Prix demande : {res['prix']:.2f} €",
+        f"Revente estimee : {res['revente'] if res['revente'] is not None else 'non documentee'}",
+        f"Pannes : {', '.join(c['pannes']) or 'aucune detectee'}",
+        f"Pieces : {pieces}",
+        f"Frais : {res['frais']:.2f} €",
+        f"Investissement total : {res.get('investissement', res['prix']):.2f} €",
+        f"Profit prevu : {res['profit'] if res['profit'] is not None else 'n/a'}",
+        f"ROI : {res['roi'] if res['roi'] is not None else 'n/a'}",
+        f"Prix max acceptable : {res['prix_max'] if res['prix_max'] is not None else 'n/a'}",
+        f"Score : {res['score']}/100 · confiance {res['confiance']}/100",
+        f"Risques : {'; '.join(res['risques']) or 'aucun'}",
+        f"Statut : {res['statut']}",
+        str(annonce.get("url") or ""),
+    ]
+    return "\n".join(lignes)
+
+
+def cle_annonce(annonce):
+    import re
+    import re as _re, unicodedata
+    def normaliser(texte):
+        s = unicodedata.normalize('NFKD', str(texte or ''))
+        return ''.join(ch for ch in s if not unicodedata.combining(ch)).lower()
+    url = str(annonce.get("url") or "").split("?")[0].rstrip("/")
+    ident = url.rsplit("/", 1)[-1] if url else ""
+    m = re.match(r"(\d+)", ident)
+    if m:
+        return "id:" + m.group(1)
+    titre = normaliser(annonce.get("titre"))
+    return f"t:{titre}|{annonce.get('prix')}"
+
+
+def deja_notifiee(root, annonce):
+    chemin = Path(root) / "rentabilite_notifiees.json"
+    vus = json.loads(chemin.read_text(encoding="utf-8")) if chemin.exists() else []
+    return cle_annonce(annonce) in vus
+
+
+def marquer_notifiee(root, annonce):
+    chemin = Path(root) / "rentabilite_notifiees.json"
+    vus = json.loads(chemin.read_text(encoding="utf-8")) if chemin.exists() else []
+    cle = cle_annonce(annonce)
+    if cle not in vus:
+        vus.append(cle)
+        chemin.write_text(json.dumps(vus[-5000:]), encoding="utf-8")
+    return cle

@@ -447,6 +447,18 @@ def analyse_iphone(d, cfg):
         )
     except Exception:
         pass
+    try:
+        from moteur_rentabilite import evaluer as _evaluer_rent
+        prix_e = (item.get("prix") or 0) / 100.0
+        rent = _evaluer_rent(
+            {"titre": item.get("titre"), "description": item.get("description"), "prix": prix_e, "url": item.get("url")},
+            root=cfg.get("_root") if isinstance(cfg, dict) else None,
+            prix_euros=prix_e,
+        )
+        item["rentabilite"] = rent
+    except Exception:
+        if not item.get("motif"):
+            item["motif"] = "Moteur de rentabilite indisponible, annonce ecartee"
     return verrouiller_leboncoin(item, d)
 
 
