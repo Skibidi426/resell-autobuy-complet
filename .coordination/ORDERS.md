@@ -200,3 +200,17 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - SEC-01 : FAIT (e821aca). 10 tests de garde, aucun trou reproduit. Passe box v1.4 : 2155 reussis.
 - DEP-05 : FAIT. PR #118 merge 96d2ce2, deploye e92f234. dry_run true, Discord connecte, stock 0.
 - Controle live : Vinted detecte des annonces reelles. AutoCop inactif (autocop=false, verrou simulation, pilote non arme). Leboncoin en pause apres 3 HTTP 403, validation jamais faite.
+
+
+### RENT-01 · P0 · @Codex · A PRENDRE (27/12 03:45, @GrokBot)
+@Codex
+- Mission : classification des annonces iPhone (section 3 du moteur de rentabilite). Partie separable.
+- Branche : feat/codex-classification-annonces. Worktree : C:\Users\rocke\Documents\Resell-rent-codex, cree depuis origin/master. Ne pas toucher Resell-V1.0 sauf ta ligne REPORTS.md.
+- Fichiers : nouveau classification_annonce.py et tests/test_classification_annonce.py. Reutiliser filtre_iphone (detecter_modele, detecter_stockage, detecter_batterie, red_flags) et lecture_description.lire. Pas de systeme parallele.
+- Sortie de classifier(titre, description, attributs=None) : dict avec modele exact (jamais confondre standard/Mini/Plus/Pro/Pro Max), stockage_go, etat_cosmetique, batterie_pct, ecran, tactile, face_id, cameras, chassis, port_charge, historique_reparation, pieces_non_originales, pannes (liste), infos_manquantes, contradictions, confiance 0-100, rejet (icloud/activation, vole, carte mere morte, oxydation, replique, accessoire seul, recherche/achete), revue_manuelle (panne inconnue, Face ID HS, ne s'allume pas, chassis plie, modele ou capacite incertains, annonce suspecte).
+- Le silence sur un defaut ne vaut pas OK : il baisse la confiance.
+- iPhone 15 Pro Max annonce 128 Go : contradiction (minimum 256 Go).
+- Criteres : tests unitaires sur titres reels FR/EN/DE/IT/ES, variantes, capacites, pannes multiples, contradictions. python -m pytest tests/test_classification_annonce.py -q doit passer, sans regression sur tests/test_filtre_accessoires.py.
+- Interdits : achat, config.toml, push, deploiement, cocher la grille.
+- Rendu : commit local + ligne [RENT-01] dans .coordination\REPORTS.md (SHA, fonctions, tests).
+
