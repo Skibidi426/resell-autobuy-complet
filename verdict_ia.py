@@ -1,10 +1,11 @@
-"""Verdict IA Claude pour les candidats iPhone. Ne declenche rien tout seul."""
+"""Verdict IA Grok (xAI CLI) pour les candidats iPhone. Ne declenche rien tout seul."""
 from __future__ import annotations
 
 import json
 import unicodedata
 import re
 import sqlite3
+import shutil
 import subprocess
 import time
 from contextlib import closing
@@ -100,7 +101,7 @@ def est_candidat(rent, cfg=None, annonce=None):
     if float(profit) < float(cfg["seuil_ia"]):
         return False
     motifs = " ".join(str(m) for m in (rent.get("motifs") or []))
-    if "annonce suspecte" in motifs:
+    if rent.get("suspect") or "annonce suspecte" in motifs:
         return False
     if ("modele" in rent and not rent.get("modele")) or ("stockage_go" in rent and rent.get("stockage_go") in (None, "", 0)):
         return False
@@ -204,22 +205,55 @@ def _quota(texte):
     return any(s in t for s in ("usage limit", "5-hour limit", "hit your", "quota", "rate limit", "limit reached", "exhausted", "429", "too many requests", "out of extra usage"))
 
 
-def appeler_claude(prompt_txt, timeout):
-    exe = Path.home() / ".local" / "bin" / "claude.exe"
-    cmd = [str(exe), "-p", "--safe-mode", "--tools", "", "--output-format", "text", "--no-session-persistence"]
+def _chemin_grok():
+    trouve = shutil.which("grok")
+    if trouve:
+        return Path(trouve)
+    for nom in ("grok.exe", "grok"):
+        candidat = Path.home() / ".grok" / "bin" / nom
+        if candidat.exists():
+            return candidat
+    return Path.home() / ".grok" / "bin" / "grok.exe"
+
+
+def _non_connecte(texte):
+    t = (texte or "").lower()
+    return any(s in t for s in ("not signed in", "not logged in", "grok login", "xai_api_key", "unauthorized", "authentication"))
+
+
+def appeler_grok(prompt_txt, timeout):
+    exe = _chemin_grok()
+    cmd = [
+        str(exe),
+        "-p",
+        prompt_txt,
+        "--output-format",
+        "plain",
+        "--no-memory",
+        "--no-subagents",
+        "--disable-web-search",
+        "--max-turns",
+        "1",
+    ]
     try:
-        p = subprocess.run(cmd, input=prompt_txt, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"erreur": "timeout"}
     except OSError as exc:
-        return {"erreur": f"claude indisponible: {exc}"}
+        return {"erreur": f"grok indisponible: {exc}"}
     sortie = (p.stdout or "") + "\n" + (p.stderr or "")
+    if _non_connecte(sortie):
+        return {"erreur": "grok non connecte"}
     if _quota(sortie):
         return {"erreur": "quota"}
     parsed = parser(p.stdout or "")
     if not parsed:
         return {"erreur": "reponse illisible"}
     return parsed
+
+
+# Alias de compatibilité pour les tests existants.
+appeler_claude = appeler_grok
 
 
 def evaluer_candidat(root, annonce, rent, appel=None):
@@ -235,7 +269,8 @@ def evaluer_candidat(root, annonce, rent, appel=None):
     res = appel(prompt(annonce, rent), cfg["timeout_ia"])
     if res.get("erreur") == "quota":
         marquer_quota(root)
-    if res.get("erreur") in ("quota", "timeout") or str(res.get("erreur") or "").startswith("claude indisponible"):
+    err = str(res.get("erreur") or "")
+    if err in ("quota", "timeout", "grok non connecte") or err.startswith(("grok indisponible", "claude indisponible")):
         return res
     ecrire_cache(root, annonce, res)
     return res

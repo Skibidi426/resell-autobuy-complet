@@ -451,7 +451,14 @@ def requetes_catalogue(cfg):
         if actives != ["ddr5"]:
             for nom in actives:
                 if nom == "iphone":
-                    iphone_qs.extend(requetes_niche(nom))
+                    try:
+                        from moteur_rentabilite import charger as _charger_rent, RECHERCHES_IPHONE_DEFAUT
+                        _root = (cfg or {}).get("_root") or (cfg or {}).get("root")
+                        _rcfg = _charger_rent(_root) if _root else {"recherches_iphone": RECHERCHES_IPHONE_DEFAUT}
+                        _reqs = [str(r.get("requete") or "").strip() for r in (_rcfg.get("recherches_iphone") or []) if isinstance(r, dict) and str(r.get("requete") or "").strip()]
+                        iphone_qs.extend(_reqs or requetes_niche(nom))
+                    except Exception:
+                        iphone_qs.extend(requetes_niche(nom))
                 else:
                     extras.extend(requetes_niche(nom))
     except Exception:
@@ -462,13 +469,13 @@ def requetes_catalogue(cfg):
         i_idx = 0
         d_idx = 0
         ddr_base = list(propres)
-        while len(fusion) < 12 and (i_idx < len(iphone_qs) or d_idx < len(ddr_base)):
+        while len(fusion) < 16 and (i_idx < len(iphone_qs) or d_idx < len(ddr_base)):
             if i_idx < len(iphone_qs):
                 q = str(iphone_qs[i_idx]).strip()
                 i_idx += 1
                 if q and q not in fusion:
                     fusion.append(q)
-            if len(fusion) < 12 and d_idx < len(ddr_base):
+            if len(fusion) < 16 and d_idx < len(ddr_base):
                 q = str(ddr_base[d_idx]).strip()
                 d_idx += 1
                 if q and q not in fusion:
@@ -478,7 +485,7 @@ def requetes_catalogue(cfg):
         texte = str(q).strip()
         if texte and texte not in propres:
             propres.append(texte)
-    return propres[:12]
+    return propres[:16]
 
 
 def prochaine_requete(cfg):
@@ -488,18 +495,36 @@ def prochaine_requete(cfg):
     return qs[i]
 
 
+def _bornes_recherche_iphone(cfg, texte):
+    """Renvoie (prix_min, prix_max) spécifiques à la requête iPhone depuis rentabilite.json."""
+    try:
+        from moteur_rentabilite import charger as _charger_rent, RECHERCHES_IPHONE_DEFAUT
+        _root = (cfg or {}).get("_root") or (cfg or {}).get("root")
+        _rcfg = _charger_rent(_root) if _root else {"recherches_iphone": RECHERCHES_IPHONE_DEFAUT}
+        cible = texte.strip().lower()
+        for r in (_rcfg.get("recherches_iphone") or []):
+            if isinstance(r, dict) and str(r.get("requete") or "").strip().lower() == cible:
+                return float(r.get("prix_min", 40) or 40), float(r.get("prix_max", 0) or 0)
+    except Exception:
+        pass
+    return float((cfg or {}).get("prix_min_iphone_recherche", 40) or 40), 0.0
+
+
 def url_recherche(cfg, query=None):
     prix_max = plafond_recherche_centimes(cfg) / 100
     texte = str(query or requetes_catalogue(cfg)[0]).strip()
+    prix_min = 0.0
+    if "iphone" in texte.lower():
+        prix_min, max_modele = _bornes_recherche_iphone(cfg, texte)
+        if max_modele > 0:
+            prix_max = min(prix_max, max_modele) if prix_max > 0 else max_modele
     params = {
         "search_text": texte,
         "order": "newest_first",
         "price_to": f"{prix_max:.2f}",
     }
-    if "iphone" in texte.lower():
-        prix_min = float((cfg or {}).get("prix_min_iphone_recherche", 40) or 40)
-        if prix_min > 0 and prix_max >= prix_min:
-            params["price_from"] = f"{prix_min:.2f}"
+    if prix_min > 0 and prix_max >= prix_min:
+        params["price_from"] = f"{prix_min:.2f}"
     return f"{VINTED}/catalog?" + urlencode(params)
 
 
