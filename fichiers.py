@@ -68,7 +68,14 @@ def preparer_schema(db, objets, colonnes=None):
 
     if not manquants():
         return
-    db.execute("BEGIN IMMEDIATE")
+    for essai in range(6):
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            break
+        except Exception as exc:
+            if "locked" not in str(exc).lower() or essai == 5:
+                raise
+            time.sleep(0.4 * (essai + 1))
     # Relu sous verrou : une autre ouverture a pu tout créer entre-temps.
     for ordre in manquants():
         db.execute(ordre)

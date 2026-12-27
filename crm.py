@@ -139,8 +139,10 @@ COLONNES = dict(
 def database(root, timeout=5):
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
-    with closing(sqlite3.connect(root / "crm.sqlite", timeout=timeout)) as db, db:
+    with closing(sqlite3.connect(root / "crm.sqlite", timeout=max(timeout, 15))) as db, db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=15000")
+        db.execute("PRAGMA journal_mode=WAL")
         preparer_schema(db, {**SCHEMA, **INDEX}, COLONNES)
         yield db
 

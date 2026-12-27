@@ -59,7 +59,7 @@ _ACCESSOIRE_IA = re.compile(
     r"halter|hoesje|protector|protectores|verpackung|originalkarton|karton|wallet|kartenhalter|"
     r"power ?bank|batterie|batteria|chargeur|cargador|caricatore|cavo|cabo|cable|coque|case|cover|"
     r"hulle|funda|verre|tempered|vitre|film|support|magsafe|connecteur|sacs?|pochettes?|smartwatch|"
-    r"ecouteur|ecran|screen|dos blanc|pour iphone|for iphone|fur iphone",
+    r"ecouteur|ecran|screen|dos blanc|pour iphone|for iphone|fur iphone|^(?:boite)\b|\bboite\b.*\bvide\b",
     re.I,
 )
 
@@ -98,6 +98,11 @@ def est_candidat(rent, cfg=None, annonce=None):
     if profit is None:
         return False
     if float(profit) < float(cfg["seuil_ia"]):
+        return False
+    motifs = " ".join(str(m) for m in (rent.get("motifs") or []))
+    if "annonce suspecte" in motifs:
+        return False
+    if ("modele" in rent and not rent.get("modele")) or ("stockage_go" in rent and rent.get("stockage_go") in (None, "", 0)):
         return False
     return _telephone(annonce, rent)
 
