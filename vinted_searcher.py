@@ -67,9 +67,22 @@ RE_AVIS = re.compile(Q_JSON + r"feedback_count" + Q_JSON + r":(\d+)")
 RE_NOTE = re.compile(Q_JSON + r"feedback_reputation" + Q_JSON + r":([\d.]+)")
 RE_NOM = re.compile(Q_JSON + r"login" + Q_JSON + r":" + Q_JSON + r"([^\"\\]{1,60})" + Q_JSON)
 RE_LOGIN_HTML = re.compile(
-    r'data-testid="[^"]*(?:username|login|profile)[^"]*"[^>]*>([^<]{1,60})',
+    r'data-testid="[^"]*(?:username|owner-name|seller-name)[^"]*"[^>]*>([^<]{1,60})',
     re.I,
 )
+RE_VENDEUR_UI = re.compile(
+    r"(?:s'inscrire|se connecter|inscription|connexion|sign up|log in|sign in|register|accedi|registrati|anmelden|einloggen|\|)",
+    re.I,
+)
+
+
+def _vendeur_valide(nom):
+    texte = html.unescape(str(nom or "")).strip()
+    if len(texte) < 2 or len(texte) > 60:
+        return ""
+    if RE_VENDEUR_UI.search(texte):
+        return ""
+    return texte
 
 EXTRAIRE_CATALOGUE = r"""() => {
   const vus = new Set();
@@ -248,12 +261,33 @@ LIRE_FICHE = r"""() => {
   const html = document.documentElement ? document.documentElement.innerHTML : '';
   const avisM = html.match(/feedback_count\\?":(\d+)/) || html.match(/"feedback_count"\s*:\s*(\d+)/);
   const noteM = html.match(/feedback_reputation\\?":([\d.]+)/) || html.match(/"feedback_reputation"\s*:\s*([\d.]+)/);
+  const vendeurOk = (v) => {
+    const s = String(v || '').trim();
+    if (s.length < 2 || s.length > 60) return '';
+    if (/(?:s'inscrire|se connecter|inscription|connexion|sign up|log in|sign in|register|accedi|registrati|anmelden|einloggen|\|)/i.test(s)) return '';
+    return s;
+  };
   let vendeur = '';
-  const nomM = html.match(/"(?:login|username)"\s*:\s*"([^"]{1,60})"/);
-  if (nomM) vendeur = nomM[1];
+  const membre = document.querySelector('[data-testid*="owner"] a[href*="/member/"], a[href*="/member/"]');
+  if (membre) {
+    vendeur = vendeurOk(membre.innerText);
+    if (!vendeur) {
+      const mHref = String(membre.getAttribute('href') || '').match(/\/member\/\d+-([^/?#]+)/);
+      if (mHref) vendeur = vendeurOk(decodeURIComponent(mHref[1]).replace(/-/g, ' '));
+    }
+  }
   if (!vendeur) {
-    const el = document.querySelector('[data-testid*="username"], [data-testid*="owner"] a, a[href*="/member/"]');
-    vendeur = (el && (el.innerText || el.getAttribute('href') || '')).trim().split('/').pop() || '';
+    const el = document.querySelector('[data-testid*="username"], [data-testid*="owner-name"], [data-testid*="seller-name"]');
+    if (el) vendeur = vendeurOk(el.innerText);
+  }
+  if (!vendeur && avisM && avisM.index != null) {
+    const zone = html.slice(Math.max(0, avisM.index - 400), avisM.index + 600);
+    const nomM = zone.match(/\\?"(?:login|username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/);
+    if (nomM) vendeur = vendeurOk(nomM[1]);
+  }
+  if (!vendeur) {
+    const userM = html.match(/\\?"user\\?"\s*:\s*\{[^{}]{0,400}\\?"login\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/);
+    if (userM) vendeur = vendeurOk(userM[1]);
   }
   let note = null;
   if (noteM) {
@@ -462,6 +496,10 @@ def url_recherche(cfg, query=None):
         "order": "newest_first",
         "price_to": f"{prix_max:.2f}",
     }
+    if "iphone" in texte.lower():
+        prix_min = float((cfg or {}).get("prix_min_iphone_recherche", 40) or 40)
+        if prix_min > 0 and prix_max >= prix_min:
+            params["price_from"] = f"{prix_min:.2f}"
     return f"{VINTED}/catalog?" + urlencode(params)
 
 
@@ -946,17 +984,23 @@ def extraire_vendeur_html(page_html):
         if n:
             brut = float(n.group(1))
             out["note_vendeur"] = round(brut * 5, 1) if brut <= 1 else brut
-        nom = RE_NOM.search(page, max(0, m.start() - 400), m.end() + 600) or RE_NOM.search(bloc)
-        if nom:
-            out["vendeur"] = html.unescape(nom.group(1)).strip()
-    if not out.get("vendeur"):
-        login = RE_LOGIN_HTML.search(page)
-        if login:
-            out["vendeur"] = html.unescape(login.group(1)).strip()
+        for nom in RE_NOM.finditer(page, max(0, m.start() - 400), m.end() + 600):
+            v = _vendeur_valide(nom.group(1))
+            if v:
+                out["vendeur"] = v
+                break
     if not out.get("vendeur"):
         membre = re.search(r'href="/member/\d+-([^"?#]+)"', page)
         if membre:
-            out["vendeur"] = html.unescape(membre.group(1)).replace("-", " ").strip()
+            v = _vendeur_valide(membre.group(1).replace("-", " "))
+            if v:
+                out["vendeur"] = v
+    if not out.get("vendeur"):
+        login = RE_LOGIN_HTML.search(page)
+        if login:
+            v = _vendeur_valide(login.group(1))
+            if v:
+                out["vendeur"] = v
     return out
 
 
@@ -975,7 +1019,7 @@ def fiche_vers_json(url, fiche):
         "disponible": bool(fiche.get("disponible", True)),
         "prix": f"{cents(prix) // 100}.{cents(prix) % 100:02d}",
     }
-    vendeur = (
+    vendeur = _vendeur_valide(
         fiche.get("vendeur")
         or fiche.get("vendeur_login")
         or fiche.get("seller")
@@ -1098,7 +1142,13 @@ def doit_revoir(root, ident, prix_catalogue=None):
 def catalogue_junk(titre, texte=""):
     """Préfiltre catalogue : junk évident, sans ouvrir la fiche."""
     blob = clean(f"{titre or ''} {texte or ''}")
-    return bool(blob and RE_JUNK_CATALOGUE.search(blob))
+    if not blob:
+        return False
+    if "iphone" in blob or "funda" in blob or "capa" in blob or "supporto" in blob or "handyhulle" in blob:
+        from analyse_claude import pas_un_telephone
+
+        return pas_un_telephone(str(titre or ""), str(texte or ""))
+    return bool(RE_JUNK_CATALOGUE.search(blob))
 
 
 def intervalle_effectif(cfg, maintenant=None, jitter=True):
