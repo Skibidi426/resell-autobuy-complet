@@ -357,6 +357,8 @@ class Handler(BaseHTTPRequestHandler):
                     rows = None
                 else:
                     rows = history(s.root, before, s.cfg)
+                    from moteur_rentabilite import annoter_affichage
+                    rows = annoter_affichage(rows, s.root)
                     for row in rows:
                         row.pop("description", None)
                 return self.reply(

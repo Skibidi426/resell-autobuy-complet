@@ -114,6 +114,9 @@ async def notify(channel, engine, x):
     if not engine.valid(x):
         return
     rent = (x or {}).get("rentabilite")
+    from moteur_rentabilite import est_iphone, statut_annonce
+    if not isinstance(rent, dict) and est_iphone(x or {}):
+        rent = statut_annonce(x, engine.root)
     if isinstance(rent, dict):
         from moteur_rentabilite import deja_notifiee, marquer_notifiee, message_discord
         if deja_notifiee(engine.root, x):

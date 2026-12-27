@@ -408,3 +408,48 @@ def marquer_notifiee(root, annonce):
         vus.append(cle)
         chemin.write_text(json.dumps(vus[-5000:]), encoding="utf-8")
     return cle
+
+
+def statut_annonce(item, root=None):
+    """Statut rentabilite d'une annonce iPhone, recalcule si absent."""
+    rent = item.get("rentabilite")
+    if isinstance(rent, dict) and rent.get("statut"):
+        return rent
+    prix = item.get("prix")
+    try:
+        prix_e = float(prix) / 100.0 if isinstance(prix, int) else float(str(prix or 0).replace(",", "."))
+    except ValueError:
+        prix_e = 0.0
+    try:
+        return evaluer(
+            {"titre": item.get("titre"), "description": item.get("description") or item.get("titre"), "url": item.get("url"), "prix": prix_e},
+            root=root,
+            prix_euros=prix_e,
+        )
+    except Exception:
+        return {"statut": "revue", "motifs": ["moteur indisponible"]}
+
+
+def est_iphone(item):
+    return str(item.get("niche") or "").lower() == "iphone" or "iphone" in str(item.get("titre") or "").lower()
+
+
+def annoter_affichage(rows, root=None):
+    """Copie d'affichage : un iPhone non confirme sort du flux principal.
+
+    Ne modifie pas l'evenement stocke, donc la simulation d'achat reste possible.
+    """
+    sortie = []
+    for row in rows or []:
+        if not isinstance(row, dict) or not est_iphone(row):
+            sortie.append(row)
+            continue
+        rent = statut_annonce(row, root)
+        copie = dict(row)
+        copie["rentabilite"] = rent
+        copie["statut_rentabilite"] = rent.get("statut")
+        if rent.get("statut") != "confirmee" and not str(copie.get("motif") or "").strip():
+            prefixe = "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : "
+            copie["motif"] = prefixe + "; ".join(rent.get("motifs") or [])
+        sortie.append(copie)
+    return sortie

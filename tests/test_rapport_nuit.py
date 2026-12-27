@@ -125,7 +125,8 @@ class BilanGeneration(unittest.TestCase):
             dict(base, titre="à perte", prix="300", prix_revente="250"),
             dict(base, titre="bonne", prix="150", prix_revente="250"),
         ])
-        self.assertEqual([x["titre"] for x in top], ["bonne"])
+        # Precision : un titre sans modele iPhone n'est pas une affaire confirmee.
+        self.assertEqual([x["titre"] for x in top], [])
 
     def test_scans_ddr5_iphone_vitesse_et_top(self):
         ingest(self.root, DDR5, self.cfg)
@@ -178,11 +179,11 @@ class BilanGeneration(unittest.TestCase):
 
     def test_annonces_db_lue_si_presente(self):
         item = dict(
-            titre="iPhone 12 64 Go",
+            titre="iPhone 13 128 Go ecran casse",
             url="https://www.vinted.fr/items/db",
             prix=8000,
             niche="iphone",
-            modele="iPhone 12",
+            modele="iPhone 13",
             revente_estimee_cts=22000,
             marge_cts=9000,
             motif="",
@@ -287,9 +288,9 @@ class BilanGeneration(unittest.TestCase):
         self.assertEqual(_prix_euros("320"), 320.0)
         self.assertEqual(_prix_euros("280 €"), 280.0)
         item = dict(
-            titre="iPhone 14 Pro 256 Go",
+            titre="iPhone 13 128 Go ecran casse",
             url="https://www.vinted.fr/items/iphone-249",
-            prix=249.0,
+            prix=80.0,
             niche="iphone",
             modele="iPhone 14 Pro",
             revente_estimee_cts=52000,
@@ -298,12 +299,12 @@ class BilanGeneration(unittest.TestCase):
         _inserer_event(self.root, item, self.maintenant, ms=18)
         bilan = generer_bilan(heures=12, root=self.root, cfg=self.cfg, maintenant=self.maintenant)
         self.assertTrue(bilan["meilleures_affaires"])
-        self.assertEqual(bilan["meilleures_affaires"][0]["prix_euros"], 249.0)
-        item_str = dict(item, url="https://www.vinted.fr/items/iphone-320", prix="320", titre="iPhone 13 128 Go")
+        self.assertEqual(bilan["meilleures_affaires"][0]["prix_euros"], 80.0)
+        item_str = dict(item, url="https://www.vinted.fr/items/iphone-320", prix="80", titre="iPhone 13 128 Go ecran casse bis")
         _inserer_event(self.root, item_str, self.maintenant, ms=16)
         bilan2 = generer_bilan(heures=12, root=self.root, cfg=self.cfg, maintenant=self.maintenant)
         prix = {a["titre"]: a["prix_euros"] for a in bilan2["meilleures_affaires"]}
-        self.assertEqual(prix.get("iPhone 13 128 Go"), 320.0)
+        self.assertEqual(prix.get("iPhone 13 128 Go ecran casse bis"), 80.0)
 
 
 class EmbedEtCommande(unittest.TestCase):
