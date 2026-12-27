@@ -780,12 +780,13 @@ _PANNE_MAP = {
 }
 
 
-def analyser_annonce_claude(titre: str, description: str = "") -> dict:
+def analyser_annonce_claude(titre: str, description: str = "", seuil_batterie: int = 82) -> dict:
     """Analyse multilingue unifiée (FR/EN/IT/ES/DE/NL/PT/PL) pour classification_annonce."""
     titre = str(titre or "")
     description = str(description or "")
     texte = f"{titre} ; {description}" if description else titre
-    diag = diagnostiquer(texte, seuil_batterie=80, filet=False)
+    t_norm = normaliser(texte)
+    diag = diagnostiquer(texte, seuil_batterie=int(seuil_batterie), filet=False)
 
     rejet = None
     if annonce_achat(titre, description):
@@ -800,7 +801,10 @@ def analyser_annonce_claude(titre: str, description: str = "") -> dict:
             rejet = "activation"
         else:
             rejet = "icloud"
+    elif diag.arnaques or faux_prix(texte):
+        rejet = "arnaque"
     else:
+        # Rejets directs voulus par Walid (pas de revue manuelle)
         for r in diag.risques:
             rl = r.lower()
             if "carte m" in rl:
@@ -812,6 +816,26 @@ def analyser_annonce_claude(titre: str, description: str = "") -> dict:
             if "contrefa" in rl or "clone" in rl or "faux" in rl:
                 rejet = "clone"
                 break
+            if "face id" in rl:
+                rejet = "face_id"
+                break
+            if "allume pas" in rl:
+                rejet = "ne_demarre_plus"
+                break
+            if "opérateur" in rl or "operateur" in rl:
+                rejet = "operateur"
+                break
+            if "pour pièces" in rl or "pour pieces" in rl:
+                rejet = "pour_pieces"
+                break
+            if "ne fonctionne pas" in rl or "panne non précisée" in rl:
+                rejet = "ne_fonctionne_pas"
+                break
+        if rejet is None and re.search(
+            r"\b(?:pour pi[èe]ces?|for parts|per pezzi|para piezas|als ersatzteil|voor onderdelen|para pe[çc]as)\b",
+            t_norm,
+        ):
+            rejet = "pour_pieces"
 
     pannes = set()
     for cle, _lib in diag.reparations:
@@ -826,10 +850,10 @@ def analyser_annonce_claude(titre: str, description: str = "") -> dict:
             pannes.add("face_id_hs")
         elif "allume pas" in rl:
             pannes.add("ne_demarre_plus")
-        elif "touch id" in rl or "opérateur" in rl or "redémarre" in rl or "pièces manquantes" in rl or "non précisée" in rl:
+        elif "touch id" in rl or "redémarre" in rl or "pièces manquantes" in rl:
             pannes.add("autre_panne")
             revue_signaux.append(r)
-        elif "pas testé" in rl or "pour pièces" in rl:
+        elif "pas testé" in rl:
             revue_signaux.append(r)
 
     suspect = bool(diag.arnaques or faux_prix(texte))

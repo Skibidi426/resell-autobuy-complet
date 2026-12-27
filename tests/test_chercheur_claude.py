@@ -54,10 +54,11 @@ def test_vrai_iphone_avec_capas_ou_coque_garde():
     got2 = _item(
         "iPhone 13 Apple rouge",
         "iPhone 13 128 Go toujours protégé par une coque et un verre trempé, batterie 90%",
-        "119.00",
+        "125.00",
     )
     assert got2["motif"] != "Accessoire hors cible", got2["motif"]
     assert got2["rentabilite"]["statut"] == "confirmee", got2["rentabilite"]
+    assert got2["rentabilite"]["pepite"] is True
 
 
 def test_journal_crm_utilise_statut_moteur_rentabilite():
@@ -139,3 +140,95 @@ def test_vinted_searcher_iphone_price_from_et_catalogue_junk():
     assert catalogue_junk("Fundas 14 pro Max")
     assert not catalogue_junk("iPhone 13 128 Go écran cassé")
     assert not catalogue_junk("iPhone 13 + 2 capas + 2 películas")
+
+
+def test_perimetre_12_a_14_pro_max_seul():
+    for hors in ("iPhone 11 128 Go", "iPhone 15 128 Go", "iPhone 15 Pro Max 256 Go", "iPhone 16 128 Go"):
+        r = moteur_rentabilite.evaluer({"titre": hors, "description": "Très bon état, batterie 90%", "prix": 150}, prix_euros=150)
+        assert r["statut"] == "rejet", (hors, r)
+    for suivi in ("iPhone 12 128 Go", "iPhone 13 128 Go", "iPhone 14 Pro Max 128 Go"):
+        r = moteur_rentabilite.evaluer({"titre": suivi, "description": "Très bon état, batterie 90%", "prix": 100}, prix_euros=100)
+        assert "hors perimetre" not in " ".join(r.get("motifs") or [])
+
+
+def test_batterie_seuil_82_pourcent():
+    c81 = classifier("iPhone 13 128 Go", "Bon état, batterie 81%")
+    assert "batterie_faible" in c81["pannes"]
+    c82 = classifier("iPhone 13 128 Go", "Bon état, batterie 82%")
+    assert "batterie_faible" not in c82["pannes"]
+
+
+def test_suspect_sous_60_pct_sans_defaut_et_non_suspect_avec_defaut():
+    # iPhone 13 revente 200 € -> 60% = 120 €. Sans défaut à 115 € -> suspect (revue, jamais confirmee)
+    r_susp = moteur_rentabilite.evaluer(
+        {"titre": "iPhone 13 128 Go", "description": "Parfait état, batterie 92%", "prix": 115},
+        prix_euros=115,
+    )
+    assert r_susp["suspect"] is True
+    assert r_susp["statut"] == "revue"
+
+    # Avec défaut annoncé (écran cassé) à 80 € -> PAS suspect, confirmee et pépite (profit 80.60 € >= 70 €)
+    r_def = moteur_rentabilite.evaluer(
+        {"titre": "iPhone 13 128 Go écran cassé", "description": "Écran cassé, le reste OK, batterie 88%", "prix": 80},
+        prix_euros=80,
+    )
+    assert r_def["suspect"] is False
+    assert r_def["statut"] == "confirmee"
+    assert r_def["pepite"] is True
+
+
+def test_recherches_par_modele_plafonds_et_price_from_40():
+    u12 = url_recherche(dict(plafond_euros=500), query="iphone 12")
+    assert "price_to=200.00" in u12 and "price_from=40.00" in u12 and "order=newest_first" in u12
+    u13 = url_recherche(dict(plafond_euros=500), query="iphone 13")
+    assert "price_to=280.00" in u13 and "price_from=40.00" in u13
+    uec = url_recherche(dict(plafond_euros=500), query="iphone écran cassé")
+    assert "price_to=250.00" in uec and "price_from=40.00" in uec
+
+
+def test_reglages_editables_crm_roundtrip(tmp_path):
+    maj = moteur_rentabilite.sauver(
+        tmp_path,
+        {
+            "profit_min": 45.0,
+            "seuil_pepite": 75.0,
+            "seuil_batterie_pct": 85,
+            "fraction_prix_suspect": 0.55,
+            "frais_port": 6.0,
+            "modeles_suivis": ["iPhone 13", "iPhone 14"],
+        },
+    )
+    relu = moteur_rentabilite.charger(tmp_path)
+    assert relu["profit_min"] == 45.0
+    assert relu["seuil_pepite"] == 75.0
+    assert relu["seuil_batterie_pct"] == 85
+    assert relu["fraction_prix_suspect"] == 0.55
+    assert relu["frais_port"] == 6.0
+    assert relu["modeles_suivis"] == ["iPhone 13", "iPhone 14"]
+
+
+def test_verdict_ia_grok_cli_et_prompt_sans_autocop(monkeypatch, tmp_path):
+    import subprocess
+    import verdict_ia
+
+    # Le prompt ne doit jamais révéler que le verdict déclenche un achat automatique.
+    p = verdict_ia.prompt({"titre": "iPhone 13 128 Go", "description": "OK"}, {"prix": 125, "modele": "iPhone 13", "stockage_go": 128, "revente": 200, "profit": 70})
+    assert "autocop" not in p.lower() and "achat automatique" not in p.lower() and "autobuy" not in p.lower()
+
+    # Mock CLI non connecté -> fail-closed, pas en cache, aucune action
+    class FakeProc:
+        def __init__(self, stdout="", stderr="", returncode=0):
+            self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
+
+    monkeypatch.setattr(verdict_ia, "_chemin_grok", lambda: tmp_path / "grok.exe")
+    (tmp_path / "grok.exe").write_text("", encoding="utf-8")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: FakeProc(stderr="Error: Not signed in. Run grok login", returncode=1))
+    res_nc = verdict_ia.appeler_grok("test", 10)
+    assert res_nc["erreur"] == "grok non connecte"
+    assert verdict_ia.action(res_nc, verdict_ia.defauts()) == "aucune"
+
+    # Mock CLI retourne pépite 100% -> achat_et_ping
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: FakeProc(stdout='{"grade":"pépite 100%","justification":"Prix très bas et état clair"}'))
+    res_ok = verdict_ia.appeler_grok("test", 10)
+    assert res_ok["grade"] == "pépite 100%"
+    assert verdict_ia.action(res_ok, verdict_ia.defauts()) == "achat_et_ping"

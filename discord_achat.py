@@ -156,6 +156,8 @@ async def notify(channel, engine, x):
         marquer_notifiee(engine.root, x)
         if not texte:
             return
+        if rent.get("pepite") and engine.cfg.get("proprietaire_id"):
+            texte = f"<@{engine.cfg['proprietaire_id']}> 🔥 PÉPITE (marge {rent.get('profit')} €)\n" + texte
         x["description"] = texte + "\n" + str(x.get("description") or "")
     from antispam_discord import AntiSpam
     lim = getattr(engine, "_antispam", None)

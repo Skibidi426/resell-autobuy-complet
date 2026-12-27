@@ -91,11 +91,11 @@ def _rejet(titre, description, titre_brut="", description_brut="", claude=None):
     return None
 
 
-def classifier(titre, description, attributs=None):
+def classifier(titre, description, attributs=None, seuil_batterie=82):
     """Renvoie le motif de rejet ou None, et un indicateur de revue humaine."""
     attrs = attributs or {}
     titre_brut, description_brut = str(titre or ""), str(description or "")
-    claude = analyser_annonce_claude(titre_brut, description_brut)
+    claude = analyser_annonce_claude(titre_brut, description_brut, seuil_batterie=seuil_batterie)
     titre, description = _texte(titre_brut), _texte(description_brut)
     sources = [titre, description]
     if attrs.get("modele"):
@@ -138,7 +138,7 @@ def classifier(titre, description, attributs=None):
         pannes.add("ne_demarre_plus")
     if re.search(r"\b(?:panne inconnue|probleme inconnu|pour pieces|unknown fault|a diagnostiquer)\b", texte):
         pannes.add("autre_panne")
-    if batterie is not None and batterie < 80:
+    if batterie is not None and batterie < int(seuil_batterie):
         pannes.add("batterie_faible")
     if re.search(r"\b(?:aucun defaut|tout fonctionne|no defects)\b", texte) and pannes:
         conflits.append("etat general")
@@ -166,6 +166,13 @@ def classifier(titre, description, attributs=None):
                     batterie_pct=batterie, **composants, historique_reparation=historique,
                     pieces_non_originales=non_origine)
     manque = [k for k, valeur in resultat.items() if valeur is None]
+    if not rejet:
+        if "face_id_hs" in pannes:
+            rejet = "face_id"
+        elif "ne_demarre_plus" in pannes:
+            rejet = "ne_demarre_plus"
+        elif re.search(r"\b(?:whatsapp|telegram|western union|hors plateforme|hors vinted|paypal|virement|prix fictif)\b", texte):
+            rejet = "arnaque"
     suspect = bool(claude.get("suspect") or re.search(r"\b(?:whatsapp|telegram|western union|hors plateforme|prix fictif)\b", texte))
     sensible = {"autre_panne", "face_id_hs", "chassis_plie", "ne_demarre_plus", "pour_pieces"}
     revue = bool(conflits or not modele or not stockage or suspect or sensible.intersection(pannes)

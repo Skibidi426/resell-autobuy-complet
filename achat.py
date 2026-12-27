@@ -863,7 +863,7 @@ class Achat:
             _rent = _evaluer_rent(x, root=self.root, prix_euros=_prix_e)
             self._grille_iphone_ok = bool(ok_grille) and _rent.get("statut") == "confirmee"
             _motifs_ia = " ".join(str(m) for m in (_rent.get("motifs") or []))
-            _incertain = (not _rent.get("modele")) or _rent.get("stockage_go") in (None, "", 0) or "annonce suspecte" in _motifs_ia
+            _incertain = (not _rent.get("modele")) or _rent.get("stockage_go") in (None, "", 0) or bool(_rent.get("suspect")) or "annonce suspecte" in _motifs_ia
             if not self._grille_iphone_ok and _rent.get("statut") != "rejet" and not _incertain:
                 try:
                     from verdict_ia import charger as _cfg_ia, lire_cache
