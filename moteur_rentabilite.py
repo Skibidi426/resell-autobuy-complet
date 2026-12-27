@@ -50,19 +50,19 @@ MODELES_SUIVIS = [
 ]
 
 RECHERCHES_IPHONE_DEFAUT = [
-    {"requete": "iphone 12", "prix_max": 200, "prix_min": 40},
-    {"requete": "iphone 12 mini", "prix_max": 200, "prix_min": 40},
-    {"requete": "iphone 12 pro", "prix_max": 200, "prix_min": 40},
-    {"requete": "iphone 12 pro max", "prix_max": 200, "prix_min": 40},
-    {"requete": "iphone 13", "prix_max": 280, "prix_min": 40},
-    {"requete": "iphone 13 mini", "prix_max": 280, "prix_min": 40},
-    {"requete": "iphone 13 pro", "prix_max": 280, "prix_min": 40},
-    {"requete": "iphone 13 pro max", "prix_max": 280, "prix_min": 40},
-    {"requete": "iphone 14", "prix_max": 210, "prix_min": 40},
-    {"requete": "iphone 14 plus", "prix_max": 250, "prix_min": 40},
-    {"requete": "iphone 14 pro", "prix_max": 280, "prix_min": 40},
-    {"requete": "iphone 14 pro max", "prix_max": 340, "prix_min": 40},
-    {"requete": "iphone écran cassé", "prix_max": 250, "prix_min": 40},
+    {"requete": "iphone 12 écran cassé", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 mini écran cassé", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 pro écran cassé", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 pro max écran cassé", "prix_max": 104, "prix_min": 40},
+    {"requete": "iphone 13 écran cassé", "prix_max": 100, "prix_min": 40},
+    {"requete": "iphone 13 mini écran cassé", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 13 pro écran cassé", "prix_max": 146, "prix_min": 40},
+    {"requete": "iphone 13 pro max écran cassé", "prix_max": 149, "prix_min": 40},
+    {"requete": "iphone 14 écran cassé", "prix_max": 142, "prix_min": 40},
+    {"requete": "iphone 14 plus écran cassé", "prix_max": 173, "prix_min": 40},
+    {"requete": "iphone 14 pro écran cassé", "prix_max": 197, "prix_min": 40},
+    {"requete": "iphone 14 pro max écran cassé", "prix_max": 259, "prix_min": 40},
+    {"requete": "iphone écran cassé", "prix_max": 259, "prix_min": 40},
 ]
 
 PANNE_PIECE = {
@@ -96,9 +96,9 @@ def defauts():
         "pieces": pieces,
         "modeles_suivis": list(MODELES_SUIVIS),
         "recherches_iphone": [dict(r) for r in RECHERCHES_IPHONE_DEFAUT],
-        "profit_min": 40.0,
-        "seuil_pepite": 70.0,
-        "seuil_batterie_pct": 82,
+        "profit_min": 60.0,
+        "seuil_pepite": 90.0,
+        "seuil_batterie_pct": 85,
         "fraction_prix_suspect": 0.60,
         "roi_min": None,
         "reserve": 0.0,
@@ -277,7 +277,7 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     cfg = cfg or (charger(root) if root is not None else defauts())
     titre = str(annonce.get("titre") or "")
     description = str(annonce.get("description") or "")
-    c = classifier(titre, description, annonce.get("attributs"), seuil_batterie=int(cfg.get("seuil_batterie_pct", 82)))
+    c = classifier(titre, description, annonce.get("attributs"), seuil_batterie=int(cfg.get("seuil_batterie_pct", 85)))
     c = _adapter_classification(c)
     prix = float(prix_euros) if prix_euros is not None else _prix_euros(annonce)
     res = {
@@ -322,7 +322,22 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
             res["statut"] = "rejet"
             res["motifs"] = [f"hors perimetre ({m_hors.group(0).strip()})"]
             return res
+    if modele == "iPhone 12 Mini":
+        res["statut"] = "rejet"
+        res["motifs"] = ["iPhone 12 Mini jamais rentable en écran cassé"]
+        return res
+
     revue = list(c["revue_manuelle"])
+    pannes_vues = list(c["pannes"])
+    if "ecran" not in pannes_vues:
+        res["statut"] = "rejet"
+        res["motifs"] = ["pas un écran cassé"]
+        return res
+    autres = [p for p in pannes_vues if p not in ("ecran", "batterie")]
+    if autres:
+        res["statut"] = "rejet"
+        res["motifs"] = ["défaut autre que l'écran cassé : " + ", ".join(autres)]
+        return res
     if not modele or modele not in REFERENCE:
         revue.append("prix de revente non documente")
         res["statut"] = "revue"
@@ -350,6 +365,15 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
 
     reparations = 0.0
     inconnu = False
+    pct = c.get("batterie_pct")
+    seuil_batt = int(cfg.get("seuil_batterie_pct", 85))
+    try:
+        pct_n = float(pct) if pct is not None else None
+    except (TypeError, ValueError):
+        pct_n = None
+    # Batterie inconnue ou sous 85 % : coût batterie ajouté. >= 85 % : pas de remplacement.
+    if (pct_n is None or pct_n < seuil_batt) and "batterie" not in c["pannes"]:
+        c["pannes"] = list(c["pannes"]) + ["batterie"]
     for panne in c["pannes"]:
         piece = PANNE_PIECE.get(panne, panne)
         cout = cout_piece_unitaire(cfg, modele, piece)
@@ -372,6 +396,9 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     prix_max = math.floor(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - float(cfg["profit_min"]))
     res.update(frais=frais, charges=charges, profit=profit, roi=roi, prix_max=prix_max, investissement=round(investissement, 2))
 
+    if modele in ("iPhone 12", "iPhone 12 Pro", "iPhone 13 Mini"):
+        if "coût écran inconnu" not in revue:
+            revue.append("coût écran inconnu")
     if revue:
         res["statut"] = "revue"
         res["motifs"] = revue
