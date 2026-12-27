@@ -37,18 +37,19 @@ REQUETES = {
         "memoire ddr5",
     ],
     "iphone": [
-        "iphone 11",
         "iphone 12",
         "iphone 12 mini",
+        "iphone 12 pro",
+        "iphone 12 pro max",
         "iphone 13",
         "iphone 13 mini",
-        "iphone 14",
-        "iphone 15",
         "iphone 13 pro",
+        "iphone 13 pro max",
+        "iphone 14",
+        "iphone 14 plus",
         "iphone 14 pro",
-        "iphone ecran casse",
-        "iphone batterie",
-        "iphone hs",
+        "iphone 14 pro max",
+        "iphone écran cassé",
     ],
 }
 
@@ -467,11 +468,13 @@ def analyse_iphone(d, cfg):
         st_rent = rent.get("statut")
         if st_rent == "confirmee":
             prof = float(rent.get("profit") or 0)
-            item["score_affaire"] = "EXCELLENTE" if prof >= 80 else ("BONNE" if prof >= 50 else "CORRECTE")
+            item["pepite"] = bool(rent.get("pepite"))
+            item["score_affaire"] = "PEPITE" if rent.get("pepite") else ("EXCELLENTE" if prof >= 70 else ("BONNE" if prof >= 40 else "CORRECTE"))
         elif st_rent == "rejet":
             item["score_affaire"] = ""
             rejets_cls = (rent.get("classification") or {}).get("rejet") or []
-            if not item.get("motif") and rejets_cls:
+            motifs_r = " ".join(str(m) for m in (rent.get("motifs") or []))
+            if not item.get("motif") and (rejets_cls or "hors perimetre" in motifs_r):
                 if "accessoire" in rejets_cls:
                     item["motif"] = "Accessoire hors cible"
                 else:

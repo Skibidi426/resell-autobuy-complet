@@ -34,6 +34,37 @@ REFERENCE = {
 }
 CAPACITE_REF = {"iPhone 15 Pro Max": 256}
 
+MODELES_SUIVIS = [
+    "iPhone 12",
+    "iPhone 12 Mini",
+    "iPhone 12 Pro",
+    "iPhone 12 Pro Max",
+    "iPhone 13",
+    "iPhone 13 Mini",
+    "iPhone 13 Pro",
+    "iPhone 13 Pro Max",
+    "iPhone 14",
+    "iPhone 14 Plus",
+    "iPhone 14 Pro",
+    "iPhone 14 Pro Max",
+]
+
+RECHERCHES_IPHONE_DEFAUT = [
+    {"requete": "iphone 12", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 mini", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 pro", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 12 pro max", "prix_max": 200, "prix_min": 40},
+    {"requete": "iphone 13", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 13 mini", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 13 pro", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 13 pro max", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 14", "prix_max": 210, "prix_min": 40},
+    {"requete": "iphone 14 plus", "prix_max": 250, "prix_min": 40},
+    {"requete": "iphone 14 pro", "prix_max": 280, "prix_min": 40},
+    {"requete": "iphone 14 pro max", "prix_max": 340, "prix_min": 40},
+    {"requete": "iphone écran cassé", "prix_max": 250, "prix_min": 40},
+]
+
 PANNE_PIECE = {
     "ecran": "ecran",
     "batterie": "batterie",
@@ -63,14 +94,18 @@ def defauts():
     return {
         "revente": revente,
         "pieces": pieces,
-        "profit_min": 50.0,
-        "fraction_prix_suspect": 0.35,
+        "modeles_suivis": list(MODELES_SUIVIS),
+        "recherches_iphone": [dict(r) for r in RECHERCHES_IPHONE_DEFAUT],
+        "profit_min": 40.0,
+        "seuil_pepite": 70.0,
+        "seuil_batterie_pct": 82,
+        "fraction_prix_suspect": 0.60,
         "roi_min": None,
-        "reserve": 15.0,
+        "reserve": 0.0,
         "frais_protection_pct": 0.0,
         "frais_protection_fixe": 0.0,
-        "frais_port": 0.0,
-        "frais_actifs": False,
+        "frais_port": 5.0,
+        "frais_actifs": True,
         "charges_pct": 0.0,
         "charges_fixe": 0.0,
         "taille_lot": 1,
@@ -78,7 +113,12 @@ def defauts():
         "qualite_piece_min": "OLED",
         "fournisseurs": [],
         "seuil_notification_score": 0,
-        "criteres_rejet": ["icloud", "vole", "carte mere", "oxydation", "replique", "accessoire", "recherche"],
+        "criteres_rejet": [
+            "icloud", "activation", "vole", "carte_mere", "carte mere",
+            "oxyde", "oxydation", "clone", "replique", "accessoire", "recherche",
+            "face_id", "ne_demarre_plus", "operateur", "pour_pieces",
+            "ne_fonctionne_pas", "arnaque",
+        ],
         "revente_a_confirmer": ["iPhone 15 Pro Max|256"],
     }
 
@@ -130,7 +170,7 @@ def sauver(root, data, auteur="crm"):
         for piece, val in pieces.items():
             if (actuel["pieces"].get(modele) or {}).get(piece) != val:
                 changements.append({"champ": f"pieces.{modele}.{piece}", "avant": (actuel["pieces"].get(modele) or {}).get(piece), "apres": val})
-    for k in ("profit_min", "roi_min", "reserve", "frais_protection_pct", "frais_protection_fixe", "frais_port", "frais_actifs", "charges_pct", "charges_fixe"):
+    for k in ("profit_min", "seuil_pepite", "seuil_batterie_pct", "fraction_prix_suspect", "modeles_suivis", "recherches_iphone", "roi_min", "reserve", "frais_protection_pct", "frais_protection_fixe", "frais_port", "frais_actifs", "charges_pct", "charges_fixe"):
         if actuel.get(k) != nouveau.get(k):
             changements.append({"champ": k, "avant": actuel.get(k), "apres": nouveau.get(k)})
     if changements:
@@ -237,7 +277,7 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     cfg = cfg or (charger(root) if root is not None else defauts())
     titre = str(annonce.get("titre") or "")
     description = str(annonce.get("description") or "")
-    c = classifier(titre, description, annonce.get("attributs"))
+    c = classifier(titre, description, annonce.get("attributs"), seuil_batterie=int(cfg.get("seuil_batterie_pct", 82)))
     c = _adapter_classification(c)
     prix = float(prix_euros) if prix_euros is not None else _prix_euros(annonce)
     res = {
@@ -259,6 +299,8 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         "score": 0,
         "confiance": c["confiance"],
         "risques": [],
+        "pepite": False,
+        "suspect": False,
     }
     actifs = set(cfg.get("criteres_rejet") or [])
     rejets = [r for r in c["rejet"] if r in actifs or r == "accessoire"]
@@ -266,7 +308,20 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         res["motifs"] = ["rejet : " + ", ".join(rejets)]
         return res
 
+    import re as _re_mod
     modele = c["modele"]
+    suivis = set(cfg.get("modeles_suivis") or MODELES_SUIVIS)
+    if modele and modele not in suivis:
+        res["statut"] = "rejet"
+        res["motifs"] = [f"hors perimetre ({modele})"]
+        return res
+    if not modele:
+        texte_brut = f"{titre} {description}"
+        m_hors = _re_mod.search(r"\bi\s?phone\s*(?:1[0156789]|[4-9]|x[rs]?|se)\b", texte_brut, _re_mod.I)
+        if m_hors:
+            res["statut"] = "rejet"
+            res["motifs"] = [f"hors perimetre ({m_hors.group(0).strip()})"]
+            return res
     revue = list(c["revue_manuelle"])
     if not modele or modele not in REFERENCE:
         revue.append("prix de revente non documente")
@@ -333,13 +388,17 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         res["statut"] = "confirmee"
         res["motifs"] = ["bonne affaire confirmee"]
 
-    fraction = float(cfg.get("fraction_prix_suspect", 0.35))
-    if revente and prix < fraction * float(revente):
+    fraction = float(cfg.get("fraction_prix_suspect", 0.60))
+    if revente and not c["pannes"] and prix < fraction * float(revente):
+        res["suspect"] = True
         res["statut"] = "revue"
         motifs = list(res.get("motifs") or [])
         if "annonce suspecte" not in motifs:
             motifs.append("annonce suspecte")
         res["motifs"] = motifs
+
+    seuil_pepite = float(cfg.get("seuil_pepite", 70.0))
+    res["pepite"] = bool(res["statut"] == "confirmee" and profit >= seuil_pepite)
 
     res["score"] = score(res, cfg)
     if c["infos_manquantes"]:

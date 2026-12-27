@@ -64,11 +64,17 @@ def test_attributs_et_reparation():
     assert a["rejet"] is None
 
 
-@pytest.mark.parametrize("desc", ["Panne inconnue", "Châssis plié", "Face ID HS",
-                                   "Ne s'allume plus", "Contact WhatsApp uniquement"])
-def test_a_revoir(desc):
-    a = classifier("iPhone 13 128Go", desc)
+def test_a_revoir():
+    a = classifier("iPhone 13 128Go", "Châssis plié")
     assert a["revue_manuelle"] and not a["rejet"]
+
+
+@pytest.mark.parametrize("desc", ["Panne inconnue", "Face ID HS", "Ne s'allume plus",
+                                   "Contact WhatsApp uniquement", "Vendu pour pièces",
+                                   "Bloqué opérateur Orange", "PayPal hors Vinted"])
+def test_rejets_directs_walid(desc):
+    a = classifier("iPhone 13 128Go", desc)
+    assert a["rejet"] is not None
 
 
 def test_eviter_double_cout_et_inconnues():
