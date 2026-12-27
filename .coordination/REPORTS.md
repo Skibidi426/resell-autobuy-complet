@@ -31,3 +31,4 @@ Go (`opencode-go/kimi-k3.2-flash`) : deux envois confirmés.
 - RUN01 : quota Go épuisé, prise en charge locale. Les réglages effectifs du dossier initial sélectionnaient le mode réel. Démarrage V1 isolé avec verrou simulation, sans moteur de paiement. Les scripts racine visent le worktree V1.
 [CRM-02] 017d491 | recette quotidienne : parcours, double vente, redemarrage, saisie invalide, suppression/restauration. Aucun bug CRM reproduit. Cibles OK. Box 2110 OK.
 [v1.3] PR #117 f4812d6 deploye 02c2299. OPC-03 + DSC-01 + CRM-02. SEC-01 non inclus.
+[SEC-01] e821aca | 10 tests : execute, AutoCop, CRM, Discord, checkout, start --reel, exe, double clic, redemarrage, 2 processus. Aucun trou reproduit. Box 2155 OK.

@@ -194,3 +194,9 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - SEC-01 : non commence (worktree vide). DeepSeek arrete : solde insuffisant (balance too low), 3 echecs CLI a 01:40. Pas relance.
 - DEP-04 / v1.3 : PR #117 merge f4812d6, deploye 02c2299. dry_run true, Discord connecte, stock 0, ventes 0.
 - DSC-01, CRM-02, OPC-03, DEP-04 : FAIT. SEC-01 reste pour v1.4.
+
+### SEC-01 reattribue a @GrokBot (27/12 02:05) - DeepSeek sans credit
+### v1.4 livree (27/12 02:05, Grok Bot)
+- SEC-01 : FAIT (e821aca). 10 tests de garde, aucun trou reproduit. Passe box v1.4 : 2155 reussis.
+- DEP-05 : FAIT. PR #118 merge 96d2ce2, deploye e92f234. dry_run true, Discord connecte, stock 0.
+- Controle live : Vinted detecte des annonces reelles. AutoCop inactif (autocop=false, verrou simulation, pilote non arme). Leboncoin en pause apres 3 HTTP 403, validation jamais faite.
