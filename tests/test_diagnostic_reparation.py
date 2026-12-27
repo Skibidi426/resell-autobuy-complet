@@ -212,7 +212,7 @@ class TestEmbedsDiscordReparation(unittest.TestCase):
                 "go": 128,
                 "titre": "iPhone 13 128 Go écran cassé",
                 "description": "Écran fissuré, batterie 88%, Face ID OK.",
-                "prix": 11000,
+                "prix": 8000,
                 "url": "https://www.vinted.fr/items/123456-iphone-13",
             }
             asyncio.run(discord_achat.notify(ch, eng, x))

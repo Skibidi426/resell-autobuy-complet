@@ -63,7 +63,7 @@ def defauts():
     return {
         "revente": revente,
         "pieces": pieces,
-        "profit_min": 60.0,
+        "profit_min": 50.0,
         "roi_min": None,
         "reserve": 15.0,
         "frais_protection_pct": 0.0,

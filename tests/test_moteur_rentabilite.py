@@ -70,3 +70,12 @@ def test_changement_prix_recalcule(tmp_path):
 def test_accessoires_et_recherche_rejetes():
     assert evaluer({"titre": "Coque iPhone 13", "description": "neuve", "prix": 5}, cfg=defauts(), prix_euros=5)["statut"] == "rejet"
     assert evaluer({"titre": "Recherche iPhone 13", "description": "achete iPhone", "prix": 100}, cfg=defauts(), prix_euros=100)["statut"] == "rejet"
+
+
+def test_profit_minimum_defaut_50():
+    assert defauts()["profit_min"] == 50.0
+    r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}, cfg=defauts(), prix_euros=80)
+    assert r["prix_max"] == 100
+    r12 = evaluer({"titre": "iPhone 12 128 Go", "description": "Fonctionne parfaitement, batterie 90%", "prix": 219}, cfg=defauts(), prix_euros=219)
+    assert r12["statut"] == "rejet"
+    assert r12["prix_max"] == 90
