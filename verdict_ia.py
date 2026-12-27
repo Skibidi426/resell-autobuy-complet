@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 import re
 import sqlite3
 import subprocess
@@ -54,7 +55,34 @@ def sauver(root, changements):
     return charger(root)
 
 
-def est_candidat(rent, cfg=None):
+_ACCESSOIRE_IA = re.compile(
+    r"halter|hoesje|protector|protectores|verpackung|originalkarton|karton|wallet|kartenhalter|"
+    r"power ?bank|batterie|batteria|chargeur|cargador|caricatore|cavo|cabo|cable|coque|case|cover|"
+    r"hulle|funda|verre|tempered|vitre|film|support|magsafe|connecteur|sacs?|pochettes?|smartwatch|"
+    r"ecouteur|ecran|screen|dos blanc|pour iphone|for iphone|fur iphone",
+    re.I,
+)
+
+
+def _telephone(annonce, rent):
+    if not annonce:
+        return True
+    titre = unicodedata.normalize("NFKD", str(annonce.get("titre") or ""))
+    titre = "".join(ch for ch in titre if not unicodedata.combining(ch))
+    if "iphone" not in titre.lower():
+        return False
+    if _ACCESSOIRE_IA.search(titre):
+        return False
+    prix = rent.get("prix")
+    try:
+        if prix is not None and float(prix) < 20:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def est_candidat(rent, cfg=None, annonce=None):
     cfg = cfg or defauts()
     if not cfg.get("ia_actif", True):
         return False
@@ -69,7 +97,9 @@ def est_candidat(rent, cfg=None):
     profit = rent.get("profit")
     if profit is None:
         return False
-    return float(profit) >= float(cfg["seuil_ia"])
+    if float(profit) < float(cfg["seuil_ia"]):
+        return False
+    return _telephone(annonce, rent)
 
 
 def cle(annonce):
@@ -189,7 +219,7 @@ def appeler_claude(prompt_txt, timeout):
 
 def evaluer_candidat(root, annonce, rent, appel=None):
     cfg = charger(root)
-    if not est_candidat(rent, cfg):
+    if not est_candidat(rent, cfg, annonce):
         return None
     cache = lire_cache(root, annonce)
     if cache:
