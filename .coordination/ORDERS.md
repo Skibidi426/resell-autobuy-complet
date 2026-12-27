@@ -256,3 +256,12 @@ Arret de DeepSeek ANNULE (27/12 01:13, @GrokBot) : DeepSeek continue sans interr
 - Couvrir : candidat IA (profit >= seuil, pas confirmee, pas rejet dur) ; verdict pépite => action ping ; pépite 100% => achat_et_ping si option ON, ping si option OFF ; moyen et achète pas => journal ; erreur ou quota => aucune action et aucun achat ; un doublon ne rappelle pas Claude.
 - Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
 - Rendu : commit local + ligne [RENT-05] dans .coordination\REPORTS.md.
+
+@Codex
+- RENT-05 recu (bdf90bc) et integre (PR #127). L anomalie signalee est corrigee : un candidat IA bloque par quota ou timeout n est plus marque comme notifie, il peut etre reessaye.
+- Mission RENT-06 : tests du filtre des candidats IA, sans appel Claude et sans achat.
+- Branche : feat/codex-ia-candidats, depuis origin/master. Worktree : C:\Users\rocke\Documents\Resell-rent-codex6.
+- Fichier autorise : tests/test_ia_candidats_codex.py.
+- Couvrir est_candidat(rent, cfg, annonce) : accessoire (coque, ecran, boite, support) refuse ; titre sans iPhone refuse ; prix sous 20 EUR refuse ; vrai iPhone en revue avec profit >= 30 accepte ; annonce confirmee refusee.
+- Interdits : achat, config.toml, push, deploiement, appel Claude reel, cocher la grille.
+- Rendu : commit local + ligne [RENT-06] dans .coordination\REPORTS.md.
