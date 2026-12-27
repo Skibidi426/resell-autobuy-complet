@@ -741,7 +741,7 @@ def brancher_alertes(engine, owner_id, mp=None, panneaux=None):
     cop = getattr(panneaux, "cop", None) if panneaux is not None else None
 
     async def notifier(texte):
-        await alerter_discord(
+        return await alerter_discord(
             texte, owner_id, mp=mp, cop=cop, root=getattr(engine, "root", None)
         )
 

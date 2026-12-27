@@ -111,15 +111,12 @@ async def main():
                     except (OSError, sqlite3.Error) as exc:
                         logging.warning("Import suspendu (%s)", type(exc).__name__)
                     try:
-                        from vinted_searcher import lire_alertes_ipc
+                        from vinted_searcher import transmettre_alertes_ipc
 
-                        for alerte in await asyncio.to_thread(lire_alertes_ipc, root):
-                            await alerter_discord(
-                                alerte.get("texte") or "URGENT · Vinted",
-                                owner,
-                                cop=panels.cop,
-                                root=root,
-                            )
+                        async def envoyer(texte):
+                            return await alerter_discord(texte, owner, cop=panels.cop, root=root)
+
+                        await transmettre_alertes_ipc(root, envoyer)
                     except Exception:
                         logging.warning("File d'alertes Vinted illisible")
                     try:
