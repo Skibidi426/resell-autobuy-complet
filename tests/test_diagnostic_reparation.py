@@ -218,7 +218,7 @@ class TestEmbedsDiscordReparation(unittest.TestCase):
             asyncio.run(discord_achat.notify(ch, eng, x))
             self.assertEqual(len(envoyes), 1)
             embed = envoyes[0][1]
-            self.assertIn("🔥 Pépite réparation", embed.title)
+            self.assertIn("🔥 PÉPITE iPhone 13 128 Go", embed.title)
             self.assertTrue(x.get("est_pepite_reparation"))
 
 
