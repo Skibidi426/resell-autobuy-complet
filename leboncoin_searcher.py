@@ -129,6 +129,22 @@ class DejaLance(Exception):
     """Un autre chercheur Leboncoin tient déjà le verrou."""
 
 
+class AccesRestreint(RefusLeboncoin):
+    """Blocage dur « accès restreint » : pas de CAPTCHA à résoudre, on attend."""
+
+
+# Page de blocage dur Leboncoin / DataDome, distincte d'un CAPTCHA à résoudre.
+RE_RESTREINT = re.compile(
+    r"acc[eè]s\s+(?:temporairement\s+)?restreint|temporarily\s+restricted|"
+    r"you have been blocked|vous avez été bloqué|acc[eè]s\s+bloqu[ée]",
+    re.I,
+)
+
+SONDE_RESTREINT_S = 2 * 3600
+LENT_MIN_S = 180.0
+LENT_MAX_S = 300.0
+
+
 class FormatInattendu(RefusLeboncoin):
     """Page lisible mais sans données reconnues : inutile d'insister non plus."""
 
@@ -396,6 +412,11 @@ def _base(root):
             )
         if not any(c[1] == "derniere_validation_ts" for c in db.execute("PRAGMA table_info(leboncoin_etat)")):
             db.execute("ALTER TABLE leboncoin_etat ADD COLUMN derniere_validation_ts REAL")
+        colonnes = {c[1] for c in db.execute("PRAGMA table_info(leboncoin_etat)")}
+        if "restreint" not in colonnes:
+            db.execute("ALTER TABLE leboncoin_etat ADD COLUMN restreint INTEGER NOT NULL DEFAULT 0")
+        if "prochaine_sonde_ts" not in colonnes:
+            db.execute("ALTER TABLE leboncoin_etat ADD COLUMN prochaine_sonde_ts REAL NOT NULL DEFAULT 0")
         # L'écriture précédente sérialise la migration des anciennes bases.
         if not any(c[1] == "disponible" for c in db.execute("PRAGMA table_info(leboncoin_vus)")):
             db.execute("ALTER TABLE leboncoin_vus ADD COLUMN disponible INTEGER NOT NULL DEFAULT 1")
@@ -403,7 +424,7 @@ def _base(root):
 
 
 CHAMPS_ETAT = ("refus", "reprise_ts", "arret", "motif", "dernier_appel_ts", "rotation", "validation_requise",
-               "derniere_validation_ts")
+               "derniere_validation_ts", "restreint", "prochaine_sonde_ts")
 
 
 def etat_crm(root, cfg):
@@ -416,7 +437,9 @@ def etat_crm(root, cfg):
             db.row_factory = sqlite3.Row
             if db.execute("PRAGMA table_info(leboncoin_etat)").fetchone():
                 etat = dict(db.execute("SELECT * FROM leboncoin_etat WHERE id=1").fetchone() or {})
-    if etat.get("validation_requise"):
+    if etat.get("restreint") or "restreint" in str(etat.get("motif") or "").lower():
+        statut = "restreint"
+    elif etat.get("validation_requise"):
         statut = "validation requise"
     elif (cfg.get("leboncoin_actif") is not True or etat.get("arret")
           or etat.get("reprise_ts", 0) > time.time()
@@ -430,7 +453,15 @@ def etat_crm(root, cfg):
 def lire_etat(root):
     with _base(root) as db:
         ligne = db.execute(f"SELECT {','.join(CHAMPS_ETAT)} FROM leboncoin_etat").fetchone()
-    return dict(zip(CHAMPS_ETAT, ligne))
+    etat = dict(zip(CHAMPS_ETAT, ligne))
+    # Ancien motif écrit à la main : « acces restreint - pause 6h ».
+    if not etat.get("restreint") and "restreint" in str(etat.get("motif") or "").lower():
+        etat["restreint"] = 1
+        if not etat.get("prochaine_sonde_ts"):
+            # La pause enregistrée durait 6 h : la première sonde tombe 2 h après le blocage.
+            reprise = float(etat.get("reprise_ts") or 0)
+            etat["prochaine_sonde_ts"] = (reprise - 4 * 3600) if reprise else (time.time() + SONDE_RESTREINT_S)
+    return etat
 
 
 def maj_etat(root, **valeurs):
@@ -539,11 +570,33 @@ def importer_fichier(root, chemin):
 # ---------------------------------------------------------------- Recherche
 
 
+def requetes_iphone_ecran_casse():
+    """« iphone <modèle> écran cassé », depuis la liste iPhone des niches si elle existe."""
+    try:
+        from niches import REQUETES as requetes_niches
+        base = list(requetes_niches.get("iphone") or REQUETES["iphone"])
+    except Exception:
+        base = list(REQUETES["iphone"])
+    sortie = []
+    for brut in base:
+        texte = str(brut or "").strip()
+        if not texte:
+            continue
+        bas = texte.lower()
+        if "écran cassé" not in bas and "ecran casse" not in bas:
+            texte = f"{texte} écran cassé"
+        if texte not in sortie:
+            sortie.append(texte)
+    return sortie or ["iphone écran cassé"]
+
+
 def recherches(cfg):
-    """[(niche, texte), …] des niches actives, iPhone en priorité (deux fois sur trois)."""
+    """[(niche, texte), …]. iPhone actif : uniquement les recherches écran cassé 12–14."""
     from niches import niches_actives
 
     actives = [n for n in niches_actives(cfg) if n in REQUETES]
+    if "iphone" in actives:
+        return [("iphone", q) for q in requetes_iphone_ecran_casse()]
     iphone = [("iphone", q) for q in REQUETES["iphone"]] if "iphone" in actives else []
     autres_listes = [[(n, q) for q in REQUETES[n]] for n in actives if n != "iphone"]
     autres = [
@@ -586,9 +639,33 @@ def url_recherche(cfg, niche, texte):
     return f"{SITE}/recherche?" + urlencode(params)
 
 
-def intervalle(maintenant=None, rng=random):
-    """60 à 120 s au hasard, de jour comme de nuit."""
-    return rng.uniform(*INTERVALLE_S)
+def _nombre(cfg, cle, defaut):
+    try:
+        return float((cfg or {}).get(cle, defaut))
+    except (TypeError, ValueError):
+        return float(defaut)
+
+
+def bornes_lentes(cfg=None):
+    """Cadence lente après reprise : au moins 3 min, au plus la borne haute, avec jitter."""
+    bas = _nombre(cfg, "leboncoin_lent_min_s", LENT_MIN_S)
+    haut = _nombre(cfg, "leboncoin_lent_max_s", LENT_MAX_S)
+    if cfg and "leboncoin_intervalle_s" in cfg and "leboncoin_lent_min_s" not in cfg:
+        # Réglage CRM existant : sert de minimum s'il est déjà lent.
+        bas = max(bas, _nombre(cfg, "leboncoin_intervalle_s", bas))
+    bas = max(LENT_MIN_S, bas)
+    haut = max(bas, haut)
+    return bas, haut
+
+
+def delai_sonde(cfg=None):
+    """Secondes entre deux sondes en accès restreint (2 h par défaut, jamais sous 30 min)."""
+    return max(1800.0, _nombre(cfg, "leboncoin_sonde_restreint_s", SONDE_RESTREINT_S))
+
+
+def intervalle(maintenant=None, rng=random, cfg=None):
+    """3 à 5 min au hasard par défaut (mode lent), réglable."""
+    return rng.uniform(*bornes_lentes(cfg))
 
 
 def lire_retry_after(valeur, maintenant=None):
@@ -608,6 +685,12 @@ def lire_page(page, url):
     """Ouvre UNE page de recherche publique et renvoie ses annonces."""
     reponse = page.goto(url, wait_until="domcontentloaded", timeout=30000)
     statut = reponse.status if reponse is not None else None
+    try:
+        contenu = page.content()
+    except Exception:
+        contenu = ""
+    if RE_RESTREINT.search(contenu or ""):
+        raise AccesRestreint("accès restreint")
     if statut in (401, 403, 405, 429):
         entetes = reponse.headers or {}
         motif = f"HTTP {statut}"
@@ -628,7 +711,12 @@ def lire_page(page, url):
         raise RefusLeboncoin("redirection hors de la recherche publique")
     if page.evaluate(CAPTCHA_VISIBLE):
         raise RefusLeboncoin("CAPTCHA affiché")
-    return extraire_annonces(page.content())
+    try:
+        return extraire_annonces(page.content())
+    except RefusLeboncoin as exc:
+        if RE_RESTREINT.search(contenu or ""):
+            raise AccesRestreint("accès restreint") from exc
+        raise
 
 
 def profil_navigateur():
@@ -661,9 +749,8 @@ def ouvrir_navigateur(visible=False):
 
     profil = verifier_isolation()
     profil.mkdir(parents=True, exist_ok=True)
+    # Fenêtre visible : Edge réel (canal msedge), profil persistant dédié Edge-Leboncoin.
     args = ["--no-first-run", "--no-default-browser-check"]
-    if not visible:
-        args.append("--start-minimized")
     options = dict(
         user_data_dir=str(profil),
         headless=False,
@@ -719,13 +806,30 @@ def attente_due(root, maintenant=None):
     etat = lire_etat(root)
     quota = attente_quota(root, maintenant)
     # Une horloge reculée ne doit pas bloquer des jours entiers.
-    debit = min(INTERVALLE_S[0], etat["dernier_appel_ts"] + INTERVALLE_S[0] - maintenant)
+    debit = min(LENT_MIN_S, etat["dernier_appel_ts"] + LENT_MIN_S - maintenant)
     refus = min(float(RETRY_AFTER_MAX_S), etat["reprise_ts"] - maintenant)
     return max(0.0, debit, refus, quota)
 
 
-def noter_refus(root, exc):
+def noter_restriction(root, exc, cfg=None):
+    """Accès restreint : aucune fenêtre, aucun ping, une sonde dans 2 h."""
+    delai = delai_sonde(cfg)
+    motif = str(exc)[:200] or "accès restreint"
+    maj_etat(
+        root, restreint=1, prochaine_sonde_ts=time.time() + delai,
+        validation_requise=0, arret=0, motif=motif,
+        reprise_ts=time.time() + delai,
+    )
+    detail = f"restreint · prochaine sonde dans {delai / 3600:.1f} h · {motif}"
+    noter_sante(root, "pause", detail)
+    log.warning("Leboncoin : %s. Aucun contournement.", detail)
+    return delai
+
+
+def noter_refus(root, exc, cfg=None):
     """Enregistre le refus : santé ko, pause en base, arrêt au troisième d'affilée."""
+    if isinstance(exc, AccesRestreint) or RE_RESTREINT.search(str(exc) or ""):
+        return noter_restriction(root, exc, cfg)
     refus = int(lire_etat(root)["refus"]) + 1
     delai = max(
         delai_backoff(refus, base=PAUSE_REFUS_S, plafond=PAUSE_REFUS_MAX_S), exc.retry_after
@@ -788,7 +892,7 @@ def passe(root, cfg, page):
     except RefusLeboncoin as exc:
         noter_refus(root, exc)
         raise
-    maj_etat(root, refus=0, reprise_ts=0, arret=0, motif="")
+    maj_etat(root, refus=0, reprise_ts=0, arret=0, motif="", restreint=0, prochaine_sonde_ts=0)
     depots = deposer(root, annonces)
     noter_sante(root, "ok", f"« {texte} » : {len(annonces)} annonce(s) lue(s), {depots} dépôt(s)")
     return depots
@@ -873,13 +977,27 @@ def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
     etat = lire_etat(root)
     if etat["arret"] and not etat["validation_requise"]:
         maj_etat(root, validation_requise=1)
-    _ping_validation_unique(root)
     noter_sante(root, "ko", "validation requise · fenêtre Edge ouverte · en attente de résolution")
-    url = f"{SITE}/recherche?" + urlencode({"text": "iphone 13", "sort": "time", "order": "desc"})
+    url = f"{SITE}/recherche?" + urlencode({"text": "iphone 13 écran cassé", "sort": "time", "order": "desc"})
     try:
         with (ouvrir or (lambda: ouvrir_navigateur(visible=True)))() as page:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            try:
+                contenu = page.content()
+            except Exception:
+                contenu = ""
+            if RE_RESTREINT.search(contenu or ""):
+                # Blocage dur : rien à résoudre. Pas de ping, on repasse en sondes espacées.
+                noter_restriction(root, AccesRestreint("accès restreint"))
+                return True
+            _ping_validation_unique(root)
             while not (root / "STOP").exists():
+                try:
+                    if RE_RESTREINT.search(page.content() or ""):
+                        noter_restriction(root, AccesRestreint("accès restreint"))
+                        return True
+                except Exception:
+                    pass
                 ferme = getattr(page, "is_closed", None)
                 if callable(ferme):
                     try:
@@ -901,6 +1019,40 @@ def _attendre_validation_humaine(root, dormir=time.sleep, ouvrir=None):
     return not (root / "STOP").exists()
 
 
+class _SessionEdge:
+    """Garde un seul Edge visible ouvert pendant la collecte lente, au lieu de l'ouvrir et le fermer à chaque page."""
+
+    def __init__(self, ouvrir):
+        self.ouvrir = ouvrir
+        self.cm = None
+        self.page = None
+
+    def obtenir(self):
+        if self.page is not None:
+            ferme = getattr(self.page, "is_closed", None)
+            if callable(ferme):
+                try:
+                    if ferme():
+                        self.fermer()
+                except Exception:
+                    self.fermer()
+        if self.page is None:
+            if self.ouvrir is ouvrir_navigateur:
+                self.cm = ouvrir_navigateur(visible=True)
+            else:
+                self.cm = self.ouvrir()
+            self.page = self.cm.__enter__()
+        return self.page
+
+    def fermer(self):
+        cm, self.cm, self.page = self.cm, None, None
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception:
+                pass
+
+
 def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=config):
     """Boucle jusqu'à STOP, désactivation ou arrêt de sécurité."""
     refus = _refus_de_depart(root, cfg)
@@ -911,10 +1063,44 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
     pannes = 0
     statut, detail = "ok", "démarrage"
     reste = 0.0
+    session = _SessionEdge(ouvrir)
     try:
         while True:
             etat = lire_etat(root)
+            if etat.get("restreint") and not etat["validation_requise"]:
+                session.fermer()
+                try:
+                    cfg = charger()
+                except (OSError, ValueError):
+                    pass
+                if cfg.get("leboncoin_actif") is not True:
+                    return CODE_DESACTIVE, "Leboncoin désactivé (leboncoin_actif = false dans config.toml)."
+                if (root / "STOP").exists():
+                    return CODE_OK, "Arrêt demandé (STOP)."
+                reste_sonde = float(etat.get("prochaine_sonde_ts") or 0) - time.time()
+                if reste_sonde > 0:
+                    if not _attendre(
+                        root, min(reste_sonde, 60.0), "pause",
+                        f"restreint · prochaine sonde dans {reste_sonde / 60:.0f} min", dormir,
+                    ):
+                        return CODE_OK, "Arrêt demandé (STOP)."
+                    continue
+                # Une seule sonde.
+                try:
+                    with ouvrir(visible=True) if ouvrir is ouvrir_navigateur else ouvrir() as page:
+                        passe(root, cfg, page)
+                except AccesRestreint:
+                    pass  # noter_refus a replanifié la sonde
+                except RefusLeboncoin:
+                    pass  # CAPTCHA : la boucle passe au flux de validation humaine
+                except Exception as exc:
+                    log.warning("Sonde Leboncoin impossible (%s)", type(exc).__name__)
+                    maj_etat(root, prochaine_sonde_ts=time.time() + delai_sonde(cfg), restreint=1)
+                else:
+                    noter_sante(root, "ok", "accès rétabli · reprise en mode lent")
+                continue
             if etat["validation_requise"] or etat["arret"]:
+                session.fermer()
                 if not _attendre_validation_humaine(root, dormir, ouvrir=lambda: ouvrir(visible=True) if ouvrir is ouvrir_navigateur else ouvrir()):
                     return CODE_OK, "Arrêt demandé (STOP)."
                 continue
@@ -936,11 +1122,9 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
                 statut, detail, reste = "pause", "bot en pause", 5.0
                 continue
             try:
-                # Navigateur refermé entre deux pages : rien ne tourne pendant l'attente.
-                with ouvrir() as page:
-                    passe(root, cfg, page)
+                passe(root, cfg, session.obtenir())
                 statut, detail, pannes = "ok", "en attente de la prochaine page", 0
-                reste = intervalle()
+                reste = intervalle(cfg=cfg)
             except RefusLeboncoin:
                 reste = 0.0  # la pause enregistrée en base fait foi
             except Exception as exc:
@@ -950,6 +1134,7 @@ def boucle(root, cfg, ouvrir=ouvrir_navigateur, dormir=time.sleep, charger=confi
                 noter_sante(root, statut, detail)
                 reste = delai_backoff(pannes, base=INTERVALLE_S[1], plafond=3600)
     finally:
+        session.fermer()
         if not lire_etat(root)["arret"]:  # sinon le motif du refus reste affiché
             noter_sante(root, "ko", "arrêté")
 

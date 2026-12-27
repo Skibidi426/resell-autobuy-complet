@@ -721,8 +721,10 @@ def test_recherche_ddr4_seulement_si_active():
     seule = L.recherches(cfg(niches_actives=["ddr4"]))
     assert seule == [("ddr4", "ddr4 sodimm"), ("ddr4", "ram ddr4")]
     toutes = L.recherches(cfg(niches_actives=["ddr5", "ddr4", "iphone"]))
-    assert {n for n, _ in toutes} == {"ddr5", "ddr4", "iphone"}
-    assert toutes[0][0] == "iphone" and sum(n == "iphone" for n, _ in toutes) >= 5
+    # iPhone actif : uniquement les recherches « écran cassé », sans DDR.
+    assert {n for n, _ in toutes} == {"iphone"}
+    assert toutes and all("écran cassé" in q for _, q in toutes)
+    assert any(q.startswith("iphone 14 pro max") for _, q in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr4", "ddr4 sodimm")
     assert url == "https://www.leboncoin.fr/recherche?text=ddr4+sodimm&price=10-50&sort=time&order=desc"
     # Plafond sous le prix minimum : la fourchette reste valide.
@@ -742,8 +744,8 @@ def test_annonce_ddr4_deposee_sans_achat_automatique(root):
 def test_debit_poli():
     jour = [L.intervalle(15.0) for _ in range(200)]
     nuit = [L.intervalle(3.0) for _ in range(200)]
-    assert 60 <= min(jour) and max(jour) <= 120 and len(set(jour)) > 100
-    assert 60 <= min(nuit) and max(nuit) <= 120
+    assert 180 <= min(jour) and max(jour) <= 300 and len(set(jour)) > 100
+    assert 180 <= min(nuit) and max(nuit) <= 300
 
 
 @pytest.mark.parametrize("valeur, attendu", [
@@ -1067,3 +1069,73 @@ def test_quota_horaire(root):
     assert L.attente_quota(root, maintenant) > 3000
     assert L.attente_due(root, maintenant) > 3000
     assert L.attente_quota(root, maintenant + 3600) == 0
+
+
+# ------------------------------------------------------------------ Accès restreint (sonde 2 h)
+
+
+RESTREINT = "<html><body><h1>Accès temporairement restreint</h1></body></html>"
+
+
+def test_acces_restreint_ne_demande_pas_de_validation(root):
+    p = FaussePage((403, RESTREINT))
+    with pytest.raises(L.AccesRestreint):
+        L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1
+    assert etat["validation_requise"] == 0
+    assert etat["prochaine_sonde_ts"] > time.time() + 3600
+    assert not (root / "alertes_vinted.jsonl").exists()
+    assert L.etat_crm(root, cfg())["statut"] == "restreint"
+
+
+def test_ancien_motif_restreint_attend_la_sonde(root):
+    L.maj_etat(root, motif="acces restreint - pause 6h", reprise_ts=time.time() + 6 * 3600)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1
+    # Première sonde 2 h après le blocage, pas tout de suite.
+    assert time.time() + 3600 < etat["prochaine_sonde_ts"] < time.time() + 3 * 3600
+
+
+def test_sonde_restreint_une_fois_puis_attend(root, monkeypatch):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1,
+               validation_requise=0, arret=0)
+    p = FaussePage((403, RESTREINT), (403, RESTREINT))
+    vus = []
+
+    def dormir(_):
+        vus.append(len(p.demandes))
+        if len(p.demandes) >= 1 and len(vus) >= 2:
+            (root / "STOP").touch()
+
+    code, _ = L.boucle(root, cfg(), p.ouvrir, dormir, charger=cfg)
+    assert code == L.CODE_OK
+    assert len(p.demandes) == 1
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 1 and etat["validation_requise"] == 0
+    assert etat["prochaine_sonde_ts"] > time.time() + 3600
+
+
+def test_sonde_ok_reprend_en_mode_lent(root):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1)
+    p = FaussePage((200, page(ad())))
+    L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["restreint"] == 0 and etat["motif"] == ""
+
+
+def test_sonde_captcha_passe_en_validation(root):
+    L.maj_etat(root, restreint=1, motif="accès restreint", prochaine_sonde_ts=time.time() - 1)
+    p = FaussePage((200, "<html>captcha</html>"), captcha=True)
+    with pytest.raises(L.RefusLeboncoin):
+        L.passe(root, cfg(), p)
+    etat = L.lire_etat(root)
+    assert etat["validation_requise"] == 1
+
+
+def test_mode_lent_configurable():
+    cfg_lent = cfg(leboncoin_lent_min_s=240, leboncoin_lent_max_s=360)
+    valeurs = [L.intervalle(cfg=cfg_lent) for _ in range(50)]
+    assert 240 <= min(valeurs) and max(valeurs) <= 360
+    assert L.delai_sonde(cfg(leboncoin_sonde_restreint_s=10800)) == 10800
+    assert L.delai_sonde({}) == 7200
