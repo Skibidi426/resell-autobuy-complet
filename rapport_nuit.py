@@ -550,6 +550,9 @@ def _top_affaires(annonces, limite=5, bloquees=None):
             continue
         if str(item.get("motif") or "").strip():
             continue
+        from moteur_rentabilite import est_iphone, statut_annonce
+        if est_iphone(item) and statut_annonce(item).get("statut") != "confirmee":
+            continue
         fiche = _affaire_publique(item)
         # Sans cote connue, la marge vaut « moins le prix » : ce n'est pas une affaire.
         if fiche["marge_estimee"] <= 0:

@@ -357,6 +357,8 @@ class Handler(BaseHTTPRequestHandler):
                     rows = None
                 else:
                     rows = history(s.root, before, s.cfg)
+                    from moteur_rentabilite import annoter_affichage
+                    rows = annoter_affichage(rows, s.root)
                     for row in rows:
                         row.pop("description", None)
                 return self.reply(
@@ -553,6 +555,12 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         if chemin == "/api/autocop/regles":
             return self.reply(R.snapshot(s.root))
+        if chemin == "/api/autocop/rentabilite":
+            from moteur_rentabilite import charger as charger_rent
+            return self.reply(charger_rent(s.root))
+        if chemin == "/api/autocop/rentabilite/historique":
+            from moteur_rentabilite import historique
+            return self.reply({"historique": historique(s.root)})
         if chemin == "/api/autocop/grille-iphone":
             from grille_iphone import charger, MODELES, CONDITIONS
             g = charger(s.root)
@@ -564,6 +572,12 @@ class Handler(BaseHTTPRequestHandler):
         from salon_autocop import simuler
 
         s = self.server
+        if chemin == "/api/autocop/rentabilite" and self.command == "POST":
+            from moteur_rentabilite import sauver as sauver_rent
+            return self.reply(sauver_rent(s.root, data))
+        if chemin == "/api/autocop/rentabilite/simuler" and self.command == "POST":
+            from moteur_rentabilite import evaluer
+            return self.reply(evaluer(data, root=s.root, prix_euros=float(data.get("prix") or 0)))
         if chemin == "/api/autocop/grille-iphone" and self.command == "POST":
             from grille_iphone import sauver
             return self.reply({"ok": True, **sauver(s.root, data)})

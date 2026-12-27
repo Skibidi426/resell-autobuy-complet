@@ -150,7 +150,7 @@ def test_flux_annonces_delta_filtre_iphone_photos_et_prix_max(tmp_path, monkeypa
         # Admissibles uniquement sur iPhone
         code, rep_adm = _req(srv, "GET", "/api/flux/annonces?depuis_id=0&niche=iphone&admissibles=1")
         assert code == 200
-        assert [a["id"] for a in rep_adm["annonces"]] == [id2]
+        assert [a["id"] for a in rep_adm["annonces"]] == []  # 180 EUR : profit sous 60 EUR
 
         # Photo http:// rejetée sur DDR5
         code, rep_ddr = _req(srv, "GET", "/api/flux/annonces?depuis_id=0&niche=ddr5")

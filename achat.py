@@ -857,7 +857,11 @@ class Achat:
         if (x or {}).get("niche") == "iphone" or "iphone" in texte_iphone.lower():
             from grille_iphone import charger as charger_grille, decision as decision_grille
             ok_grille, _motif_grille = decision_grille(x, charger_grille(self.root))
-            self._grille_iphone_ok = bool(ok_grille)
+            from moteur_rentabilite import evaluer as _evaluer_rent
+            _prix = x.get("prix")
+            _prix_e = (float(_prix) / 100.0) if isinstance(_prix, int) else float(_prix or 0)
+            _rent = _evaluer_rent(x, root=self.root, prix_euros=_prix_e)
+            self._grille_iphone_ok = bool(ok_grille) and _rent.get("statut") == "confirmee"
         import pilote as P
 
         if regle is None:

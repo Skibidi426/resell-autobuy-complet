@@ -55,7 +55,7 @@ def test_parcours_v1_complet(racine, monkeypatch, iphone, boucle):
 
     assert searcher.ingest(racine, iphone, cfg)
     annonce, = flux_crm.payload_flux_annonces(racine, cfg)["annonces"]
-    assert annonce["admissible"]
+    assert not annonce["admissible"]  # 110,37 EUR : profit sous 60 EUR
     assert annonce["url"] == iphone["url"]
     assert annonce["prix"] == 110.37
     with searcher.database(racine) as db:

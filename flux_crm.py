@@ -377,6 +377,14 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         except (ValueError, TypeError):
             continue
         fiche = normaliser_annonce(ev_id, data, ts=ts)
+        from moteur_rentabilite import est_iphone, statut_annonce
+        if est_iphone(data):
+            rent = statut_annonce(data, root)
+            fiche["statut_rentabilite"] = rent.get("statut")
+            if rent.get("statut") != "confirmee":
+                fiche["admissible"] = False
+                if not fiche.get("motif"):
+                    fiche["motif"] = ("Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ") + "; ".join(rent.get("motifs") or [])
         if niche_filtre != "tous" and fiche["niche"] != niche_filtre:
             continue
         if admissibles_seuls and not fiche["admissible"]:
