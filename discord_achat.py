@@ -140,7 +140,11 @@ async def notify(channel, engine, x):
                         _reporter = True
                     _act = _action_ia(_v, _cia)
                     if _act in ("ping", "achat_et_ping"):
-                        await channel.send(_msg_ia(_v, rent, x))
+                        try:
+                            from embed_alerte_iphone import embed as _embed_iphone
+                            await channel.send(_msg_ia(_v, rent, x), embed=_embed_iphone(x, engine.root, verdict=_v))
+                        except Exception:
+                            await channel.send(_msg_ia(_v, rent, x))
                     if _act == "achat_et_ping":
                         ids = getattr(engine, "_ia_achat_ids", None)
                         if ids is None:
@@ -158,6 +162,7 @@ async def notify(channel, engine, x):
             return
         if rent.get("pepite") and engine.cfg.get("proprietaire_id"):
             texte = f"<@{engine.cfg['proprietaire_id']}> 🔥 PÉPITE (marge {rent.get('profit')} €)\n" + texte
+        x["_description_vendeur"] = str(x.get("description") or "")
         x["description"] = texte + "\n" + str(x.get("description") or "")
     from antispam_discord import AntiSpam
     lim = getattr(engine, "_antispam", None)
@@ -237,7 +242,19 @@ async def notify(channel, engine, x):
     try:
         from style_discord import embed_achat_manuel, embed_autobuy_alerte
 
-        if manuel:
+        if est_iphone(x or {}):
+            from embed_alerte_iphone import embed as _embed_iphone
+            _src = dict(x)
+            if "_description_vendeur" in x:
+                _src["description"] = x["_description_vendeur"]
+            _verdict = None
+            try:
+                from verdict_ia import lire_cache as _lire_verdict
+                _verdict = _lire_verdict(engine.root, x)
+            except Exception:
+                _verdict = None
+            card = _embed_iphone(_src, engine.root, verdict=_verdict)
+        elif manuel:
             card = embed_achat_manuel(x, action, extra=extra)
         else:
             card = embed_autobuy_alerte(x, cfg, action, extra=extra, latence=latence)
