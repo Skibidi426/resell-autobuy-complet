@@ -3971,6 +3971,7 @@ setInterval(chargerCi, 15000);
    ===================================================================== */
 const FLUX = {
   niche: 'iphone',
+  plateforme: 'toutes',
   admissibles: false,
   dernierId: 0,
   items: [],
@@ -4036,6 +4037,23 @@ function verdictFlux(a) {
   return box;
 }
 
+function plateformeAnnonce(a) {
+  if (!a || typeof a !== 'object') return 'vinted';
+  const p = String(a.plateforme || '').trim().toLowerCase();
+  if (p === 'leboncoin') return 'leboncoin';
+  if (p === 'vinted') return 'vinted';
+  if (String(a.source_collecte || '').trim().toLowerCase() === 'chatgpt_lbc') return 'leboncoin';
+  try {
+    const hote = new URL(String(a.url || '')).hostname.toLowerCase();
+    if (hote === 'leboncoin.fr' || hote.endsWith('.leboncoin.fr')) return 'leboncoin';
+  } catch {}
+  return 'vinted';
+}
+
+function filtrePlateformeOk(a) {
+  return FLUX.plateforme === 'toutes' || plateformeAnnonce(a) === FLUX.plateforme;
+}
+
 function creerCarteFlux(a, estNouveau) {
   const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
 
@@ -4061,7 +4079,9 @@ function creerCarteFlux(a, estNouveau) {
   } else {
     badgesTop.append(h('span', { class: 'badge ' + (a.admissible ? 'ok' : 'bad'), text: a.admissible ? 'Admissible' : 'Écartée' }));
   }
-  if (a.plateforme) badgesTop.append(h('span', { class: 'badge ' + (a.plateforme === 'leboncoin' ? 'warn' : 'neutral'), text: a.plateforme === 'leboncoin' ? 'Leboncoin' : 'Vinted' }));
+  const plat = plateformeAnnonce(a);
+  badgesTop.append(h('span', { class: 'badge ' + (plat === 'leboncoin' ? 'warn' : 'neutral'), text: plat === 'leboncoin' ? 'Leboncoin · Manuel' : 'Vinted' }));
+  if (a.source_collecte === 'chatgpt_lbc') badgesTop.append(h('span', { class: 'badge info', text: 'ChatGPT × LBC' }));
   media.append(badgesTop);
 
   const body = h('div', { class: 'flux-body' });
@@ -4185,23 +4205,30 @@ function creerCarteFlux(a, estNouveau) {
   return card;
 }
 
+function itemsFluxFiltres() {
+  return FLUX.items.filter(filtrePlateformeOk);
+}
+
 function majCompteurFlux() {
   const el = $('flux-compteur');
   if (!el) return;
-  const n = FLUX.items.length;
+  const n = itemsFluxFiltres().length;
   el.textContent = n + ' annonce' + (n > 1 ? 's' : '') + ' affichée' + (n > 1 ? 's' : '');
 }
 
 function afficherFluxComplet() {
   const box = $('flux-live-cards');
   if (!box) return;
-  if (!FLUX.items.length) {
-    const msg = FLUX.niche === 'iphone'
-      ? 'Aucun iPhone détecté pour le moment. Les nouvelles annonces apparaissent ici toutes les secondes.'
-      : 'Aucune annonce détectée pour le moment. Le flux se met à jour toutes les secondes.';
+  const visibles = itemsFluxFiltres();
+  if (!visibles.length) {
+    const msg = FLUX.plateforme === 'leboncoin'
+      ? 'Aucune annonce Leboncoin affichée pour ce filtre. Utilise la veille directe ou l’import ChatGPT ci-dessus.'
+      : (FLUX.niche === 'iphone'
+        ? 'Aucun iPhone détecté pour le moment. Les nouvelles annonces apparaissent ici toutes les secondes.'
+        : 'Aucune annonce détectée pour le moment. Le flux se met à jour toutes les secondes.');
     box.replaceChildren(empty(msg));
   } else {
-    box.replaceChildren(...FLUX.items.map(a => creerCarteFlux(a, false)));
+    box.replaceChildren(...visibles.map(a => creerCarteFlux(a, false)));
   }
   majCompteurFlux();
 }
@@ -4255,7 +4282,7 @@ function afficherDelta(data, reinitialiser) {
       const item = nouvelles[i];
       FLUX.vu.add(item.id);
       FLUX.items.unshift(item);
-      box.prepend(creerCarteFlux(item, true));
+      if (filtrePlateformeOk(item)) box.prepend(creerCarteFlux(item, true));
     }
     while (FLUX.items.length > 60) {
       const old = FLUX.items.pop();
@@ -4414,6 +4441,20 @@ function initValidationLeboncoin() {
 
 function initFluxEtReglages() {
   initValidationLeboncoin();
+  const boutonsPlat = [$('flux-p-toutes'), $('flux-p-vinted'), $('flux-p-leboncoin')];
+  boutonsPlat.forEach(btn => {
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      FLUX.plateforme = btn.dataset.plateforme || 'toutes';
+      boutonsPlat.forEach(b => {
+        if (!b) return;
+        const actif = b === btn;
+        b.classList.toggle('on', actif);
+        b.setAttribute('aria-pressed', String(actif));
+      });
+      afficherFluxComplet();
+    });
+  });
   const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5'), $('flux-f-ddr4')];
   boutons.forEach(btn => {
     if (!btn) return;

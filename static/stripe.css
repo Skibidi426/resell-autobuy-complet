@@ -1237,3 +1237,115 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .flux-verdict-revue { background: #1e3a5f; color: #e0f2fe; }
 .flux-verdict-rejet { background: #7f1d1d; color: #fee2e2; }
 .flux-description { white-space: pre-wrap; margin: 6px 0 8px; font-size: 0.9rem; line-height: 1.35; max-height: 12rem; overflow: auto; }
+
+
+/* === Veille Leboncoin & Import ChatGPT (Stripe minimaliste, responsive PC/mobile) === */
+.flux-plateformes { gap: 6px; margin-top: 6px; }
+.lbc-veille-panel {
+  margin: 10px 0 12px;
+  border: 1px solid var(--border, #e3e8ee);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+.lbc-veille-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+}
+.lbc-veille-summary::-webkit-details-marker { display: none; }
+.lbc-veille-title { margin-right: auto; font-size: 0.95rem; }
+.lbc-veille-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border, #e3e8ee);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lbc-statut-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.lbc-stat-box {
+  padding: 8px 10px;
+  border: 1px solid var(--border, #e3e8ee);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85rem;
+}
+.lbc-import-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84rem;
+}
+.lbc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lbc-feedback { font-size: 0.85rem; }
+.lbc-feedback.ok { color: var(--ok, #0a7d42); }
+.lbc-feedback.bad { color: var(--bad, #c92a2a); }
+.lbc-prompt-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e3e8ee);
+  background: var(--bg-soft, #f7f9fc);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+.lbc-import-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.lbc-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lbc-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #e3e8ee);
+  border-radius: 8px;
+}
+.lbc-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.lbc-result-link {
+  font-weight: 600;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  .flux-bar, .flux-plateformes { overflow-x: auto; flex-wrap: wrap; }
+  .lbc-statut-grid { grid-template-columns: 1fr; }
+  .lbc-actions { flex-direction: column; align-items: stretch; }
+  .lbc-actions .btn, .flux-plateformes .flux-pill, #lbc-panel-refresh { min-height: 40px; }
+  .lbc-result-row { flex-direction: column; align-items: flex-start; }
+}
