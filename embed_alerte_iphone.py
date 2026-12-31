@@ -70,10 +70,43 @@ def _rent(x, root=None):
         return {}
 
 
+def _plateforme(x):
+    """Plateforme d'origine, déduite du champ dédié puis de l'URL."""
+    source = str(x.get("source_collecte") or "").strip().lower()
+    champ = str(x.get("plateforme") or "").strip().lower()
+    url = str(x.get("url") or "").strip().lower()
+    if source == "chatgpt_lbc" or champ == "leboncoin" or "leboncoin" in url:
+        return "leboncoin"
+    if champ == "vinted" or "vinted" in url:
+        return "vinted"
+    return ""
+
+
+def _cout_reparation(rent, x):
+    """Coût réparation estimé, ou None si aucune donnée fiable."""
+    for source in (rent, x):
+        for cle in (
+            "reparations", "cout_reparation", "cout_reparation_estime",
+            "cout_reparation_estime_eur", "cout_pieces_estime",
+        ):
+            valeur = _nombre(source.get(cle))
+            if valeur is not None:
+                return valeur
+    pieces = [p for p in (rent.get("detail_pieces") or []) if isinstance(p, dict)]
+    couts = [_nombre(p.get("cout")) for p in pieces]
+    if pieces and all(c is not None for c in couts):
+        return round(sum(couts), 2)
+    if not pieces and rent.get("statut") == "confirmee":
+        return 0.0
+    return None
+
+
 def construire(x, root=None, verdict=None, quand=None):
     """Renvoie un dict prêt pour discord.Embed (title, url, description, color, fields, image, footer)."""
     x = dict(x or {})
     rent = _rent(x, root)
+    plateforme = _plateforme(x)
+    source_chatgpt = str(x.get("source_collecte") or "").strip().lower() == "chatgpt_lbc"
     cls = rent.get("classification") if isinstance(rent.get("classification"), dict) else {}
     modele = rent.get("modele") or x.get("modele") or "iPhone"
     stockage = rent.get("stockage_go") or cls.get("stockage_go") or x.get("go") or None
@@ -83,6 +116,7 @@ def construire(x, root=None, verdict=None, quand=None):
     profit = _nombre(rent.get("profit"))
     revente = _nombre(rent.get("revente"))
     frais = _nombre(rent.get("frais"))
+    cout_reparation = _cout_reparation(rent, x)
     pepite = bool(rent.get("pepite"))
     if not pepite and profit is not None and rent.get("statut") == "confirmee":
         try:
@@ -97,9 +131,29 @@ def construire(x, root=None, verdict=None, quand=None):
 
     nom = f"{modele}{f' {int(stockage)} Go' if stockage else ''}"
     tete = "🔥 PÉPITE" if pepite else "💸 BONNE AFFAIRE"
-    titre = f"{tete} {nom}" + (f" · {euros(prix)}" if prix is not None else "")
+    marque = "Leboncoin " if plateforme == "leboncoin" else ""
+    titre = f"{tete} {marque}{nom}" + (f" · {euros(prix)}" if prix is not None else "")
 
     lignes = []
+    url = str(x.get("url") or "")
+    if plateforme == "leboncoin":
+        lignes.append("🟠 **Leboncoin · Achat manuel**")
+        lignes.append(
+            "Achat manuel — Leboncoin · aucun achat automatique : "
+            "le bot n'achète rien sur ce site."
+        )
+        if source_chatgpt:
+            lignes.append("🤖 **ChatGPT × Leboncoin · Manuel**")
+    elif plateforme == "vinted":
+        lignes.append("🟣 **Vinted**")
+    elif source_chatgpt:
+        lignes.append("🤖 **ChatGPT × Leboncoin · Manuel**")
+    if url.startswith("http"):
+        lignes.append(f"🔗 {url}")
+    if prix is not None:
+        lignes.append(f"💵 Prix : {euros(prix)}")
+    if cout_reparation is not None:
+        lignes.append(f"🔧 Coût réparation estimé : {euros(cout_reparation)}")
     if profit is not None:
         lignes.append(f"💰 **Marge potentielle : ~{euros(profit)}**")
         calcul = []
@@ -153,6 +207,18 @@ def construire(x, root=None, verdict=None, quand=None):
         elif avis not in (None, ""):
             v.append(f"{int(avis)} avis")
         champs.append({"name": "👤 Vendeur", "value": "\n".join(v)[:1024], "inline": True})
+    if cout_reparation is not None:
+        champs.append({
+            "name": "🔧 Coût réparation estimé",
+            "value": euros(cout_reparation),
+            "inline": True,
+        })
+    if profit is not None:
+        champs.append({
+            "name": "💰 Marge nette estimée",
+            "value": f"~{euros(profit)}",
+            "inline": True,
+        })
     if grade:
         just = str((verdict or {}).get("justification") or "").strip()
         champs.append({"name": "🤖 Verdict IA (Grok)", "value": (f"**{grade}**" + (f"\n{just}" if just else ""))[:1024], "inline": False})
@@ -171,13 +237,17 @@ def construire(x, root=None, verdict=None, quand=None):
                 savoir.append(str(m))
     if x.get("raison_downgrade"):
         savoir.append(str(x["raison_downgrade"]))
-    if "leboncoin" in str(x.get("url") or "").lower():
+    if plateforme == "leboncoin":
         savoir.append("Leboncoin : achat manuel, le bot n'achète rien sur ce site")
     if savoir:
         champs.append({"name": "⚠️ À savoir", "value": "\n".join(f"• {s}" for s in dict.fromkeys(savoir))[:1024], "inline": False})
 
     quand = quand or datetime.now()
-    url = str(x.get("url") or "")
+    pied = PIED
+    if plateforme == "leboncoin":
+        pied = "Leboncoin · Achat manuel · aucun achat automatique · " + pied
+    if source_chatgpt:
+        pied = "ChatGPT × Leboncoin · Manuel · " + pied
     return {
         "title": titre[:256],
         "url": url if url.startswith("http") else None,
@@ -185,7 +255,7 @@ def construire(x, root=None, verdict=None, quand=None):
         "color": VERT,
         "fields": champs,
         "image": _photo(x),
-        "footer": f"{PIED} • {quand.strftime('%d/%m/%Y %H:%M')}",
+        "footer": f"{pied} • {quand.strftime('%d/%m/%Y %H:%M')}",
         "pepite": pepite,
     }
 

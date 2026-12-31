@@ -781,6 +781,11 @@ def _routes_get(handler, chemin):
         validation = _validation_lbc(handler.server)
         handler.reply({**etat_crm(racine, handler.server.cfg), **validation})
         return True
+    if chemin.startswith("/api/leboncoin/"):
+        import routes_leboncoin
+
+        if routes_leboncoin.gerer_get(handler, chemin, racine):
+            return True
     q = handler._qs()
     if chemin == "/api/argus/resume":
         import argus_vinted
@@ -1099,6 +1104,11 @@ def _routes_post(handler, chemin, data):
         else:
             handler.reply(validation, 202)
         return True
+    if chemin.startswith("/api/leboncoin/"):
+        import routes_leboncoin
+
+        if routes_leboncoin.gerer_post(handler, chemin, data, handler.server.root):
+            return True
     if chemin == "/api/annonce/lecture":
         handler.reply(payload_lecture_annonce(data, handler.server.cfg))
         return True
