@@ -242,6 +242,27 @@
     const importBtn = $('lbc-import-go');
     if (importBtn) importBtn.addEventListener('click', lancerImport);
 
+    const copyTaskBtn = $('lbc-prompt-task-copy');
+    if (copyTaskBtn) {
+      copyTaskBtn.addEventListener('click', async () => {
+        copyTaskBtn.disabled = true;
+        try {
+          const data = await chargerPrompt();
+          const promptTxt = String((data && (data.prompt_tache_planifiee || data.prompt)) || '').trim();
+          if (!promptTxt) throw new Error('prompt_vide');
+          await copierTexte(promptTxt);
+          setFeedback('Prompt Tâche planifiée copié ✓ (colle-le dans ChatGPT Plus → Tâches planifiées)', 'ok');
+          const orig = copyTaskBtn.textContent;
+          copyTaskBtn.textContent = 'Prompt tâche copié ✓';
+          setTimeout(() => { copyTaskBtn.textContent = orig; }, 2200);
+        } catch {
+          setFeedback('Impossible de copier le prompt de tâche planifiée.', 'bad');
+        } finally {
+          copyTaskBtn.disabled = false;
+        }
+      });
+    }
+
     const copyBtn = $('lbc-prompt-copy');
     if (copyBtn) {
       copyBtn.addEventListener('click', async () => {
