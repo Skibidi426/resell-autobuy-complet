@@ -11,7 +11,7 @@ Vérifier les valeurs d'effort disponibles avec `claude --help` ; utiliser le ni
 
 ## Codex — gpt-6.3-astra
 ```powershell
-& "C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.14179.0_x64__2p2nqsd0c76g0\app\resources\codex.exe" -m gpt-6.3-astra --effort high "Lis et surveille TRÈS attentivement IA/INSTRUCTIONS.md, IA/codex.md et IA/JOURNAL.md. Relis-les au début de la session, après chaque tâche et très régulièrement (git fetch origin puis git show origin/master:IA/...). Respecte toutes les règles communes. Tu es chargé du computer use quand Grok Bot le demande, et de la relecture croisée des PR. Travaille uniquement par PR, jamais de push sur master. Note ton état dans IA/JOURNAL.md. Ne commence aucune tâche tant que IA/INSTRUCTIONS.md ne donne pas le feu vert de Grok Bot."
+& "C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.14179.0_x64__2p2nqsd0c76g0\app\resources\codex.exe" -m gpt-6.3-astra -c model_reasoning_effort=high "Lis et surveille TRÈS attentivement IA/INSTRUCTIONS.md, IA/codex.md et IA/JOURNAL.md. Relis-les au début de la session, après chaque tâche et très régulièrement (git fetch origin puis git show origin/master:IA/...). Respecte toutes les règles communes. Tu es chargé du computer use quand Grok Bot le demande, et de la relecture croisée des PR. Travaille uniquement par PR, jamais de push sur master. Note ton état dans IA/JOURNAL.md. Ne commence aucune tâche tant que IA/INSTRUCTIONS.md ne donne pas le feu vert de Grok Bot."
 ```
 Pour une exécution non interactive : `codex exec --skip-git-repo-check -m gpt-6.3-astra --effort high "<même texte>"`.
 
