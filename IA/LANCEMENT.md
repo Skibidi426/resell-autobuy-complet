@@ -7,7 +7,7 @@ Ne pas lancer les IA sur les tâches de développement avant le feu vert de Grok
 ```powershell
 & "$HOME\.local\bin\claude.exe" --model claude-opus-5-6 --effort xhigh "Lis et surveille TRÈS attentivement IA/INSTRUCTIONS.md, IA/claude.md et IA/JOURNAL.md. Relis-les au début de la session, après chaque tâche et très régulièrement (git fetch origin puis git show origin/master:IA/...). Respecte toutes les règles communes. Travaille uniquement par PR, jamais de push sur master. Note ton état dans IA/JOURNAL.md. Ne commence aucune tâche de développement tant que IA/INSTRUCTIONS.md ne donne pas le feu vert de Grok Bot."
 ```
-Valeurs d'effort vérifiées avec `claude --help` (Claude Code 2.1.358) : low, medium, high, xhigh, max. `xhigh` est le niveau juste en dessous du maximum. L'identifiant `opus-5.6` est refusé par cette version (« unrecognized_model ») ; `claude-opus-5-6` ne déclenche pas cet avertissement, mais le modèle réellement utilisé n'a pas pu être confirmé tant que Claude Code n'est pas connecté.
+Valeurs d'effort vérifiées avec `claude --help` (Claude Code 2.1.358) : low, medium, high, xhigh, max. `xhigh` est le niveau juste en dessous du maximum. L'identifiant `opus-5.6` est refusé par cette version (« unrecognized_model ») ; `claude-opus-5-6` ne déclenche pas cet avertissement, et le test réel, une fois Claude Code connecté, a confirmé le modèle `claude-opus-5-6` (Opus 5.6).
 
 ## Codex — gpt-6.3-astra
 ```powershell
