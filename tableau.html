@@ -153,6 +153,33 @@
           <label class="check"><input type="checkbox" id="flux-notif"> Notifications</label>
           <span class="muted flux-count" id="flux-compteur"></span>
         </div>
+        <div class="flux-bar flux-plateformes" id="flux-plateformes" role="group" aria-label="Filtres par plateforme">
+          <button type="button" class="flux-pill on" data-plateforme="toutes" id="flux-p-toutes" aria-pressed="true">Toutes plateformes</button>
+          <button type="button" class="flux-pill" data-plateforme="vinted" id="flux-p-vinted" aria-pressed="false">Vinted</button>
+          <button type="button" class="flux-pill" data-plateforme="leboncoin" id="flux-p-leboncoin" aria-pressed="false">Leboncoin</button>
+        </div>
+        <details class="lbc-veille-panel" id="lbc-veille-panel">
+          <summary class="lbc-veille-summary">
+            <span class="lbc-veille-title">Veille Leboncoin &amp; Import ChatGPT</span>
+            <span class="badge warn" id="lbc-panel-badge">Leboncoin · Manuel</span>
+            <button type="button" class="btn ghost sm" id="lbc-panel-refresh">Actualiser</button>
+          </summary>
+          <div class="lbc-veille-body">
+            <div class="lbc-statut-grid" id="lbc-statut-grid" aria-live="polite"></div>
+            <label class="field lbc-import-field">
+              <span>Import ChatGPT × Leboncoin (JSON ou Markdown — achat manuel uniquement)</span>
+              <textarea id="lbc-import-texte" class="lbc-import-textarea" rows="5" placeholder="Colle ici le JSON ou le texte Markdown renvoyé par ChatGPT Plus (connecteur Leboncoin)…"></textarea>
+            </label>
+            <div class="lbc-actions">
+              <button type="button" class="btn primary sm" id="lbc-import-go">Importer &amp; Scorer</button>
+              <button type="button" class="btn ghost sm" id="lbc-prompt-copy">Copier le prompt ChatGPT Plus</button>
+              <button type="button" class="btn ghost sm" id="lbc-prompt-toggle" aria-expanded="false">Aperçu du prompt</button>
+              <span class="lbc-feedback muted" id="lbc-feedback" aria-live="polite"></span>
+            </div>
+            <pre id="lbc-prompt-preview" class="lbc-prompt-preview" hidden></pre>
+            <div id="lbc-import-resultat" class="lbc-import-resultat" hidden></div>
+          </div>
+        </details>
         <div id="flux-live-cards" class="flux-grid" aria-live="polite"></div>
         <details class="flux-raw-details"><summary class="muted">Vue tableau historique</summary><div id="list" class="feed" aria-live="polite"></div></details>
         <div class="card-foot"><button type="button" class="btn ghost sm" id="next" hidden>Plus anciennes</button></div>
@@ -994,5 +1021,6 @@
 
 <script src="/static/charts.js" defer></script>
 <script src="/static/app.js" defer></script>
+<script src="/static/leboncoin_veille.js" defer></script>
 <script src="/static/grille_iphone.js"></script><script src="/static/reglages_extra.js"></script><script src="/static/rentabilite.js"></script></body>
 </html>
