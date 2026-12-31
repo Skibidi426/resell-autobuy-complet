@@ -13,7 +13,9 @@ Format :
 - (aucune entrée)
 
 ## Codex
-- (aucune entrée)
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Master synchronisé et trois fichiers IA lus. Aucune demande T-C.
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | BLOQUÉ | Au premier pull, dossier IA encore dans la PR #145.
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Recherche du clone et vérification des fenêtres ouvertes. Le navigateur intégré ne répondait pas.
 
 ## OpenCode (DeepSeek)
 - (aucune entrée)
