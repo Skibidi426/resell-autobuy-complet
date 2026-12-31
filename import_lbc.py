@@ -146,7 +146,7 @@ def fiche(ev):
         "description": (desc or "Description à lire sur le site.")[:5000],
         "disponible": True,
         "prix": f"{prix // 100}.{prix % 100:02d}",
-        "source_collecte": "codex_inbox_lbc",
+        "source_collecte": "chatgpt_lbc" if ev.get("source_collecte") == "chatgpt_lbc" else "codex_inbox_lbc",
         "id_leboncoin": str(ev["id"]).strip(),
     }
     if ev.get("city"):
