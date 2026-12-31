@@ -192,6 +192,11 @@
       setFeedback('Colle d’abord la réponse JSON ou Markdown de ChatGPT.', 'bad');
       return;
     }
+    const resBox = $('lbc-import-resultat');
+    if (resBox) {
+      resBox.hidden = true;
+      resBox.replaceChildren();
+    }
     btn.disabled = true;
     setFeedback('Import et scoring en cours…', 'muted');
     try {
@@ -200,9 +205,15 @@
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ texte }),
       });
-      const data = await rep.json().catch(() => ({}));
-      if (!rep.ok) {
-        setFeedback(data.error || ('Erreur import (HTTP ' + rep.status + ')'), 'bad');
+      let data;
+      try {
+        data = await rep.json();
+      } catch {
+        setFeedback('Réponse invalide du CRM (HTTP ' + rep.status + ').', 'bad');
+        return;
+      }
+      if (!rep.ok || !data || typeof data !== 'object') {
+        setFeedback((data && data.error) || ('Erreur import (HTTP ' + rep.status + ')'), 'bad');
         return;
       }
       rendreResultatImport(data);
@@ -237,7 +248,9 @@
         copyBtn.disabled = true;
         try {
           const data = await chargerPrompt();
-          await copierTexte(String(data.prompt || ''));
+          const promptTxt = String((data && data.prompt) || '').trim();
+          if (!promptTxt) throw new Error('prompt_vide');
+          await copierTexte(promptTxt);
           setFeedback('Prompt copié ✓', 'ok');
           const orig = copyBtn.textContent;
           copyBtn.textContent = 'Prompt copié ✓';

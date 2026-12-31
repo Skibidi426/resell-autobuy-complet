@@ -4081,7 +4081,7 @@ function creerCarteFlux(a, estNouveau) {
   }
   const plat = plateformeAnnonce(a);
   badgesTop.append(h('span', { class: 'badge ' + (plat === 'leboncoin' ? 'warn' : 'neutral'), text: plat === 'leboncoin' ? 'Leboncoin · Manuel' : 'Vinted' }));
-  if (a.source_collecte === 'chatgpt_lbc') badgesTop.append(h('span', { class: 'badge info', text: 'ChatGPT × LBC' }));
+  if (String(a.source_collecte || '').trim().toLowerCase() === 'chatgpt_lbc') badgesTop.append(h('span', { class: 'badge info', text: 'ChatGPT × LBC' }));
   media.append(badgesTop);
 
   const body = h('div', { class: 'flux-body' });
