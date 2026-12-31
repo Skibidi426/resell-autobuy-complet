@@ -142,11 +142,16 @@ def importer_dossier_chatgpt(root, cfg, dossier=None) -> list[tuple[str, dict]]:
     return resultats
 
 
-def _canal_autorise(channel) -> bool:
-    nom = str(getattr(channel, "name", "") or "").strip().lower()
-    if nom in SALONS_AUTORISES:
+def _canal_autorise(channel, proprietaire_id=None) -> bool:
+    if channel is None:
+        return False
+    guild = getattr(channel, "guild", None)
+    if guild is None:
         return True
-    return getattr(channel, "guild", None) is None
+    if proprietaire_id and getattr(guild, "owner_id", None) != proprietaire_id:
+        return False
+    nom = str(getattr(channel, "name", "") or "").strip().lower()
+    return nom in SALONS_AUTORISES
 
 
 async def gerer_message_discord(message, root, cfg) -> bool:
@@ -157,31 +162,44 @@ async def gerer_message_discord(message, root, cfg) -> bool:
     auteur = getattr(message, "author", None)
     if auteur is None or getattr(auteur, "bot", False):
         return False
+    proprietaire_id = (cfg or {}).get("proprietaire_id")
     if not est_proprietaire_discord(
         getattr(auteur, "id", None),
-        cfg_pour_garde(cfg, (cfg or {}).get("proprietaire_id")),
+        cfg_pour_garde(cfg, proprietaire_id),
     ):
         return False
-    if not _canal_autorise(getattr(message, "channel", None)):
+    if not _canal_autorise(getattr(message, "channel", None), proprietaire_id=proprietaire_id):
         return False
 
     morceaux = []
+    total_octets = 0
     contenu = str(getattr(message, "content", "") or "").strip()
     if contenu:
+        octets_contenu = len(contenu.encode("utf-8", errors="replace"))
+        if octets_contenu > chatgpt_lbc.MAX_OCTETS:
+            return False
         morceaux.append(contenu)
+        total_octets += octets_contenu
 
     for att in list(getattr(message, "attachments", None) or [])[:3]:
         nom = str(getattr(att, "filename", "") or "")
         taille = int(getattr(att, "size", 0) or 0)
-        if Path(nom).suffix.lower() not in EXTENSIONS_AUTORISEES or taille > chatgpt_lbc.MAX_OCTETS:
+        if Path(nom).suffix.lower() not in EXTENSIONS_AUTORISEES:
+            continue
+        if taille > chatgpt_lbc.MAX_OCTETS or total_octets + taille > chatgpt_lbc.MAX_OCTETS:
             continue
         try:
             brut = await att.read()
+            if len(brut) > chatgpt_lbc.MAX_OCTETS or total_octets + len(brut) > chatgpt_lbc.MAX_OCTETS:
+                continue
             morceaux.append(brut.decode("utf-8-sig", errors="replace"))
+            total_octets += len(brut)
         except Exception:
             continue
 
     texte = "\n".join(m for m in morceaux if m).strip()
+    if len(texte.encode("utf-8", errors="replace")) > chatgpt_lbc.MAX_OCTETS:
+        return False
     if not est_message_chatgpt_lbc(texte):
         return False
 
@@ -193,10 +211,15 @@ async def gerer_message_discord(message, root, cfg) -> bool:
 
 
 def installer_ecoute_discord(client, root, cfg) -> None:
-    """Branche l'écoute on_message sur le client Discord (propriétaire uniquement)."""
+    """Branche l'écoute on_message sur le client Discord en préservant tout gestionnaire existant."""
+    ancien = getattr(client, "on_message", None)
+
     @client.event
     async def on_message(message):
+        traite = False
         try:
-            await gerer_message_discord(message, root, cfg)
+            traite = await gerer_message_discord(message, root, cfg)
         except Exception as exc:
             LOG.warning("Passerelle Discord ChatGPT LBC : %s", type(exc).__name__)
+        if not traite and callable(ancien):
+            await ancien(message)
