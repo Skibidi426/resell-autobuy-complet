@@ -151,7 +151,9 @@ def gerer_get(handler, chemin, racine) -> bool:
         if module is None:
             handler.reply(_prompt_fallback(handler))
             return True
-        handler.reply(module.generer_prompt_veille_chatgpt(handler.server.cfg))
+        cfg_prompt = dict(getattr(handler.server, "cfg", None) or {})
+        cfg_prompt.setdefault("_root", racine)
+        handler.reply(module.generer_prompt_veille_chatgpt(cfg_prompt))
         return True
 
     return False

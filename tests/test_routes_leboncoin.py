@@ -37,7 +37,7 @@ class FauxHandler:
 
 
 def _sans_chatgpt_lbc(monkeypatch):
-    monkeypatch.delitem(sys.modules, "chatgpt_lbc", raising=False)
+    monkeypatch.setitem(sys.modules, "chatgpt_lbc", None)
 
 
 def _faux_module(monkeypatch, **fonctions):
@@ -188,13 +188,13 @@ def test_get_delegue_a_chatgpt_lbc(tmp_path, monkeypatch):
     assert handler.dernier == ({"ok": "prompt"}, 200)
     assert appels == [
         ("statut", tmp_path, {"leboncoin_actif": True, "marge_min_eur": 40}),
-        ("prompt", {"leboncoin_actif": True, "marge_min_eur": 40}),
+        ("prompt", {"leboncoin_actif": True, "marge_min_eur": 40, "_root": tmp_path}),
     ]
 
 
 def test_get_inconnu_et_routes_existantes_non_interceptees(tmp_path, monkeypatch):
     _sans_chatgpt_lbc(monkeypatch)
-    handler = FauxHandler(tmp_path, {"leboncoin_actif": False})
+    handler = FauxHandler(tmp_path, {"leboncoin_actif": False, "plafond_euros": 50, "niches_actives": ["iphone"]})
     for chemin in (
         "/api/leboncoin/etat",
         "/api/leboncoin/validation",
@@ -359,7 +359,7 @@ def test_post_inconnu_renvoie_false(tmp_path, monkeypatch):
 
 def test_hook_serveur_crm_get_et_post(tmp_path, monkeypatch):
     _sans_chatgpt_lbc(monkeypatch)
-    handler = FauxHandler(tmp_path, {"leboncoin_actif": False})
+    handler = FauxHandler(tmp_path, {"leboncoin_actif": False, "plafond_euros": 50, "niches_actives": ["iphone"]})
 
     assert serveur_crm.routes_get(handler, "/api/leboncoin/statut") is True
     payload, code = handler.dernier
@@ -385,7 +385,7 @@ def test_routes_leboncoin_existantes_inchangees(tmp_path, monkeypatch):
             "code_validation": None if lancer else 0,
         },
     )
-    handler = FauxHandler(tmp_path, {"leboncoin_actif": False})
+    handler = FauxHandler(tmp_path, {"leboncoin_actif": False, "plafond_euros": 50, "niches_actives": ["iphone"]})
 
     assert serveur_crm.routes_get(handler, "/api/leboncoin/etat") is True
     payload, code = handler.dernier
@@ -459,3 +459,38 @@ def test_embed_source_chatgpt_lbc_badge_et_footer():
     assert "ChatGPT × Leboncoin · Manuel" in d["footer"]
     assert "Leboncoin · Achat manuel" in d["footer"]
     assert "aucun achat automatique" in d["description"].lower()
+
+
+def test_integration_reelle_avec_chatgpt_lbc(tmp_path):
+    """Vérifie bout-en-bout les routes statut, prompt et import avec le vrai module chatgpt_lbc."""
+    handler = FauxHandler(tmp_path, {"leboncoin_actif": False, "plafond_euros": 50, "niches_actives": ["iphone"]})
+
+    assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/statut", tmp_path) is True
+    statut, code = handler.dernier
+    assert code == 200
+    assert statut["leboncoin_actif"] is False
+    assert "inbox" in statut and "dernieres_annonces" in statut
+
+    assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/prompt", tmp_path) is True
+    prompt_res, code = handler.dernier
+    assert code == 200
+    assert "Leboncoin" in prompt_res["prompt"]
+    assert prompt_res["marge_min_eur"] > 0
+
+    annonce_json = json.dumps({
+        "annonces": [{
+            "url": URL_LBC,
+            "id": "1234567890",
+            "title": "iPhone 13 128 Go écran cassé",
+            "price_cents": 8000,
+            "description": "Écran fissuré, batterie 88 %, Face ID ok.",
+            "city": "Lyon",
+        }]
+    })
+    assert routes_leboncoin.gerer_post(
+        handler, "/api/leboncoin/import", {"texte": annonce_json}, tmp_path
+    ) is True
+    bilan, code = handler.dernier
+    assert code == 200
+    assert bilan["ok"] is True
+    assert bilan["nouvelles"] == 1
