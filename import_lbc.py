@@ -372,6 +372,12 @@ def passe(root, cfg, inbox=None):
             )
     except sqlite3.Error:
         pass
+    try:
+        import passerelle_chatgpt_lbc
+
+        passerelle_chatgpt_lbc.importer_dossier_chatgpt(root, cfg)
+    except Exception:
+        pass
     return resultats
 
 
