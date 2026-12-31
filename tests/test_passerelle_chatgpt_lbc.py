@@ -95,3 +95,25 @@ def test_gerer_message_discord_fail_closed_proprietaire(tmp_path):
     assert asyncio.run(passerelle.gerer_message_discord(msg_owner, tmp_path, CFG_BASE)) is True
     assert len(envoyes) >= 1
     assert "Import ChatGPT × Leboncoin" in envoyes[0][0]
+
+
+def test_canal_autorise_fail_closed_et_limite_512_ko(tmp_path):
+    assert passerelle._canal_autorise(None, proprietaire_id=891710592568676402) is False
+    salon_etranger = SimpleNamespace(name="veille-chatgpt-lbc", guild=SimpleNamespace(owner_id=999))
+    assert passerelle._canal_autorise(salon_etranger, proprietaire_id=891710592568676402) is False
+    salon_ok = SimpleNamespace(name="veille-chatgpt-lbc", guild=SimpleNamespace(owner_id=891710592568676402))
+    assert passerelle._canal_autorise(salon_ok, proprietaire_id=891710592568676402) is True
+
+    envoyes = []
+    class FauxCanal:
+        guild = None
+        async def send(self, content=None, embed=None):
+            envoyes.append((content, embed))
+    msg_geant = SimpleNamespace(
+        author=SimpleNamespace(id=891710592568676402, bot=False),
+        channel=FauxCanal(),
+        content="!lbc " + ("a" * (chatgpt_lbc.MAX_OCTETS + 50)),
+        attachments=[],
+    )
+    assert asyncio.run(passerelle.gerer_message_discord(msg_geant, tmp_path, CFG_BASE)) is False
+    assert envoyes == []
