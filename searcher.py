@@ -783,12 +783,14 @@ def ingest(root, d, cfg, start=None):
         pass
     # Les règles viennent de recalculer decision_regle : on reverrouille.
     verrouiller_leboncoin(x)
-    if isinstance(d, dict) and d.get("source_collecte") == "codex_inbox_lbc":
-        # Import du collecteur Codex : indicateurs conservés (mise à jour sans alerte, estimation informative).
+    if isinstance(d, dict) and d.get("source_collecte") in ("codex_inbox_lbc", "chatgpt_lbc"):
+        # Conserver la provenance et les mises à jour silencieuses des imports Leboncoin.
         for cle in ("source_collecte", "id_leboncoin", "import_sans_alerte", "maj_silencieuse", "maj_alerte",
                     "estimation_collecteur"):
             if cle in d:
                 x[cle] = d[cle]
+        if d["source_collecte"] == "chatgpt_lbc" and x.get("statut_rentabilite") != "confirmee":
+            x["import_sans_alerte"] = True
         verrouiller_leboncoin(x)
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
