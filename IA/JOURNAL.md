@@ -13,6 +13,7 @@ Format :
 - (aucune entrée)
 
 ## Codex
+- 2027-01-01 00:57 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | PR ouverte pour Grok Bot. Suivi local activé toutes les 10 minutes, aucune intervention sur les services.
 - 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Master synchronisé et trois fichiers IA lus. Aucune demande T-C.
 - 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | BLOQUÉ | Au premier pull, dossier IA encore dans la PR #145.
 - 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Recherche du clone et vérification des fenêtres ouvertes. Le navigateur intégré ne répondait pas.
