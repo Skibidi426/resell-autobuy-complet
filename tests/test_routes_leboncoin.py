@@ -494,3 +494,24 @@ def test_integration_reelle_avec_chatgpt_lbc(tmp_path):
     assert code == 200
     assert bilan["ok"] is True
     assert bilan["nouvelles"] == 1
+
+def test_apercu_embed_rejette_enveloppe_invalide_et_vide(tmp_path):
+    handler = FauxHandler(tmp_path, {}, command="POST")
+    assert routes_leboncoin.gerer_post(handler, "/api/leboncoin/apercu-embed", {}, tmp_path)
+    assert handler.dernier[1] == 400
+    assert routes_leboncoin.gerer_post(
+        handler, "/api/leboncoin/apercu-embed", {"annonce": "invalide"}, tmp_path
+    )
+    assert handler.dernier[1] == 400
+
+
+def test_lire_json_rejette_corps_brut_superieur_a_512_ko(tmp_path):
+    handler = FauxHandler(tmp_path, {}, command="POST")
+    brut = b'{"x":"' + (b"a" * (routes_leboncoin.MAX_IMPORT_OCTETS + 10)) + b'"}'
+    assert routes_leboncoin.gerer_post(handler, "/api/leboncoin/import", brut, tmp_path)
+    assert handler.dernier[1] == 400
+
+
+def test_est_leboncoin_verifie_nom_hote():
+    assert routes_leboncoin._est_leboncoin({"url": "https://www.leboncoin.fr/ad/telephone/1"}) is True
+    assert routes_leboncoin._est_leboncoin({"url": "https://evil.example/leboncoin.fr/ad/1"}) is False

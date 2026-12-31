@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlparse
 
 MAX_IMPORT_OCTETS = 512 * 1024
 
@@ -34,12 +35,13 @@ def _est_leboncoin(annonce) -> bool:
         return False
     plateforme = str(annonce.get("plateforme") or "").strip().lower()
     source = str(annonce.get("source_collecte") or "").strip().lower()
-    url = str(annonce.get("url") or "").strip().lower()
-    return (
-        plateforme == "leboncoin"
-        or source == "chatgpt_lbc"
-        or "leboncoin" in url
-    )
+    if plateforme == "leboncoin" or source == "chatgpt_lbc":
+        return True
+    if plateforme == "vinted":
+        return False
+    url = str(annonce.get("url") or "").strip()
+    hote = (urlparse(url).hostname or "").lower()
+    return hote == "leboncoin.fr" or hote.endswith(".leboncoin.fr")
 
 
 def _lire_sqlite_fallback(racine):
@@ -164,11 +166,15 @@ def _lire_json(corps):
     if isinstance(corps, dict):
         return corps, None
     if isinstance(corps, (bytes, bytearray)):
+        if len(corps) > MAX_IMPORT_OCTETS:
+            return None, "Corps trop volumineux (max 512 Ko)"
         try:
             corps = bytes(corps).decode("utf-8")
         except UnicodeDecodeError:
             return None, "Corps JSON invalide"
     if isinstance(corps, str):
+        if len(corps.encode("utf-8")) > MAX_IMPORT_OCTETS:
+            return None, "Corps trop volumineux (max 512 Ko)"
         try:
             data = json.loads(corps)
         except (TypeError, ValueError):
@@ -204,10 +210,12 @@ def _extraire_texte_import(data):
 
 
 def _extraire_annonce(data):
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data:
         return None
-    annonce = data.get("annonce")
-    if isinstance(annonce, dict):
+    if "annonce" in data:
+        annonce = data.get("annonce")
+        if not isinstance(annonce, dict) or not annonce:
+            return None
         return annonce
     return data
 
