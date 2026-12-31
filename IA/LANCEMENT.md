@@ -1,6 +1,6 @@
 # IA/LANCEMENT.md — Commandes de lancement des IA (PC PNL26-PF5KQZEM)
 
-Toutes les commandes se lancent dans PowerShell sur **PNL26-PF5KQZEM**, depuis la racine du clone du repo `Skibidi426/resell-autobuy-complet` sur ce PC (chemin fixé par la migration).
+Toutes les commandes se lancent dans PowerShell sur **PNL26-PF5KQZEM**, depuis la racine du clone du repo `Skibidi426/resell-autobuy-complet` sur ce PC : `C:\Users\Yassine\Documents\resell-autobuy-complet`.
 Ne pas lancer les IA sur les tâches de développement avant le feu vert de Grok Bot.
 
 ## Claude Code — Opus 5.6, effort xhigh
