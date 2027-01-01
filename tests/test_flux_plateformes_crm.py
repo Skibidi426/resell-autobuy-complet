@@ -93,6 +93,14 @@ def test_edge_filtres_badges_et_etats(tmp_path, monkeypatch):
             playwright.expect(cartes).to_have_count(1)
             playwright.expect(flux).not_to_contain_text("Aucune barrette")
 
+            # iPhone exclu de réparation : visible d'un coup d'œil, jamais « Admissible ».
+            _inserer_event(tmp_path, {"niche": "iphone", "titre": "iPhone 13 bloqué iCloud", "prix": 4000, "url": LBC % 90})
+            page.click("#flux-f-iphone")
+            playwright.expect(cartes).to_have_count(1)
+            playwright.expect(cartes.locator(".flux-badges-top")).to_contain_text("Exclu")
+            playwright.expect(cartes.locator(".flux-badges-top")).not_to_contain_text("Admissible")
+            page.click("#flux-f-ddr4")
+
             # Serveur en panne : message clair, pas de cartes de l'ancien filtre, reprise automatique.
             page.route("**/api/flux/**", lambda r: r.abort())
             page.click("#flux-p-vinted")

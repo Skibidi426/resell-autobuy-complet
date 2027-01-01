@@ -4106,7 +4106,10 @@ function creerCarteFlux(a, estNouveau) {
 
   const badgesTop = h('div', { class: 'flux-badges-top' });
   badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : a.niche === 'ddr4' ? 'DDR4' : 'DDR5' }));
-  if (a.score_affaire) {
+  if (a.niche === 'iphone' && a.exclu_reparation) {
+    // À la place de « Admissible » ou du score : un iPhone exclu n'est jamais une bonne affaire.
+    badgesTop.append(h('span', { class: 'badge bad', text: 'Exclu' }));
+  } else if (a.score_affaire) {
     const cls = a.score_affaire === 'EXCELLENTE' ? 'ok' : (a.score_affaire === 'BONNE' ? 'info' : 'neutral');
     badgesTop.append(h('span', { class: 'badge ' + cls, text: a.score_affaire }));
   } else {
