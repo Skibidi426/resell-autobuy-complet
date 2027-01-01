@@ -277,7 +277,7 @@ def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False,
     }
     compteurs = {"nouvelle": "nouvelles", "baisse": "baisses", "mise_a_jour": "mises_a_jour"}
     for ev in annonces:
-        if ev["id"] in ignores:
+        if str(ev["id"]) in ignores:
             continue
         try:
             resultat = import_lbc.traiter_annonce(root, cfg, ev)
@@ -285,7 +285,7 @@ def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False,
             if reessayer_io and isinstance(exc, (sqlite3.Error, OSError)):
                 raise
             erreur = {"id": ev["id"], "raison": str(exc)}
-            if isinstance(exc, (sqlite3.Error, OSError)):
+            if isinstance(exc, (sqlite3.Error, OSError)) and not isinstance(exc, sqlite3.IntegrityError):
                 erreur["transitoire"] = True
             erreurs.append(erreur)
             continue

@@ -287,10 +287,23 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
     if not reessayer_io and float(etat.get("prochain_essai_ts") or 0.0) > maintenant:
         return []
     try:
-        fichiers = sorted(
+        candidats = sorted(
             p for p in inbox.iterdir()
             if p.is_file() and p.suffix.lower() in EXTENSIONS_AUTORISEES
-        )[:MAX_FICHIERS_PAR_PASSE]
+        )
+        fichiers = []
+        for candidat in candidats:
+            precedent = fichiers_etat.get(candidat.name)
+            if isinstance(precedent, dict):
+                try:
+                    prochain = float(precedent.get("prochain_essai_ts") or 0.0)
+                except (TypeError, ValueError):
+                    prochain = 0.0
+                if prochain > maintenant:
+                    continue
+            fichiers.append(candidat)
+            if len(fichiers) >= MAX_FICHIERS_PAR_PASSE:
+                break
     except OSError as exc:
         raison = f"Lecture du dossier impossible ({type(exc).__name__})"
         _journaliser_echec(root, inbox.name, raison, transitoire=True)
@@ -378,6 +391,9 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
 
         try:
             taille = fichier.stat().st_size
+        except FileNotFoundError:
+            oublier_fichier(fichier.name)
+            continue
         except OSError as exc:
             echec_local(fichier, f"Stat fichier impossible ({type(exc).__name__})", True)
             continue
@@ -405,6 +421,9 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
                 rejet_definitif(fichier, raison)
                 resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
             continue
+        except FileNotFoundError:
+            oublier_fichier(fichier.name)
+            continue
         except OSError as exc:
             # Erreur locale à ce fichier : backoff par fichier, jamais propager au watchdog.
             echec_local(fichier, f"Lecture impossible ({type(exc).__name__})", True)
@@ -414,6 +433,17 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
             bilan = chatgpt_lbc.importer_depuis_texte(
                 root, cfg, texte, reessayer_io=reessayer_io, ids_ignores=ids_ignores
             )
+        except sqlite3.IntegrityError as exc:
+            # Données invalides définitives : rejet du fichier, pas de redémarrage watchdog.
+            raison = f"Import invalide ({type(exc).__name__})"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
+            else:
+                journaliser(raison, False)
+                rejet_definitif(fichier, raison)
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+            continue
         except (sqlite3.Error, OSError) as exc:
             # Erreur globale (base SQLite ou E/S interne) : le watchdog reprend la main.
             raison = journaliser(
@@ -426,7 +456,7 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
             resultats.append((fichier.name, {
                 "ok": False, "rejets": 0, "transitoire": True, "erreur": raison,
             }))
-            continue
+            break
         except Exception as exc:
             raison = f"Erreur interne {type(exc).__name__}"
             exc_arch = archiver(fichier, inbox / "rejets", raison)
@@ -467,7 +497,14 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
         elif details or not erreurs_brutes:
             exc_arch = archiver(fichier, inbox / "traites")
             if exc_arch is not None:
-                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
+                ids_ok = [
+                    str(detail.get("id")) for detail in details
+                    if detail.get("id") is not None
+                ]
+                echec_local(
+                    fichier, f"Archivage impossible ({type(exc_arch).__name__})",
+                    True, ids_traites=ids_ok,
+                )
                 continue
             oublier_fichier(fichier.name)
             if erreurs_brutes:

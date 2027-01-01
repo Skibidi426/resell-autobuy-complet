@@ -300,6 +300,129 @@ def test_lot_partiellement_importe_rejoue_seulement_les_manquantes(tmp_path, mon
     assert "lot.json" not in passerelle.lire_etat_import(tmp_path)["fichiers"]
 
 
+def test_archivage_traites_en_echec_conserve_les_ids_deja_importes(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    fichier = inbox / "export.json"
+    fichier.write_text(_json_sample(), encoding="utf-8")
+    vrai_archiver = passerelle._archiver_fichier
+    echecs = {"n": 0}
+
+    def archiver(chemin, cible, raison=None):
+        if cible.name == "traites" and echecs["n"] == 0:
+            echecs["n"] += 1
+            raise PermissionError("destination verrouillée")
+        return vrai_archiver(chemin, cible, raison)
+
+    monkeypatch.setattr(passerelle, "_archiver_fichier", archiver)
+    t0 = 5800.0
+    res = passerelle.importer_dossier_chatgpt(tmp_path, CFG_BASE, maintenant=t0)
+    assert res[0][1]["transitoire"] is True
+    assert fichier.is_file() and _evenements(tmp_path) == 1
+    entree = passerelle.lire_etat_import(tmp_path)["fichiers"]["export.json"]
+    assert entree["ids_traites"] == ["2900000456"]
+    assert entree["prochain_essai_ts"] == pytest.approx(t0 + 30.0)
+
+    # Au second passage, l'annonce déjà importée n'est pas rejouée.
+    res2 = passerelle.importer_dossier_chatgpt(tmp_path, CFG_BASE, maintenant=t0 + 30.0)
+    assert res2[0][1]["details"] == []
+    assert (inbox / "traites" / "export.json").is_file()
+    assert _evenements(tmp_path) == 1
+    assert "export.json" not in passerelle.lire_etat_import(tmp_path)["fichiers"]
+
+
+def test_erreur_globale_sqlite_non_watchdog_comptee_une_fois(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    (inbox / "a.json").write_text(_json_sample(), encoding="utf-8")
+    (inbox / "b.json").write_text(
+        _json_sample(url=URL[:-1] + "7", ident="2900000457"), encoding="utf-8"
+    )
+    appels = {"n": 0}
+
+    def indisponible(*args, **kwargs):
+        appels["n"] += 1
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(passerelle.chatgpt_lbc, "importer_depuis_texte", indisponible)
+    t0 = 5900.0
+    res = passerelle.importer_dossier_chatgpt(tmp_path, CFG_BASE, maintenant=t0)
+    assert len(res) == 1 and appels["n"] == 1
+    etat = passerelle.lire_etat_import(tmp_path)
+    assert etat["echecs_consecutifs"] == 1
+    assert etat["prochain_essai_ts"] == pytest.approx(t0 + 30.0)
+    assert (inbox / "a.json").is_file() and (inbox / "b.json").is_file()
+
+
+def test_troncature_apres_filtrage_des_fichiers_differes(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    for nom in ("a.json", "b.json", "c.json"):
+        (inbox / nom).write_text(_json_sample(), encoding="utf-8")
+    etat = passerelle.lire_etat_import(tmp_path)
+    etat["fichiers"] = {
+        "a.json": {"tentatives": 1, "prochain_essai_ts": 8030.0},
+        "b.json": {"tentatives": 1, "prochain_essai_ts": 8030.0},
+    }
+    passerelle._ecrire_etat_import(tmp_path, etat)
+    monkeypatch.setattr(passerelle, "MAX_FICHIERS_PAR_PASSE", 2)
+    res = passerelle.importer_dossier_chatgpt(tmp_path, CFG_BASE, maintenant=8000.0)
+    assert [nom for nom, _ in res] == ["c.json"]
+    assert (inbox / "traites" / "c.json").is_file()
+    assert (inbox / "a.json").is_file() and (inbox / "b.json").is_file()
+    assert set(passerelle.lire_etat_import(tmp_path)["fichiers"]) == {"a.json", "b.json"}
+
+
+def test_watchdog_integrity_error_rejet_definitif_sans_redemarrage(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    (inbox / "a.json").write_text(_json_sample(), encoding="utf-8")
+    (inbox / "b.json").write_text(
+        _json_sample(url=URL[:-1] + "7", ident="2900000457"), encoding="utf-8"
+    )
+    vrai_traiter = import_lbc.traiter_annonce
+
+    def traiter(root, cfg, ev):
+        if ev["url"] == URL:
+            raise sqlite3.IntegrityError("contrainte invalide")
+        return vrai_traiter(root, cfg, ev)
+
+    monkeypatch.setattr(import_lbc, "traiter_annonce", traiter)
+    t0 = 8100.0
+    res = passerelle.importer_dossier_chatgpt(
+        tmp_path, CFG_BASE, reessayer_io=True, maintenant=t0
+    )
+    assert res[0][1]["rejets"] == 1 and res[1][1]["nouvelles"] == 1
+    assert (inbox / "rejets" / "a.json").is_file()
+    assert (inbox / "traites" / "b.json").is_file()
+    assert "IntegrityError" in _journal(tmp_path)
+    etat = passerelle.lire_etat_import(tmp_path)
+    assert etat["echecs_consecutifs"] == 0 and etat["prochain_essai_ts"] == 0.0
+    assert etat["fichiers"] == {}
+
+
+def test_file_not_found_entre_listing_et_lecture_ignore_sans_backoff(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    (inbox / "a.json").write_text(_json_sample(), encoding="utf-8")
+    (inbox / "b.json").write_text(
+        _json_sample(url=URL[:-1] + "7", ident="2900000457"), encoding="utf-8"
+    )
+    etat = passerelle.lire_etat_import(tmp_path)
+    etat["fichiers"] = {"a.json": {"tentatives": 1, "prochain_essai_ts": 8200.0}}
+    passerelle._ecrire_etat_import(tmp_path, etat)
+    vrai_lire = passerelle._lire_texte_inbox
+
+    def lire(chemin):
+        if chemin.name == "a.json":
+            raise FileNotFoundError(chemin)
+        return vrai_lire(chemin)
+
+    monkeypatch.setattr(passerelle, "_lire_texte_inbox", lire)
+    res = passerelle.importer_dossier_chatgpt(
+        tmp_path, CFG_BASE, reessayer_io=True, maintenant=8300.0
+    )
+    assert [nom for nom, _ in res] == ["b.json"]
+    assert (inbox / "traites" / "b.json").is_file()
+    assert "a.json" not in passerelle.lire_etat_import(tmp_path)["fichiers"]
+    assert "a.json" not in _journal(tmp_path)
+
+
 def test_redemarrage_sans_doublon(tmp_path):
     inbox = _inbox(tmp_path)
     (inbox / "export.json").write_text(_json_sample(), encoding="utf-8")
