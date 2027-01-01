@@ -3,6 +3,7 @@
 État persisté dans <racine>/autopilote.json. Aucune règle n'achète si le pilote
 n'est pas ARMÉ explicitement, et le plafond dur du moteur reste valable.
 """
+import math
 import re
 import unicodedata
 from pathlib import Path
@@ -60,6 +61,26 @@ def centimes(s):
         return int(round(f * 100))
     except (TypeError, ValueError):
         return None
+
+
+MOTIF_PLAFOND_ILLISIBLE = "Plafond pilote illisible. Blocage prudent. Aucun paiement."
+
+
+def plafond_illisible(etat):
+    """Un plafond pilote présent doit être un nombre fini et positif ou nul.
+
+    L'absence de la clé conserve le comportement historique (plafond de config).
+    """
+    if "plafond_euros" not in etat:
+        return False
+    try:
+        f = float(str(etat["plafond_euros"]).replace(",", "."))
+        if not math.isfinite(f) or f < 0:
+            return True
+        # Même plage que centimes() : un très grand nombre peut déborder à ×100.
+        return int(round(f * 100)) < 0
+    except (TypeError, ValueError, OverflowError):
+        return True
 
 
 def analyser_reference(texte):

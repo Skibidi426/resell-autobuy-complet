@@ -640,6 +640,9 @@ def _refus_budget_pilote(root: Path, cfg: dict, prix_c: int) -> str:
     etat = pilote.charger(root)
     if not (etat.get("arme") is True and etat.get("confirme") is True):
         return "Pilote désarmé : aucun achat lancé. Arme-le dans les réglages avancés."
+    if pilote.plafond_illisible(etat):
+        LOG.warning(pilote.MOTIF_PLAFOND_ILLISIBLE)
+        return pilote.MOTIF_PLAFOND_ILLISIBLE
     try:
         from achat import Achat
 
@@ -699,7 +702,12 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
             "error": "Bot en pause : reprends la surveillance avant de déclencher un AUTOBUY.",
         }, 409
 
-    plafond_c = plafond_livre_centimes(cfg)
+    try:
+        plafond_c = plafond_livre_centimes(cfg)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        motif = "Plafond livré illisible. Blocage prudent. Aucun achat lancé."
+        LOG.warning(motif)
+        return {"ok": False, "error": motif}, 409
     prix_c = int(round(prix_eur * 100))
     if prix_c > plafond_c:
         return {
