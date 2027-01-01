@@ -3592,24 +3592,27 @@ $('bt-go').onclick = async () => {
 /* =====================================================================
    Checkouts
    ===================================================================== */
+const ACHATS = { simulation: ['Simulation', 'ok'], paiement: ['Paiement lancé', 'info'], abort: ['Abandonné', 'neutral'], erreur: ['Erreur', 'bad'], inconnu: ['Inconnu', 'neutral'] };
+const statutAchat = s => ACHATS[s] ? ACHATS[s][0] : motEtat(s);
+const tonAchat = s => ACHATS[s] ? ACHATS[s][1] : /ok|achete|succes|simul/i.test(s || '') ? 'ok' : /echec|erreur|captcha|3ds|refus/i.test(s || '') ? 'bad' : 'neutral';
 async function loadCheckouts() {
   const r = await api('api/checkouts/historique?limite=100');
-  const st = r.stats || {}, d = st.detection_ms || {}, co = st.checkout_ms || {};
+  const st = r.stats || {}, d = st.detection_ms || {}, co = st.checkout_ms || {}, rows = r.checkouts || [];
+  $('co-graph').hidden = !rows.length;
   $('co-kpis').replaceChildren(
     tile('Tentatives', num(st.n), r.dry_run ? 'mode simulation' : 'mode réel'),
-    tile('Détection p50', ms(d.p50 || null), 'p95 ' + ms(d.p95 || null)),
-    tile('Checkout p50', ms(co.p50 || null), 'p95 ' + ms(co.p95 || null)),
-    tile('Sous la seconde', !st.n ? '—' : pct((st.taux_sous_seconde || 0) <= 1 ? (st.taux_sous_seconde || 0) * 100 : st.taux_sous_seconde), num(st.sous_seconde) + ' checkout(s)'),
-    tile('Dernier statut', st.dernier_statut || '—', 'journal_checkouts.jsonl')
+    tile('Temps de détection', ms(d.p50 || null), d.p95 ? '95 % en moins de ' + ms(d.p95) : 'temps médian'),
+    tile('Temps d’achat', ms(co.p50 || null), co.p95 ? '95 % en moins de ' + ms(co.p95) : 'temps médian'),
+    tile('En moins d’une seconde', !st.n ? '—' : pct((st.taux_sous_seconde || 0) <= 1 ? (st.taux_sous_seconde || 0) * 100 : st.taux_sous_seconde), st.n ? num(st.sous_seconde) + ' sur ' + num(st.n) : ''),
+    tile('Dernier résultat', statutAchat(st.dernier_statut), rows.length && rows[0].horodatage ? dateHeure(rows[0].horodatage) : '')
   );
-  const rows = r.checkouts || [];
-  const series = [{ name: 'Détection', cls: 's1', var: 'series-1' }, { name: 'Checkout', cls: 's2', var: 'series-2' }];
-  $('co-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Détection'), h('span', {}, h('i', { class: 'l2' }), 'Checkout'));
-  const buckets = rows.slice(0, 40).reverse().map(x => ({ label: x.horodatage > 0 ? new Date(x.horodatage * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '', title: (x.titre || x.annonce_id || 'Tentative') + ' · ' + (x.statut || ''), values: [Number(x.detection_ms) || 0, Number(x.checkout_ms) || 0] }));
-  S.redraw.checkouts = () => C.bars($('co-chart'), { buckets, series, height: 190, fmt: v => ms(v), empty: 'Aucune tentative de checkout enregistrée.', label: 'Latence par tentative' });
-  if (S.view === 'checkouts') S.redraw.checkouts();
+  const series = [{ name: 'Détection', cls: 's1', var: 'series-1' }, { name: 'Achat', cls: 's2', var: 'series-2' }];
+  $('co-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Détection'), h('span', {}, h('i', { class: 'l2' }), 'Achat'));
+  const buckets = rows.slice(0, 40).reverse().map(x => ({ label: x.horodatage > 0 ? new Date(x.horodatage * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '', title: (x.titre || x.annonce_id || 'Tentative') + ' · ' + statutAchat(x.statut), values: [Number(x.detection_ms) || 0, Number(x.checkout_ms) || 0] }));
+  S.redraw.checkouts = () => C.bars($('co-chart'), { buckets, series, height: 190, fmt: v => ms(v), empty: '', label: 'Temps par tentative' });
+  if (S.view === 'checkouts' && rows.length) S.redraw.checkouts();
   const tb = $('co-table').querySelector('tbody');
-  if (!rows.length) return emptyRow(tb, 7, 'Aucune tentative de checkout pour l’instant.');
+  if (!rows.length) return emptyRow(tb, 7, 'Aucune tentative d’achat pour l’instant. Chaque essai, même simulé, apparaîtra ici.');
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'dim', text: x.horodatage ? dateHeure(x.horodatage) : '—' }),
     h('td', { class: 'title', text: x.titre || x.annonce_id || '—', title: x.titre || '' }),
@@ -3617,7 +3620,7 @@ async function loadCheckouts() {
     h('td', { class: 'num', text: typeof x.prix === 'number' ? euro(x.prix) : (x.prix || '—') }),
     h('td', { class: 'num', text: ms(x.detection_ms || null) }),
     h('td', { class: 'num' }, h('span', { class: x.checkout_ms > 0 && x.checkout_ms < 1000 ? 'pos' : '', text: ms(x.checkout_ms || null) })),
-    h('td', {}, badge(x.statut || '—', /ok|achete|succes|simul/i.test(x.statut || '') ? 'ok' : /echec|erreur|captcha|3ds|refus/i.test(x.statut || '') ? 'bad' : 'neutral'))
+    h('td', { title: x.resultat || '' }, badge(statutAchat(x.statut), tonAchat(x.statut)))
   )));
 }
 
