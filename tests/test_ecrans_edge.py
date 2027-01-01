@@ -351,6 +351,9 @@ class Ecrans(unittest.TestCase):
             page.select_option("#mg-niche", "iphone")
             page.locator("#mg-status", has_text="Rentabilité indisponible").wait_for()
             self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mois").inner_text().strip(), "")
+            self.assertFalse(page.locator("#mg-niches-carte").is_visible())
+            self.assertEqual(page.locator("#mg-stock-sub").inner_text().strip(), "")
 
         self.ouvrir(scenario)
 

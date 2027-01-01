@@ -1104,7 +1104,14 @@ async function loadMarges() {
     $('mg-kpis').replaceChildren();
     $('mg-partage').replaceChildren(empty('Rentabilité indisponible. Réessaie dans un instant.'));
     $('mg-rep').replaceChildren();
+    $('mg-rep-sub').textContent = '';
+    delete S.redraw.marges_mois;
+    $('mg-mois').replaceChildren();
     $('mg-stock').replaceChildren();
+    $('mg-stock-sub').textContent = '';
+    $('mg-niches-carte').hidden = true;
+    $('mg-niches').querySelector('tbody').replaceChildren();
+    $('mg-ventes-sub').textContent = '';
     $('mg-ventes').querySelector('tbody').replaceChildren();
     if (statut) {
       statut.hidden = false;
