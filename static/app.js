@@ -3878,23 +3878,23 @@ async function loadVendeurs() {
   const pn = v.par_niveau || {};
   $('vd-kpis').replaceChildren(
     tile('Vendeurs analysés', num(v.total), 'sur les ' + num(v.limite) + ' dernières annonces'),
-    tile('Score moyen', nf.format(v.score_moyen || 0) + ' / 100', '', { meter: (v.score_moyen || 0) / 100 }),
-    tile('Bloqués Autocop', num(v.bloques_autocop), 'achat automatique refusé', { cls: v.bloques_autocop ? 'neg' : '' }),
+    tile('Score moyen', v.total ? nf.format(v.score_moyen || 0) + ' / 100' : '—', 'plus haut = plus fiable'),
+    tile('Achat auto bloqué', num(v.bloques_autocop), 'vendeurs à risque', { cls: v.bloques_autocop ? 'neg' : '' }),
     tile('Paiement hors Vinted', num(v.paiement_hors_vinted), 'signal d’arnaque', { cls: v.paiement_hors_vinted ? 'neg' : '' })
   );
   $('vd-legend').replaceChildren(...NIVEAUX.map(([k, lab, col]) => h('span', {}, h('i', { style: { background: col } }), lab + ' · ' + num(pn[k]))));
-  $('vd-bar').replaceChildren(C.stack(NIVEAUX.map(([k, lab, col]) => ({ value: pn[k] || 0, color: col, label: lab, tip: [{ label: 'Vendeurs', value: num(pn[k]) }] }))),
-    C.hbars(NIVEAUX.map(([k, lab, col]) => ({ label: lab, value: pn[k] || 0, display: num(pn[k]), color: col })), { max: v.total || 1 }));
+  $('vd-niveaux').hidden = !v.total;
+  $('vd-bar').replaceChildren(C.stack(NIVEAUX.map(([k, lab, col]) => ({ value: pn[k] || 0, color: col, label: lab, tip: [{ label: 'Vendeurs', value: num(pn[k]) }] }))));
   const tb = $('vd-table').querySelector('tbody');
   const rows = v.recents || [];
-  if (!rows.length) return emptyRow(tb, 5, 'Aucun vendeur analysé pour l’instant.');
+  if (!rows.length) return emptyRow(tb, 5, 'Aucun vendeur analysé pour l’instant. Chaque annonce trouvée ajoute son vendeur ici.');
   const niv = Object.fromEntries(NIVEAUX.map(n => [n[0], n]));
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'dim', text: x.vendeur || '—' }),
     h('td', { class: 'title', text: x.titre || '', title: x.titre || '' }),
     h('td', { class: 'num' }, h('b', { text: String(x.score ?? '—') })),
     h('td', {}, badge((niv[x.niveau] || [0, x.niveau || '—'])[1], (niv[x.niveau] || [0, 0, 0, 'neutral'])[3])),
-    h('td', {}, x.bloquer_autocop ? badge('Bloqué Autocop', 'bad') : '', ' ', x.paiement_hors_vinted ? badge('Paiement hors Vinted', 'bad') : '', x.motif ? h('small', { class: 'muted', text: ' ' + x.motif }) : '')
+    h('td', {}, x.bloquer_autocop ? badge('Achat auto bloqué', 'bad') : '', ' ', x.paiement_hors_vinted ? badge('Paiement hors Vinted', 'bad') : '', x.motif ? h('small', { class: 'muted', text: ' ' + x.motif }) : '')
   )));
 }
 
