@@ -21,7 +21,7 @@
       ['reg-lbc-lent-max', 'leboncoin_lent_max_s', 'nombre', 'Mode lent, maximum (s)', { min: 180, max: 3600 }],
     ] },
     { titre: 'Discord', champs: [
-      ['reg-canal', 'canal_discord', 'texte', 'Canal', { maxLength: 80 }],
+      ['reg-canal', 'canal_discord', 'texte', 'Salon privé des annonces Vinted (nom, vide = MP seul)', { maxLength: 80 }],
       ['reg-antispam', 'antispam_max_par_minute', 'nombre', 'Messages par minute', { min: 0, max: 60 }],
     ] },
   ];

@@ -93,11 +93,14 @@ def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
     return True
 
 
-def noter_message(root, url, canal_id, message_id):
-    """Rattache l'alerte Discord, quand elle part après la mise en file (scraper Leboncoin)."""
+def noter_message(root, url, canal_id, message_id, *, remplacer=False):
+    """Rattache l'alerte Discord, quand elle part après la mise en file (scraper Leboncoin).
+
+    ``remplacer`` : le message du salon passe devant celui du MP noté entre-temps.
+    """
     with closing(_base(root)) as db, db:
-        db.execute("UPDATE avis SET canal_id=?, message_id=? WHERE cle=? AND message_id IS NULL",
-                   (int(canal_id), int(message_id), cle_annonce(url)))
+        db.execute("UPDATE avis SET canal_id=?, message_id=? WHERE cle=? AND (? OR message_id IS NULL)",
+                   (int(canal_id), int(message_id), cle_annonce(url), bool(remplacer)))
 
 
 def prendre(root, maintenant=None):
@@ -256,6 +259,13 @@ async def envoyer(client, root, canal_defaut=None):
             canal = canal_defaut
             if x["canal_id"] and x["canal_id"] != getattr(canal_defaut, "id", None):
                 canal = client.get_channel(x["canal_id"]) or await client.fetch_channel(x["canal_id"])
+            # Un salon de serveur doit toujours être privé ; sinon l'avis part dans ton MP.
+            if getattr(canal, "guild", None) is not None:
+                from salons_pilote import prive
+
+                owner = getattr(getattr(canal_defaut, "recipient", None), "id", None)
+                if not owner or not prive(canal, owner):
+                    canal = canal_defaut
             if canal is None:
                 raise LookupError("salon introuvable")
             options = dict(embed=embed(x), allowed_mentions=discord.AllowedMentions.none())
