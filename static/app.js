@@ -4354,10 +4354,34 @@ async function chargerFluxDelta(reinitialiser) {
   }
 }
 
-async function chargerReglagesCrm() {
+/** Réglages affichés, tels que le serveur les attend. */
+function lireReglagesCrm() {
+  return {
+    dry_run: $('reg-dry-run').value === 'true',
+    source_annonces: $('reg-source').value,
+    plafond_euros: Number($('reg-plafond').value),
+    max_autocops_par_jour: Number($('reg-max-autocops').value),
+    format_ram: $('reg-format-ram').value,
+    niches_actives: ['iphone', 'ddr4', 'ddr5'].filter(n => $('reg-niche-' + n).checked),
+    autocop: $('reg-autocop').checked,
+    pause: $('reg-pause').checked,
+  };
+}
+let reglagesConnus = null;
+/** Seuls les champs modifiés partent : renvoyer « Autocop » inchangé reposerait la pause d’urgence. */
+function reglagesModifies() {
+  if (!reglagesConnus) return {};
+  const lus = lireReglagesCrm();
+  return {
+    ...Object.fromEntries(Object.entries(lus).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(reglagesConnus[k]))),
+    ...(window.ReglagesExtra ? window.ReglagesExtra.changements() : {}),
+  };
+}
+
+async function chargerReglagesCrm(recu) {
   if (S.stopped) return;
   try {
-    const r = await api('api/crm/reglages');
+    const r = recu || await api('api/crm/reglages');
     if (!r || !r.ok) return;
     $('reg-dry-run').value = r.dry_run ? 'true' : 'false';
     $('reg-source').value = r.source_annonces || 'dossier';
@@ -4371,6 +4395,8 @@ async function chargerReglagesCrm() {
     $('reg-niche-ddr5').checked = niches.includes('ddr5');
     $('reg-autocop').checked = !!r.autocop;
     $('reg-pause').checked = !!r.pause;
+    reglagesConnus = lireReglagesCrm();
+    if (window.ReglagesExtra) window.ReglagesExtra.remplir(r);
     const badge = $('reg-etat-badge');
     if (badge) {
       badge.textContent = r.pause ? 'En pause' : (r.dry_run ? 'Simulation' : 'Mode réel');
@@ -4475,40 +4501,34 @@ function initFluxEtReglages() {
   }
   const form = $('crm-reglages-form');
   if (form) {
+    let confirmation = '';
     form.onsubmit = async (ev) => {
       ev.preventDefault();
       const msg = $('reg-msg');
       const saveBtn = $('reg-save');
-      const niches = [];
-      if ($('reg-niche-iphone').checked) niches.push('iphone');
-      if ($('reg-niche-ddr4').checked) niches.push('ddr4');
-      if ($('reg-niche-ddr5').checked) niches.push('ddr5');
-      if (!niches.length) {
-        msg.textContent = 'Sélectionne au moins une niche.';
-        msg.className = 'reg-msg bad';
+      const refus = texte => { msg.textContent = texte; msg.className = 'reg-msg bad'; };
+      if (!reglagesConnus) { refus('Réglages pas encore lus. Nouvelle lecture, réessaie.'); chargerReglagesCrm(); return; }
+      if (!lireReglagesCrm().niches_actives.length) { refus('Sélectionne au moins une niche.'); return; }
+      const modifs = reglagesModifies();
+      if (!Object.keys(modifs).length) { msg.textContent = 'Aucun changement à enregistrer'; msg.className = 'reg-msg'; return; }
+      // Ce qui permet de dépenser se confirme par un deuxième clic, sans rien changer entre-temps.
+      const sensible = modifs.dry_run === false ? 'Paiement réel' : modifs.pilote_arme === true ? 'Pilote armé' : '';
+      if (sensible && confirmation !== JSON.stringify(modifs)) {
+        confirmation = JSON.stringify(modifs);
+        refus(sensible + ' : enregistre une deuxième fois pour confirmer.');
         return;
       }
-      if (!$('reg-plafond').reportValidity()) return;
+      confirmation = '';
       saveBtn.disabled = true;
       msg.textContent = 'Enregistrement…';
       msg.className = 'reg-msg';
+      const etaitArme = !!(window.ReglagesExtra && window.ReglagesExtra.arme());
       try {
-        const rep = await api('api/crm/reglages', {
-          method: 'POST',
-          body: JSON.stringify({
-            dry_run: $('reg-dry-run').value === 'true',
-            source_annonces: $('reg-source').value,
-            plafond_euros: Number($('reg-plafond').value),
-            max_autocops_par_jour: Number($('reg-max-autocops').value),
-            format_ram: $('reg-format-ram').value,
-            niches_actives: niches,
-            autocop: $('reg-autocop').checked,
-            pause: $('reg-pause').checked,
-          }),
-        });
-        msg.textContent = rep.pause ? 'Enregistré · Bot en pause' : 'Réglages enregistrés ✓';
+        const rep = await api('api/crm/reglages', modifs, 'POST', 20000);
+        msg.textContent = etaitArme && !rep.pilote_arme ? 'Enregistré · Pilote désarmé, réarme-le pour confirmer le budget'
+          : rep.pause ? 'Enregistré · Bot en pause' : 'Réglages enregistrés';
         msg.className = 'reg-msg ok';
-        chargerReglagesCrm();
+        chargerReglagesCrm(rep); // déjà à jour : une relecture écraserait une saisie en cours
         chargerFluxDelta(true);
       } catch (err) {
         msg.textContent = err.message || 'Erreur lors de l’enregistrement';

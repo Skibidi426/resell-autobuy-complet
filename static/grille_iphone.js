@@ -6,20 +6,23 @@
   box.id = "grille-iphone";
   box.className = "card";
   box.innerHTML = "<div class='card-head'><div class='card-title'><h2>Grille iPhone AutoCop</h2></div></div><p class='muted'>Case cochée = achat autorisé si le prix est inférieur ou égal au max de la case. Tout est décoché par défaut.</p><div class='table-wrap'><table class='table' id='grille-iphone-table'></table></div><div class='actions'><button type='button' class='btn primary sm' id='grille-iphone-save'>Enregistrer la grille</button><output id='grille-iphone-msg'></output></div>";
-  hote.insertBefore(box, hote.children[1] || null);
+  // Après les règles actives : la pause d'urgence et les presets restent en haut de la vue.
+  const regles = document.getElementById("regles-liste");
+  const repere = regles && regles.closest(".card");
+  if (repere) repere.after(box); else hote.append(box);
   const lib = {parfait:"Parfait", batterie:"Batterie à remplacer", face_id:"Face ID HS", ecran:"Écran cassé", vitre_arriere:"Vitre arrière", camera:"Caméra", charge_autre:"Charge / autre", bloque_icloud:"Bloqué / iCloud"};
   let etat = null;
   function rendre() {
     const table = document.getElementById("grille-iphone-table");
     const conds = etat.conditions;
-    let html = "<thead><tr><th>Modèle</th>" + conds.map(c => "<th>" + (lib[c]||c) + "<br><button type='button' data-col='" + c + "'>Tout cocher</button></th>").join("") + "<th></th></tr></thead><tbody>";
+    let html = "<thead><tr><th>Modèle</th>" + conds.map(c => "<th>" + (lib[c]||c) + "<br><button type='button' class='btn ghost sm' data-col='" + c + "' aria-label='Cocher ou décocher la colonne " + (lib[c]||c) + "'>Tout</button></th>").join("") + "<th></th></tr></thead><tbody>";
     for (const m of etat.modeles) {
-      html += "<tr><th>" + m + " <button type='button' data-row='" + m + "'>Tout cocher</button></th>";
+      html += "<tr><th scope='row'><span>" + m + "</span><button type='button' class='btn ghost sm' data-row='" + m + "' aria-label='Cocher ou décocher " + m + "'>Tout</button></th>";
       for (const c of conds) {
         const cell = etat.cellules[m][c];
-        html += "<td><input type='checkbox' data-m='" + m + "' data-c='" + c + "' " + (cell.acheter ? "checked" : "") + "> <input type='number' min='0' step='0.01' style='width:4.5em' data-pm='" + m + "' data-pc='" + c + "' value='" + cell.prix_max + "'></td>";
+        html += "<td><span class='grille-case'><input type='checkbox' aria-label='Acheter " + m + ", " + (lib[c]||c) + "' data-m='" + m + "' data-c='" + c + "' " + (cell.acheter ? "checked" : "") + "> <input type='number' min='0' step='0.01' aria-label='Prix maximum " + m + ", " + (lib[c]||c) + "' data-pm='" + m + "' data-pc='" + c + "' value='" + cell.prix_max + "'></span></td>";
       }
-      html += "<td><button type='button' data-copy='" + m + "'>Copier le prix</button></td></tr>";
+      html += "<td><button type='button' class='btn ghost sm' title='Recopier le prix « Parfait » sur toute la ligne' data-copy='" + m + "'>Recopier</button></td></tr>";
     }
     table.innerHTML = html + "</tbody>";
   }
@@ -57,5 +60,5 @@
     const rep = await fetch("/api/autocop/grille-iphone", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({cellules: etat.cellules})});
     document.getElementById("grille-iphone-msg").textContent = rep.ok ? "Grille enregistrée" : "Enregistrement refusé";
   });
-  fetch("/api/autocop/grille-iphone").then(r => r.json()).then(d => { etat = d; rendre(); }).catch(() => {});
+  fetch("/api/autocop/grille-iphone").then(r => r.json()).then(d => { etat = d; rendre(); }).catch(() => { document.getElementById("grille-iphone-msg").textContent = "Grille indisponible. Recharge la page pour réessayer."; });
 })();

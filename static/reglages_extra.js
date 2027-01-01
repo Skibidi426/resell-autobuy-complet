@@ -1,45 +1,73 @@
+/* Réglages avancés (pilote, budget, Leboncoin, Discord), ajoutés au formulaire du cockpit.
+   app.js appelle remplir() à la lecture et changements() à l'enregistrement : une seule
+   requête, et seuls les champs modifiés partent. */
 (function () {
+  'use strict';
   const form = document.getElementById('crm-reglages-form');
   if (!form || document.getElementById('reg-extra')) return;
-  const box = document.createElement('div');
-  box.id = 'reg-extra';
-  box.innerHTML = '<label class="check"><input type="checkbox" id="reg-pilote"> Pilote armé</label>' +
-    '<label class="check"><input type="checkbox" id="reg-lbc"> Leboncoin actif (détection)</label>' +
-    '<label class="field"><span>Budget du jour (€)</span><input id="reg-budget" type="number" min="1" step="0.01"></label>' +
-    '<label class="field"><span>Cadence Leboncoin (s)</span><input id="reg-lbc-cadence" type="number" min="60" max="600"></label>' +
-    '<label class="field"><span>Sonde Leboncoin si accès restreint (s)</span><input id="reg-lbc-sonde" type="number" min="1800" max="86400"></label>' +
-    '<label class="field"><span>Mode lent Leboncoin min (s)</span><input id="reg-lbc-lent-min" type="number" min="180" max="3600"></label>' +
-    '<label class="field"><span>Mode lent Leboncoin max (s)</span><input id="reg-lbc-lent-max" type="number" min="180" max="3600"></label>' +
-    '<label class="field"><span>Recherches Leboncoin par cycle (0 = tous)</span><input id="reg-lbc-cycle" type="number" min="0" max="12"></label>' +
-    '<label class="field"><span>Plateformes autobuy</span><select id="reg-plateformes"><option value="vinted">Vinted</option><option value="aucune">Aucune</option></select></label>' +
-    '<label class="field"><span>Canal Discord</span><input id="reg-canal" maxlength="80"></label>' +
-    '<label class="field"><span>Anti-spam (messages / minute)</span><input id="reg-antispam" type="number" min="0" max="60"></label>';
+
+  const CHAMPS = [
+    { titre: 'Achat', champs: [
+      ['reg-pilote', 'pilote_arme', 'case', 'Pilote armé'],
+      ['reg-budget', 'budget_jour', 'nombre', 'Budget du jour (€)', { min: 1, max: 10000, step: 0.01 }],
+      ['reg-plateformes', 'plateformes_autobuy', 'choix', 'Plateformes autobuy', [['vinted', 'Vinted'], ['aucune', 'Aucune']]],
+    ] },
+    { titre: 'Leboncoin (détection, achat manuel)', champs: [
+      ['reg-lbc', 'leboncoin_actif', 'case', 'Détection active'],
+      ['reg-lbc-cadence', 'leboncoin_intervalle_s', 'nombre', 'Cadence (s)', { min: 60, max: 600 }],
+      ['reg-lbc-cycle', 'leboncoin_recherches_par_cycle', 'nombre', 'Recherches par cycle (0 = toutes)', { min: 0, max: 12 }],
+      ['reg-lbc-sonde', 'leboncoin_sonde_restreint_s', 'nombre', 'Sonde si accès restreint (s)', { min: 1800, max: 86400 }],
+      ['reg-lbc-lent-min', 'leboncoin_lent_min_s', 'nombre', 'Mode lent, minimum (s)', { min: 180, max: 3600 }],
+      ['reg-lbc-lent-max', 'leboncoin_lent_max_s', 'nombre', 'Mode lent, maximum (s)', { min: 180, max: 3600 }],
+    ] },
+    { titre: 'Discord', champs: [
+      ['reg-canal', 'canal_discord', 'texte', 'Canal', { maxLength: 80 }],
+      ['reg-antispam', 'antispam_max_par_minute', 'nombre', 'Messages par minute', { min: 0, max: 60 }],
+    ] },
+  ];
+  const TOUS = CHAMPS.flatMap(g => g.champs);
+  const el = (tag, props, ...enfants) => { const e = Object.assign(document.createElement(tag), props); e.append(...enfants); return e; };
+
+  function champ([id, , genre, nom, option]) {
+    if (genre === 'case') return el('label', { className: 'check' }, el('input', { type: 'checkbox', id }), ' ' + nom);
+    const saisie = genre === 'choix'
+      ? el('select', { id }, ...option.map(([value, textContent]) => el('option', { value, textContent })))
+      : el('input', { id, type: genre === 'nombre' ? 'number' : 'text' });
+    if (genre !== 'choix') for (const k in option) saisie[k] = String(option[k]);
+    return el('label', { className: 'field' }, el('span', { textContent: nom }), saisie);
+  }
+
+  const box = el('details', { id: 'reg-extra', className: 'reg-extra' },
+    el('summary', { textContent: 'Réglages avancés' }),
+    ...CHAMPS.map(g => el('fieldset', { className: 'reg-groupe' }, el('legend', { textContent: g.titre }), ...g.champs.map(champ))));
   form.insertBefore(box, form.querySelector('.reg-actions'));
-  form.addEventListener('submit', () => {
-    const body = {
-      pilote_arme: document.getElementById('reg-pilote').checked,
-      leboncoin_actif: document.getElementById('reg-lbc').checked,
-      budget_jour: document.getElementById('reg-budget').value,
-      leboncoin_intervalle_s: Number(document.getElementById('reg-lbc-cadence').value || 90),
-      leboncoin_sonde_restreint_s: Number(document.getElementById('reg-lbc-sonde').value || 7200),
-      leboncoin_lent_min_s: Number(document.getElementById('reg-lbc-lent-min').value || 180),
-      leboncoin_lent_max_s: Number(document.getElementById('reg-lbc-lent-max').value || 300),
-      leboncoin_recherches_par_cycle: Number(document.getElementById('reg-lbc-cycle').value || 0),
-      plateformes_autobuy: document.getElementById('reg-plateformes').value,
-      canal_discord: document.getElementById('reg-canal').value,
-      antispam_max_par_minute: Number(document.getElementById('reg-antispam').value || 5)
-    };
-    setTimeout(() => {
-      fetch('/api/crm/reglages', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}).catch(() => {});
-    }, 300);
-  });
-  const remplir = () => fetch('/api/crm/reglages').then(r => r.json()).then(r => {
-    const pose = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = String(v); };
-    pose('reg-lbc-sonde', r.leboncoin_sonde_restreint_s);
-    pose('reg-lbc-lent-min', r.leboncoin_lent_min_s);
-    pose('reg-lbc-lent-max', r.leboncoin_lent_max_s);
-    pose('reg-lbc-cycle', r.leboncoin_recherches_par_cycle);
-  }).catch(() => {});
-  remplir();
-  form.addEventListener('submit', () => setTimeout(remplir, 1200));
+  // Un champ refusé dans un bloc replié serait invisible : on l'ouvre.
+  box.addEventListener('invalid', () => { box.open = true; }, true);
+
+  const lire = ([id, , genre]) => {
+    const e = document.getElementById(id);
+    if (genre === 'case') return e.checked;
+    return genre === 'nombre' ? (e.value === '' ? null : Number(e.value)) : e.value.trim();
+  };
+  let connus = null;
+  window.ReglagesExtra = {
+    arme: () => document.getElementById('reg-pilote').checked,
+    remplir(r) {
+      for (const [id, cle, genre] of TOUS) {
+        const e = document.getElementById(id), v = r[cle];
+        if (v === undefined || v === null) continue;
+        if (genre === 'case') e.checked = !!v; else e.value = String(v);
+      }
+      connus = new Map(TOUS.map(c => [c[1], lire(c)]));
+    },
+    changements() {
+      const body = {};
+      if (!connus) return body; // jamais chargés : ne rien écraser
+      for (const c of TOUS) {
+        const v = lire(c);
+        if (v !== null && v !== connus.get(c[1])) body[c[1]] = v;
+      }
+      return body;
+    },
+  };
 })();
