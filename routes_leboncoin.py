@@ -142,10 +142,11 @@ def gerer_get(handler, chemin, racine) -> bool:
     """Traite les GET Leboncoin ; renvoie True si la route est prise en charge."""
     if chemin == "/api/leboncoin/statut":
         module = _import_chatgpt_lbc()
-        if module is None:
-            handler.reply(_statut_fallback(handler, racine))
-            return True
-        handler.reply(module.statut_veille_leboncoin(racine, handler.server.cfg))
+        from veille_watchdog import statut
+
+        bilan = (_statut_fallback(handler, racine) if module is None
+                 else module.statut_veille_leboncoin(racine, handler.server.cfg))
+        handler.reply({**bilan, **statut(racine)})
         return True
 
     if chemin == "/api/leboncoin/prompt":

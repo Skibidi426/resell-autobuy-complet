@@ -605,12 +605,6 @@ async def main(*, dossier_reel=None, avant_tableau=None):
         await connexion(client)
         channel = await private_channel(client, cfg)
         engine = Achat(root, cfg, None)
-        try:
-            import passerelle_chatgpt_lbc
-
-            passerelle_chatgpt_lbc.installer_ecoute_discord(client, engine.root, cfg)
-        except Exception as exc:
-            logging.warning("Passerelle Discord ChatGPT LBC indisponible (%s)", type(exc).__name__)
         engine.edge_ctx = None
         engine.pw_context = None
         page = None

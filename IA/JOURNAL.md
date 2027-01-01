@@ -17,6 +17,8 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 01:51 (Paris) | Veille ChatGPT × Leboncoin | feat/veille-lbc-watchdog | — | EN COURS | Tests Windows relancés après adaptation des assertions au contrat de statut.
+- 2027-01-01 01:39 (Paris) | Veille ChatGPT × Leboncoin | feat/veille-lbc-watchdog | — | EN COURS | Worktree dédié. Import et écoute Discord déplacés vers un superviseur, sans intervention sur les services en cours.
 - 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | Suivi local des trois applications activé toutes les 2 minutes. Aucun arrêt confirmé ni message envoyé à Grok Bot.
 - 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN COURS | Test demandé par le propriétaire. Vue Automatisations ouverte puis onglet projet restauré dans OpenCode sans demande de permission. Accès à Grok Bot intermittent.
 - 2027-01-01 01:07 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | OpenCode a relu #147 sans réserve. Relecture de #148 publiée, conservation de la ligne EN COURS demandée.

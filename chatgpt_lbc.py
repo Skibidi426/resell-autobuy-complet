@@ -265,7 +265,7 @@ def _verdict(item):
     }
 
 
-def importer_depuis_texte(root, cfg, texte: str) -> dict:
+def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False) -> dict:
     """Les rejets d'import sont distincts des annonces importées mais non rentables."""
     annonces, erreurs = parser_texte_chatgpt(texte)
     bilan = {
@@ -278,6 +278,8 @@ def importer_depuis_texte(root, cfg, texte: str) -> dict:
         try:
             resultat = import_lbc.traiter_annonce(root, cfg, ev)
         except (ValueError, sqlite3.Error, OSError) as exc:
+            if reessayer_io and isinstance(exc, (sqlite3.Error, OSError)):
+                raise
             erreurs.append({"id": ev["id"], "raison": str(exc)})
             continue
         bilan[compteurs[resultat]] += 1
