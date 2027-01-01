@@ -1428,3 +1428,18 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
   #grille-iphone-table th[scope=row] .btn { display: flex; margin: 0 0 0 -8px; }
   .grille-case input[type=checkbox] { width: 20px; height: 20px; }
 }
+
+/* Recherche transversale */
+.rc-article { min-width: 180px; max-width: 320px; overflow-wrap: anywhere; }
+.rc-details { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
+.rc-details summary { cursor: pointer; color: var(--text-2); }
+#rc-table th .btn { white-space: nowrap; font-weight: inherit; }
+.rc-mobile-prix { display: none; }
+@media (max-width: 760px) {
+  .rc-mobile-prix { display: block; margin-top: 5px; color: var(--text-2); }
+  #rc-form .toolbar { align-items: flex-end; }
+  #rc-form .field.grow { flex: 1 1 100%; }
+  #rc-form .field { flex: 1 1 calc(50% - 5px); }
+  #rc-form :is(input:not([type=hidden]), select) { width: 100%; min-width: 0; }
+  .rc-article, .rc-details { min-width: 150px; }
+}

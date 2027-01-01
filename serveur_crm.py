@@ -776,6 +776,11 @@ def _validation_lbc(server, lancer=False):
 def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
+    if chemin == "/api/recherche":
+        from recherche_crm import rechercher
+
+        handler.reply(rechercher(racine, handler._qs()))
+        return True
     if chemin == "/api/mobile/statut":
         from acces_distant import payload_statut_mobile
         from assistant_ram import etat_parent
