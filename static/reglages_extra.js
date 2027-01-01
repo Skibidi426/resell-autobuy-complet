@@ -57,6 +57,7 @@
         const e = document.getElementById(id), v = r[cle];
         if (v === undefined || v === null) continue;
         if (genre === 'case') e.checked = !!v; else e.value = String(v);
+        if (genre === 'nombre') e.required = true; // vidé : signalé, pas ignoré en silence
       }
       connus = new Map(TOUS.map(c => [c[1], lire(c)]));
     },
