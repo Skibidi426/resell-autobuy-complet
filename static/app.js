@@ -506,7 +506,7 @@ function renderKpis(o, sante) {
     tile('Annonces scannées', num(o.scanned), num(o.deals) + ' deal(s) · ' + pct(taux)),
     tile('Achetés', num(o.bought), 'pièces au CRM · niches ' + ((o.niches_actives || []).join(', ') || 'ddr5')),
     tile('Budget restant', euro(o.budget_reste_cts), euro(used) + ' / ' + euro(jour) + ' engagés', { meter: jour ? used / jour : 0 }),
-    tile('Latence détection', ms(latMoy || null), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
+    tile('Vitesse de détection', ms(latMoy || null), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
     tile('Capital investi', euro(o.investi_cts), 'articles vendus compris'),
     tile('P&L réalisé', signe(o.pnl_realise_cts), 'pipeline ' + signe(o.pnl_latent_cts), { cls: tone(o.pnl_realise_cts) }),
     tile('ROI', pct(o.roi_pct), 'réalisé / investi', { cls: tone(o.roi_pct) })
@@ -526,6 +526,8 @@ function renderBudget(o) {
 // Un même état s'écrit et se colore pareil sur tous les écrans.
 const ETATS = { stale: 'sans signal', pause: 'en pause', bloque: 'bloqué', profil_present: 'profil présent' };
 const motEtat = s => ETATS[s] || String(s || '—').replace(/_/g, ' ');
+const COMPOSANTS = { searcher: 'Recherche', edge_recherche: 'Edge · recherche', edge_achat: 'Edge · achat', discord: 'Discord', leboncoin: 'Leboncoin' };
+const nomComposant = n => COMPOSANTS[n] || String(n).replace(/_/g, ' ');
 const PILL_TONE = { ok: 'ok', warn: 'pause', bad: 'ko' };
 // Santé système : ok = vert, pause = orange, tout le reste (ko, erreur, sans signal, valeur absente) = ko rouge. Jamais « inconnu ».
 function statutTone(s) { return s === 'ok' ? 'ok' : s === 'pause' ? 'warn' : 'bad'; }
@@ -553,7 +555,7 @@ function renderSante(o, sante, regles) {
     for (const nom of ['searcher', 'edge_recherche', 'edge_achat', 'discord', ...(s.leboncoin ? ['leboncoin'] : [])]) {
       const it = s[nom] || { statut: 'ko' };
       const etat = etatConnu(it.statut);
-      const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(etat)] || ''), text: nom.replace(/_/g, ' ') + ' · ' + motEtat(etat) });
+      const p = h('span', { class: 'pill ' + (PILL_TONE[statutTone(etat)] || ''), text: nomComposant(nom) + ' : ' + motEtat(etat) });
       if (it.age_s !== undefined) p.title = 'Dernier signal ' + duree(it.age_s);
       box.append(p);
     }
@@ -602,12 +604,13 @@ function etatSecurite(sec) {
   if (cd.actif) return ['Cooldown', 'warn'];
   return ['Protégé', 'ok'];
 }
+const signalNom = s => ({ captcha: 'Captcha', '3ds': '3D Secure', http_429: 'Trop de requêtes (429)', cloudflare: 'Cloudflare' })[s] || String(s || '').replace(/_/g, ' ');
 const badgeCooldown = cd => cd && cd.actif ? badge(duree(cd.reste_s) + ' restant', 'warn') : badge('prêt', 'ok');
 const badgePause = p => p && p.active ? badge('active · ' + duree(p.reste_s), 'bad') : badge('inactive', 'ok');
 function blocDiscord(d) {
   d = d || {};
-  const b = h('b', { title: d.message_refus || '' }, badge(d.verrouille ? 'Owner-only' : 'Ouvert', d.verrouille ? 'ok' : 'bad'),
-    h('small', { class: 'muted', text: d.proprietaire_configure ? 'propriétaire configuré' : 'repli : propriétaire de l’application' }));
+  const b = h('b', { title: d.message_refus || '' }, badge(d.verrouille ? 'Propriétaire seul' : 'Ouvert', d.verrouille ? 'ok' : 'bad'),
+    h('small', { class: 'muted', text: d.proprietaire_configure ? 'propriétaire configuré' : 'repris de l’application Discord' }));
   return b;
 }
 function compteSignaux(sig) {
@@ -646,10 +649,10 @@ function renderSecuriteSysteme(sec) {
     h('div', { class: 'budget-big' }, h('b', { text: num(sec.autocops_jour) + ' / ' + num(sec.max_autocops_par_jour) }), h('span', { text: 'autocops aujourd’hui' })),
     quotaCells(sec.autocops_jour, sec.max_autocops_par_jour),
     dl([
-      ['Checkouts réels', num(sec.checkouts_jour) + ' / ' + num(sec.max_checkouts_par_jour) + ' · max ' + num(sec.max_checkouts_par_heure) + ' / h'],
-      ['Cooldown checkout', h('b', {}, badgeCooldown(cd), h('small', { class: 'muted', text: duree(cd.duree_s || sec.cooldown_checkout_s) + ' entre deux achats' }))],
+      ['Paiements réels', num(sec.checkouts_jour) + ' / ' + num(sec.max_checkouts_par_jour) + ' · ' + num(sec.max_checkouts_par_heure) + ' par heure au plus'],
+      ['Pause entre achats', h('b', {}, badgeCooldown(cd), h('small', { class: 'muted', text: duree(cd.duree_s || sec.cooldown_checkout_s) + ' au moins' }))],
       ['Pause anti-ban', badgePause(pause)],
-      ['Cadence humaine', ui.length ? 'UI ' + ui.join('–') + ' ms · payer ' + pay.join('–') + ' ms' + (sec.jitter_actif ? '' : ' · désactivée') : '—'],
+      ['Cadence humaine', ui.length ? 'clic ' + ui.join('–') + ' ms · paiement ' + pay.join('–') + ' ms' + (sec.jitter_actif ? '' : ' · désactivée') : '—'],
       ['Autocop', badge(sec.autocop ? 'activé' : 'désactivé', sec.autocop ? 'accent' : 'neutral')],
       hist.length && ['Derniers autocops', hist.map(a => (a.iso ? new Date(a.iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—') + ' ' + (a.statut || '')).join(' · ')]
     ])
@@ -657,14 +660,14 @@ function renderSecuriteSysteme(sec) {
   const cell = (lab, v) => h('div', {}, h('span', { text: lab }), h('b', { class: v ? 'warn' : '', text: num(v) }));
   const recents = sig.recents || [];
   $('sys-signaux').replaceChildren(
-    h('div', { class: 'sig-grid' }, cell('Captcha', c.captcha), cell('3D Secure', c['3ds']), cell('HTTP 429', c.http_429), cell('Cloudflare', c.cloudflare)),
+    h('div', { class: 'sig-grid' }, cell('Captcha', c.captcha), cell('3D Secure', c['3ds']), cell('Erreur 429', c.http_429), cell('Cloudflare', c.cloudflare)),
     dl([
       ['Verrou Discord', blocDiscord(sec.discord)],
-      ['Refus enregistrés (session)', num((sec.discord || {}).refus_session)],
-      ['Signal en cours', sig.signal_pause ? badge(sig.signal_pause.replace('_', ' '), 'bad') : badge('aucun', 'ok')]
+      ['Commandes refusées', num((sec.discord || {}).refus_session)],
+      ['Signal en cours', sig.signal_pause ? badge(signalNom(sig.signal_pause), 'bad') : badge('aucun', 'ok')]
     ]),
     recents.length
-      ? h('div', { class: 'timeline' }, recents.map(r => h('div', {}, h('i', { class: 'dot warn' }), h('div', {}, h('strong', { text: r.type.replace('_', ' ') }), h('p', { class: 'muted small', text: r.detail || '' })), h('small', { text: ilya(r.ts) }))))
+      ? h('div', { class: 'timeline' }, recents.map(r => h('div', {}, h('i', { class: 'dot warn' }), h('div', {}, h('strong', { text: signalNom(r.type) }), h('p', { class: 'muted small', text: r.detail || '' })), h('small', { text: ilya(r.ts) }))))
       : h('p', { class: 'muted small', style: { marginTop: '10px' }, text: 'Aucun signal anti-bot récent.' })
   );
 }
@@ -3640,21 +3643,21 @@ async function loadSysteme(force) {
   try {
     const lignes = await api('api/crm/profils');
     profils.hidden = !lignes.length;
-    profils.replaceChildren(el('h2', 'Profils · quotas du jour'), ...lignes.map(x =>
-      el('p', x.nom + ' · ' + x.sante + ' · ' + x.utilise + ' / ' + x.quota)));
-  } catch { profils.hidden = false; profils.textContent = 'Profils indisponibles'; }
+    profils.replaceChildren(h('div', { class: 'card-head' }, h('div', { class: 'card-title' }, h('h2', { text: 'Profils' }), h('span', { class: 'muted', text: 'achats du jour' }))),
+      dl(lignes.map(x => [x.nom, h('b', {}, badge(motEtat(x.sante), statutTone(etatConnu(x.sante))), ' ' + num(x.utilise) + ' / ' + num(x.quota))])));
+  } catch { profils.hidden = false; profils.replaceChildren(empty('Profils illisibles pour le moment.')); }
   renderSecuriteSysteme(sec);
   // Vue live (5 s) : la liste des backups recalcule chaque SHA-256, on la relit au plus toutes les 60 s.
   if (force || Date.now() - GARDE.at > 60000) chargerGarde().catch(() => {});
   if (s) {
     const al = s.alertes || {}, wd = s.watchdog || {}, hor = s.horaire_adaptatif || {}, ss = s.session_checkout_perso || {};
     $('sys-kpis').replaceChildren(
-      tile('Uptime', duree(s.uptime_s), s.dry_run ? 'simulation' : 'réel'),
-      tile('Latence détection', ms(s.latence_moyenne_detection_ms || null), 'moyenne glissante'),
+      tile('En marche depuis', duree(s.uptime_s), s.dry_run ? 'mode simulation' : 'mode réel'),
+      tile('Vitesse de détection', ms(s.latence_moyenne_detection_ms || null), 'moyenne glissante'),
       tile('Erreurs consécutives', num(s.erreurs_consecutives), num(wd.erreurs) + ' erreur(s) au total', { cls: s.erreurs_consecutives ? 'neg' : '' }),
-      tile('Redémarrages', num(wd.redemarrages), 'backoff ' + nf.format(wd.dernier_backoff_s || 0) + ' s'),
+      tile('Redémarrages', num(wd.redemarrages), wd.dernier_backoff_s ? 'dernière attente ' + duree(wd.dernier_backoff_s) : 'aucune attente'),
       tile('Captcha · 3DS', num(al.captcha) + ' · ' + num(al['3ds']), num(al.expiration_session) + ' expiration(s) de session'),
-      tile('Dernier scan Edge', s.dernier_scan_iso ? new Date(s.dernier_scan_iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—', s.source_annonces || '')
+      tile('Dernier scan Edge', s.dernier_scan_iso ? new Date(s.dernier_scan_iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—', s.source_annonces ? 'source : ' + s.source_annonces : '')
     );
     $('sys-details').replaceChildren(dl([
       ['Plage horaire', hor.plage || '—'],
@@ -3662,20 +3665,23 @@ async function loadSysteme(force) {
       ['Intervalle de scan', nf.format(hor.intervalle_s || 0) + ' s' + (hor.bornes_s ? ' (' + hor.bornes_s.join('–') + ' s)' : '')],
       ['Intervalle recherche Edge', nf.format(hor.intervalle_recherche_s || 0) + ' s'],
       ['Scan adaptatif', badge(hor.scan_adaptatif ? 'activé' : 'désactivé', hor.scan_adaptatif ? 'ok' : 'neutral')],
-      ['Session checkout', motEtat(ss.etat) + (ss.profil ? ' · ' + ss.profil : '')],
-      ['Scans watchdog', num(wd.scans)],
+      ['Session d’achat', motEtat(ss.etat) + (ss.profil ? ' · ' + ss.profil : '')],
+      ['Contrôles de la surveillance', num(wd.scans)],
       ['Tests GitHub de master', h('span', {}, badge(...CI[(S.ci || {}).etat || 'inconnu']), S.ci && S.ci.verifie_a ? h('small', { class: 'muted', text: ' ' + ilya(S.ci.verifie_a) }) : '')],
-      ['Autocop', badge(s.autocop ? 'activé' : 'désactivé', s.autocop ? 'accent' : 'neutral')]
+      !sec && ['Autocop', badge(s.autocop ? 'activé' : 'désactivé', s.autocop ? 'accent' : 'neutral')]
     ]), ss.detail ? h('p', { class: 'muted small', style: { marginTop: '10px' }, text: ss.detail }) : '');
   }
+  // Premier chargement sans réponse : le dire, plutôt qu'une carte blanche.
+  for (const [id, recu] of [['sys-details', s], ['sys-composants', o]])
+    if (!recu && !$(id).childElementCount) $(id).replaceChildren(empty('Pas encore de réponse. Nouvel essai automatique.'));
   if (o) {
     const comps = o.sante || {};
     const noms = Array.from(new Set(['searcher', 'edge_recherche', 'edge_achat', 'discord', ...Object.keys(comps)]));
     $('sys-composants').replaceChildren(h('div', { class: 'dl' }, noms.map(n => {
       const c = comps[n] || { statut: 'ko' };
       const etat = etatConnu(c.statut);
-      return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(etat) }), n.replace(/_/g, ' ')),
-        h('b', {}, badge(motEtat(etat), statutTone(etat)), c.age_s !== undefined ? h('small', { class: 'muted', text: ' ' + duree(c.age_s) }) : '', c.detail ? h('small', { class: 'muted', text: ' · ' + c.detail }) : ''));
+      return h('div', {}, h('span', {}, h('i', { class: 'dot ' + statutTone(etat) }), nomComposant(n)),
+        h('b', {}, badge(motEtat(etat), statutTone(etat)), h('small', { class: 'muted', text: [c.age_s !== undefined ? 'il y a ' + duree(c.age_s) : '', c.detail].filter(Boolean).join(' · ') })));
     })));
   }
   if (alertes) {
@@ -3767,15 +3773,15 @@ function renderBackups(p) {
   const tb = $('bk-table').querySelector('tbody');
   if (!p) { $('bk-chips').replaceChildren(); return emptyRow(tb, 6, 'Liste des sauvegardes illisible pour le moment.'); }
   const snaps = p.snapshots || [], ko = snaps.filter(x => x.integrite_ok === false).length;
-  $('bk-sub').textContent = 'copie à chaud vérifiée, sans secret · ' + num(p.nb) + ' snapshot(s)';
+  $('bk-sub').textContent = num(p.nb) + ' copie(s), sans secret';
   $('bk-sub').title = p.dossier || '';
   const dernier = snaps[0];
   $('bk-chips').replaceChildren(...[
     dernier ? h('span', { class: 'chip' }, 'Dernier', h('b', { text: dateCourte(dernier.horodatage) })) : null,
-    snaps.length ? badge(ko ? num(ko) + ' snapshot(s) altéré(s)' : 'Toutes les empreintes concordent', ko ? 'bad' : 'ok') : null,
+    snaps.length ? badge(ko ? num(ko) + ' copie(s) abîmée(s)' : 'Toutes les copies sont intactes', ko ? 'bad' : 'ok') : null,
     h('span', { class: 'chip' }, 'Exclus', h('b', { text: 'config.toml · .env · jetons · profils Edge' }))
   ].filter(Boolean));
-  if (!snaps.length) return emptyRow(tb, 6, 'Aucun backup pour l’instant. Crée le premier pour figer crm.sqlite et les journaux métier.');
+  if (!snaps.length) return emptyRow(tb, 6, 'Aucune sauvegarde. Crée la première pour protéger ton stock et tes ventes.');
   tb.replaceChildren(...snaps.map(x => {
     const hash = String(x.empreinte_sha256 || '');
     const ok = x.integrite_ok !== false;
@@ -3803,10 +3809,10 @@ $('bk-creer').onclick = async () => {
   b.replaceChildren(icon('refresh'), 'Sauvegarde en cours…');
   try {
     const r = await api('api/systeme/backups/creer', {}, 'POST', 60000);
-    toast('Backup ' + (r.nom || '') + ' vérifié · ' + num(r.nb_fichiers) + ' fichier(s) · SHA-256 ' + String(r.empreinte_sha256 || '').slice(0, 12));
+    toast('Sauvegarde ' + (r.nom || '') + ' vérifiée · ' + num(r.nb_fichiers) + ' fichier(s) · SHA-256 ' + String(r.empreinte_sha256 || '').slice(0, 12));
     await chargerGarde();
   } catch (err) { toast(err.message); }
-  finally { b.disabled = false; b.replaceChildren(icon('shield'), 'Créer un backup vérifié SHA-256'); }
+  finally { b.disabled = false; b.replaceChildren(icon('shield'), 'Créer une sauvegarde'); }
 };
 $('lt-statut').replaceChildren(...Object.entries(LITIGE_STATUTS).map(([k, [lab]]) => h('option', { value: k, text: lab })));
 $('lt-transporteur').replaceChildren(h('option', { value: '', text: 'Non renseigné' }), ...Object.values(COLIS_TRANSPORTEURS).map(([lab]) => h('option', { value: lab, text: lab })));
@@ -3970,7 +3976,7 @@ function commandes() {
     { groupe: 'Actions', label: 'Télécharger la déclaration CSV URSSAF', icone: 'receipt', run: () => $('fisc-csv').click() },
     { groupe: 'Actions', label: 'Enregistrer un colis', icone: 'box', run: () => { go('stock'); ouvrirColis(); } },
     { groupe: 'Actions', label: 'Enregistrer un dossier litige Vinted', icone: 'shield', run: () => { go('alertes'); ouvrirLitige(null); } },
-    { groupe: 'Actions', label: 'Créer un backup vérifié SHA-256', icone: 'shield', run: () => { go('alertes'); $('bk-creer').click(); } },
+    { groupe: 'Actions', label: 'Créer une sauvegarde', icone: 'shield', run: () => { go('alertes'); $('bk-creer').click(); } },
     { groupe: 'Actions', label: 'Entrée / sortie de pièce iPhone', icone: 'argus', run: () => { go('argus'); setTimeout(() => $('pc-quantite').focus(), 50); } },
     { groupe: 'Actions', label: 'Téléphones à réparer', icone: 'wrench', run: () => go('reparation') },
     { groupe: 'Actions', label: 'Fixer mes objectifs du mois', icone: 'trend', run: () => { go('croissance'); $('ob-edit').click(); } },

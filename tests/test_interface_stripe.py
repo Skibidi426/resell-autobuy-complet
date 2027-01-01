@@ -1078,7 +1078,7 @@ class ContratVague4(unittest.TestCase):
         self.assertIn("luhn(ch)", self.js)
 
     def test_export_et_backup_par_boutons_sans_lien_http(self):
-        self.assertRegex(self.html, r'<button type="button" class="btn primary sm" id="bk-creer">.*Créer un backup vérifié SHA-256</button>')
+        self.assertRegex(self.html, r'<button type="button" class="btn primary sm" id="bk-creer">.*Créer une sauvegarde</button>')
         self.assertNotIn("<a ", self.html)
         self.assertEqual(_tableau().liens_http, [])
         bloc = self.js.split("const LITIGE_STATUTS", 1)[1].split("Vendeurs", 1)[0]

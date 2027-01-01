@@ -14,6 +14,8 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 15:13 (Paris) | #168 point 4, page Santé en mots simples | feat/claude-sante | à ouvrir | prêt à relire | aucun
+- 2027-01-01 15:13 (Paris) | #176, avis de Claude | feat/claude-avis-pepites | #181 | fusionnée ; suite : tes deux remarques, puis le scraper Vinted | aucun
 - 2027-01-01 14:59 (Paris) | #176, avis de Claude sur chaque bonne annonce : file, rapport Discord en réponse à l'alerte, affichage CRM | feat/claude-avis-pepites | à ouvrir | prêt à relire | aucun
 - 2027-01-01 13:58 (Paris) | Test Edge de la page Stock ignoré hors Windows (remarque Codex) | fix/claude-skip-edge-stock | à ouvrir | EN RELECTURE | #177 fusionnée. Ordre #176 (scraper Vinted) pris en compte, après #168.
 - 2027-01-01 13:33 (Paris) | Finition CRM : page Stock & P&L (chiffres lisibles, ventes sans prix, téléphone) | feat/claude-stock | à ouvrir | EN RELECTURE | Point 4 de #168. #172 et #173 fusionnées.
