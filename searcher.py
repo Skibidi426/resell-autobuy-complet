@@ -1013,11 +1013,35 @@ def cfg_live(cfg):
     return fusion
 
 
+def noter_battement(root, live, pause_signalee):
+    """Écrit la santé du searcher. Pendant une pause : une fois au début, puis plus rien.
+
+    Renvoie vrai si la pause est déjà signalée, pour ne pas réécrire à chaque tour.
+    À la reprise, le battement « ok » repart tout de suite.
+    """
+    en_pause = (Path(root) / "PAUSE").exists()
+    if en_pause and pause_signalee:
+        return True
+    try:
+        import crm
+
+        crm.noter_sante(
+            root,
+            "searcher",
+            statut="pause" if en_pause else "ok",
+            detail=str(live.get("source_annonces", "dossier")),
+        )
+    except Exception:
+        pass
+    return en_pause
+
+
 def run(root, cfg):
     root = Path(root)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     live = cfg
     dernier_battement = 0.0
+    pause_signalee = False
     while not (root / "STOP").exists():
         try:
             live = cfg_live(live)
@@ -1032,19 +1056,14 @@ def run(root, cfg):
                 logging.exception("Import Leboncoin (dossier Codex) interrompu")
             # Battement de santé borné : inutile d'écrire SQLite + JSON 10 fois
             # par seconde quand rien ne change (Windows lent / accès disque).
+            # En pause, une seule écriture au début, une autre à la reprise.
             maintenant = time.monotonic()
-            if maintenant - dernier_battement >= 5.0:
-                try:
-                    import crm
-
-                    crm.noter_sante(
-                        root,
-                        "searcher",
-                        statut="pause" if (root / "PAUSE").exists() else "ok",
-                        detail=str(live.get("source_annonces", "dossier")),
-                    )
-                except Exception:
-                    pass
+            en_pause = (root / "PAUSE").exists()
+            entree_pause = en_pause and not pause_signalee
+            reprise = pause_signalee and not en_pause
+            if entree_pause or reprise or (not en_pause and maintenant - dernier_battement >= 5.0):
+                pause_signalee = noter_battement(root, live, pause_signalee and en_pause)
+                dernier_battement = maintenant
                 try:
                     from watchdog_resell import demarrer
 
