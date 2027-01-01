@@ -115,6 +115,28 @@ class Authentification(BaseHttp):
         self.assertEqual(infos["status"], 200)
         self.assertTrue(json.loads(data)["lecture_seule"])
 
+    def test_flux_mobile_distant_avec_jeton_et_projection_limitee(self):
+        route = "/api/mobile/annonces?plateforme=leboncoin"
+        infos, _ = self.req("GET", route, distant=True)
+        self.assertEqual(infos["status"], 401)
+        annonce = dict(id=8, titre="Annonce de test", plateforme="leboncoin",
+                       niche="ddr5", prix=20.0, url="https://www.leboncoin.fr/ad/informatique/123")
+        flux = {"annonces": [{**annonce, "description": "Détail hors du contrat mobile"}],
+                "tresorerie": {"budget": 100}}
+        with patch("flux_crm.payload_flux_annonces", return_value=flux) as lire:
+            infos, data = self.req("GET", route, distant=True, jeton=JETON)
+        self.assertEqual(infos["status"], 200)
+        self.assertEqual(json.loads(data), {"annonces": [annonce]})
+        lire.assert_called_once_with(self.root, self.httpd.cfg, {
+            "plateforme": "leboncoin", "limit": 25, "admissibles": True,
+        })
+
+    def test_flux_mobile_refuse_un_filtre_invalide(self):
+        infos, _ = self.req(
+            "GET", "/api/mobile/annonces?plateforme=ailleurs", distant=True, jeton=JETON,
+        )
+        self.assertEqual(infos["status"], 400)
+
     def test_local_direct_sans_jeton_inchange(self):
         infos, _ = self.req("GET", "/api/crm/overview")
         self.assertEqual(infos["status"], 200)
