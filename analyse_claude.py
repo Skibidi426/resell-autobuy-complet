@@ -614,6 +614,37 @@ ICLOUD_OK = _c(r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!\n]){0,2
                r"localiser[^.,;!\n]{0,20}?d[ée]sactiv")
 
 
+# Pour laisser passer une annonce, ICLOUD_OK est complété par les tournures des vendeurs honnêtes.
+RETIRE_FAIT = r"(?:d[ée]connect|supprim|retir|enlev|dissoci|d[ée]sactiv)[ée]e?s?"
+ICLOUD_SAIN = ICLOUD_OK + _c(
+    r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!?\n]){0,20}?d[ée]sactiv",
+    r"i\s?cloud (?:non|pas|jamais) (?:bloqu|verrouill)[ée]",
+    rf"\b{RETIRE_FAIT} (?:de |d[' ] ?|du )(?:l[' ] ?|mon |son )?(?:compte )?i\s?cloud",
+    r"\blibre de tout compte i\s?cloud")
+# « sera retiré », « après l'achat », « pas encore déconnecté d'iCloud » : ce n'est pas fait
+ICLOUD_DOUTE = re.compile(r"\b(?:sera|serai|seront|apr[èe]s|avant de|d[èe]s|quand|lorsque|si|bient[ôo]t|impossible|"
+                          r"pas s[ûu]re?|sais pas|demande[rz]?|peut|peux|pourra|devrait|possible|normalement|sauf)\b", re.I)
+
+
+def icloud_sain(texte: str) -> bool:
+    """True si chaque mention d'iCloud dit clairement qu'il est retiré ou libre. Dans le doute : False."""
+    t = normaliser(texte)
+    if telephone_bloque(t):
+        return False
+    couverts = []
+    for motif in ICLOUD_SAIN:
+        for m in motif.finditer(t):
+            debut = max((f.end() for f in re.finditer(r"[.,;!?\n]", t[:m.start()])), default=0)
+            fin = re.search(r"[.,;!?\n]|$", t[m.end():])
+            phrase = t[debut:m.end() + fin.start()]
+            if ICLOUD_DOUTE.search(phrase) or fin.group(0) == "?" or re.match(r"er|ir\b", t[m.end():]):
+                continue
+            if re.match(RETIRE_FAIT, m.group(0)) and re.search(r"\b(?:pas|non|jamais)\b", t[debut:m.start()]):
+                continue
+            couverts.append(m.span())
+    return all(any(a <= m.start() and m.end() <= b for a, b in couverts) for m in re.finditer(r"i\s?cloud", t))
+
+
 @dataclass
 class Diagnostic:
     reparations: list[tuple[str, str]] = field(default_factory=list)  # (clé de coût, libellé)

@@ -87,17 +87,34 @@ RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)
 
 HARD_IPHONE = re.compile(
     r"\b(?:"
-    r"bloque (?:chez |sur )?(?:operateur|orange|sfr|bouygues|free)|simlocke|"
     r"face ?id (?:hs|casse|ko|ne (?:fonctionne|marche) (?:pas|plus))|sans face ?id|"
     r"contrefacon|replique|clone|faux iphone|"
-    r"icloud|compte apple bloque|apple id bloque|bloque icloud|"
+    r"compte apple bloque|apple id bloque|"
     r"mdm|imei(?:\s+)?(?:blackliste|bloque)|liste noire|"
     r"carte mere(?:\s+)?(?:hs|morte|hs\b)|motherboard|"
-    r"oxyde|oxidation|tombe dans l.?eau|tombee dans l.?eau|"
     r"degat des eaux|water damage|no power|ne s.?allume plus"
     r")\b",
     re.I,
 )
+# Ces mots-là se nient : « pas oxydé », « jamais tombé dans l'eau », « non simlocké ».
+HARD_NIABLE = re.compile(
+    r"\b(?:bloque (?:chez |sur )?(?:operateur|orange|sfr|bouygues|free)|simlocke|"
+    r"oxyde|oxidation|tombe dans l.?eau|tombee dans l.?eau)\b",
+    re.I,
+)
+# « ne s'allume pas, oxydé » ou « ne marche pas oxydé » ne sont pas des négations.
+NEGATION_COLLEE = re.compile(
+    r"(?<!allume )(?<!marche )(?<!fonctionne )(?<!charge )(?<!demarre )"
+    r"\b(?:pas|non|jamais|jamais ete|aucunement) $"
+)
+
+
+def _blocage_dur(t):
+    return bool(HARD_IPHONE.search(t)) or any(
+        not NEGATION_COLLEE.search(t[:m.start()]) for m in HARD_NIABLE.finditer(t)
+    )
+
+
 PRIX_MIN_IPHONE = {
     "iPhone 11": 2000, "iPhone 11 Pro": 2000, "iPhone 11 Pro Max": 2000,
     "iPhone 12": 2000, "iPhone 12 mini": 2000, "iPhone 12 Pro": 2000, "iPhone 12 Pro Max": 2000,
@@ -325,6 +342,7 @@ def _est_accessoire_iphone(titre, description=""):
 
 
 def analyse_iphone(d, cfg):
+    from analyse_claude import icloud_sain
     from plateformes import canonical_annonce, verrouiller_leboncoin
     from searcher import cents, clean, filtre_vendeur, _meta_vendeur
 
@@ -371,7 +389,7 @@ def analyse_iphone(d, cfg):
         item["motif"] = vendeur_motif
     elif _est_accessoire_iphone(item["titre"], item["description"]):
         item["motif"] = "Accessoire hors cible"
-    elif HARD_IPHONE.search(t):
+    elif _blocage_dur(t) or not icloud_sain(item["titre"] + ". " + item["description"]):
         item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
     elif modele and item["prix"] < PRIX_MIN_IPHONE.get(modele, 2500):
         item["motif"] = "Prix trop bas pour un téléphone"
