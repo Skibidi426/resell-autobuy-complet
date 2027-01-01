@@ -48,3 +48,17 @@ Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-Ex
   - `IA\logs\codex-<AAAA-MM-JJ>.log`
   - `IA\logs\opencode-<AAAA-MM-JJ>.log`
 - Verrou et PIDs : `IA\logs\superviseur.lock`, `IA\logs\superviseur.pid`, `IA\logs\superviseur.pids.json`.
+
+### Mode relève (pas de doublon)
+
+Le superviseur fonctionne en **mode relève** : il ne remplace pas une session d'IA qui tourne déjà, il la relève seulement quand elle s'est arrêtée.
+
+- Avant chaque lancement headless, le worker de chaque IA vérifie qu'aucune session de cette IA ne tourne déjà (interactive ou non) :
+  - **Claude** : tout `claude.exe` sauf l'application de bureau Claude elle-même (processus Electron sous `WindowsApps\Claude_*\app\claude.exe`). Le moteur Claude Code hébergé par l'app (dossier `claude-code`), le CLI et un `claude.exe` dont le chemin est illisible comptent comme session.
+  - **Codex** : tout `codex.exe`. L'app Codex garde ses processus `app-server` / `exec-server` tant qu'elle est ouverte ; comme on ne peut pas distinguer une session inactive, ils comptent comme session (choix sans doublon).
+  - **OpenCode** : un `opencode` lancé avec `run`. OpenCode n'est tenté que s'il répond au test horaire (crédit DeepSeek).
+  - Si la liste des processus ne peut pas être lue, l'IA est considérée comme en cours.
+- Si une session tourne, rien n'est lancé et la vérification est refaite **toutes les 2 minutes**.
+- Quand l'IA est arrêtée, le worker la relance avec le prompt de relance (« Relis TRES attentivement IA/INSTRUCTIONS.md, IA/<ia>.md et IA/JOURNAL.md ... ») sur sa branche en cours, lue dans `IA/JOURNAL.md` (section de l'IA, ligne la plus récente dont la branche existe ; les journaux des worktrees locaux sont aussi consultés). Si le worktree du superviseur contient des modifications non committées, il ne change pas de branche.
+- Inchangés : pause de 20 min sur limite d'usage, arrêt quand `IA/JOURNAL.md` contient `TOUT FINI`, verrou d'instance unique et logs dans `IA\logs\`.
+- Les modes sans confirmation (`bypassPermissions` pour Claude, pas de sandbox pour Codex) sont le choix de l'utilisateur ; les règles communes restent obligatoires (aucun secret, `config.toml` et `sources/` intouchés, aucun achat).

@@ -59,8 +59,9 @@ Ne commence une tâche que si elle est marquée **À FAIRE** ou **EN COURS** pou
 
 | ID | Tâche | Responsable | Relecture | Statut |
 |---|---|---|---|---|
-| T-A | Finir et polir le CRM | Claude Code | Codex (et OpenCode si actif) | EN COURS (feu vert 01/01 nuit) |
-| T-B | Fiabiliser la veille Leboncoin × ChatGPT | Codex (watchdog prioritaire) / OpenCode si actif | Claude Code | EN COURS (feu vert 01/01 nuit) |
+| T-A | Finir et polir le CRM | Claude Code | Codex (et OpenCode si actif) | EN COURS (Claude, `feat/claude-crm-finition`) |
+| Watchdog | Watchdog de la veille Leboncoin × ChatGPT (partie prioritaire de T-B) | Codex | Claude Code | FUSIONNÉ (#153, 01/01 01:58) — était EN COURS (Codex, `feat/veille-lbc-watchdog`) |
+| T-B | Reste de T-B : log des échecs d'import ChatGPT et reprise avec délai progressif | OpenCode (partie prévue pour OpenCode, reprise par Codex si OpenCode est indisponible) | Claude Code / Codex | EN RELECTURE : PR #154 ouverte par OpenCode (`feat/opencode-veille-imports-fiables`) |
 | T-C | Computer use sur l'interface du PC, à la demande | Codex | Grok Bot | À la demande |
 
 ### T-A — Finir et polir le CRM
@@ -68,6 +69,11 @@ Ne commence une tâche que si elle est marquée **À FAIRE** ou **EN COURS** pou
 - Vérifier chaque vue et chaque route du CRM, corriger les bugs d'affichage et les états vides/erreurs/chargement.
 - Garder les fonctions existantes : filtres Vinted / Leboncoin, badges, panneau « Veille Leboncoin & Import ChatGPT ».
 - Interface utilisable sur PC et sur téléphone.
+
+### Répartition actuelle (01/01, nuit)
+- **T-A** : Claude Code, branche `feat/claude-crm-finition`, EN COURS.
+- **Watchdog** veille Leboncoin : Codex, branche `feat/veille-lbc-watchdog`, **fusionné** dans la PR #153.
+- **T-B (reste)** : log des échecs d'import ChatGPT et reprise avec délai progressif. Partie prévue pour OpenCode, reprise par Codex si OpenCode est indisponible. **OpenCode a ouvert la PR #154** (`feat/opencode-veille-imports-fiables`) : relecture par Claude Code / Codex, pas de travail en double.
 
 ### T-B — Fiabiliser la veille Leboncoin × ChatGPT
 Objectif : que la veille Leboncoin via ChatGPT **fonctionne parfaitement et ne s'arrête surtout pas**, y compris quand l'utilisateur lance l'app.
@@ -86,4 +92,4 @@ Objectif : que la veille Leboncoin via ChatGPT **fonctionne parfaitement et ne s
 
 ## 5. Phase actuelle
 
-Phase 2 : **FEU VERT de Grok Bot (01/01, session de nuit)**. Claude Code travaille sur T-A (CRM style Stripe + relecture Codex + rôle de messager PC) et Codex travaille sur le watchdog veille Leboncoin (`feat/veille-lbc-watchdog`). Travail continu en PR jusqu'à fusion complète de toutes les tâches.
+Phase 2 : **FEU VERT de Grok Bot (01/01, session de nuit)**. Claude Code travaille sur T-A (CRM style Stripe + relecture Codex + rôle de messager PC) et le watchdog veille Leboncoin de Codex (`feat/veille-lbc-watchdog`) est fusionné (#153) ; le reste de T-B (log des échecs d'import ChatGPT et reprise avec délai progressif) est dans la PR #154 d'OpenCode, en relecture. Travail continu en PR jusqu'à fusion complète de toutes les tâches.
