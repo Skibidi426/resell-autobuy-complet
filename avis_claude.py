@@ -37,6 +37,7 @@ CHAMPS = (
     "url", "titre", "description", "prix", "niche", "modele", "stockage", "batterie_pct", "etat", "go", "format",
     "vendeur", "avis_vendeur", "note_vendeur", "localisation", "date_iso", "score_confiance", "defauts_detectes",
     "marge_nette", "rentabilite", "plateforme", "capacite_a_verifier", "baisse_pct",
+    "etat_vinted",
 )
 TEXTES = {  # champ du rapport : (titre affiché, longueur maximale)
     "modele": ("Modèle", 120),
@@ -76,6 +77,8 @@ def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
     if not cle or type(prix) is not int or prix <= 0:
         return False
     donnees = {k: x[k] for k in CHAMPS if x.get(k) not in (None, "", [])}
+    if donnees.get("avis_vendeur") == 0:
+        donnees.pop("note_vendeur", None)  # aucun avis : 0 veut dire « pas de note »
     donnees["description"] = str(x.get("_description_vendeur") or x.get("description") or "")[:5000]
     donnees["photos"] = [str(p) for p in (x.get("photos") or x.get("photo_urls") or []) if p][:PHOTOS_MAX]
     canal_id, message_id = (v if type(v) is int else None for v in (canal_id, message_id))

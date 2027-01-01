@@ -290,6 +290,8 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
         vendeur_avis = int(avis) if avis not in (None, "") else None
     except (ValueError, TypeError):
         vendeur_avis = None
+    if vendeur_avis == 0 and not vendeur_note:
+        vendeur_note = None  # aucun avis : Vinted écrit 0, ce n'est pas une mauvaise note
 
     fiche = {
         "id": int(event_id),

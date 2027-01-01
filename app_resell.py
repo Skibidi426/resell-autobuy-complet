@@ -163,14 +163,19 @@ def attendre(root, process):
 def arreter(root, process):
     if process.poll() is not None:
         return
+    # Ici et pas en tête : l'installateur lance ce fichier sans les autres modules.
+    from journal_arret import noter_arret
+
     if proprietaire(root, process):
         try:
             request = urllib.request.Request(URL + "/stop", b"{}", {
                 "Origin": URL, "Content-Type": "application/json"})
             with HTTP.open(request, timeout=3) as response:
                 if not json.load(response).get("stop"):
+                    noter_arret(root, "fermeture de l'application, route /stop sans effet")
                     (root / "STOP").touch()
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            noter_arret(root, f"fermeture de l'application, CRM injoignable ({type(exc).__name__})")
             (root / "STOP").touch()
     try:
         process.wait(timeout=45)

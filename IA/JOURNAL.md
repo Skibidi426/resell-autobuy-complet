@@ -18,6 +18,11 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-01 23:30 (Paris) | #176, mise à jour et redémarrage du bot | production | - | EN ATTENTE | `df6d990` déployé, le propriétaire doit se connecter à Vinted puis appuyer sur Entrée
+- 2027-01-01 23:22 (Paris) | #176, photos cachées, état Vinted, vendeur sans avis | fix/claude-photos-etat | #221 | EN RELECTURE | À confirmer par le deuxième essai réel, accepté après le redémarrage
+- 2027-01-01 23:22 (Paris) | #176, panne du bot à 18:50 | fix/claude-panne-base | #219 | FUSIONNÉE | Base verrouillée : nouvel essai ; cause de chaque arrêt notée
+- 2027-01-01 22:23 (Paris) | #176, analyse et relevé des pages | plusieurs | #203, #208, #209, #211 | FUSIONNÉES | « Carte mère OK », « Apple 13 », « déverrouillé iCloud » acceptés ; annonce retirée reconnue
+- 2027-01-01 21:57 (Paris) | #176, premier essai réel sur Vinted | master `5920823` | #200 | RÉUSSI | 100 annonces, 11 fiches lues, aucune retenue, aucun blocage
 - 2027-01-01 21:37 (Paris) | #176, scraper Vinted, corrections de la relecture | fix/claude-scraper-robuste | #203 | EN RELECTURE | L'essai réel sur Vinted, accepté par Grok Bot, attend la fusion de cette PR
 - 2027-01-01 21:33 (Paris) | #176, chaîne Vinted testée de bout en bout | fix/claude-chaine-vinted | #201 | FUSIONNÉE | Baisse de prix des iPhone signalée, vendeur comparé, RAM « 2x8 » en alerte manuelle
 - 2027-01-01 21:21 (Paris) | #176, bonnes annonces refusées à tort | fix/claude-pepites-ecartees | #202 | FUSIONNÉE | iCloud retiré accepté, doute toujours refusé, tri au titre corrigé
@@ -70,6 +75,9 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 23:46 (Paris) | Validation isolée Leboncoin #178 : fixture de 8 annonces, import valide archivé, rejet tracé, heartbeat préservé après relance du CRM de test, six suites pytest vertes | docs/codex-validation-veille-lbc | à ouvrir | TERMINÉ | Essai réel en attente du feu vert de Grok Bot
+- 2027-01-01 23:27 (Paris) | CRM Croissance : test Edge aligné sur le message de projection et le graphique masqué | feat/codex-crm-croissance | #220 | EN RELECTURE | CI Edge à vérifier
+- 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
 - 2027-01-01 19:44 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN RELECTURE | Deux délais dépassés avant les nouvelles assertions sous Windows local. Validation confiée à la CI.
 - 2027-01-01 19:24 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN COURS | La bannière CI rend un lien GitHub que le test comptait comme un lien de fiche.
 - 2027-01-01 18:34 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN RELECTURE | Deux tests ciblés verts sous Windows. Compilation du simulateur et tests Swift prévus sur la CI macOS. Aucun service en cours touché.
