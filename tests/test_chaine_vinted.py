@@ -193,3 +193,39 @@ def test_pas_de_seconde_alerte_sauf_baisse_de_prix(tmp_path, monkeypatch, annonc
     vs.ecrire_annonce(tmp_path, vs.fiche_vers_json(f"{vs.VINTED}/items/{annonce['id']}", moins_cher))
     searcher.scan(tmp_path, CFG)
     assert len(canal.alertes()) == 2
+
+
+def test_vendeur_inconnu_pas_de_second_ping_mais_un_avis(tmp_path, monkeypatch):
+    canal, lire = MP(), vs.fiche_vers_json
+    monkeypatch.setattr(vs, "fiche_vers_json", lambda *a, **k: {c: v for c, v in lire(*a, **k).items() if c != "vendeur"})
+    chaine(tmp_path, monkeypatch, IPHONE, canal)
+    relire_et_envoyer(tmp_path, canal)
+    chaine(tmp_path, monkeypatch, dict(IPHONE, id="5000011"), canal)
+    assert len(canal.alertes()) == 1
+    assert relire_et_envoyer(tmp_path, canal)["url"].split("/items/")[1].startswith("5000011")
+
+
+@pytest.mark.parametrize("titre", ["Kit RAM DDR5 16 Go (2x8) 5600 MHz", "Kit RAM DDR5 2x8 5600 MHz"])
+def test_capacite_a_verifier_alerte_sans_bouton_jamais_achetee(tmp_path, monkeypatch, titre):
+    annonce, canal = dict(DDR5, titre=titre), MP()
+    chaine(tmp_path, monkeypatch, annonce, canal)
+    (alerte,) = canal.alertes()
+    assert "view" not in alerte and "Capacité à vérifier" in json.dumps(alerte["embed"].to_dict(), ensure_ascii=False)
+    (fiche,) = history(tmp_path)
+    assert fiche["motif"].startswith("Capacité à vérifier") and fiche["blocage_autocop"] and fiche["go"] == 0
+    assert not payload_flux_annonces(tmp_path, CFG)["annonces"][0]["admissible"]
+    moteur = achat.Achat(tmp_path, dict(CFG))
+    assert not moteur.valid(dict(fiche, ts=time.time()))
+    assert relire_et_envoyer(tmp_path, canal)["capacite_a_verifier"] == "2x8"
+    chaine(tmp_path, monkeypatch, annonce, canal)
+    assert len(canal.alertes()) == 1
+
+
+@pytest.mark.parametrize("titre,description", [
+    ("Kit RAM DDR5 2x4 5600 MHz", DDR5["description"]), ("RAM DDR5 32 Go (2x8)", DDR5["description"]),
+    ("Kit RAM DDR5 2x8 HS", DDR5["description"]), ("Kit RAM DDR5 2x8", "Je vends la boîte vide uniquement, sans les barrettes."),
+])
+def test_capacite_douteuse_hors_cible_sans_alerte(tmp_path, monkeypatch, titre, description):
+    canal = MP()
+    chaine(tmp_path, monkeypatch, dict(DDR5, titre=titre, description=description), canal)
+    assert not canal.alertes()

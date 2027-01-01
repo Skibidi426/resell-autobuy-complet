@@ -109,8 +109,20 @@ def _prix_en_baisse(root, x):
     return bool(avant) and x["prix"] < json.loads(avant[0]).get("prix", 0)
 
 
+def _a_verifier(engine, x):
+    """RAM à la capacité douteuse : alerte sans bouton, une seule fois sauf baisse de prix."""
+    from moteur_rentabilite import deja_notifiee
+
+    if (engine.root / "STOP").exists() or (engine.root / "PAUSE").exists():
+        return False
+    if x["disponible"] is not True or not 0 <= time.time() - x["ts"] <= 90:
+        return False
+    return not deja_notifiee(engine.root, x) or _prix_en_baisse(engine.root, x)
+
+
 async def notify(channel, engine, x):
-    if not engine.valid(x):
+    a_verifier = bool(x.get("capacite_a_verifier"))
+    if not (_a_verifier(engine, x) if a_verifier else engine.valid(x)):
         return
     rent = (x or {}).get("rentabilite")
     from moteur_rentabilite import est_iphone, statut_annonce
@@ -161,6 +173,11 @@ async def notify(channel, engine, x):
                  else notifier_si_confirmee(engine.root, rent, x, antispam=_SansLimite()))
         marquer_notifiee(engine.root, x)
         if not texte:
+            if rent.get("republication") == "incertaine":
+                # Vendeur inconnu : pas de second ping, mais l'avis de Claude part quand même.
+                import avis_claude
+
+                await asyncio.to_thread(avis_claude.proposer, engine.root, x)
             return
         if rent.get("pepite") and engine.cfg.get("proprietaire_id"):
             texte = f"<@{engine.cfg['proprietaire_id']}> 🔥 PÉPITE (marge {rent.get('profit')} €)\n" + texte
@@ -192,7 +209,7 @@ async def notify(channel, engine, x):
     cfg = engine.cfg
     owner = discord.Object(id=cfg["proprietaire_id"])
     # Le moteur ne sait acheter que sur Vinted : ailleurs, aucun bouton.
-    manuel = not est_url_vinted(x.get("url"))
+    manuel = a_verifier or not est_url_vinted(x.get("url"))
     view = None if manuel else Ping(engine, x)
     cap = plafond_livre_centimes(cfg) / 100
     title = discord.utils.escape_markdown(x["titre"])
@@ -256,6 +273,10 @@ async def notify(channel, engine, x):
             except Exception:
                 _verdict = None
             card = _embed_iphone(_src, engine.root, verdict=_verdict)
+        elif a_verifier:
+            import salon_annonces
+
+            card = salon_annonces.carte(x)
         elif manuel:
             card = embed_achat_manuel(x, action, extra=extra)
         else:
@@ -284,6 +305,10 @@ async def notify(channel, engine, x):
     )
     if view is not None:
         view.message_id = msg.id
+    if a_verifier:
+        from moteur_rentabilite import marquer_notifiee
+
+        marquer_notifiee(engine.root, x)
     try:
         import salon_annonces
 

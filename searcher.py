@@ -383,6 +383,7 @@ KIT = re.compile(
     r"(?<!\d)(\d{1,3})\s*(?:x|\*|barrettes? de|modules? de)\s*(\d{1,3})\s*g[ob]\b"
 )
 REV = re.compile(r"(?<!\d)(\d{1,3})\s*g[ob]\s*[x*]\s*(\d{1,3})\b")
+KIT_SANS_GO = re.compile(r"(?<![\dx*])([124])\s?[x*]\s?(4|8|16|32)\b(?!\s*(?:[x*]|g[ob]?\b|mm\b|pins?\b))")
 
 # Indices de format repris du parseur RAM de référence (sources/, lecture seule).
 PORTABLE = re.compile(
@@ -456,6 +457,16 @@ def _lire_kit(t):
     if re.search(r"\d\s*(?:g[ob])?\s*\+|\b\d+\s*[x*]\s*\d+|[x*]\s*[24]\b", rest):
         valid = False
     return (total if valid else 0), label if valid else "", valid
+
+
+def kit_a_verifier(t, capacites):
+    """« 2x8 » écrit sans « Go » : le kit probable, ou "". Jamais assez sûr pour un achat automatique."""
+    kits = {(int(a), int(b)) for a, b in KIT_SANS_GO.findall(t)}
+    if len(kits) != 1 or KIT.search(t) or REV.search(t):
+        return ""
+    (nombre, unite), = kits
+    tailles = {int(s) for s in re.findall(r"(?<!\d)(\d{1,5})\s*g[ob]\b", t)}
+    return f"{nombre}x{unite}" if nombre * unite in capacites and tailles <= {nombre * unite} else ""
 
 
 def prix_par_go(prix_centimes, go):
@@ -673,6 +684,11 @@ def analyser_ram(d, cfg, generation):
             item["motif"] = "Kit DDR4 hors cible"
         elif not valid or total not in cfg["capacites"]:
             item["motif"] = "Capacité ambiguë ou exclue"
+            probable = "" if ddr4 else kit_a_verifier(t, cfg["capacites"])
+            if probable:
+                # Le motif reste rempli : aucun chemin d'achat n'accepte cette fiche.
+                item.update(motif=f"Capacité à vérifier : « {probable} » écrit sans « Go »",
+                            capacite_a_verifier=probable)
     if item["go"]:
         item["prix_par_go"] = prix_par_go(item["prix"], item["go"])
         item["score_affaire"] = score_affaire(item["prix_par_go"])
@@ -693,6 +709,16 @@ def analyser_ram(d, cfg, generation):
         attacher_evaluation(item, d)
     except Exception:
         pass
+    if ddr4 or item.get("capacite_a_verifier"):
+        item["blocage_autocop"] = True  # l'évaluation du vendeur vient de le recalculer
+    if item.get("capacite_a_verifier"):
+        try:
+            from lecture_description import lire
+
+            if lire(item["titre"], item["description"], generation)["verdict"] == "refus":
+                del item["capacite_a_verifier"]
+        except Exception:
+            del item["capacite_a_verifier"]
     if not item["motif"]:
         try:
             from lecture_description import lire

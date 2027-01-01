@@ -45,14 +45,18 @@ def carte(x, rent=None):
 
     rent = rent if isinstance(rent, dict) else {}
     marge = rent.get("profit") if rent.get("profit") is not None else x.get("marge_nette")
-    if x.get("est_pepite_reparation"):
+    a_verifier = x.get("capacite_a_verifier")
+    if a_verifier:
+        verdict = f"Capacité à vérifier : « {_texte_ia(a_verifier, 20)} » écrit sans « Go »"
+    elif x.get("est_pepite_reparation"):
         verdict = "PÉPITE réparation"
     elif rent.get("pepite"):
         verdict = "PÉPITE"
     else:
         verdict = _texte_ia(x.get("score_affaire"), 100) or "Bonne affaire"
     e = _embed("AUTOBUY_ALERTE", _texte_ia(x.get("titre"), 250) or "Annonce Vinted", niche=x.get("niche") or "ddr5",
-               url=x["url"], footer_extra="Le bouton AUTOBUY reste dans ton MP")
+               url=x["url"], footer_extra="Achat manuel · aucun paiement par le bot" if a_verifier
+               else "Le bouton AUTOBUY reste dans ton MP")
     e.add_field(name="Prix", value=avis_claude._euros(x["prix"] / 100), inline=True)
     e.add_field(name="Marge nette", value=avis_claude._euros(float(marge)) if marge is not None else "inconnue",
                 inline=True)

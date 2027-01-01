@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from antispam_discord import AntiSpam
 
+BAISSE_LEGERE = Decimal("0.95")
+
 
 def _montant(valeur):
     try:
@@ -78,6 +80,7 @@ def formater(resultat, annonce):
 
 
 def _cles(resultat, annonce):
+    """Identité de l'annonce, puis « vendeur + titre + prix », ou « titre + prix » sans vendeur connu."""
     lien = _lien(annonce)
     if lien:
         url = urlsplit(lien)
@@ -90,7 +93,31 @@ def _cles(resultat, annonce):
     titre = "".join(c for c in titre if c.isalnum())
     prix = _montant(resultat.get("prix"))
     if titre and prix is not None:
-        yield f"titre:{titre}:{prix:.2f}"
+        vendeur = str(annonce.get("vendeur") or "").strip().casefold().replace(":", "")
+        yield f"vendeur:{vendeur}:{titre}:{prix:.2f}" if vendeur else f"titre:{titre}:{prix:.2f}"
+
+
+def _republication(db, cles):
+    """« sure » : déjà signalée. « incertaine » : même titre et même prix, mais un vendeur inconnu. Sinon None."""
+    if any(db.execute("SELECT 1 FROM notifications WHERE cle=?", (c,)).fetchone()
+           for c in cles if not c.startswith("titre:")):
+        return "sure"
+    nature, _, reste = cles[-1].partition(":")
+    if nature == "vendeur":
+        debut, _, prix = cles[-1].rpartition(":")
+        anciens = db.execute("SELECT cle FROM notifications WHERE substr(cle,1,?)=?", (len(debut) + 1, debut + ":"))
+        # Même vendeur, même titre : republication si le prix est identique ou à peine baissé.
+        if any(Decimal(prix) <= Decimal(c.rpartition(":")[2]) <= Decimal(prix) / BAISSE_LEGERE for (c,) in anciens):
+            return "sure"
+        reste = reste.partition(":")[2]
+        connu = db.execute("SELECT 1 FROM notifications WHERE cle=?", ("titre:" + reste,)).fetchone()
+    elif nature == "titre":
+        fin = ":" + reste
+        connu = db.execute("SELECT 1 FROM notifications WHERE cle=? OR (substr(cle,1,8)='vendeur:' "
+                           "AND substr(cle,-?)=?)", ("titre" + fin, len(fin), fin)).fetchone()
+    else:
+        connu = None
+    return "incertaine" if connu else None
 
 
 @lru_cache(maxsize=64)
@@ -103,6 +130,7 @@ def notifier_si_confirmee(root, resultat, annonce, *, antispam=None):
 
     Le bot peut fournir son AntiSpam partagé. Appeler une seule fois proposer
     sur ce chemin et utiliser vider_resume sur la même instance côté bot.
+    ``resultat["republication"]`` dit pourquoi une annonce déjà connue n'est pas rappelée.
     """
     if resultat.get("statut") != "confirmee":
         return None
@@ -115,10 +143,12 @@ def notifier_si_confirmee(root, resultat, annonce, *, antispam=None):
     with closing(sqlite3.connect(root / "notifications_rentabilite.sqlite")) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS notifications (cle TEXT PRIMARY KEY)")
-        doublon = any(db.execute("SELECT 1 FROM notifications WHERE cle=?", (c,)).fetchone()
-                      for c in cles)
+        doublon = _republication(db, cles)
+        resultat.pop("republication", None)
         texte = None
-        if not doublon:
+        if doublon:
+            resultat["republication"] = doublon
+        else:
             texte = formater(resultat, annonce)
             # Une annonce vendeur ne peut pas se déclarer elle-même urgente.
             ok, _ = limiteur.proposer("Bonne affaire confirmée", cle="annonces")
