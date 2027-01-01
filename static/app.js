@@ -676,26 +676,45 @@ function renderSecuriteSysteme(sec) {
    Journal des décisions (/api/crm/flux)
    ===================================================================== */
 const DECISION_TONE = { deal: 'ok', autobuy: 'accent', achete: 'ok', alerte: 'warn', rejete: 'neutral', rejet: 'neutral' };
-async function loadJournal() {
+const DECISION_LABEL = { deal: 'Bonne affaire', autobuy: 'Achat assisté', achete: 'Achetée', alerte: 'Alerte', rejete: 'Écartée', rejet: 'Écartée' };
+const decisionJournal = code => DECISION_LABEL[code] || code || 'Non renseignée';
+function filtresJournal() {
   const q = new URLSearchParams();
   if ($('f-niche').value) q.set('niche', $('f-niche').value);
   if ($('f-decision').value) q.set('decision', $('f-decision').value);
-  if ($('f-q').value) q.set('q', $('f-q').value);
-  let rows = await api('api/crm/flux' + (q.toString() ? '?' + q : ''));
-  if ($('f-reparer') && $('f-reparer').checked) rows = rows.filter(estTelephoneAReparer);
-  const counts = {};
-  rows.forEach(r => { counts[r.decision || '—'] = (counts[r.decision || '—'] || 0) + 1; });
-  const choisie = $('f-decision').value;
-  const filtrer = k => { const opt = [...$('f-decision').options].some(o => o.value === k); if (!opt) return; $('f-decision').value = choisie === k ? '' : k; loadView(true); };
-  $('flux-chips').replaceChildren(h('span', { class: 'chip' }, h('b', { text: String(rows.length) }), 'événements'),
-    ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('button', { type: 'button', class: 'chip' + (choisie === k ? ' on' : ''), title: 'Filtrer sur « ' + k + ' »', on: { click: () => filtrer(k) } }, h('b', { text: String(v) }), k)));
+  if ($('f-q').value.trim()) q.set('q', $('f-q').value.trim());
+  return { query: q.toString(), reparer: $('f-reparer').checked, decision: $('f-decision').value };
+}
+async function loadJournal() {
+  const { query, reparer, decision } = filtresJournal();
+  $('f-reset').hidden = !(query || reparer);
+  let rows = await api('api/crm/flux' + (query ? '?' + query : ''));
+  if (reparer) rows = rows.filter(estTelephoneAReparer);
+  const counts = new Map(), select = $('f-decision');
+  for (const row of rows) {
+    const code = row.decision || '';
+    counts.set(code, (counts.get(code) || 0) + 1);
+  }
+  const resultats = $('flux-resultats');
+  resultats.hidden = false;
+  resultats.textContent = num(rows.length) + ' événement' + (rows.length === 1 ? '' : 's');
+  $('flux-chips').replaceChildren(...[...counts].sort((a, b) => b[1] - a[1]).map(([code, count]) => {
+    const label = decisionJournal(code);
+    if (!code || ![...select.options].some(o => o.value === code)) {
+      return h('span', { class: 'chip' }, h('b', { text: num(count) }), label);
+    }
+    return h('button', { type: 'button', class: 'chip' + (decision === code ? ' on' : ''),
+      title: 'Filtrer sur « ' + label + ' »', 'aria-pressed': String(decision === code),
+      on: { click: () => { select.value = select.value === code ? '' : code; loadView(true); } }
+    }, h('b', { text: num(count) }), label);
+  }));
   const tb = $('flux').querySelector('tbody');
-  if (!rows.length) return emptyRow(tb, 10, q.toString() || ($('f-reparer') && $('f-reparer').checked) ? 'Aucun événement pour ces filtres.' : 'Aucun événement pour l’instant : le journal se remplit avec la veille.');
+  if (!rows.length) return emptyRow(tb, 10, query || reparer ? 'Aucun événement ne correspond aux filtres.' : 'Les décisions apparaîtront ici au fil de la veille.');
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'dim', text: x.ts ? heure(x.ts) : '—', title: x.ts ? new Date(x.ts * 1000).toLocaleString('fr-FR') : '' }),
     h('td', { class: 'title', title: x.titre || '' }, x.titre || '', ' ', boutonOuvrir(x.url)),
     h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
-    h('td', {}, badge(x.decision || '—', DECISION_TONE[x.decision] || 'neutral')),
+    h('td', {}, badge(decisionJournal(x.decision), DECISION_TONE[x.decision] || 'neutral')),
     h('td', { class: 'wrap', text: x.raison || '' }),
     h('td', { class: 'num', text: euro(x.prix_cts) }),
     h('td', { class: 'num', text: x.euro_par_go ? nf.format(x.euro_par_go) : '—' }),
@@ -705,6 +724,11 @@ async function loadJournal() {
   )));
 }
 $('f-go').onclick = () => loadView(true);
+$('f-reset').onclick = () => {
+  $('f-niche').value = $('f-decision').value = $('f-q').value = '';
+  $('f-reparer').checked = false;
+  loadView(true);
+};
 $('f-q').addEventListener('keydown', e => { if (e.key === 'Enter') loadView(true); });
 $('f-niche').onchange = $('f-decision').onchange = () => loadView(true);
 if ($('f-reparer')) $('f-reparer').onchange = () => loadView(true);
