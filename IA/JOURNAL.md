@@ -83,8 +83,12 @@ Format :
 
 ## Codex
 - 2027-01-01 23:46 (Paris) | Validation isolée Leboncoin #178 : fixture de 8 annonces, import valide archivé, rejet tracé, heartbeat préservé après relance du CRM de test, six suites pytest vertes | docs/codex-validation-veille-lbc | à ouvrir | TERMINÉ | Essai réel en attente du feu vert de Grok Bot
+- 2027-01-01 23:29 (Paris) | IPA Resell : publication réservée aux branches du dépôt et aux exécutions manuelles | feat/codex-iphone-ipa | #218 | EN RELECTURE | CI du nouveau commit à vérifier
 - 2027-01-01 23:27 (Paris) | CRM Croissance : test Edge aligné sur le message de projection et le graphique masqué | feat/codex-crm-croissance | #220 | EN RELECTURE | CI Edge à vérifier
+- 2027-01-01 23:16 (Paris) | IPA Resell : compilation macOS réussie, paquet iPhoneOS arm64 vérifié | feat/codex-iphone-ipa | #218 | EN RELECTURE | Installation sur iPhone à vérifier
+- 2027-01-01 23:06 (Paris) | IPA Resell : relance sur runner Intel | feat/codex-iphone-ipa | #218 | EN RELECTURE | GitHub a annulé le premier job faute de capacité macOS arm64
 - 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
+- 2027-01-01 22:40 (Paris) | Construction de l’IPA Resell dans GitHub Actions | feat/codex-iphone-ipa | à ouvrir | EN RELECTURE | Compilation appareil et installation à valider
 - 2027-01-01 19:44 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN RELECTURE | Deux délais dépassés avant les nouvelles assertions sous Windows local. Validation confiée à la CI.
 - 2027-01-01 19:24 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN COURS | La bannière CI rend un lien GitHub que le test comptait comme un lien de fiche.
 - 2027-01-01 18:34 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN RELECTURE | Deux tests ciblés verts sous Windows. Compilation du simulateur et tests Swift prévus sur la CI macOS. Aucun service en cours touché.
