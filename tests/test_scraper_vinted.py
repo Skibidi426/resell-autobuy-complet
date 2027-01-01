@@ -67,6 +67,14 @@ def test_couvre_la_ram_et_chaque_iphone_de_11_a_15():
     assert not any("iphone" in t for t in V.recherches(dict(CFG, niches_actives=["ddr5"])))
 
 
+def test_page_niches_montre_les_recherches_reelles():
+    cfg = dict(CFG, niches_actives=["ddr4", "ddr5", "iphone"])
+    groupes = V.recherches_par_niche(cfg)
+    assert sorted(groupes) == ["ddr4", "ddr5", "iphone"]
+    assert sorted(t for g in groupes.values() for t in g) == sorted(V.recherches(cfg))
+    assert "iphone 15 écran cassé" in groupes["iphone"]
+
+
 def test_ram_ddr5_jamais_au_dessus_de_50_euros():
     for texte in V.recherches(CFG):
         mini, maxi = V.bornes(CFG, texte)

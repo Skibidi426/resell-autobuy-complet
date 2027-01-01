@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from assistant_ram import Handler, Serveur
+import scraper_vinted
 from searcher import config
 import crm
 
@@ -304,7 +305,9 @@ class CrmHttp(unittest.TestCase):
         code, body, _ = self._req("GET", "/api/crm/flux")
         self.assertEqual(code, 200)
         code, body, _ = self._req("GET", "/api/crm/niches")
-        self.assertTrue(any(n["id"] == "ddr5" for n in json.loads(body)))
+        ddr5 = next(n for n in json.loads(body) if n["id"] == "ddr5")
+        self.assertTrue(ddr5["actif"])
+        self.assertEqual(ddr5["requetes"], scraper_vinted.recherches_par_niche(self.httpd.cfg)["ddr5"])
         code, body, _ = self._req("GET", "/api/crm/alertes")
         self.assertEqual(code, 200)
         code, body, ctype = self._req("GET", "/api/crm/export.csv")

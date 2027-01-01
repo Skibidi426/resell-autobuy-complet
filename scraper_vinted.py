@@ -64,6 +64,15 @@ def recherches(cfg):
     return textes
 
 
+def recherches_par_niche(cfg):
+    """Les mêmes requêtes, rangées par niche pour la page Niches du CRM."""
+    groupes = {}
+    for texte in recherches(cfg):
+        bas = texte.lower()
+        groupes.setdefault("iphone" if "iphone" in bas else "ddr4" if "ddr4" in bas else "ddr5", []).append(texte)
+    return groupes
+
+
 def frequentes(textes):
     """Les recherches larges, revues plus souvent : elles montrent les nouveautés de tous les modèles."""
     iphone = [t for t in textes if "iphone" in t.lower() and not RE_MODELE.search(t)]

@@ -14,6 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 18:56 (Paris) | #168 point 4, page Niches | feat/claude-niches | à ouvrir | EN RELECTURE | Recherches réellement lancées, modèles regroupés
 - 2027-01-01 17:36 (Paris) | #168 point 4, page Mes Négos | feat/claude-negos | à ouvrir | EN RELECTURE | Statut en liste déroulante, prix lisibles
 - 2027-01-01 16:59 (Paris) | #168 point 4, page Bilan | feat/claude-bilan | à ouvrir | EN RELECTURE | Une information par ligne, plus de doublon avec la surveillance. 105 tests ciblés verts sous Windows.
 - 2027-01-01 16:37 (Paris) | #168 point 4, page Vendeurs | feat/claude-vendeurs | à ouvrir | EN RELECTURE | Répartition montrée une seule fois, pas de faux score à 0 sans vendeur. 110 tests ciblés verts sous Windows.

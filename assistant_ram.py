@@ -493,7 +493,11 @@ class Handler(BaseHTTPRequestHandler):
                 deals = [d for d in deals if imei in str(d.get("imei") or "")]
             return self.reply(deals)
         if chemin == "/api/crm/niches":
-            return self.reply(lister(s.cfg))
+            from scraper_vinted import recherches_par_niche
+
+            # Niche active : les recherches vraiment lancées, pas la liste d'origine.
+            reelles = recherches_par_niche(s.cfg)
+            return self.reply([dict(n, requetes=reelles.get(n["id"], [])) if n["actif"] else n for n in lister(s.cfg)])
         if chemin == "/api/crm/offres":
             from offres_leboncoin import suivi
 
