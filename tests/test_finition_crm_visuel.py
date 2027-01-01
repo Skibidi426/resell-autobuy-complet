@@ -153,6 +153,13 @@ class PageSansNavigateur(unittest.TestCase):
         self.assertGreater(len(utilisees), 20)
         self.assertEqual(sorted(utilisees - connus), [])
 
+    def test_graphiques_a_la_largeur_de_leur_carte(self):
+        # Sans la classe « chart », le SVG garde sa largeur d'avant quand la fenêtre rétrécit.
+        dessines = set(re.findall(r"C\.(?:bars|diverging|projection)\(\$\('([\w-]+)'\)", self.scripts["app.js"]))
+        self.assertIn("mg-mois", dessines)
+        classes = {a.get("id"): a.get("class", "").split() for _, a, _ in self.page.balises}
+        self.assertEqual([i for i in sorted(dessines) if "chart" not in classes.get(i, [])], [])
+
     def test_chaque_onglet_a_sa_vue(self):
         vues = onglets(self.page.balises)
         self.assertTrue(vues)

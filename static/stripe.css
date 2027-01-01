@@ -379,7 +379,7 @@ a.ext .ico { width: 13px; height: 13px; }
 
 /* ---------- Graphiques ---------- */
 .chart { position: relative; width: 100%; }
-.chart svg, #marge-chart svg { display: block; width: 100%; overflow: visible; }
+.chart svg { display: block; width: 100%; overflow: visible; }
 .chart .axis text, svg .axis text { font: 11px var(--font); fill: var(--muted); font-variant-numeric: tabular-nums; }
 svg .gridline { stroke: var(--grid); stroke-width: 1; }
 svg .baseline { stroke: var(--border-strong); stroke-width: 1; }
