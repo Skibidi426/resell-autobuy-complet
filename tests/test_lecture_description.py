@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
@@ -161,6 +163,45 @@ class DansLeBot(unittest.TestCase):
 
     def test_analyse_n_enleve_aucun_ancien_blocage(self):
         self.assertIn("icloud", analyser_iphone("iPhone 13 128Go", "iCloud bloqué, voir photos", prix=40)["red_flags"])
+
+
+def _telephone(titre, description):
+    return analyse_iphone(annonce(description, titre=titre, prix="60"), DansLeBot.CFG)
+
+
+@pytest.mark.parametrize("description", (
+    "Carte mère OK.", "Carte mère en bon état.", "La carte mère fonctionne.", "Carte mère fonctionnelle.",
+    "Pas de problème de carte mère.", "Écran cassé, carte mère OK.", "Carte mère très bon état.",
+    "Écran cassé mais carte mère 100% fonctionnelle.",
+))
+def test_carte_mere_saine_d_un_telephone_complet(description):
+    x = _telephone("iPhone 13 128Go écran HS", description)
+    assert (x["motif"], x["profil_iphone"]) == ("", "reparable")
+
+
+@pytest.mark.parametrize("titre, description", [("iPhone 13 128Go écran HS", d) for d in (
+    "Vends carte mère iPhone 13.", "Carte mère seule.", "Carte mère HS.", "Carte mère à réparer.", "Problème carte mère.",
+    "Carte mère OK, vendue seule.", "Carte mère fonctionnelle. Problème carte mère.", "Carte mère OK. Vendue sans écran.",
+    "Carte mère fonctionnelle mais redémarre tout seul.", "Carte mère OK mais problème réseau.",
+)] + [("iPhone 13 128Go", "Carte mère fonctionnelle."), ("Carte mère iPhone 13", "Carte mère OK, écran non fourni.")])
+def test_carte_mere_seule_ou_abimee_reste_refusee(titre, description):
+    assert _telephone(titre, description)["motif"]
+
+
+@pytest.mark.parametrize("titre, modele", (
+    ("Apple 13 128go écran HS", "iPhone 13"), ("Téléphone Apple 13 Pro", "iPhone 13 Pro"), ("Apple 14 128go écran HS", "iPhone 14"),
+))
+def test_apple_suivi_du_numero_est_un_iphone(titre, modele):
+    x = _telephone(titre, "Écran cassé, le reste fonctionne.")
+    assert (x["motif"], x["modele"], x["niche"]) == ("", modele, "iphone")
+
+
+@pytest.mark.parametrize("titre", (
+    "Apple 12 mini écran cassé", "Apple 13 pouces", "Apple 13.3 écran HS", "Apple 13-inch", "Apple Watch 12",
+    "MacBook Apple 13", "Apple iPad 11", "iPad Apple 11", "Apple TV 13",
+))
+def test_apple_autre_appareil_reste_refuse(titre):
+    assert _telephone(titre, "Écran cassé, le reste fonctionne.")["motif"]
 
 
 if __name__ == "__main__":

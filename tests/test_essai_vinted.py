@@ -84,3 +84,13 @@ def test_profil_deja_ouvert_explique(tmp_path, site, monkeypatch):
     monkeypatch.setattr(V.Navigateur, "ouvrir", refuse)
     code, bilan = E.essayer(tmp_path)
     assert code == 1 and "déjà ouvert" in bilan
+
+
+def test_structure_relevee_sans_ouvrir_de_page(tmp_path, site):
+    from types import SimpleNamespace as NS
+
+    vraie = vs.lire_fiche_page
+    page = NS(evaluate=lambda js: {"photos_page": 8, "etat": "Bon état"} if js == E.STRUCTURE else None)
+    code, bilan = E.essayer(tmp_path, page=page)
+    assert code == 0 and bilan.count("Structure : ") == 2 and '"photos_page": 8' in bilan
+    assert vs.lire_fiche_page is vraie
