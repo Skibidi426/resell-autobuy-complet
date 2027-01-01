@@ -170,3 +170,13 @@ def test_config_en_mode_reel_importee_en_alertes_seules(pc, ligne):
     assert ligne.replace("false", "true") in texte
     assert cfg["dry_run"] is True and cfg["plafond_euros"] == "12.00"
     assert dict((t, bon) for bon, t in M.verifier(nouveau))["Mode alertes seules (simulation, pilote désarmé)"] is True
+
+
+@pytest.mark.parametrize("nom", ["reglages.json", "local/autopilote.json"])
+def test_reglage_abime_rien_n_est_importe(pc, nom):
+    ancien, nouveau, cle = pc
+    ecrire(ancien, nom, "{")
+    archive, _ = M.exporter(cle, ancien)
+    with pytest.raises(M.Refus):
+        M.importer(archive, nouveau)
+    assert not (nouveau / "local").exists() and not (nouveau / "reglages.json").exists()

@@ -40,6 +40,8 @@ Il ne contient ni jeton, ni mot de passe, ni cookies, ni profils Edge, ni journa
 3. Après l'import, tu es en **alertes seules** : simulation, pilote désarmé, fichier `STOP` posé. Lancer Resell toi-même retire le `STOP`.
 4. Si Vinted avait demandé une pause sur l'ancien PC, elle continue sur le nouveau : c'est voulu.
 5. Le fichier `simulation\collecte-autorisee` n'est pas copié. Si tu l'avais et que tu veux la collecte Vinted et Leboncoin, recrée-le (fichier vide).
+6. N'importe que des zips faits sur ton ancien PC, jamais un fichier reçu de quelqu'un.
+7. Ne mets jamais le `config.toml` importé dans un commit : le dépôt est public.
 
 ## 4. Te reconnecter à la main
 

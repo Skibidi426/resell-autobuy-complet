@@ -67,6 +67,10 @@ Le mode achat réel exige aussi `autorisation_plateforme = true` et `dry_run = f
 
 Dans **#autocop**, **Plafond et budget** règle encore le pilote automatique. Dans **#autop**, les filtres d’articles restent des alertes sans paiement.
 
+## Changer de PC
+
+`Exporter-Donnees.bat` copie les données et les réglages sur une clé USB, `Importer-Donnees.bat` les remet sur le nouveau PC, en alertes seules. Aucun jeton, mot de passe ni profil Edge n'est copié. Étapes complètes : `MIGRATION-PC.md`.
+
 ## Après un redémarrage du PC
 
 Rien ne se relance tout seul, y compris après une coupure : le projet n’installe aucun démarrage automatique.
