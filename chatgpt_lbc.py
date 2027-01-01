@@ -265,9 +265,11 @@ def _verdict(item):
     }
 
 
-def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False) -> dict:
+def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False,
+                          ids_ignores=None) -> dict:
     """Les rejets d'import sont distincts des annonces importées mais non rentables."""
     annonces, erreurs = parser_texte_chatgpt(texte)
+    ignores = {str(x) for x in (ids_ignores or ()) if str(x).strip()}
     bilan = {
         "ok": True, "total_detectees": len(annonces) + len(erreurs),
         "nouvelles": 0, "baisses": 0, "mises_a_jour": 0, "rentables": 0,
@@ -275,13 +277,22 @@ def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False) -> dict:
     }
     compteurs = {"nouvelle": "nouvelles", "baisse": "baisses", "mise_a_jour": "mises_a_jour"}
     for ev in annonces:
+        if str(ev["id"]) in ignores:
+            continue
         try:
             resultat = import_lbc.traiter_annonce(root, cfg, ev)
         except (ValueError, sqlite3.Error, OSError) as exc:
             if reessayer_io and isinstance(exc, (sqlite3.Error, OSError)):
+                try:
+                    exc.ids_traites = [
+                        str(detail.get("id")) for detail in bilan["details"]
+                        if detail.get("id") is not None
+                    ]
+                except (AttributeError, TypeError):
+                    pass
                 raise
             erreur = {"id": ev["id"], "raison": str(exc)}
-            if isinstance(exc, (sqlite3.Error, OSError)):
+            if isinstance(exc, (sqlite3.Error, OSError)) and not isinstance(exc, sqlite3.IntegrityError):
                 erreur["transitoire"] = True
             erreurs.append(erreur)
             continue
