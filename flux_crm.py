@@ -10,7 +10,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
 import reglages
 from fichiers import ecrire_json, lire_json
@@ -22,8 +21,9 @@ from plateformes import (
     texte_localisation,
 )
 from searcher import cents, database, plafond_livre_centimes
+from securite_vinted import FUSEAU
 
-PARIS = ZoneInfo("Europe/Paris")
+PARIS = FUSEAU  # repli CET/CEST si tzdata manque (Windows)
 LOG = logging.getLogger("flux_crm")
 
 _NICHES_VALIDES = ("iphone", "ddr5", "ddr4")

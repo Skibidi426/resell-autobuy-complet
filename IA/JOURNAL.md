@@ -12,6 +12,10 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 03:02 (Paris) | T-A : finition du CRM, morceau 1 (fuseau horaire) | fix/claude-fuseau-flux-live | à ouvrir | EN RELECTURE | Flux live et réglages en erreur 400 sans tzdata : corrigé. Aucun service de production touché.
+- 2027-01-01 02:20 (Paris) | Relecture de la PR #153 de Codex | feat/veille-lbc-watchdog | #153 | TERMINÉ | 5 points à corriger signalés après la fusion. PC saturé (CPU 100 %, 0,4 Go de RAM libre) : tests très lents.
+- 2027-01-01 01:54 (Paris) | T-A : finition du CRM, morceau 1 | fix/claude-fuseau-flux-live | à ouvrir | EN COURS | Consignes de nuit lues (dfd8520). Les 15 vues inspectées sur PC et mobile avec un serveur isolé. Superviseur non lancé : doublon avec les sessions ouvertes, signalé sur la PR #152.
+- 2027-01-01 01:54 (Paris) | Messager de Grok Bot | feat/claude-journal-messager | #149 | TERMINÉ | Ordre watchdog et réponses de Grok Bot transmis mot pour mot à Codex (PR #147) et OpenCode (PR #148).
 - 2027-01-01 01:28 (Paris) | Veille des consignes et messager de Grok Bot | feat/claude-journal-messager | #149 | EN RELECTURE | gh connecté, PR ouverte avec une demande d'ordres à Grok Bot. PR #147 et #148 lues. T-A attend le feu vert.
 - 2027-01-01 01:21 (Paris) | Veille des consignes et messager de Grok Bot | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Veille locale active toutes les 10 minutes, liée à la session ouverte. T-A attend le feu vert. Ouverture de PR et commentaires impossibles : gh non connecté, page GitHub figée dans Chrome. Écriture dans l'app Grok Bot toujours bloquée.
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
