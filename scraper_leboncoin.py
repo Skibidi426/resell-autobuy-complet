@@ -39,10 +39,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 
 import filtre_iphone
 import leboncoin_searcher as lbc
+from fiscalite_resell import FUSEAU
 from plateformes import canonical_leboncoin, photos_leboncoin, verrouiller_leboncoin
 from searcher import ROOT, config, database, ingest
 
@@ -94,10 +94,7 @@ DEFAUTS: dict[str, object] = {
     "lbc_canal_discord": CANAL_DISCORD_DEFAUT,
 }
 
-try:
-    _TZ_PARIS = ZoneInfo("Europe/Paris")
-except Exception:
-    _TZ_PARIS = timezone.utc
+_TZ_PARIS = FUSEAU  # heure de Paris même sans tzdata (Windows)
 
 # Filtres stricts : exclusion accessoires / coques / boîtes / modèles hors cible.
 _RE_ACCESSOIRE = re.compile(
@@ -803,7 +800,8 @@ def traiter_annonces(root: Path, cfg: dict, annonces: list[dict], *, envoyer_dis
             try:
                 import avis_claude
 
-                avis_claude.proposer(root, item)
+                # « prix » est un texte si la fiche n'a pas pu être relue en base.
+                avis_claude.proposer(root, dict(item, prix=prix_cts))
             except Exception as exc:
                 LOG.warning("Annonce non proposée à la relecture (%s)", type(exc).__name__)
 

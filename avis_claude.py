@@ -31,7 +31,7 @@ AVIS = ("ACHETER", "NÉGOCIER", "PASSER")
 AGE_MAX_S = 12 * 3600      # plus vieille, l'annonce est sûrement vendue
 RELECTURE_MAX_S = 30 * 60  # relecture abandonnée : l'annonce revient dans la file
 ESSAIS_MAX = 3
-PHOTOS_MAX = 9
+PHOTOS_MAX = 8
 OCTETS_MAX = 6_000_000
 CHAMPS = (
     "url", "titre", "description", "prix", "niche", "modele", "stockage", "batterie", "etat", "go", "format",

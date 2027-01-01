@@ -7,14 +7,15 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 import pytest
 
+import avis_claude
 import routes_leboncoin
 import scraper_leboncoin as S
 import searcher
 import veille_watchdog
+from fiscalite_resell import FUSEAU
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "leboncoin"
 
@@ -146,6 +147,12 @@ def test_parsing_fixture_html_filtre_score_crm_et_embed(tmp_path):
     assert bilan["rentables"] >= 2
     assert len(envoyes) == bilan["rentables"]
 
+    # Chaque alerte entre dans la file de relecture de Claude, une seule fois
+    avis = avis_claude.prendre(tmp_path)
+    assert avis["url"] in {e["url"] for e in envoyes}
+    with avis_claude.closing(avis_claude._base(tmp_path)) as db:
+        assert db.execute("SELECT count(*) FROM avis").fetchone()[0] == len(envoyes)
+
     for emb in envoyes:
         assert emb["url"].startswith("https://www.leboncoin.fr/")
         assert emb["image"].startswith("https://img.leboncoin.fr/")
@@ -186,6 +193,15 @@ def test_parsing_fixture_json_et_deduplication_et_baisse_prix(tmp_path):
     assert b3["baisses"] == 1
 
 
+def test_file_de_relecture_meme_si_la_fiche_n_est_pas_relue_en_base(tmp_path, monkeypatch):
+    html = (FIXTURES / "recherche_iphone_13_14.html").read_text(encoding="utf-8")
+    monkeypatch.setattr(S, "_dernier_evenement", lambda *_: None)
+    monkeypatch.setattr(S, "_rang_verdict", lambda _: 2)
+    S.traiter_annonces(tmp_path, _cfg_actif(), S.parser_html_ou_json(html, status=200, url=S.SITE))
+    avis = avis_claude.prendre(tmp_path)
+    assert type(avis["prix"]) is int and avis["prix"] > 1000
+
+
 # ---------------------------------------------------------------- 3. Configuration, cadence, nuit, plafond, backoff
 
 
@@ -220,7 +236,7 @@ def test_cadence_modele_pause_nuit_plafond_et_backoff():
         assert 100.0 <= d <= 200.0
 
     # Pause nocturne Europe/Paris : 02h30 -> pause, 14h00 -> actif
-    tz = ZoneInfo("Europe/Paris")
+    tz = FUSEAU
     ts_nuit = datetime(2027, 1, 1, 2, 30, tzinfo=tz).timestamp()
     ts_jour = datetime(2027, 1, 1, 14, 0, tzinfo=tz).timestamp()
     assert S.est_pause_nuit(reglages, ts_nuit) is True
