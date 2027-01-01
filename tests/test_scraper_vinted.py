@@ -61,8 +61,9 @@ def deposees(root):
 def test_couvre_la_ram_et_chaque_iphone_de_11_a_15():
     textes = V.recherches(CFG)
     for modele in V.MODELES_IPHONE:
-        assert f"{modele} écran cassé".lower() in textes
-    assert "iphone 13 mini écran cassé" in textes and "iphone 12 mini écran cassé" in textes
+        assert (f"{modele} écran cassé".lower() in textes) is (modele != "iPhone 12 mini")
+    assert not any("12 mini" in t for t in V.recherches(dict(CFG, requetes_pepites=["iPhone 12 mini HS"])))
+    assert V.hors_cible("iPhone 12 mini 128 Go") and not V.hors_cible("iPhone 13 mini 128 Go")
     assert len(textes) == len(set(textes))
     assert not any("iphone" in t for t in V.recherches(dict(CFG, niches_actives=["ddr5"])))
 
@@ -87,6 +88,11 @@ def test_ram_ddr5_jamais_au_dessus_de_50_euros():
         assert 0 <= mini <= maxi
         if "iphone" not in texte:
             assert maxi == 50
+
+
+def test_iphone_11_cherche_des_le_prix_plancher():
+    assert V.bornes(CFG, "iphone 11 écran cassé") == (15, 62)
+    assert V.bornes(CFG, "iphone 15 écran cassé")[0] == 40
 
 
 def test_url_de_recherche():
@@ -292,6 +298,16 @@ def test_pauses_de_plus_en_plus_longues_jusqu_a_4_heures(tmp_path, monkeypatch, 
         durees.append(etat["reprise_ts"] - 1000)
     assert 1800 <= durees[0] <= 2250 and 3600 <= durees[1] <= 4500 and durees[-1] == V.BLOCAGE_MAX_S
     assert etat["ralenti_ts"] == etat["reprise_ts"] + V.RALENTI_S
+
+
+def test_pause_signalee_une_seule_fois(tmp_path, monkeypatch, boucle):
+    import crm
+
+    notes = []
+    monkeypatch.setattr(crm, "noter_sante", lambda root, composant, **k: notes.append((composant, k.get("statut"))))
+    monkeypatch.setattr(V, "volume_atteint", lambda etat, ts=None: True)
+    boucle.lancer(5)
+    assert notes == [("edge_recherche", "pause")]
 
 
 def test_compte_connecte_arrete_la_recherche(tmp_path, monkeypatch, boucle):

@@ -28,7 +28,7 @@ import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
-from niches import MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
+from niches import MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
 from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
 
 LOG = logging.getLogger("scraper_vinted")
@@ -61,7 +61,7 @@ def recherches(cfg):
     if "iphone" in niches_actives(cfg):
         connues = {t.lower() for t in textes}
         textes += [q for q in (f"{m} écran cassé".lower() for m in MODELES_IPHONE) if q not in connues]
-    return textes
+    return [t for t in textes if modele_iphone(t) not in MODELES_IGNORES]
 
 
 def recherches_par_niche(cfg):
@@ -103,7 +103,10 @@ def bornes(cfg, texte):
             table = calibrage_autobuy.charger(cfg.get("_root"))
         except calibrage_autobuy.CalibrageInvalide:
             table = None
-        maxi = calibrage_autobuy.prix_max_iphone(modele_iphone(texte), cfg=table) or plafond
+        modele = modele_iphone(texte)
+        maxi = calibrage_autobuy.prix_max_iphone(modele, cfg=table) or plafond
+        if str(modele).startswith("iPhone 11"):  # rentable seulement à très bas prix
+            mini = float((table or calibrage_autobuy.DEFAUTS_JSON)["prix_plancher_iphone_euros"])
     return (mini if mini <= maxi else 0.0), maxi
 
 
@@ -118,8 +121,10 @@ def url_recherche(cfg, texte, page=1):
 
 
 def hors_cible(titre):
-    """Accessoire ou iPhone hors 11 à 15, reconnu au titre : inutile d'ouvrir la fiche."""
+    """Accessoire, iPhone hors 11 à 15 ou modèle ignoré, reconnu au titre : inutile d'ouvrir la fiche."""
     titre = str(titre or "")
+    if modele_iphone(titre) in MODELES_IGNORES:
+        return True
     return vs.catalogue_junk(titre) or bool(RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre))
 
 
@@ -381,6 +386,7 @@ def boucle_sync(root, cfg, arret=None):
     vs.verifier_isolation_profils()
     nav = Navigateur()
     etat = lire_etat(root)
+    pause_signalee = None
     try:
         while not vs._doit_arreter(root, arret):
             try:
@@ -394,10 +400,13 @@ def boucle_sync(root, cfg, arret=None):
                 if raison != "erreur":
                     nav.fermer()
                     detail = etat["motif"] if raison == "bloque" else "Volume de pages atteint, reprise automatique"
-                    _signaler(root, cfg, ("edge_recherche", dict(
-                        statut="bloque" if raison == "bloque" else "pause", detail=detail)))
+                    if pause_signalee != (raison, detail):  # une écriture par pause, pas une par minute
+                        pause_signalee = (raison, detail)
+                        _signaler(root, cfg, ("edge_recherche", dict(
+                            statut="bloque" if raison == "bloque" else "pause", detail=detail)))
                 vs._pause(root, min(attente, 60), arret)
                 continue
+            pause_signalee = None
             try:
                 bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret)
                 if bilan is None:

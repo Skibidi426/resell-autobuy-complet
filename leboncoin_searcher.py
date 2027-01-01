@@ -79,7 +79,7 @@ REQUETES = {
     "ddr5": ("ddr5", "ram ddr5"),
     "ddr4": ("ddr4 sodimm", "ram ddr4"),
     "iphone": (
-        "iphone 12", "iphone 12 mini", "iphone 12 pro", "iphone 12 pro max",
+        "iphone 12", "iphone 12 pro", "iphone 12 pro max",
         "iphone 13", "iphone 13 mini", "iphone 13 pro", "iphone 13 pro max",
         "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
         "iphone écran cassé",
@@ -571,7 +571,7 @@ def importer_fichier(root, chemin):
 
 
 MODELES_ECRAN_CASSE = (
-    "iphone 12", "iphone 12 mini", "iphone 12 pro", "iphone 12 pro max",
+    "iphone 12", "iphone 12 pro", "iphone 12 pro max",
     "iphone 13", "iphone 13 mini", "iphone 13 pro", "iphone 13 pro max",
     "iphone 14", "iphone 14 plus", "iphone 14 pro", "iphone 14 pro max",
 )

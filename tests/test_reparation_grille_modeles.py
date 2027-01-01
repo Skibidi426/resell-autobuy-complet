@@ -367,7 +367,8 @@ class ModelesProPlus(unittest.TestCase):
                 table = niches.COUTS_IPHONE[nom]
                 self.assertEqual(table["revente"], filtre_iphone.REVENTE[nom]["base"])
                 self.assertEqual(table["stockage_base"], filtre_iphone.REVENTE[nom]["stockage"])
-        self.assertEqual(niches.REGISTRE["iphone"]["modeles"], list(filtre_iphone.MODELES))
+        self.assertEqual(niches.REGISTRE["iphone"]["modeles"],
+                         [m for m in filtre_iphone.MODELES if m not in niches.MODELES_IGNORES])
         self.assertIs(niches.REGISTRE["iphone"]["couts"], niches.COUTS_IPHONE)
 
 
