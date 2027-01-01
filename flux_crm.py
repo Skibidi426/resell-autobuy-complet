@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pilote
 import reglages
 from fichiers import ecrire_json, lire_json
 from plateformes import (
@@ -20,6 +21,7 @@ from plateformes import (
     plateforme_url,
     texte_localisation,
 )
+from reglages_extra import CLES as CLES_EXTRA, ecrire_toml, lire_extra, valider as valider_extra
 from searcher import cents, database, plafond_livre_centimes
 from securite_vinted import FUSEAU
 
@@ -463,7 +465,10 @@ def payload_reglages(root: Path, cfg: dict) -> dict:
     plafond_art = round(cents(cfg.get("plafond_euros", "50.00")) / 100.0, 2)
     plafond_liv = round(plafond_livre_centimes(cfg) / 100.0, 2)
     fmt = str(cfg.get("format_ram") or "any").strip().lower()
+    extra = lire_extra(cfg)
+    extra["pilote_arme"] = bool(pilote.charger(root).get("arme"))
     return {
+        **extra,
         "ok": True,
         "dry_run": simulation,
         "autocop": _lire_autocop_crm(root, cfg),
@@ -546,6 +551,16 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
     if "pause" in data and not isinstance(data["pause"], bool):
         raise ValueError("pause doit être un booléen.")
 
+    # Tout vérifier avant la première écriture : pas d'enregistrement à moitié fait.
+    extra = {k: data[k] for k in data if k in CLES_EXTRA}
+    pilote_arme = extra.pop("pilote_arme", None)
+    if pilote_arme is not None and not isinstance(pilote_arme, bool):
+        raise ValueError("pilote_arme doit être un booléen.")
+    valider_extra(extra, cfg)
+    budget = extra.pop("budget_jour", None)
+    if budget is not None:
+        maj_reglages["budget_jour"] = f"{float(str(budget).replace(',', '.')):.2f}"
+
     if maj_reglages:
         reglages.enregistrer(maj_reglages, cfg=cfg)
         cfg.update(maj_reglages)
@@ -567,31 +582,21 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
         else:
             reglages.reprendre(root)
 
-    extra = {k: data[k] for k in data if k in ("leboncoin_actif", "leboncoin_intervalle_s", "leboncoin_sonde_restreint_s", "leboncoin_lent_min_s", "leboncoin_lent_max_s", "leboncoin_recherches_par_cycle", "budget_jour", "antispam_max_par_minute", "plateformes_autobuy", "canal_discord", "pilote_arme")}
     if extra:
-        from reglages_extra import ecrire_toml
-        pilote_arme = extra.pop("pilote_arme", None)
-        if extra:
-            ecrire_toml(extra)
+        ecrire_toml(extra)
+    if budget is not None or pilote_arme is not None:
+        etat = pilote.charger(root)
+        if budget is not None:
+            # Le moteur lit cette limite dans le pilote. Jamais armé avec un budget
+            # que personne n'a confirmé : même règle que sur Discord.
+            etat.update(budget_euros=float(maj_reglages["budget_jour"]), arme=False, confirme=False)
         if pilote_arme is not None:
-            if not isinstance(pilote_arme, bool):
-                raise ValueError("pilote_arme doit être un booléen.")
-            import pilote as P
-            etat = P.charger(root)
             etat["arme"] = pilote_arme
             if pilote_arme:
                 etat["confirme"] = True
-            P.sauvegarder(root, etat)
+        pilote.sauvegarder(root, etat)
 
-    rep = payload_reglages(root, cfg)
-    from reglages_extra import lire_extra
-    rep.update(lire_extra(cfg))
-    try:
-        import pilote as P
-        rep["pilote_arme"] = bool(P.charger(root).get("arme"))
-    except Exception:
-        rep["pilote_arme"] = False
-    return rep
+    return payload_reglages(root, cfg)
 
 
 def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queue=None) -> tuple[dict, int]:

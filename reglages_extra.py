@@ -78,6 +78,17 @@ def _valider(cle, valeur):
     return json.dumps(texte, ensure_ascii=False)
 
 
+def valider(mises, cfg=None):
+    """Refuse tout le lot si une valeur est incorrecte, avant la première écriture."""
+    for cle, valeur in mises.items():
+        _valider(cle, valeur)
+    if not {"leboncoin_lent_min_s", "leboncoin_lent_max_s"} & set(mises):
+        return
+    apres = {**lire_extra(cfg), **mises}
+    if apres["leboncoin_lent_min_s"] > apres["leboncoin_lent_max_s"]:
+        raise ValueError("Mode lent Leboncoin : le minimum dépasse le maximum.")
+
+
 def ecrire_toml(mises, chemin=None):
     chemin = Path(chemin) if chemin else _toml_path()
     texte = chemin.read_text(encoding="utf-8")
