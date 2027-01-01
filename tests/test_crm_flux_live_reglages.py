@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import assistant_ram
+import pilote
 import reglages
 from searcher import config, database
 
@@ -258,15 +259,17 @@ def test_autobuy_crm_garde_fous_simulation_et_file(tmp_path, monkeypatch):
         srv.server_close()
 
     # Mode réel sans moteur ni file -> 409
+    pilote.sauvegarder(tmp_path, {"arme": True, "confirme": True, "budget_euros": 100.0, "regles": []})
     srv2, _ = _demarrer_serveur(tmp_path, {"dry_run": False, "plafond_euros": "60.00", "plafond_livre_euros": "60.00"})
     try:
         code, rep = _req(
             srv2,
             "POST",
             "/api/crm/autobuy",
-            {"url": "https://www.vinted.fr/items/2", "titre": "DDR5 32 Go", "prix": 45, "niche": "ddr5", "confirme": True},
+            {"url": "https://www.vinted.fr/items/2", "titre": "DDR5 32 Go", "prix": 45, "niche": "ddr5", "confirme": True, "mode_confirme": "reel"},
         )
         assert code == 409
+        assert "moteur" in rep["error"]
         assert rep["ok"] is False
     finally:
         srv2.shutdown()
@@ -284,7 +287,7 @@ def test_autobuy_crm_garde_fous_simulation_et_file(tmp_path, monkeypatch):
             srv3,
             "POST",
             "/api/crm/autobuy",
-            {"url": "https://www.vinted.fr/items/3", "titre": "iPhone 13", "prix": 55, "niche": "iphone", "confirme": True},
+            {"url": "https://www.vinted.fr/items/3", "titre": "iPhone 13", "prix": 55, "niche": "iphone", "confirme": True, "mode_confirme": "reel"},
         )
         assert code == 202
         assert rep["ok"] is True

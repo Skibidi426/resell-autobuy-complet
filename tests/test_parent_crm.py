@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import assistant_ram
+import pilote
 import reglages
 from searcher import config
 
@@ -70,6 +71,7 @@ def _req(srv, method: str, path: str, body: dict | None = None):
 @pytest.fixture
 def serveur(tmp_path, monkeypatch):
     monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
+    pilote.sauvegarder(tmp_path, {"arme": True, "confirme": True, "budget_euros": 100.0, "regles": []})
     crees = []
 
     def fabrique(**kwargs):
@@ -89,6 +91,7 @@ DEMANDE_REELLE = {
     "prix": 55,
     "niche": "iphone",
     "confirme": True,
+    "mode_confirme": "reel",
 }
 
 
