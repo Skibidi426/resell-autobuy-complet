@@ -18,6 +18,11 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-01 23:30 (Paris) | #176, mise à jour et redémarrage du bot | production | - | EN ATTENTE | `df6d990` déployé, le propriétaire doit se connecter à Vinted puis appuyer sur Entrée
+- 2027-01-01 23:22 (Paris) | #176, photos cachées, état Vinted, vendeur sans avis | fix/claude-photos-etat | #221 | EN RELECTURE | À confirmer par le deuxième essai réel, accepté après le redémarrage
+- 2027-01-01 23:22 (Paris) | #176, panne du bot à 18:50 | fix/claude-panne-base | #219 | FUSIONNÉE | Base verrouillée : nouvel essai ; cause de chaque arrêt notée
+- 2027-01-01 22:23 (Paris) | #176, analyse et relevé des pages | plusieurs | #203, #208, #209, #211 | FUSIONNÉES | « Carte mère OK », « Apple 13 », « déverrouillé iCloud » acceptés ; annonce retirée reconnue
+- 2027-01-01 21:57 (Paris) | #176, premier essai réel sur Vinted | master `5920823` | #200 | RÉUSSI | 100 annonces, 11 fiches lues, aucune retenue, aucun blocage
 - 2027-01-01 21:37 (Paris) | #176, scraper Vinted, corrections de la relecture | fix/claude-scraper-robuste | #203 | EN RELECTURE | L'essai réel sur Vinted, accepté par Grok Bot, attend la fusion de cette PR
 - 2027-01-01 21:33 (Paris) | #176, chaîne Vinted testée de bout en bout | fix/claude-chaine-vinted | #201 | FUSIONNÉE | Baisse de prix des iPhone signalée, vendeur comparé, RAM « 2x8 » en alerte manuelle
 - 2027-01-01 21:21 (Paris) | #176, bonnes annonces refusées à tort | fix/claude-pepites-ecartees | #202 | FUSIONNÉE | iCloud retiré accepté, doute toujours refusé, tri au titre corrigé
