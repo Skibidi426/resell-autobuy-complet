@@ -4,7 +4,8 @@ from datetime import datetime
 import re
 import sqlite3
 import time
-from zoneinfo import ZoneInfo
+
+from securite_vinted import FUSEAU
 
 
 def dossier(root, nom):
@@ -23,7 +24,7 @@ def etat(root, nom, quota, *, reserver=False, signal=None):
         raise ValueError("Paramètres de profil incorrects")
     chemin = dossier(root, nom)
     chemin.mkdir(parents=True, exist_ok=True)
-    jour = datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+    jour = datetime.now(FUSEAU).date().isoformat()
     with closing(sqlite3.connect(chemin / "activite.sqlite")) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS activite (
