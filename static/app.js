@@ -3384,10 +3384,10 @@ function renderFiscalite(r) {
   if ($('fisc-taux-saisie') && document.activeElement !== $('fisc-taux-saisie')) $('fisc-taux-saisie').value = String(Math.round(tauxPct * 10) / 10);
   $('fisc-regime').textContent = (r.regime || 'micro-BIC') + ' · période ' + (r.periode === 'tout' ? 'complète' : r.periode);
   $('fisc-kpis').replaceChildren(
-    tile('CA encaissé', eur(r.ca_encaisse_eur), num(r.nb_ventes) + ' vente(s) · montant encaissé, pas la marge'),
+    tile('CA encaissé', eur(r.ca_encaisse_eur), num(r.nb_ventes) + ' vente(s) · ' + (r.nb_ventes_sans_prix ? num(r.nb_ventes_sans_prix) + ' sans prix de vente, à compléter' : 'montant encaissé, pas la marge')),
     tile('Cotisations URSSAF', eur(r.total_urssaf_eur), tauxTxt + ' · configurable'),
-    tile('Coûts & frais', eur(couts), 'achat ' + eurE(r.cout_achat_eur) + ' · pièces ' + eurE(r.cout_pieces_eur) + ' · port ' + eurE(r.frais_port_emballage_eur)),
-    tile('Bénéfice net-net', signeE(r.benefice_net_net_eur), Number(r.taux_cotisations || r.taux_urssaf || 0) <= 0 ? 'Marge avant URSSAF (taux à 0 % — à configurer)' : 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
+    tile('Coûts & frais', eur(couts), 'achat ' + eurE(r.cout_achat_eur) + ' · pièces ' + eurE(r.cout_pieces_eur) + ' · frais ' + eurE(r.frais_port_emballage_eur)),
+    tile('Bénéfice net', signeE(r.benefice_net_net_eur), Number(r.taux_cotisations || r.taux_urssaf || 0) <= 0 ? 'Marge avant URSSAF (taux à 0 % — à configurer)' : 'marge nette ' + pct(r.marge_nette_pct) + ' après URSSAF', { cls: tone(r.benefice_net_net_eur) })
   );
   const plafonds = [['Micro-BIC marchandises', r.plafond_micro_bic], ['Franchise en base de TVA', r.seuil_franchise_tva]].filter(x => x[1]);
   let pire = ['Sous le seuil', 'ok', 0];
@@ -3416,17 +3416,17 @@ function renderFiscalite(r) {
     const c = (Number(n.cout_achat_eur) || 0) + (Number(n.cout_pieces_eur) || 0) + (Number(n.frais_port_emballage_eur) || 0);
     return h('tr', {},
       h('td', {}, badge(lab, ton)),
+      h('td', { class: 'num' }, h('b', { class: tone(n.benefice_net_net_eur), text: signeE(n.benefice_net_net_eur) })),
+      h('td', { class: 'num dim', text: pct(n.marge_nette_pct) }),
       h('td', { class: 'num', text: num(n.nb_ventes) }),
       h('td', { class: 'num', text: eur(n.ca_encaisse_eur) }),
       h('td', { class: 'num', text: eur(n.total_urssaf_eur) }),
-      h('td', { class: 'num', text: eur(c) }),
-      h('td', { class: 'num' }, h('b', { class: tone(n.benefice_net_net_eur), text: signeE(n.benefice_net_net_eur) })),
-      h('td', { class: 'num dim', text: pct(n.marge_nette_pct) }));
+      h('td', { class: 'num', text: eur(c) }));
   }));
 }
 document.querySelectorAll('#fisc-periode button').forEach(b => b.onclick = () => {
   FISC.periode = b.dataset.p; FISC.label = '';
-  document.querySelectorAll('#fisc-periode button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#fisc-periode button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
   loadView(true);
 });
 $('fisc-acre').onchange = $('fisc-vl').onchange = () => loadView(true);

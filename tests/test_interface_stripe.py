@@ -697,7 +697,7 @@ class ContratVague3(unittest.TestCase):
         self.assertIn("'?actifs=1'", self.js)
 
     def test_kpis_fiscaux_attendus(self):
-        for label in ["'CA encaissé'", "'Cotisations URSSAF'", "'Coûts & frais'", "'Bénéfice net-net'"]:
+        for label in ["'CA encaissé'", "'Cotisations URSSAF'", "'Coûts & frais'", "'Bénéfice net'"]:
             with self.subTest(label=label):
                 self.assertIn("tile(" + label, self.js)
         periodes = re.findall(r'data-p="([a-z]+)"', self.html)

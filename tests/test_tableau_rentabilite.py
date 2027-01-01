@@ -1,13 +1,16 @@
 """Tableau de bord de rentabilité : calculs par vente, cohérence avec la trésorerie, page Edge."""
+import csv
+import io
 import re
 import sys
 from datetime import datetime
 
 import pytest
 
+import compta_export
 import crm
 import reglages
-from fiscalite_resell import calculer_fiscalite
+from fiscalite_resell import calculer_fiscalite, enregistrer_taux_urssaf
 from securite_vinted import FUSEAU
 from tableau_rentabilite import payload_tableau
 from test_crm_flux_live_reglages import _demarrer_serveur, _req
@@ -159,3 +162,30 @@ def test_edge_page_rentabilite(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_compta_donne_les_memes_chiffres(tmp_path):
+    """Achat en mars, vente en avril, 12,8 % de cotisations : Rentabilité, Fiscalité et exports concordent."""
+    mars = datetime(2026, 3, 20, 12, tzinfo=FUSEAU).timestamp()
+    avril = datetime(2026, 4, 2, 12, tzinfo=FUSEAU).timestamp()
+    enregistrer_taux_urssaf({"taux_pct": 12.8}, root=tmp_path)
+    for titre, prix in (("Vendu", 10000), ("Sans prix", None)):
+        fiche = crm.ajouter_inventaire(tmp_path, dict(
+            niche="ddr5", titre=titre, prix_achat_cts=4000, frais_vinted_cts=500, cout_reparation_cts=1000,
+            statut="vendu", prix_revente_reel_cts=prix))
+        with crm.database(tmp_path) as db:
+            db.execute("UPDATE inventaire SET created_at=?, vendu_at=?, updated_at=? WHERE id=?", (mars, avril, avril, fiche["id"]))
+    attendu = payload_tableau(tmp_path, {"periode": "2026-04"})["total"]
+    assert (attendu["nb"], attendu["net_cts"], attendu["cotisations_cts"]) == (1, 3220, 1280)
+
+    fisc = calculer_fiscalite(root=tmp_path, periode="2026-04")
+    assert (fisc["benefice_net_net_cts"], fisc["nb_ventes"], fisc["nb_ventes_sans_prix"]) == (3220, 1, 1)
+
+    lignes = {x["mois"]: x for x in csv.DictReader(
+        io.StringIO(compta_export.export_csv(tmp_path).decode("utf-8-sig")), delimiter=";")}
+    assert (lignes["2026-03"]["achats_eur"], lignes["2026-03"]["ventes_eur"]) == ("80.00", "0.00")
+    assert (lignes["2026-04"]["achats_eur"], lignes["2026-04"]["ventes_eur"]) == ("0.00", "100.00")
+    assert lignes["2026-04"]["net_apres_urssaf_eur"] == "32.20"
+    assert float(lignes["2026-04"]["roi_pct"]) == pytest.approx(attendu["roi_pct"], abs=0.1)
+    page = compta_export.export_html(tmp_path, "2026-04")
+    assert "32,20 €" in page and "Cotisations URSSAF" in page

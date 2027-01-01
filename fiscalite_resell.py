@@ -289,15 +289,18 @@ def _est_vendue(item):
     return any(item.get(k) not in (None, "") for k in ("prix_revente_reel_cts", "prix_revente_reel", "prix_vente"))
 
 
+_CLES_CA = (
+    ("prix_revente_reel_cts", "prix_vente_cts", "ca_cts", "encaisse_cts"),
+    ("prix_revente_reel", "prix_vente", "ca_eur", "encaisse_eur", "prix_revente"),
+)
+
+
 def ca_cts(item):
-    return max(
-        0,
-        _cts_depuis(
-            item,
-            ("prix_revente_reel_cts", "prix_vente_cts", "ca_cts", "encaisse_cts"),
-            ("prix_revente_reel", "prix_vente", "ca_eur", "encaisse_eur", "prix_revente"),
-        ),
-    )
+    return max(0, _cts_depuis(item, *_CLES_CA))
+
+
+def _prix_connu(item):
+    return any(item.get(cle) not in (None, "") for cles in _CLES_CA for cle in cles)
 
 
 def cout_achat_cts(item):
@@ -541,6 +544,9 @@ def calculer_fiscalite(
         for op in charger_operations(root, operations)
         if _est_vendue(op) and _dans_periode(op, debut, fin)
     ]
+    # Vendu sans prix saisi : à compléter, pas une perte (même règle que la page Rentabilité).
+    sans_prix = [op for op in lignes if not _prix_connu(op)]
+    lignes = [op for op in lignes if _prix_connu(op)]
     totaux = _vide_totaux()
     par_mois = {}
     par_niche = {n: _vide_totaux() for n in NICHES}
@@ -595,6 +601,7 @@ def calculer_fiscalite(
         periode=label,
         periode_demandee=str(periode or "tout"),
         annee_plafonds=annee_plafond,
+        nb_ventes_sans_prix=len(sans_prix),
         **resume,
         ca_annuel_cts=ca_annuel_cts,
         ca_annuel_eur=ca_annuel_eur,
