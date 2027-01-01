@@ -83,6 +83,20 @@ RE_MODELE = re.compile(
 )
 # Générations qui existent vraiment dans la liste (filtre_iphone.MODELES).
 VARIANTES_AUTORISEES = {"mini": ("12", "13"), "plus": ("14", "15")}
+# « Apple 13 » sans le mot iPhone : le nombre doit suivre « Apple » directement.
+_APPLE_NU = re.compile(
+    r"\bapple\s*(?=1[1-5](?!\w|[.,]\d|[ -]?(?:[\"”']|pouces?\b|inch|(?:e|eme|ème|th)\b)))", re.I
+)
+# Un autre appareil Apple dans l'annonce : on ne devine rien.
+_AUTRE_APPLE = re.compile(r"\b(?:mac|macbook|imac|ipad|ipod|watch|airpods|tv|pencil)\b", re.I)
+
+
+def lire_apple(texte):
+    """« Apple 13 Pro » est lu « iPhone 13 Pro » ; le reste ne change pas."""
+    texte = texte or ""
+    return texte if _AUTRE_APPLE.search(texte) else _APPLE_NU.sub("iPhone ", texte)
+
+
 RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)
 
 HARD_IPHONE = re.compile(
@@ -216,7 +230,7 @@ def requetes_niche(nom):
 
 def modele_iphone(texte):
     """Nom du modèle dans la liste des 19, sinon None (hors liste 11–15)."""
-    m = RE_MODELE.search(texte or "")
+    m = RE_MODELE.search(lire_apple(texte))
     if not m:
         return None
     base = f"iPhone {m.group(1)}"
@@ -374,6 +388,13 @@ def analyse_iphone(d, cfg):
         raise ValueError("Disponibilité requise")
     brut = item["titre"] + " " + item["description"]
     t = clean(brut)
+    # Les filtres suivants cherchent le mot « iPhone » : ils lisent « Apple 13 » de la même façon.
+    titre, description = item["titre"], item["description"]
+    if lire_apple(brut) != brut:
+        titre, description = lire_apple(titre), lire_apple(description)
+    from lecture_description import sans_carte_saine
+
+    description = sans_carte_saine(titre, description)
     vendeur_motif = filtre_vendeur(d, cfg)
     from searcher import plafond_iphone_centimes
 
@@ -387,9 +408,9 @@ def analyse_iphone(d, cfg):
         item["motif"] = modele + " ignoré"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
-    elif _est_accessoire_iphone(item["titre"], item["description"]):
+    elif _est_accessoire_iphone(titre, description):
         item["motif"] = "Accessoire hors cible"
-    elif _blocage_dur(t) or not icloud_sain(item["titre"] + ". " + item["description"]):
+    elif _blocage_dur(t) or not icloud_sain(titre + ". " + description):
         item["motif"] = "iPhone bloqué, HS carte mère ou oxydé"
     elif modele and item["prix"] < PRIX_MIN_IPHONE.get(modele, 2500):
         item["motif"] = "Prix trop bas pour un téléphone"
@@ -438,7 +459,7 @@ def analyse_iphone(d, cfg):
     try:
         from filtre_iphone import analyser_iphone as _filtre
 
-        fiche = _filtre(item["titre"], item["description"], prix=item["prix"] / 100)
+        fiche = _filtre(titre, description, prix=item["prix"] / 100)
         item["score_confiance"] = fiche.get("score_confiance")
         item["red_flags"] = fiche.get("red_flags") or []
         item["defauts_detectes"] = fiche.get("defauts") or []
@@ -480,7 +501,7 @@ def analyse_iphone(d, cfg):
         from moteur_rentabilite import evaluer as _evaluer_rent
         prix_e = (item.get("prix") or 0) / 100.0
         rent = _evaluer_rent(
-            {"titre": item.get("titre"), "description": item.get("description"), "prix": prix_e, "url": item.get("url")},
+            {"titre": titre, "description": description, "prix": prix_e, "url": item.get("url")},
             root=cfg.get("_root") if isinstance(cfg, dict) else None,
             prix_euros=prix_e,
         )
