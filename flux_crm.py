@@ -713,6 +713,9 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
         "source": "crm_autobuy",
     }
 
+    # Conserver le plafond livré en vigueur lorsque l'utilisateur confirme.
+    fiche["plafond_livre_crm"] = plafond_c
+
     if engine is not None:
         def _lancer():
             try:
