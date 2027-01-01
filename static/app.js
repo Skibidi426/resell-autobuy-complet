@@ -1137,7 +1137,7 @@ function renderMarges(r) {
     h('td', { class: 'num dim', text: pct(v.marge_pct) }),
     ...[v.vente_cts, v.achat_cts + v.frais_cts, v.reparation_cts, v.cotisations_cts].map(x => h('td', { class: 'num', text: euro(x) })),
     ...[pct(v.roi_pct), joursTxt(v.jours), v.ecart_prevu_cts === null ? '—' : signe(v.ecart_prevu_cts)].map(x => h('td', { class: 'num dim', text: x })),
-    h('td', {}, v.vendu_at ? new Date(v.vendu_at * 1000).toLocaleDateString('fr-FR') : '—', v.plateforme ? h('small', { class: 'muted', text: ' · ' + v.plateforme }) : ''))));
+    h('td', {}, v.vendu_at ? new Date(v.vendu_at * 1000).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : '—', v.plateforme ? h('small', { class: 'muted', text: ' · ' + v.plateforme }) : ''))));
 }
 document.querySelectorAll('#mg-periode button').forEach(b => b.onclick = () => {
   MG.periode = b.dataset.periode;

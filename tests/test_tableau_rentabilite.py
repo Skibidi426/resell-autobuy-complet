@@ -119,7 +119,7 @@ def test_edge_page_rentabilite(tmp_path, monkeypatch):
     try:
         with playwright.sync_playwright() as pw:
             nav = pw.chromium.launch(channel="msedge", headless=True)
-            page = nav.new_page(viewport={"width": 1280, "height": 900})
+            page = nav.new_page(viewport={"width": 1280, "height": 900}, timezone_id="UTC")
             page.set_default_timeout(60000)
             playwright.expect.set_options(timeout=60000)
             erreurs = []
@@ -141,6 +141,13 @@ def test_edge_page_rentabilite(tmp_path, monkeypatch):
             ventes.get_by_role("button", name="DDR5 32 Go").click()
             playwright.expect(page.locator("#deal-form [name=titre]")).to_have_value("DDR5 32 Go")
             page.keyboard.press("Escape")
+
+            # Vendu le 1er avril à 0 h 30 à Paris, encore le 31 mars en UTC : la date suit le filtre.
+            nuit = datetime(2026, 4, 1, 0, 30, tzinfo=FUSEAU).timestamp()
+            deal(tmp_path, "DDR4 de minuit", niche="ddr4", maintenant=nuit)
+            assert lire(tmp_path, niche="ddr4", periode="2026-04")["total"]["nb"] == 1
+            page.select_option("#mg-niche", "ddr4")
+            playwright.expect(ventes).to_contain_text("01/04/2026")
             page.set_viewport_size({"width": 390, "height": 844})
             for _ in range(40):  # le graphique est redessiné peu après le changement de taille
                 if tient := page.evaluate("document.documentElement.scrollWidth <= innerWidth"):
