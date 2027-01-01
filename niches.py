@@ -528,21 +528,21 @@ def _annonce_iphone(d):
 REGISTRE: dict[str, dict[str, Any]] = {
     "ddr5": dict(
         nom="DDR5",
-        description="Barrettes DDR5 16/32 Go, logique historique inchangée.",
+        description="Barrettes DDR5 de 16 ou 32 Go.",
         requetes=REQUETES["ddr5"],
         analyser=analyse_ddr5,
         modeles=[],
     ),
     "ddr4": dict(
         nom="DDR4",
-        description="SO-DIMM 16/32 Go ou DIMM 2×8/2×16 Go, vérification manuelle.",
+        description="SO-DIMM 16 ou 32 Go, DIMM 2×8 ou 2×16 Go. À vérifier à la main.",
         requetes=REQUETES["ddr4"],
         analyser=analyse_ddr4,
         modeles=[],
     ),
     "iphone": dict(
         nom="iPhone 11–15",
-        description="iPhone 11 à 15 (Pro, Pro Max, Plus, mini) cassés / réparables.",
+        description="iPhone 11 à 15 cassés mais réparables, toutes versions.",
         requetes=REQUETES["iphone"],
         analyser=analyse_iphone,
         modeles=list(MODELES_IPHONE),

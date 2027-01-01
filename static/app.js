@@ -3628,13 +3628,25 @@ async function loadCheckouts() {
 /* =====================================================================
    Niches
    ===================================================================== */
+/* ['iPhone 12', 'iPhone 12 mini'] -> [['iPhone 12', 'standard, mini']] */
+function modelesParGeneration(modeles) {
+  const groupes = new Map();
+  for (const m of modeles) {
+    const [, base, version] = /^(\S+ \d+)\s*(.*)$/.exec(m) || ['', m, ''];
+    groupes.set(base, [...(groupes.get(base) || []), version || 'standard']);
+  }
+  return [...groupes].map(([base, versions]) => [base, versions.join(', ')]);
+}
+
 async function loadNiches() {
   const rows = await api('api/crm/niches');
+  if (!rows.length) { $('niches').replaceChildren(h('div', { class: 'card' }, empty('Aucune niche configurée.'))); return; }
   $('niches').replaceChildren(...rows.map(n => h('div', { class: 'card niche' },
-    h('div', { class: 'card-head' }, h('div', { class: 'card-title' }, h('h2', { text: n.nom })), badge(n.actif ? 'active' : 'inactive', n.actif ? 'ok' : 'neutral')),
+    h('div', { class: 'card-head' }, h('div', { class: 'card-title' }, h('h2', { text: n.nom })), badge(n.actif ? 'Active' : 'Désactivée', n.actif ? 'ok' : 'neutral')),
     h('p', { text: n.description || '' }),
-    h('div', {}, h('h3', { class: 'section-title', text: 'Requêtes surveillées' }), h('div', { class: 'chips', style: { marginTop: '6px' } }, (n.requetes || []).map(q => h('span', { class: 'chip', text: q })))),
-    (n.modeles || []).length ? h('div', {}, h('h3', { class: 'section-title', text: 'Modèles' }), h('div', { class: 'chips', style: { marginTop: '6px' } }, n.modeles.map(m => h('span', { class: 'chip', text: m })))) : ''
+    (n.modeles || []).length ? h('div', {}, h('h3', { text: 'Modèles' }), dl(modelesParGeneration(n.modeles))) : null,
+    h('div', {}, h('h3', { text: !n.actif ? 'Recherches prévues si tu l’actives' : n.collecte ? 'Recherches sur Vinted' : 'Recherches configurées (collecte Vinted désactivée : import de fichiers)' }),
+      (n.requetes || []).length ? h('ul', { class: 'niche-mots' }, n.requetes.map(q => h('li', { text: q }))) : empty('Aucune recherche.'))
   )));
 }
 
