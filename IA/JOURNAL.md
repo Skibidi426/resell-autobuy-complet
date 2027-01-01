@@ -13,6 +13,8 @@ Format :
 - (aucune entrée)
 
 ## Codex
+- 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | Suivi local des trois applications activé toutes les 2 minutes. Aucun arrêt confirmé ni message envoyé à Grok Bot.
+- 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN COURS | Test demandé par le propriétaire. Vue Automatisations ouverte puis onglet projet restauré dans OpenCode sans demande de permission. Accès à Grok Bot intermittent.
 - 2027-01-01 01:07 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | OpenCode a relu #147 sans réserve. Relecture de #148 publiée, conservation de la ligne EN COURS demandée.
 - 2027-01-01 00:57 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | PR ouverte pour Grok Bot. Suivi local activé toutes les 10 minutes, aucune intervention sur les services.
 - 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Master synchronisé et trois fichiers IA lus. Aucune demande T-C.
