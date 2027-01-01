@@ -51,6 +51,8 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 15:49 (Paris) | #169, isoler le démarrage Discord du watchdog détaché dans les tests | fix/codex-watchdog-isolation | à ouvrir | EN RELECTURE | 5 tests Discord réussis sous Windows. Appel du lanceur vérifié avec la racine temporaire et le mode simulation.
+- 2027-01-01 15:25 (Paris) | #169, isoler le démarrage Discord du watchdog détaché dans les tests | fix/codex-watchdog-isolation | à ouvrir | EN COURS | Travail en worktree dédié, sans intervention sur les services en cours.
 - 2027-01-01 05:19 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | Rebase après fusion de #158. Conflits résolus en conservant le code et les tests OpenCode. 174 tests Windows verts avec le watchdog et les imports réunis.
 - 2027-01-01 04:37 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | Fenêtre de stabilité réinitialisée après chaque cycle sain. 14 tests ciblés verts sous Windows. Rebase en attente de #158.
 - 2027-01-01 04:26 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | Alerte de rétablissement après échec Discord et arrêt par veille.stop. 13 tests ciblés verts sous Windows. Rebase en attente de #158. Aucun service de production touché.

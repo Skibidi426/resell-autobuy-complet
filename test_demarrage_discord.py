@@ -23,6 +23,7 @@ import reglages
 import searcher
 import service_panneaux
 import session_discord
+import veille_watchdog
 import vinted_searcher
 from faux_discord import INTRUS, JETON, faux_discord
 
@@ -80,6 +81,11 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
         self.cfg = dict(searcher.config(), port=port_libre())
         self.assertTrue(self.cfg["dry_run"])
         self.assertEqual(self.cfg["source_annonces"], "dossier")
+        # Le superviseur détaché survit au moteur. Ses processus sont testés
+        # séparément par tests/test_veille_watchdog.py.
+        lanceur = patch.object(veille_watchdog, "lancer", autospec=True)
+        self.lancer_veille = lanceur.start()
+        self.addCleanup(lanceur.stop)
         coffre = NS(get_password=lambda *_: JETON, set_password=lambda *_: self.fail("écriture"))
         for cible, nom, valeur in (
             (reglages, "FICHIER", self.racine / "reglages.json"),
@@ -262,6 +268,7 @@ class Demarrage(unittest.IsolatedAsyncioTestCase):
 
     async def test_moteur_en_simulation(self):
         async with self.moteur() as (faux, _):
+            self.lancer_veille.assert_called_once_with(self.root, simulation=True)
             await attendre(lambda: not (self.root / "STOP").exists(), "STOP présent")
             self.deposer()
             await attendre(lambda: any(m["embeds"] for m in faux.dans("mp")), "Alerte DDR5 absente")
