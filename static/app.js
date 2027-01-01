@@ -262,13 +262,12 @@ function ligneFlux(x, dry) {
   const admissible = !x.motif && x.latest;
   const row = h('article', { class: 'feed-row ' + (admissible ? 'is-ok' : 'is-muted') + (S.freshIds.has(x.id) ? ' fresh' : '') });
   const iphone = x.niche === 'iphone';
-  const lead = h('span', { class: 'feed-lead' + (iphone ? ' iphone' : ''), 'aria-hidden': 'true', text: iphone ? 'iP' : 'D5' });
-  const titre = h('div', { class: 'feed-title' }, h('strong', { text: x.titre, title: x.titre }));
+  const lead = h('span', { class: 'feed-lead' + (iphone ? ' iphone' : ''), 'aria-hidden': 'true', text: iphone ? 'iP' : x.niche === 'ddr4' ? 'D4' : 'D5' });
+  const titre = h('div', { class: 'feed-title' }, h('strong', { text: x.titre, title: x.titre }), ...badgesPlateforme(x));
   if (admissible) {
     if (x.score_affaire) titre.append(badge(x.score_affaire, /BONNE|EXCELLENTE|PEPITE|PÉPITE/i.test(x.score_affaire) ? 'ok' : 'neutral'));
     if (x.decision_regle === 'autobuy') titre.append(badge('Autobuy', 'accent'));
     else if (x.decision_regle === 'alerte') titre.append(badge('Alerte', 'warn'));
-    if (x.plateforme === 'leboncoin') titre.append(badge('Leboncoin · achat manuel', 'warn'));
     if ((x.blocage_autocop && x.plateforme !== 'leboncoin') || x.paiement_hors_vinted) titre.append(badge('Vendeur à risque', 'bad'));
   }
   const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? [x.modele, x.cote_prudente_cts ? 'cotes ' + deuxCotes(x) : ''].filter(Boolean).join(' · ') : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
@@ -4050,8 +4049,12 @@ function plateformeAnnonce(a) {
   return 'vinted';
 }
 
-function filtrePlateformeOk(a) {
-  return FLUX.plateforme === 'toutes' || plateformeAnnonce(a) === FLUX.plateforme;
+// Mêmes badges partout : Leboncoin s'achète toujours à la main.
+function badgesPlateforme(a) {
+  const lbc = plateformeAnnonce(a) === 'leboncoin';
+  const liste = [badge(lbc ? 'Leboncoin · Manuel' : 'Vinted', lbc ? 'warn' : 'neutral')];
+  if (a && a.source_collecte === 'chatgpt_lbc') liste.push(badge('ChatGPT × LBC', 'info'));
+  return liste;
 }
 
 // Fenêtre de confirmation de l'AUTOBUY : article, prix et mode relu à l'instant. Renvoie true si confirmé.
@@ -4090,7 +4093,7 @@ function creerCarteFlux(a, estNouveau) {
   const media = h('div', { class: 'flux-media' });
   const photoUrl = urlPhotoValide(a.photo);
   if (photoUrl) {
-    const img = h('img', { alt: a.titre || 'Annonce Vinted', loading: 'lazy' });
+    const img = h('img', { alt: a.titre || 'Annonce sans titre', loading: 'lazy' });
     img.src = photoUrl;
     img.onerror = () => {
       img.remove();
@@ -4103,26 +4106,28 @@ function creerCarteFlux(a, estNouveau) {
 
   const badgesTop = h('div', { class: 'flux-badges-top' });
   badgesTop.append(h('span', { class: 'badge ' + (a.niche === 'iphone' ? 'info' : 'neutral'), text: a.niche === 'iphone' ? 'iPhone' : a.niche === 'ddr4' ? 'DDR4' : 'DDR5' }));
-  if (a.score_affaire) {
+  if (a.niche === 'iphone' && a.exclu_reparation) {
+    // À la place de « Admissible » ou du score : un iPhone exclu n'est jamais une bonne affaire.
+    badgesTop.append(h('span', { class: 'badge bad', text: 'Exclu' }));
+  } else if (a.score_affaire) {
     const cls = a.score_affaire === 'EXCELLENTE' ? 'ok' : (a.score_affaire === 'BONNE' ? 'info' : 'neutral');
     badgesTop.append(h('span', { class: 'badge ' + cls, text: a.score_affaire }));
   } else {
     badgesTop.append(h('span', { class: 'badge ' + (a.admissible ? 'ok' : 'bad'), text: a.admissible ? 'Admissible' : 'Écartée' }));
   }
-  const plat = plateformeAnnonce(a);
-  badgesTop.append(h('span', { class: 'badge ' + (plat === 'leboncoin' ? 'warn' : 'neutral'), text: plat === 'leboncoin' ? 'Leboncoin · Manuel' : 'Vinted' }));
-  if (String(a.source_collecte || '').trim().toLowerCase() === 'chatgpt_lbc') badgesTop.append(h('span', { class: 'badge info', text: 'ChatGPT × LBC' }));
+  badgesTop.append(...badgesPlateforme(a));
   media.append(badgesTop);
 
   const body = h('div', { class: 'flux-body' });
   const verdict = verdictFlux(a);
   if (verdict) body.append(verdict);
-  body.append(h('h3', { class: 'flux-title', text: a.titre || 'Annonce Vinted' }));
+  body.append(h('h3', { class: 'flux-title', text: a.titre || 'Annonce sans titre' }));
   const description = String(a.description || '').trim();
   body.append(h('p', { class: 'flux-description', text: description || 'Description indisponible' }));
 
   const sub = h('div', { class: 'flux-sub' });
   if (a.modele) sub.append(h('span', { text: a.modele }));
+  if (a.localisation) sub.append(h('span', { text: '· ' + a.localisation }));
   if (a.detecte_a) sub.append(h('span', { text: '· ' + a.detecte_a }));
   if (a.vendeur_note !== null && a.vendeur_note !== undefined) {
     const avisTxt = a.vendeur_avis !== null && a.vendeur_avis !== undefined ? ' (' + a.vendeur_avis + ' avis)' : '';
@@ -4155,9 +4160,7 @@ function creerCarteFlux(a, estNouveau) {
       ? h('span', { class: 'badge ok', text: 'Finançable cash libre (budget ' + formaterCentimes(cash.budget_prochain_achat_cts) + ')' })
       : h('span', { class: 'badge warn', text: 'Dépasse ton cash libre (manque ' + formaterCentimes(cash.manque_cts || 0) + ')' }));
   }
-  if (a.niche === 'iphone' && a.exclu_reparation) {
-    badgesTop.append(h('span', { class: 'badge bad', text: 'Exclu' }));
-  } else if (a.niche === 'iphone' && a.est_pepite_reparation) {
+  if (a.niche === 'iphone' && a.est_pepite_reparation) {
     badgesTop.append(h('span', { class: 'badge ok', text: 'Pépite réparation' }));
   }
   if (metrics.childNodes.length) body.append(metrics);
@@ -4168,7 +4171,7 @@ function creerCarteFlux(a, estNouveau) {
   } else if (Array.isArray(a.defauts) && a.defauts.length) {
     body.append(h('div', { class: 'flux-defauts', text: 'Pannes : ' + a.defauts.join(', ') }));
   }
-  if (!a.admissible && a.raison_rejet) {
+  if (!verdict && !a.admissible && a.raison_rejet) { // sinon le verdict le dit déjà
     body.append(h('div', { class: 'flux-rejet', text: a.raison_rejet }));
   }
 
@@ -4233,32 +4236,34 @@ function creerCarteFlux(a, estNouveau) {
   return card;
 }
 
-function itemsFluxFiltres() {
-  return FLUX.items.filter(filtrePlateformeOk);
-}
-
 function majCompteurFlux() {
   const el = $('flux-compteur');
   if (!el) return;
-  const n = itemsFluxFiltres().length;
-  el.textContent = n + ' annonce' + (n > 1 ? 's' : '') + ' affichée' + (n > 1 ? 's' : '');
+  const n = FLUX.items.length;
+  el.textContent = n ? n + ' annonce' + (n > 1 ? 's' : '') : '';
+}
+
+function messageFluxVide() {
+  const quoi = { iphone: 'Aucun iPhone', ddr5: 'Aucune barrette DDR5', ddr4: 'Aucune barrette DDR4' }[FLUX.niche] || 'Aucune annonce';
+  const ou = { vinted: ' sur Vinted', leboncoin: ' sur Leboncoin' }[FLUX.plateforme] || '';
+  return quoi + (FLUX.admissibles ? ' admissible' : '') + ou + ' pour le moment. '
+    + (FLUX.plateforme === 'leboncoin' ? 'Tu peux importer une recherche ChatGPT dans le bloc Leboncoin.' : 'Les nouvelles annonces s’affichent ici toutes seules.');
 }
 
 function afficherFluxComplet() {
   const box = $('flux-live-cards');
   if (!box) return;
-  const visibles = itemsFluxFiltres();
-  if (!visibles.length) {
-    const msg = FLUX.plateforme === 'leboncoin'
-      ? 'Aucune annonce Leboncoin affichée pour ce filtre. Utilise la veille directe ou l’import ChatGPT ci-dessus.'
-      : (FLUX.niche === 'iphone'
-        ? 'Aucun iPhone détecté pour le moment. Les nouvelles annonces apparaissent ici toutes les secondes.'
-        : 'Aucune annonce détectée pour le moment. Le flux se met à jour toutes les secondes.');
-    box.replaceChildren(empty(msg));
-  } else {
-    box.replaceChildren(...visibles.map(a => creerCarteFlux(a, false)));
-  }
+  box.removeAttribute('aria-busy');
+  box.replaceChildren(...(FLUX.items.length ? FLUX.items.map(a => creerCarteFlux(a, false)) : [empty(messageFluxVide())]));
   majCompteurFlux();
+}
+
+// Tant que la réponse du nouveau filtre n'est pas là, on n'affiche plus les cartes de l'ancien.
+function attendreFlux(texte) {
+  const box = $('flux-live-cards');
+  box.setAttribute('aria-busy', 'true');
+  box.replaceChildren(empty(texte));
+  $('flux-compteur').textContent = '';
 }
 
 let contexteSon;
@@ -4310,7 +4315,7 @@ function afficherDelta(data, reinitialiser) {
       const item = nouvelles[i];
       FLUX.vu.add(item.id);
       FLUX.items.unshift(item);
-      if (filtrePlateformeOk(item)) box.prepend(creerCarteFlux(item, true));
+      box.prepend(creerCarteFlux(item, true));
     }
     while (FLUX.items.length > 60) {
       const old = FLUX.items.pop();
@@ -4328,12 +4333,18 @@ function fermerFlux() {
   FLUX.enCours = false;
 }
 
+function filtresFlux() {
+  return '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche, plateforme: FLUX.plateforme,
+    limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
+}
+
 async function chargerFluxDelta(reinitialiser) {
   if (reinitialiser) {
     fermerFlux();
     FLUX.initialise = false;
     FLUX.dernierId = 0;
     FLUX.reprise = 0;
+    attendreFlux('Chargement des annonces…');
   }
   if (S.stopped || S.view !== 'cockpit') {
     if (FLUX.source || FLUX.enCours) fermerFlux();
@@ -4344,9 +4355,10 @@ async function chargerFluxDelta(reinitialiser) {
     if (!FLUX.poll) {
       FLUX.poll = setInterval(() => {
         if (S.stopped || S.view !== 'cockpit') return;
-        const qsPoll = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche, limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
-        api('api/flux/annonces' + qsPoll).then(data => {
-          if (data && data.ok && !S.stopped && S.view === 'cockpit') afficherDelta(data, false);
+        const generation = FLUX.generation;
+        api('api/flux/annonces' + filtresFlux()).then(data => {
+          // Une réponse demandée avant un changement de filtre ne doit pas s'afficher sous le nouveau.
+          if (generation === FLUX.generation && data && data.ok && !S.stopped && S.view === 'cockpit') afficherDelta(data, false);
         }).catch(() => {});
       }, 4000);
     }
@@ -4354,8 +4366,7 @@ async function chargerFluxDelta(reinitialiser) {
   }
   if (FLUX.enCours) return;
   const generation = FLUX.generation;
-  const qs = '?' + new URLSearchParams({ depuis_id: FLUX.dernierId, niche: FLUX.niche,
-    limit: 40, admissibles: FLUX.admissibles ? 1 : 0 });
+  const qs = filtresFlux();
   if (window.EventSource && Date.now() >= (FLUX.reprise || 0)) {
     const source = FLUX.source = new EventSource('api/flux/direct' + qs);
     source.onmessage = e => {
@@ -4376,7 +4387,10 @@ async function chargerFluxDelta(reinitialiser) {
     if (generation === FLUX.generation && !S.stopped && S.view === 'cockpit' && data?.ok)
       afficherDelta(data, false);
   } catch {
-    if (generation === FLUX.generation) $('flux-latence').textContent = 'Reconnexion…';
+    if (generation === FLUX.generation) {
+      $('flux-latence').textContent = 'Reconnexion…';
+      if (!FLUX.initialise) attendreFlux('Annonces indisponibles pour le moment. Nouvel essai automatique.');
+    }
   } finally {
     if (generation === FLUX.generation) FLUX.enCours = false;
   }
@@ -4495,30 +4509,16 @@ function initValidationLeboncoin() {
 
 function initFluxEtReglages() {
   initValidationLeboncoin();
-  const boutonsPlat = [$('flux-p-toutes'), $('flux-p-vinted'), $('flux-p-leboncoin')];
-  boutonsPlat.forEach(btn => {
-    if (!btn) return;
-    btn.addEventListener('click', () => {
-      FLUX.plateforme = btn.dataset.plateforme || 'toutes';
-      boutonsPlat.forEach(b => {
-        if (!b) return;
-        const actif = b === btn;
-        b.classList.toggle('on', actif);
-        b.setAttribute('aria-pressed', String(actif));
-      });
-      afficherFluxComplet();
-    });
-  });
-  const boutons = [$('flux-f-iphone'), $('flux-f-tous'), $('flux-f-ddr5'), $('flux-f-ddr4')];
-  boutons.forEach(btn => {
-    if (!btn) return;
-    btn.onclick = () => {
-      FLUX.niche = btn.dataset.niche || 'tous';
-      FLUX.dernierId = 0;
-      boutons.forEach(b => b && b.classList.toggle('on', b === btn));
+  const groupeFiltres = (id, cle) => {
+    const boutons = [...$(id).querySelectorAll('.flux-pill')];
+    boutons.forEach(btn => btn.addEventListener('click', () => {
+      FLUX[cle] = btn.dataset[cle];
+      boutons.forEach(b => { b.classList.toggle('on', b === btn); b.setAttribute('aria-pressed', String(b === btn)); });
       chargerFluxDelta(true);
-    };
-  });
+    }));
+  };
+  groupeFiltres('flux-filtres', 'niche');
+  groupeFiltres('flux-plateformes', 'plateforme');
   const adm = $('flux-f-admissibles');
   if (adm) {
     adm.onchange = () => {
@@ -4915,7 +4915,7 @@ function badgePastilleTemps(p) {
 function lignePepite(p) {
   const badges = h('div', { class: 'pepite-badges' },
     badge('#' + p.rang, 'neutral'),
-    badge(p.plateforme_libelle || 'Vinted', p.plateforme === 'leboncoin' ? 'warn' : 'info'),
+    ...badgesPlateforme(p),
     badge(p.categorie_libelle || '', p.categorie === 'reparation' ? 'accent' : 'neutral'),
     p.financable_cash
       ? badge('Finançable cash libre', 'ok')

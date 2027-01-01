@@ -16,6 +16,8 @@ import pilote
 import reglages
 from fichiers import ecrire_json, lire_json
 from plateformes import (
+    LEBONCOIN,
+    VINTED,
     canonical_leboncoin,
     est_url_leboncoin,
     photo_leboncoin,
@@ -298,6 +300,7 @@ def normaliser_annonce(event_id: int, item: dict, ts=None) -> dict:
         "photo": _extraire_photo_valide(item),
         "url": valider_url_annonce(item.get("url")),
         "plateforme": plateforme_url(item.get("url")),
+        "source_collecte": "chatgpt_lbc" if item.get("source_collecte") == "chatgpt_lbc" else "",
         "localisation": texte_localisation(item.get("localisation")),
         "score_affaire": str(item.get("score_affaire") or ""),
         "admissible": admissible,
@@ -380,16 +383,25 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
     niche_filtre = str(q.get("niche", "tous") or "tous").strip().lower()
     if niche_filtre not in ("tous", *_NICHES_VALIDES):
         raise ValueError("niche doit être tous, iphone, ddr4 ou ddr5.")
+    plateforme = str(q.get("plateforme", "toutes") or "toutes").strip().lower()
+    if plateforme not in ("toutes", VINTED, LEBONCOIN):
+        raise ValueError("plateforme doit être toutes, vinted ou leboncoin.")
     admissibles_seuls = str(q.get("admissibles", "0") or "0").strip().lower() in ("1", "true", "oui")
 
-    sql_limit = limit if (niche_filtre == "tous" and not admissibles_seuls) else min(limit * 5, 500)
+    filtre = plateforme != "toutes" or niche_filtre != "tous" or admissibles_seuls
+    sql_limit = min(limit * 5, 500) if filtre else limit
+    # Filtré en base : sinon les annonces Vinted, plus nombreuses, cachent celles de Leboncoin.
+    # La base appelle est_url_leboncoin : même règle d'hôte que partout. LIKE évite d'analyser les autres URL.
+    est_lbc = "(COALESCE(url, '') LIKE '%leboncoin.fr%' AND est_lbc(url))"
+    sql_hote = {"toutes": "", LEBONCOIN: f" AND {est_lbc}", VINTED: f" AND NOT {est_lbc}"}[plateforme]
     annonces = []
     dernier_id = 0
     with database(root) as db:
+        db.create_function("est_lbc", 1, est_url_leboncoin, deterministic=True)
         row_max = db.execute("SELECT MAX(id) FROM events").fetchone()
         dernier_id = int(row_max[0] or 0) if row_max else 0
         rows = db.execute(
-            "SELECT id, data, ts FROM events WHERE id > ? ORDER BY id DESC LIMIT ?",
+            f"SELECT id, data, ts FROM events WHERE id > ?{sql_hote} ORDER BY id DESC LIMIT ?",
             (depuis_id, sql_limit),
         ).fetchall()
 
@@ -401,6 +413,8 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         except (ValueError, TypeError):
             continue
         fiche = normaliser_annonce(ev_id, data, ts=ts)
+        if plateforme != "toutes" and (fiche["plateforme"] == LEBONCOIN) != (plateforme == LEBONCOIN):
+            continue
         from moteur_rentabilite import est_iphone, statut_annonce
         if est_iphone(data):
             rent = statut_annonce(data, root)

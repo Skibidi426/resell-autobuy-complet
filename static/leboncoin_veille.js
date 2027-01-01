@@ -69,7 +69,7 @@
 
     const col = libelleCollecteur(data);
     if (badge) {
-      badge.textContent = 'Leboncoin · ' + col.texte + ' · Manuel';
+      badge.textContent = col.texte + ' · Manuel';
       badge.className = 'badge ' + col.cls;
     }
 
