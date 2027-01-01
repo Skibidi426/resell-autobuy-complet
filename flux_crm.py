@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import threading
 import time
 from datetime import datetime
@@ -654,6 +655,10 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
             "error": f"Prix ({prix_eur:.2f} €) supérieur au plafond livré autorisé ({plafond_c / 100:.2f} €).",
         }, 409
 
+    ident = data.get("id") or 0
+    if isinstance(ident, bool) or not re.fullmatch(r"[0-9]{1,18}", str(ident)):
+        return {"ok": False, "error": "Identifiant d'annonce invalide."}, 400
+
     titre = str(data.get("titre") or "Annonce Vinted").strip()[:200]
     niche = str(data.get("niche") or "ddr5").strip().lower()
     if niche not in _NICHES_VALIDES:
@@ -685,7 +690,7 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
         return {"ok": False, "mode": "reel", "error": refus}, 409
 
     fiche = {
-        "id": int(data.get("id") or 0),
+        "id": int(ident),
         "url": url,
         "titre": titre,
         "prix": prix_c,

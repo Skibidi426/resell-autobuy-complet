@@ -39,6 +39,14 @@ def test_mode_reel_refuse_sans_confirmation_complete(tmp_path, champs, attendu):
     assert (code, rep["ok"], transmis) == (attendu, False, None)
 
 
+@pytest.mark.parametrize("ident", ("abc", "1; DROP", -4, 1.5, True, [1], "٣", "9" * 30))
+@pytest.mark.parametrize("dry_run", (True, False))
+def test_identifiant_invalide_refuse(tmp_path, ident, dry_run):
+    armer(tmp_path)
+    code, rep, transmis = demander(tmp_path, dict(REEL, dry_run=dry_run), confirme=True, mode_confirme="reel", id=ident)
+    assert (code, rep["ok"], transmis) == (400, False, None)
+
+
 @pytest.mark.parametrize("etat, motif", [
     (None, "Pilote désarmé"),
     ({"arme": False}, "Pilote désarmé"),
@@ -92,6 +100,7 @@ def test_edge_confirmation_avant_tout_envoi(tmp_path, monkeypatch):
     monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
     _inserer_event(tmp_path, {"niche": "ddr5", "titre": "RAM DDR5 32 Go", "prix": 4500, "go": 32, "url": URL})
     armer(tmp_path)
+    _inserer_event(tmp_path, {"niche": "ddr4", "titre": "RAM DDR4 vendue", "prix": 2000, "url": URL + "4", "motif": "Déjà vendue"})
     file = queue.Queue()
     srv, _ = _demarrer_serveur(tmp_path, autobuy_queue=file)
     envois = []
@@ -141,6 +150,12 @@ def test_edge_confirmation_avant_tout_envoi(tmp_path, monkeypatch):
             page.click("#achat-valider")
             playwright.expect(carte).to_contain_text("Simulé, aucun achat")
             assert envois[-1]["confirme"] is True and file.empty()
+
+            # Annonce écartée : lien seul.
+            page.reload()
+            page.click("#flux-f-ddr4")
+            playwright.expect(page.locator(".flux-card")).to_contain_text("RAM DDR4 vendue")
+            assert page.locator(".flux-card button", has_text="AUTOBUY").count() == 0
             nav.close()
     finally:
         srv.shutdown()

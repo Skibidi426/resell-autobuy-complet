@@ -4209,7 +4209,8 @@ function creerCarteFlux(a, estNouveau) {
         btnBuy.disabled = false;
       }
     };
-    actions.append(btnBuy);
+    // Le moteur refuse une annonce écartée : pas de bouton d'achat, le lien reste.
+    if (!a.raison_rejet && !a.exclu_reparation) actions.append(btnBuy);
 
     const ext = h('a', { class: 'btn ghost sm', text: 'Vinted', title: 'Ouvrir sur Vinted' });
     ext.href = lienVinted;
