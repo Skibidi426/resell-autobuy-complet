@@ -67,7 +67,7 @@ def _valider(cle, valeur):
             n = float(str(valeur).replace(",", "."))
         except (TypeError, ValueError):
             raise ValueError(f"{cle} invalide.")
-        if n <= 0 or n > 10000:
+        if not 0 < n <= 10000:  # refuse aussi nan et inf
             raise ValueError(f"{cle} hors bornes.")
         return f'"{n:.2f}"'
     texte = str(valeur).strip()

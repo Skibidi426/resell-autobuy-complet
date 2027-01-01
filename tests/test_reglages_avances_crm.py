@@ -2,6 +2,7 @@
 import json
 import re
 import threading
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +26,8 @@ def crm_isole(tmp_path, monkeypatch):
     monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
     cfg = {"dry_run": True, "plafond_euros": "50.00", "plafond_livre_euros": "50.00", "budget_jour": "50.00",
            "leboncoin_actif": True, "leboncoin_intervalle_s": 120, "leboncoin_lent_min_s": 200, "leboncoin_lent_max_s": 400}
-    monkeypatch.setattr(reglages, "relire", lambda c: True)
+    # Comme en vrai : config.toml est relu, seul reglages.json passe par cfg.
+    monkeypatch.setattr(reglages, "relire", lambda c: c.update(tomllib.loads(toml.read_text(encoding="utf-8"))) or True)
     return tmp_path, cfg, toml
 
 
@@ -40,6 +42,7 @@ def test_lecture_donne_les_reglages_avances(crm_isole):
 def test_un_lot_refuse_n_ecrit_rien(crm_isole):
     root, cfg, toml = crm_isole
     for faux in ({"leboncoin_intervalle_s": 5}, {"budget_jour": ""}, {"pilote_arme": "oui"},
+                 {"budget_jour": "nan"}, {"budget_jour": "inf"}, {"budget_jour": float("nan")},
                  {"leboncoin_lent_min_s": 900}, {"plateformes_autobuy": "leboncoin"}):
         with pytest.raises(ValueError):
             flux_crm.enregistrer_reglages_crm(root, cfg, {"max_autocops_par_jour": 1, "pause": True, **faux})
@@ -112,10 +115,19 @@ def test_ecran_n_envoie_que_les_champs_modifies(crm_isole, monkeypatch):
                 page.click("#reg-save")
             assert rep.value.request.post_data_json == {"antispam_max_par_minute": 7}
             assert "antispam_max_par_minute = 7" in toml.read_text(encoding="utf-8")
+            playwright.expect(page.locator("#reg-msg")).to_have_text("Réglages enregistrés", timeout=60000)
+            assert page.input_value("#reg-antispam") == "7"
 
-            # Paiement réel : un premier clic n'envoie rien.
             envois = []
             page.on("request", lambda q: envois.append(q.post_data_json) if q.method == "POST" and "crm/reglages" in q.url else None)
+
+            # Un nombre vidé est signalé par le champ, rien ne part.
+            page.fill("#reg-budget", "")
+            page.click("#reg-save")
+            assert page.evaluate("document.activeElement.id") == "reg-budget" and envois == []
+            page.fill("#reg-budget", "30")
+
+            # Paiement réel : un premier clic n'envoie rien.
             page.select_option("#reg-dry-run", "false")
             page.click("#reg-save")
             page.get_by_text("enregistre une deuxième fois pour confirmer").wait_for()
