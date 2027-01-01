@@ -2672,11 +2672,26 @@ function dessinerAnnonceComplete() {
    Argus & réparation
    ===================================================================== */
 async function loadArgus() {
+  const statut = $('argus-status');
+  if (statut && !S.prete.argus) {
+    statut.hidden = false;
+    statut.textContent = 'Chargement de l’argus…';
+  }
   const [argus, couts, pieces, diag] = await settle([api('api/argus/resume'), S.couts ? Promise.resolve(S.couts) : api('api/reparation/couts'), api('api/pieces/stock?limite=8'), api('api/reparation/diagnostics')], 'argus');
   renderDiagnostics(diag);
   if (pieces) { PC.data = pieces; renderPieces(pieces); }
+  else {
+    $('pc-kpis').replaceChildren();
+    $('pc-capacite').querySelector('tbody') && $('pc-capacite').querySelector('tbody').replaceChildren();
+    $('pc-table').querySelector('tbody').replaceChildren();
+    $('pc-cap-sub').textContent = 'Pièces indisponibles. Réessaie dans un instant.';
+  }
   const box = $('argus');
   const mods = (argus && argus.modeles) || [];
+  if (statut) {
+    statut.hidden = !!argus;
+    statut.textContent = argus ? '' : 'Argus indisponible. Réessaie dans un instant.';
+  }
   if (!argus) box.replaceChildren(empty('Argus illisible pour le moment.'));
   else if (!mods.length) box.replaceChildren(empty('L’argus se remplit au fil de la veille : aucune annonce enregistrée pour l’instant.'));
   else {
@@ -2696,6 +2711,7 @@ async function loadArgus() {
       ))))));
   }
   if (couts) { S.couts = couts; renderCouts(couts); }
+  else if (!S.couts) $('rep-out').replaceChildren(h('p', { class: 'muted', text: 'Coûts de réparation indisponibles. Réessaie dans un instant.' }));
 }
 function renderCouts(c) {
   $('rep-frais').textContent = 'Frais Vinted ' + nf.format(c.frais.vinted_pct) + ' % · port ' + eur(c.frais.port);
@@ -2840,7 +2856,10 @@ function majTypeMouvement() {
 document.querySelectorAll('#pc-type button').forEach(b => b.onclick = () => { PC.type = b.dataset.t; majTypeMouvement(); });
 document.querySelectorAll('#pc-filtre button').forEach(b => b.onclick = () => {
   PC.filtre = b.dataset.f;
-  document.querySelectorAll('#pc-filtre button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#pc-filtre button').forEach(x => {
+    x.classList.toggle('on', x === b);
+    x.setAttribute('aria-pressed', String(x === b));
+  });
   if (PC.data) renderPieces(PC.data);
 });
 $('pc-form').onsubmit = async e => {

@@ -342,6 +342,19 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_argus_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "argus")
+            page.locator("#argus tbody tr", has_text="iPhone 13").wait_for()
+            self.assertTrue(page.locator("#argus-status").is_hidden())
+            page.route("**/api/argus/resume*", lambda route: route.fulfill(status=500, body="{}"))
+            page.click('button.nav[data-view="cockpit"]')
+            self.vue(page, "argus")
+            page.locator("#argus-status", has_text="Argus indisponible").wait_for()
+            self.assertIn("Argus illisible", page.inner_text("#argus"))
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()
