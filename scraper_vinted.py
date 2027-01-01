@@ -123,6 +123,11 @@ def url_recherche(cfg, texte, page=1):
     return f"{vs.VINTED}/catalog?" + urlencode(params)
 
 
+_AUTRE_APPAREIL = re.compile(
+    r"ddr|\b(?:ram|go ?pro|hero|xiaomi|redmi|poco|samsung|galaxy|huawei|honor|oppo|realme|pixel|oneplus|mac|macbook|ipad|watch|pc|ssd)\b", re.I
+)
+
+
 def hors_cible(titre, cfg=None):
     """Accessoire, iPhone hors 11 à 15 ou modèle ignoré, reconnu au titre : inutile d'ouvrir la fiche."""
     # « Apple 13 » se lit comme « iPhone 13 », pour les modèles écartés ci-dessous.
@@ -132,7 +137,9 @@ def hors_cible(titre, cfg=None):
     if RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre):
         return True
     # La liste des rebuts RAM (« hs », « ddr4 »…) ne juge pas un téléphone.
-    if re.search(r"\bi\s*phone\b|\bt[ée]l[ée]phone\b|\bsmartphone\b", titre, re.I):
+    # « 13 Pro Max écran HS » : la fiche dira si c'est un iPhone.
+    pro_nu = re.search(r"\b1[1-5]\s*pro\b", titre, re.I) and not _AUTRE_APPAREIL.search(titre)
+    if pro_nu or re.search(r"\bi\s*phone\b|\bt[ée]l[ée]phone\b|\bsmartphone\b", titre, re.I):
         from analyse_claude import pas_un_telephone
 
         return pas_un_telephone(titre)

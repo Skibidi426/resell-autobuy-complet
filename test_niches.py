@@ -123,6 +123,7 @@ def _motif_iphone(phrase):
     "iCloud retiré", "compte iCloud retiré", "iCloud déconnecté", "iCloud supprimé", "pas de compte iCloud",
     "sans iCloud", "non bloqué iCloud", "iCloud libre", "iCloud désactivé", "déconnecté d'iCloud",
     "libre de tout compte iCloud", "iCloud ok", "aucun blocage iCloud", "iCloud non bloqué",
+    "déverrouillé iCloud & tout opérateur", "déverrouillé iCloud (compte supprimé)", "iCloud déverrouillé",
     "pas oxydé", "jamais tombé dans l'eau", "non simlocké", "pas bloqué opérateur",
 ])
 def test_vendeur_honnete_accepte(phrase):
@@ -135,6 +136,7 @@ def test_vendeur_honnete_accepte(phrase):
     "iCloud", "iCloud retiré mais compte iCloud oublié", "iCloud libre. Bloqué iCloud",
     "iCloud retiré. Voir iCloud", "iCloud sera retiré après l'achat", "pas encore déconnecté d'iCloud",
     "je vais retirer iCloud", "iCloud retiré ?", "iCloud peut être retiré", "iCloud retiré sauf localiser",
+    "pas déverrouillé iCloud", "iCloud non déverrouillé", "iCloud déverrouillé par bypass", "iCloud à déverrouiller",
     "oxydé", "tombé dans l'eau", "ne marche pas oxydé",
     "simlocké", "bloqué opérateur",
 ])

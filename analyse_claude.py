@@ -615,15 +615,15 @@ ICLOUD_OK = _c(r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!\n]){0,2
 
 
 # Pour laisser passer une annonce, ICLOUD_OK est complété par les tournures des vendeurs honnêtes.
-RETIRE_FAIT = r"(?:d[ée]connect|supprim|retir|enlev|dissoci|d[ée]sactiv)[ée]e?s?"
+RETIRE_FAIT = r"(?:d[ée]connect|supprim|retir|enlev|dissoci|d[ée]sactiv|d[ée]verrouill|d[ée]bloqu)[ée]e?s?"
 ICLOUD_SAIN = ICLOUD_OK + _c(
-    r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!?\n]){0,20}?d[ée]sactiv",
+    r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!?\n]){0,20}?d[ée](?:sactiv|verrouill)[ée]",
     r"i\s?cloud (?:non|pas|jamais) (?:bloqu|verrouill)[ée]",
-    rf"\b{RETIRE_FAIT} (?:de |d[' ] ?|du )(?:l[' ] ?|mon |son )?(?:compte )?i\s?cloud",
+    rf"\b{RETIRE_FAIT} (?:de |d[' ] ?|du )?(?:l[' ] ?|mon |son )?(?:compte )?i\s?cloud",
     r"\blibre de tout compte i\s?cloud")
 # « sera retiré », « après l'achat », « pas encore déconnecté d'iCloud » : ce n'est pas fait
 ICLOUD_DOUTE = re.compile(r"\b(?:sera|serai|seront|apr[èe]s|avant de|d[èe]s|quand|lorsque|si|bient[ôo]t|impossible|"
-                          r"pas s[ûu]re?|sais pas|demande[rz]?|peut|peux|pourra|devrait|possible|normalement|sauf)\b", re.I)
+                          r"pas s[ûu]re?|sais pas|demande[rz]?|peut|peux|pourra|devrait|possible|normalement|sauf|bypass\w*|contourn\w*)\b", re.I)
 
 
 def icloud_sain(texte: str) -> bool:

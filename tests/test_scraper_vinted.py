@@ -492,3 +492,11 @@ def test_page_normale_pas_prise_pour_un_blocage():
 def test_un_vrai_blocage_est_toujours_detecte(contenu, statut, etat):
     with pytest.raises(vs.BlocageVinted):
         verifier(contenu, vs.RE_LIEN_ANNONCE.search, statut, etat)
+
+
+@pytest.mark.parametrize("titre, ecarte", (
+    ("13 Pro écran HS", False), ("13 pro max hs", False), ("Xiaomi 13 Pro HS", True), ("GoPro 11 HS", True),
+    ("Redmi Note 12 Pro HS", True), ("RAM 12 Pro HS", True), ("13 HS", True), ("Coque 13 Pro", True),
+))
+def test_pro_sans_marque_ouvert_seulement_pour_11_a_15(titre, ecarte):
+    assert V.hors_cible(titre, CFG) is ecarte
