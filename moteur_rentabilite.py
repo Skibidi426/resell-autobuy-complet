@@ -19,7 +19,6 @@ REFERENCE = {
     "iPhone 11": (100, 45.0, 25.0),
     "iPhone 11 Pro": (130, 78.0, 30.0),
     "iPhone 11 Pro Max": (150, 92.0, 32.0),
-    "iPhone 12 Mini": (120, 64.39, 19.76),
     "iPhone 12": (155, None, 20.05),
     "iPhone 12 Pro": (160, None, 20.05),
     "iPhone 12 Pro Max": (220, 50.22, 24.96),
@@ -53,10 +52,10 @@ ANCIENS_MODELES_SUIVIS = [
     "iPhone 14 Pro Max",
 ]
 MODELES_SUIVIS = list(REFERENCE)
+RETIRE = "iPhone 12 Mini"  # demande du propriétaire : jamais analysé, même dans d'anciens réglages
 
 RECHERCHES_IPHONE_DEFAUT = [
     {"requete": "iphone 12 écran cassé", "prix_max": 200, "prix_min": 40},
-    {"requete": "iphone 12 mini écran cassé", "prix_max": 200, "prix_min": 40},
     {"requete": "iphone 12 pro écran cassé", "prix_max": 200, "prix_min": 40},
     {"requete": "iphone 12 pro max écran cassé", "prix_max": 104, "prix_min": 40},
     {"requete": "iphone 13 écran cassé", "prix_max": 100, "prix_min": 40},
@@ -146,6 +145,11 @@ def charger(root):
         # Ancienne liste par défaut, enregistrée avant l'ajout des iPhone 11 et 15.
         if "perimetre" not in data and set(data.get("modeles_suivis") or []) == set(ANCIENS_MODELES_SUIVIS):
             base["modeles_suivis"] = list(MODELES_SUIVIS)
+    base["modeles_suivis"] = [m for m in base["modeles_suivis"] or [] if m != RETIRE]
+    base["recherches_iphone"] = [
+        r for r in base["recherches_iphone"] or []
+        if not (isinstance(r, dict) and RETIRE.lower() in str(r.get("requete") or "").lower())
+    ]
     return base
 
 
@@ -333,7 +337,7 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     import re as _re_mod
     modele = c["modele"]
     suivis = set(cfg.get("modeles_suivis") or MODELES_SUIVIS)
-    if modele and modele not in suivis:
+    if modele and (modele == RETIRE or modele not in suivis):
         res["statut"] = "rejet"
         res["motifs"] = [f"hors perimetre ({modele})"]
         return res

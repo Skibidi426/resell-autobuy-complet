@@ -28,7 +28,7 @@ import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
-from niches import MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
+from niches import MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
 from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
 
 LOG = logging.getLogger("scraper_vinted")
@@ -61,7 +61,7 @@ def recherches(cfg):
     if "iphone" in niches_actives(cfg):
         connues = {t.lower() for t in textes}
         textes += [q for q in (f"{m} écran cassé".lower() for m in MODELES_IPHONE) if q not in connues]
-    return textes
+    return [t for t in textes if modele_iphone(t) not in MODELES_IGNORES]
 
 
 def recherches_par_niche(cfg):
@@ -121,8 +121,10 @@ def url_recherche(cfg, texte, page=1):
 
 
 def hors_cible(titre):
-    """Accessoire ou iPhone hors 11 à 15, reconnu au titre : inutile d'ouvrir la fiche."""
+    """Accessoire, iPhone hors 11 à 15 ou modèle ignoré, reconnu au titre : inutile d'ouvrir la fiche."""
     titre = str(titre or "")
+    if modele_iphone(titre) in MODELES_IGNORES:
+        return True
     return vs.catalogue_junk(titre) or bool(RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre))
 
 

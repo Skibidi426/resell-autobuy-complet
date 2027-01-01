@@ -101,15 +101,14 @@ def test_iphone_15_ecran_casse_evalue():
     assert _ecran_casse("iPhone 15 128 Go", 300)["statut"] == "rejet"
 
 
-def test_iphone_11_marge_du_calibrage_et_12_mini_marge_generale():
+def test_iphone_11_marge_du_calibrage():
     r = _ecran_casse("iPhone 11 64 Go", 20)
     assert (r["statut"], r["profit"], r["prix_max"]) == ("confirmee", 30, 20)
     trop_cher = _ecran_casse("iPhone 11 64 Go", 21)
     assert trop_cher["statut"] == "rejet" and "minimum 30 €" in trop_cher["motifs"][0]
-    # Même marge de 30 € : insuffisante pour un 12 mini.
-    prix = 120 - 64.39 - 5 - 30
-    mini = _ecran_casse("iPhone 12 mini 128 Go", prix)
-    assert mini["profit"] == 30 and mini["statut"] == "rejet" and "minimum 60 €" in mini["motifs"][0]
+    # Même marge de 30 € : insuffisante pour un autre modèle.
+    autre = _ecran_casse("iPhone 15 128 Go", 350 - 41.12 - 5 - 30)
+    assert autre["profit"] == 30 and autre["statut"] == "rejet" and "minimum 60 €" in autre["motifs"][0]
 
 
 def test_marge_du_proprietaire_plus_haute_respectee():
@@ -151,9 +150,10 @@ def test_ancienne_liste_de_modeles_elargie_une_fois(tmp_path):
 
     fichier = tmp_path / FICHIER
     fichier.write_text(json.dumps({"modeles_suivis": ANCIENS_MODELES_SUIVIS}), encoding="utf-8")
-    assert "iPhone 15" in charger(tmp_path)["modeles_suivis"]
+    elargie = charger(tmp_path)["modeles_suivis"]
+    assert "iPhone 15" in elargie and "iPhone 12 Mini" not in elargie
     # Un choix du propriétaire, avant ou après l'élargissement, reste intact.
     sauver(tmp_path, {"modeles_suivis": ANCIENS_MODELES_SUIVIS})
-    assert charger(tmp_path)["modeles_suivis"] == ANCIENS_MODELES_SUIVIS
+    assert charger(tmp_path)["modeles_suivis"] == [m for m in ANCIENS_MODELES_SUIVIS if m != "iPhone 12 Mini"]
     fichier.write_text(json.dumps({"modeles_suivis": ["iPhone 13"]}), encoding="utf-8")
     assert charger(tmp_path)["modeles_suivis"] == ["iPhone 13"]

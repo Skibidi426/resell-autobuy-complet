@@ -25,6 +25,8 @@ COUTS_IPHONE = {
 }
 
 MODELES_IPHONE = tuple(COUTS_IPHONE)
+# Reconnu (sinon il passerait pour un iPhone 12) mais ni cherché, ni alerté : demande du propriétaire.
+MODELES_IGNORES = ("iPhone 12 mini",)
 
 REQUETES = {
     "ddr4": ["ddr4 sodimm 16go", "ddr4 sodimm 32go", "ddr4 dimm 2x8", "ddr4 dimm 2x16"],
@@ -38,7 +40,6 @@ REQUETES = {
     ],
     "iphone": [
         "iphone 12",
-        "iphone 12 mini",
         "iphone 12 pro",
         "iphone 12 pro max",
         "iphone 13",
@@ -364,6 +365,8 @@ def analyse_iphone(d, cfg):
         item["motif"] = "Indisponible"
     elif item["prix"] <= 0:
         item["motif"] = "Prix nul ou négatif"
+    elif modele in MODELES_IGNORES:
+        item["motif"] = modele + " ignoré"
     elif vendeur_motif:
         item["motif"] = vendeur_motif
     elif _est_accessoire_iphone(item["titre"], item["description"]):
@@ -545,7 +548,7 @@ REGISTRE: dict[str, dict[str, Any]] = {
         description="iPhone 11 à 15 cassés mais réparables, toutes versions.",
         requetes=REQUETES["iphone"],
         analyser=analyse_iphone,
-        modeles=list(MODELES_IPHONE),
+        modeles=[m for m in MODELES_IPHONE if m not in MODELES_IGNORES],
         couts=COUTS_IPHONE,
     ),
 }

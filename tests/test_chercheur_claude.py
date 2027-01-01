@@ -142,11 +142,11 @@ def test_vinted_searcher_iphone_price_from_et_catalogue_junk():
     assert not catalogue_junk("iPhone 13 + 2 capas + 2 películas")
 
 
-def test_perimetre_11_a_15_mini_compris():
-    for hors in ("iPhone 16 128 Go", "iPhone 10 64 Go", "iPhone XR 64 Go", "iPhone 8 64 Go"):
+def test_perimetre_11_a_15_sans_12_mini():
+    for hors in ("iPhone 16 128 Go", "iPhone 12 mini 128 Go", "iPhone 10 64 Go", "iPhone XR 64 Go", "iPhone 8 64 Go"):
         r = moteur_rentabilite.evaluer({"titre": hors, "description": "Très bon état, batterie 90%", "prix": 150}, prix_euros=150)
         assert r["statut"] == "rejet", (hors, r)
-    for suivi in ("iPhone 11 64 Go", "iPhone 12 mini 128 Go", "iPhone 15 Pro Max 256 Go", "iPhone 12 128 Go", "iPhone 13 128 Go", "iPhone 14 Pro Max 128 Go"):
+    for suivi in ("iPhone 11 64 Go", "iPhone 13 mini 128 Go", "iPhone 15 Pro Max 256 Go", "iPhone 12 128 Go", "iPhone 13 128 Go", "iPhone 14 Pro Max 128 Go"):
         r = moteur_rentabilite.evaluer({"titre": suivi, "description": "Très bon état, batterie 90%", "prix": 100}, prix_euros=100)
         assert "hors perimetre" not in " ".join(r.get("motifs") or [])
 
