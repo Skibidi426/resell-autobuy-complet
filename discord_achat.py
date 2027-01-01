@@ -31,6 +31,17 @@ LOG = logging.getLogger("achat")
 DELAI_BASE_VERROUILLEE = 1.0
 
 
+def base_verrouillee(exc):
+    """Vrai pour un verrou passager. Table absente, fichier illisible ou droits : faux."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:  # l'octet bas est le code de base, le reste un code étendu
+        return (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    texte = str(exc).lower()
+    return "locked" in texte or "busy" in texte
+
+
 class Ping(discord.ui.View):
     def __init__(self, engine, x):
         super().__init__(timeout=90)
@@ -380,6 +391,8 @@ async def notify(channel, engine, x):
 
             marquer_notifiee(engine.root, x)
     except sqlite3.OperationalError as exc:
+        if not base_verrouillee(exc):
+            raise
         # L'alerte est partie : surtout ne pas la renvoyer au prochain tour.
         LOG.warning("Alerte %s non mémorisée (%s)", x["id"], exc)
     try:
@@ -452,6 +465,8 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         try:
             await _veiller(client, engine, start, channel, autobuy_queue, seen)
         except sqlite3.OperationalError as exc:
+            if not base_verrouillee(exc):
+                raise
             # Base verrouillée sur un PC chargé : on réessaie, la veille ne s'arrête jamais.
             # `seen` est gardé : une annonce déjà traitée n'est ni réalertée ni rachetée.
             LOG.warning("Base indisponible, nouvel essai (%s)", exc)
@@ -525,8 +540,9 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                     # MP refusé ou Discord indisponible : l'alerte est perdue,
                     # la surveillance continue.
                     LOG.warning("Alerte %s non envoyée (%s)", x["id"], type(exc).__name__)
-                except sqlite3.OperationalError:
-                    seen.discard(x["id"])  # rien n'est encore envoyé : à refaire au prochain tour
+                except sqlite3.OperationalError as exc:
+                    if base_verrouillee(exc):
+                        seen.discard(x["id"])  # rien n'est encore envoyé : à refaire au prochain tour
                     raise
                 # AUTOCOP : achat 100 % automatique si une règle armée correspond.
                 if engine.autocop_actif():

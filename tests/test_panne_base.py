@@ -87,6 +87,55 @@ def test_autre_erreur_toujours_visible(moteur, monkeypatch):
         veiller(moteur, [ValueError("vrai bug")], monkeypatch)
 
 
+def erreur(texte, code=None):
+    exc = sqlite3.OperationalError(texte)
+    if code is not None:
+        exc.sqlite_errorcode = code
+    return exc
+
+
+@pytest.mark.parametrize("exc,verrou", [
+    (erreur("database is locked"), True),
+    (erreur("database table is locked"), True),
+    (erreur("x", sqlite3.SQLITE_BUSY_SNAPSHOT), True),
+    (erreur("database is locked", sqlite3.SQLITE_READONLY), False),
+    (erreur("no such table: events"), False),
+    (erreur("unable to open database file"), False),
+    (erreur("attempt to write a readonly database"), False),
+    (ValueError("locked"), False),
+])
+def test_seul_un_verrou_est_retente(exc, verrou):
+    assert discord_achat.base_verrouillee(exc) is verrou
+
+
+def test_base_abimee_arrete_le_bot_sans_nouvel_essai(moteur, monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr(discord_achat, "notify", notify)
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        veiller(moteur, [erreur("no such table: events"), [ANNONCE]], monkeypatch)
+    assert notify.await_count == 0
+
+
+@pytest.mark.parametrize("texte,remonte", [("database is locked", False), ("no such table: notifications", True)])
+def test_memorisation_apres_l_envoi(tmp_path, monkeypatch, texte, remonte):
+    from test_chaine_vinted import CFG, MP
+
+    import achat
+
+    x = dict(id=1, ts=time.time(), url="https://www.vinted.fr/items/1", titre="DDR5 16 Go", description="DDR5",
+             prix=4000, go=16, format="DIMM", niche="ddr5", disponible=True, motif="")
+    monkeypatch.setattr(achat.Achat, "valid", lambda self, x: True)
+    monkeypatch.setattr(discord_achat, "_memoriser_prix_signale", MagicMock(side_effect=erreur(texte)))
+    canal = MP()
+    envoi = discord_achat.notify(canal, achat.Achat(tmp_path, dict(CFG)), x)
+    if remonte:
+        with pytest.raises(sqlite3.OperationalError):
+            asyncio.run(envoi)
+    else:
+        asyncio.run(envoi)
+    assert len(canal.alertes()) == 1
+
+
 def test_route_stop_note_l_heure_et_l_origine(tmp_path):
     h = assistant_ram.Handler.__new__(assistant_ram.Handler)
     h.server, h.client_address = NS(root=tmp_path, cfg={}, origin="http://127.0.0.1:1"), ("127.0.0.1", 5)
