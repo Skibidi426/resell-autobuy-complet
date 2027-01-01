@@ -1,11 +1,14 @@
 """Flux du cockpit : Vinted et Leboncoin dans une seule vue, avec les mêmes filtres."""
+import json
 import re
 import sys
+import time
 
 import pytest
 
 import flux_crm
 import reglages
+from searcher import database
 from test_crm_flux_live_reglages import _demarrer_serveur, _inserer_event
 
 LBC = "https://www.leboncoin.fr/ad/informatique/%d"
@@ -45,6 +48,31 @@ def test_plateforme_d_apres_l_hote_reel(tmp_path):
     assert len(lbc) == 4 and {a["plateforme"] for a in lbc} == {"leboncoin"}
     with pytest.raises(ValueError):
         lire(tmp_path, plateforme="ebay' OR 1=1")
+
+
+def test_filtres_combines_trouvent_une_annonce_ancienne(tmp_path):
+    """600 annonces récentes de la mauvaise niche, ou écartées, ne cachent pas la bonne."""
+    fiches = [{"niche": "ddr4", "titre": "DDR4 cherchée", "prix": 2000, "go": 16, "url": LBC % 1}]
+    fiches += [{"niche": "ddr5", "titre": "DDR5", "prix": 2000, "go": 16, "url": LBC % n} for n in range(10, 310)]
+    fiches += [{"niche": "ddr4", "titre": "DDR4 écartée", "prix": 2000, "go": 16, "url": LBC % n, "motif": "Mot exclu"}
+               for n in range(310, 610)]
+    with database(tmp_path) as db:
+        db.executemany("INSERT INTO events(url, data, ts, ms) VALUES(?, ?, ?, 1)",
+                       [(f["url"], json.dumps(f), time.time()) for f in fiches])
+    trouvees = lire(tmp_path, plateforme="leboncoin", niche="ddr4", admissibles="1", limit=40)
+    assert [a["titre"] for a in trouvees] == ["DDR4 cherchée"]
+    assert lire(tmp_path, plateforme="leboncoin", niche="ddr4", admissibles="1", depuis_id=1) == []
+
+
+def test_une_seule_marge_par_carte_iphone(tmp_path):
+    from moteur_rentabilite import evaluer
+
+    titre, texte = "iPhone 13 128 Go écran cassé", "Écran fissuré, tout le reste fonctionne. Batterie 86 %. Face ID OK."
+    _inserer_event(tmp_path, {"niche": "iphone", "titre": titre, "description": texte, "modele": "iPhone 13",
+                              "prix": 9000, "url": LBC % 1, "marge_estimee_eur": 999})
+    fiche, attendu = lire(tmp_path)[0], evaluer({"titre": titre, "description": texte, "prix": 90}, root=tmp_path)
+    assert (fiche["marge_estimee_eur"], fiche["prix_max_a_payer_eur"]) == (attendu["profit"], attendu["prix_max"])
+    assert fiche["reparation_estimee_eur"] == attendu["reparations"] > 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Edge Windows")

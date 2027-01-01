@@ -4098,6 +4098,8 @@ function ligneDiagnosticReparation(a) {
     return h('div', { class: 'flux-defauts flux-reparation exclu', text: 'Exclu réparation' + raisons });
   }
   const pannes = Array.isArray(d.pannes_libelles) && d.pannes_libelles.length ? d.pannes_libelles.join(', ') : 'aucune panne détectée';
+  // Marge et prix max déjà affichés par le moteur de rentabilité : ne pas en donner une seconde version.
+  if (Number.isFinite(a.reparation_estimee_eur)) return h('div', { class: 'flux-defauts flux-reparation', text: 'Pannes : ' + pannes + ' · réparation estimée ' + formaterEurosFloat(a.reparation_estimee_eur) });
   return h('div', { class: 'flux-defauts flux-reparation', text: 'Pannes : ' + pannes + ' · pièces estimées ' + formaterCentimes(d.cout_pieces_estime_cts) + ' · tout compris ' + formaterCentimes(d.cout_total_estime_cts) + ' · marge nette estimée ' + formaterCentimes(d.marge_nette_estimee_cts) });
 }
 
