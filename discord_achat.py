@@ -2,6 +2,7 @@
 
 import asyncio
 from acces_discord import connexion
+import json
 import logging
 import multiprocessing as mp
 import time
@@ -13,7 +14,7 @@ import reglages
 from achat import Achat, permitted, reprendre_simulations, simulation_active
 from assistant_ram import serve
 from plateformes import est_url_vinted
-from searcher import JOURNAL, ROOT, config, fresh, plafond_livre_centimes
+from searcher import JOURNAL, ROOT, config, database, fresh, plafond_livre_centimes
 from salon_reglages import brancher_alertes
 from securite_discord import (
     REFUS_PROPRIETAIRE,
@@ -98,6 +99,16 @@ class Ping(discord.ui.View):
             pass
 
 
+def _prix_en_baisse(root, x):
+    """Vrai si la version précédente de cette annonce était plus chère."""
+    if not x.get("id"):
+        return False
+    with database(root) as db:
+        avant = db.execute("SELECT data FROM events WHERE url=? AND id<? ORDER BY id DESC LIMIT 1",
+                           (x.get("url"), x["id"])).fetchone()
+    return bool(avant) and x["prix"] < json.loads(avant[0]).get("prix", 0)
+
+
 async def notify(channel, engine, x):
     if not engine.valid(x):
         return
@@ -107,13 +118,15 @@ async def notify(channel, engine, x):
         rent = statut_annonce(x, engine.root)
     if isinstance(rent, dict):
         from moteur_rentabilite import deja_notifiee, marquer_notifiee
-        from notification_rentabilite import notifier_si_confirmee
+        from notification_rentabilite import formater, notifier_si_confirmee
 
         class _SansLimite:
             def proposer(self, *a, **k):
                 return True, ""
 
-        if deja_notifiee(engine.root, x):
+        # Une baisse de prix rappelle une bonne affaire déjà vue.
+        baisse = rent.get("statut") == "confirmee" and _prix_en_baisse(engine.root, x)
+        if deja_notifiee(engine.root, x) and not baisse:
             return
         if rent.get("statut") != "confirmee":
             engine._revue_rentabilite = getattr(engine, "_revue_rentabilite", 0) + 1
@@ -144,7 +157,8 @@ async def notify(channel, engine, x):
             if not _reporter:
                 marquer_notifiee(engine.root, x)
             return
-        texte = notifier_si_confirmee(engine.root, rent, x, antispam=_SansLimite())
+        texte = (formater(rent, x) if baisse
+                 else notifier_si_confirmee(engine.root, rent, x, antispam=_SansLimite()))
         marquer_notifiee(engine.root, x)
         if not texte:
             return
