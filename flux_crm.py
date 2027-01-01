@@ -599,6 +599,26 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
     return payload_reglages(root, cfg)
 
 
+def _refus_budget_pilote(root: Path, cfg: dict, prix_c: int) -> str:
+    """Motif de refus d'un achat réel, sinon ''. Un état illisible refuse."""
+    etat = pilote.charger(root)
+    if not (etat.get("arme") is True and etat.get("confirme") is True):
+        return "Pilote désarmé : aucun achat lancé. Arme-le dans les réglages avancés."
+    try:
+        from achat import Achat
+
+        reste = Achat(root, cfg, None).budget_autocop_disponible()
+    except Exception as exc:
+        LOG.warning("Budget du jour illisible (%s)", type(exc).__name__)
+        reste = None
+    if reste is None:
+        return "Dépense du jour incertaine : aucun achat lancé."
+    if prix_c > reste:
+        montant = f"{reste / 100:.2f}".replace(".", ",")
+        return f"Budget du jour dépassé : il reste {montant} €. Aucun achat lancé."
+    return ""
+
+
 def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queue=None) -> tuple[dict, int]:
     """Traite une demande POST /api/crm/autobuy avec tous les garde-fous."""
     if not isinstance(data, dict):
@@ -636,8 +656,8 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
 
     titre = str(data.get("titre") or "Annonce Vinted").strip()[:200]
     niche = str(data.get("niche") or "ddr5").strip().lower()
-    if niche not in ("iphone", "ddr5"):
-        niche = "ddr5"
+    if niche not in _NICHES_VALIDES:
+        return {"ok": False, "error": "Niche inconnue : achat à faire à la main."}, 400
 
     if cfg.get("dry_run", True):
         return {
@@ -651,6 +671,18 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
 
     if cfg.get("autorisation_plateforme") is not True:
         return {"ok": False, "error": "Mode réel bloqué sans autorisation_plateforme."}, 403
+
+    # La confirmation vaut pour le mode affiché : un clic donné pour une simulation
+    # n'achète jamais, même si le mode réel a été activé entre-temps.
+    if data.get("mode_confirme") != "reel":
+        return {
+            "ok": False,
+            "mode": "reel",
+            "error": "Le mode réel est actif : aucun achat lancé. Recommence et confirme l'achat réel.",
+        }, 409
+    refus = _refus_budget_pilote(root, cfg, prix_c)
+    if refus:
+        return {"ok": False, "mode": "reel", "error": refus}, 409
 
     fiche = {
         "id": int(data.get("id") or 0),

@@ -4054,6 +4054,36 @@ function filtrePlateformeOk(a) {
   return FLUX.plateforme === 'toutes' || plateformeAnnonce(a) === FLUX.plateforme;
 }
 
+// Fenêtre de confirmation de l'AUTOBUY : article, prix et mode relu à l'instant. Renvoie true si confirmé.
+function confirmerAchat(a, reglages) {
+  const reel = reglages.dry_run !== true;
+  const annuler = h('button', { type: 'button', class: 'btn', text: 'Annuler' });
+  const valider = h('button', { type: 'button', class: 'btn ' + (reel ? 'danger' : 'primary'), id: 'achat-valider',
+    text: reel ? 'Confirmer l’achat réel' : 'Lancer la simulation' });
+  const d = h('dialog', { id: 'achat-modal', class: 'modal', 'aria-labelledby': 'achat-titre' },
+    h('div', { class: 'modal-head' }, h('h2', { id: 'achat-titre', text: reel ? 'Acheter cette annonce ?' : 'Simuler cet achat ?' }),
+      h('span', { class: 'badge ' + (reel ? 'bad' : 'info'), text: reel ? 'Mode réel' : 'Simulation' })),
+    h('div', { class: 'modal-body' },
+      h('strong', { text: a.titre || 'Annonce Vinted' }),
+      dl([['Prix de l’article', formaterEurosFloat(a.prix)],
+        ['Livraison', a.frais_port > 0 ? formaterEurosFloat(a.frais_port) : 'inconnue'],
+        ['Plafond livré', formaterEurosFloat(reglages.plafond_livre_euros)]]),
+      h('p', { class: 'muted', text: reel
+        ? 'Un vrai paiement peut partir, frais Vinted compris, dans la limite du plafond livré. Un captcha ou un 3D Secure met l’achat en pause et t’alerte.'
+        : 'Aucun achat ne part. Le CRM vérifie seulement la demande.' })),
+    h('div', { class: 'modal-foot' }, annuler, valider));
+  return new Promise(ok => {
+    let confirme = false;
+    annuler.onclick = () => d.close();
+    valider.onclick = () => { confirme = true; d.close(); };
+    d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { d.remove(); ok(confirme); }, { once: true });
+    document.body.append(d);
+    d.showModal();
+    annuler.focus(); // Entrée par réflexe ne doit rien acheter
+  });
+}
+
 function creerCarteFlux(a, estNouveau) {
   const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
 
@@ -4147,39 +4177,36 @@ function creerCarteFlux(a, estNouveau) {
   const lienVinted = urlVinted(a.url), lienLeboncoin = urlLeboncoin(a.url);
 
   if (lienVinted) {
-    const btnBuy = h('button', { type: 'button', class: 'btn primary sm', text: 'AUTOBUY' });
-    let arme = 0;
+    const nomBouton = S.dry === false ? 'AUTOBUY' : 'AUTOBUY · simulation';
+    const btnBuy = h('button', { type: 'button', class: 'btn primary sm', text: nomBouton });
+    const dire = (cls, texte) => resOut.replaceChildren(h('span', { class: 'badge ' + cls, text: texte }));
     btnBuy.onclick = async () => {
-      if (!arme) {
-        btnBuy.textContent = 'Confirmer AUTOBUY ?';
-        btnBuy.classList.add('danger-soft');
-        arme = setTimeout(() => { arme = 0; btnBuy.textContent = 'AUTOBUY'; btnBuy.classList.remove('danger-soft'); }, 4000);
-        return;
-      }
-      clearTimeout(arme); arme = 0;
       btnBuy.disabled = true;
-      btnBuy.textContent = 'Envoi…';
       resOut.replaceChildren();
+      let envoye = false;
       try {
+        const reglages = await api('api/crm/reglages');
+        if (!await confirmerAchat(a, reglages)) { btnBuy.disabled = false; btnBuy.focus(); return; }
+        btnBuy.textContent = 'Envoi…';
+        envoye = true;
         const rep = await api('api/crm/autobuy', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: a.id,
-            url: lienVinted,
-            titre: a.titre,
-            prix: a.prix,
-            niche: a.niche,
-            confirme: true,
-          }),
-        });
-        const badgeCls = rep.ok ? 'ok' : 'bad';
-        resOut.replaceChildren(h('span', { class: 'badge ' + badgeCls, text: rep.message || 'AUTOBUY envoyé' }));
-        btnBuy.textContent = rep.mode === 'simulation' ? 'Simulé ✓' : 'Lancé ✓';
+          id: a.id,
+          url: lienVinted,
+          titre: a.titre,
+          prix: a.prix,
+          niche: a.niche,
+          confirme: true,
+          mode_confirme: reglages.dry_run === true ? 'simulation' : 'reel',
+        }, 'POST', 20000);
+        const simule = rep.mode === 'simulation';
+        dire(simule ? 'info' : 'ok', rep.message || 'Demande transmise');
+        btnBuy.textContent = simule ? 'Simulé, aucun achat' : 'Demande transmise';
       } catch (err) {
-        resOut.replaceChildren(h('span', { class: 'badge bad', text: err.message || 'Refusé' }));
+        btnBuy.textContent = nomBouton;
+        // Sans réponse, la demande est peut-être partie : pas de deuxième clic possible.
+        if (envoye && !err.status) { dire('warn', 'Pas de réponse du CRM. Vérifie l’onglet Checkouts avant de recommencer.'); return; }
+        dire('bad', err.message || 'Refusé');
         btnBuy.disabled = false;
-        btnBuy.textContent = 'AUTOBUY';
-        btnBuy.classList.remove('danger-soft');
       }
     };
     actions.append(btnBuy);

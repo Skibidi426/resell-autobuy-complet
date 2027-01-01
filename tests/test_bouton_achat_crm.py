@@ -1,0 +1,147 @@
+"""Bouton AUTOBUY du flux : rien ne part sans confirmation explicite du mode affiché."""
+import queue
+import sys
+
+import pytest
+
+import flux_crm
+import pilote
+import reglages
+from test_crm_flux_live_reglages import _demarrer_serveur, _inserer_event
+
+URL = "https://www.vinted.fr/items/3"
+DEMANDE = {"url": URL, "titre": "DDR5 32 Go", "prix": 45, "niche": "ddr5"}
+REEL = {"dry_run": False, "autorisation_plateforme": True, "plafond_euros": "60.00", "plafond_livre_euros": "60.00"}
+
+
+def armer(root, **etat):
+    pilote.sauvegarder(root, {"arme": True, "confirme": True, "budget_euros": 50.0, "regles": [], **etat})
+
+
+def demander(root, cfg, **champs):
+    file = queue.Queue()
+    rep, code = flux_crm.traiter_autobuy(root, cfg, {**DEMANDE, **champs}, autobuy_queue=file)
+    return code, rep, None if file.empty() else file.get_nowait()
+
+
+@pytest.mark.parametrize("champs, attendu", [
+    ({}, 400),
+    ({"mode_confirme": "reel"}, 400),
+    ({"confirme": "true", "mode_confirme": "reel"}, 400),
+    ({"confirme": True}, 409),
+    ({"confirme": True, "mode_confirme": "simulation"}, 409),
+    ({"confirme": True, "mode_confirme": True}, 409),
+    ({"confirme": True, "mode_confirme": "reel", "niche": "console"}, 400),
+])
+def test_mode_reel_refuse_sans_confirmation_complete(tmp_path, champs, attendu):
+    armer(tmp_path)
+    code, rep, transmis = demander(tmp_path, REEL, **champs)
+    assert (code, rep["ok"], transmis) == (attendu, False, None)
+
+
+@pytest.mark.parametrize("etat, motif", [
+    (None, "Pilote désarmé"),
+    ({"arme": False}, "Pilote désarmé"),
+    ({"confirme": False}, "Pilote désarmé"),
+    ({"budget_euros": 44.99}, "il reste 44,99 €"),
+])
+def test_mode_reel_refuse_pilote_desarme_ou_budget_depasse(tmp_path, etat, motif):
+    if etat is not None:
+        armer(tmp_path, **etat)
+    code, rep, transmis = demander(tmp_path, REEL, confirme=True, mode_confirme="reel")
+    assert (code, transmis) == (409, None) and motif in rep["error"]
+
+
+@pytest.mark.parametrize("depense, motif", [(600, "il reste 44,00 €"), (None, "incertaine"), (OSError, "incertaine")])
+def test_mode_reel_compte_la_depense_du_jour(tmp_path, monkeypatch, depense, motif):
+    import achat
+
+    def lire(self):
+        if depense is OSError:
+            raise OSError
+        return depense
+
+    armer(tmp_path)
+    monkeypatch.setattr(achat.Achat, "depense_journaliere", lire)
+    code, rep, transmis = demander(tmp_path, REEL, confirme=True, mode_confirme="reel")
+    assert (code, transmis) == (409, None) and motif in rep["error"]
+
+
+def test_mode_reel_refuse_en_pause(tmp_path):
+    armer(tmp_path)
+    (tmp_path / "PAUSE").touch()
+    assert demander(tmp_path, REEL, confirme=True, mode_confirme="reel")[::2] == (409, None)
+
+
+def test_mode_reel_confirme_et_niche_conservee(tmp_path):
+    armer(tmp_path)
+    for niche in ("iphone", "ddr5", "ddr4"):
+        code, rep, transmis = demander(tmp_path, REEL, confirme=True, mode_confirme="reel", niche=niche)
+        assert (code, rep["mode"], transmis["niche"]) == (202, "reel", niche)
+
+
+@pytest.mark.parametrize("mode", ("simulation", "reel"))
+def test_dry_run_simule_toujours(tmp_path, mode):
+    code, rep, transmis = demander(tmp_path, dict(REEL, dry_run=True), confirme=True, mode_confirme=mode)
+    assert (code, rep["mode"], transmis) == (200, "simulation", None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Edge Windows")
+def test_edge_confirmation_avant_tout_envoi(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
+    _inserer_event(tmp_path, {"niche": "ddr5", "titre": "RAM DDR5 32 Go", "prix": 4500, "go": 32, "url": URL})
+    armer(tmp_path)
+    file = queue.Queue()
+    srv, _ = _demarrer_serveur(tmp_path, autobuy_queue=file)
+    envois = []
+    try:
+        with playwright.sync_playwright() as pw:
+            nav = pw.chromium.launch(channel="msedge", headless=True)
+            page = nav.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(60000)
+            playwright.expect.set_options(timeout=60000)
+            page.on("request", lambda r: envois.append(r.post_data_json) if r.url.endswith("/api/crm/autobuy") else None)
+            page.goto(srv.origin, timeout=60000)
+            page.click("#flux-f-ddr5")
+            carte = page.locator(".flux-card")
+            bouton = carte.locator("button.btn.primary")
+            fenetre = page.locator("#achat-modal")
+
+            # Simulation : article et prix affichés, annuler n'envoie rien.
+            playwright.expect(bouton).to_have_text("AUTOBUY · simulation")
+            bouton.click()
+            playwright.expect(fenetre).to_contain_text("RAM DDR5 32 Go")
+            playwright.expect(fenetre).to_contain_text("45,00 €")
+            playwright.expect(fenetre).to_contain_text("Aucun achat ne part")
+            fenetre.get_by_role("button", name="Annuler").click()
+            playwright.expect(fenetre).to_have_count(0)
+            assert envois == []
+
+            # Le mode réel s'active pendant que la fenêtre de simulation est ouverte : refusé.
+            bouton.click()
+            playwright.expect(fenetre).to_contain_text("Simuler cet achat")
+            srv.cfg["dry_run"] = False
+            page.click("#achat-valider")
+            playwright.expect(carte).to_contain_text("aucun achat lancé")
+            assert envois[-1]["mode_confirme"] == "simulation" and file.empty()
+
+            # Mode réel annoncé, puis confirmé.
+            bouton.click()
+            playwright.expect(fenetre).to_contain_text("Un vrai paiement peut partir")
+            assert file.empty()
+            page.click("#achat-valider")
+            playwright.expect(carte).to_contain_text("Demande transmise")
+            assert file.get_nowait()["prix"] == 4500 and len(envois) == 2
+
+            srv.cfg["dry_run"] = True
+            page.reload()
+            page.click("#flux-f-ddr5")
+            bouton.click()
+            page.click("#achat-valider")
+            playwright.expect(carte).to_contain_text("Simulé, aucun achat")
+            assert envois[-1]["confirme"] is True and file.empty()
+            nav.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
