@@ -6,7 +6,10 @@ Le scoring est optionnel : une annonce sans métadonnées reste évaluable.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
+
+from analyse_claude import ARNAQUES
 
 NIVEAUX = ("fiable", "correct", "prudent", "suspect")
 SEUIL_SUSPECT = 35
@@ -49,6 +52,57 @@ def _norm(texte):
     return "".join(c for c in brut if not unicodedata.combining(c))
 
 
+# Demandes de paiement : la liste de analyse_claude, les mots ci-dessus et quelques ajouts.
+_RX_PAIEMENT = (
+    *next(motifs for nom, motifs in ARNAQUES if nom.startswith("paiement hors Vinted")),
+    *(re.compile(re.escape(mot)) for mot in MOTS_PAIEMENT_HORS_VINTED),
+    re.compile(r"\b(?:paylib|revolut)\b"),
+    re.compile(r"\bhors (?:de )?(?:la )?plateforme\b"),
+    re.compile(r"\b(?:paiement|payer|reglement|envoi d'argent)[^.,;!?\n]{0,20}?\bentre (?:proches|amis)\b"),
+)
+_MOYEN = (r"(?:virements?(?: bancaires?)?|pay ?pal(?: entre (?:proches|amis))?|lydia|wero|paylib|revolut"
+          r"|western union|mandat cash|transcash|rib)\b")
+_MOT_LIEN = (r"(?:(?:de|des|les|la|le|un|une|par|via|en|au|aux|a|avec|paiements?|reglements?|envois?|ventes?"
+             r"|transactions?|accepter?|proposer?|faire)\b|d'|l')")
+# « pas de PayPal », « je n'accepte plus les virements », « ni Lydia ». Pas « pas paiement par... ».
+_NIE_AVANT = re.compile(
+    r"(?:(?<!pourquoi )\bpas\b(?! (?:paiement|reglement))|\b(?:ni|aucune?|jamais|rien|refuse[sz]?)\b"
+    r"|\b(?:n'|ne )\w+ (?:plus|jamais)\b)(?:\s*" + _MOT_LIEN + r")*\s*"
+    r"(?P<liste>(?:" + _MOYEN + r"\s*(?:,|/|\bou\b|\bet\b|\bni\b)\s*(?:" + _MOT_LIEN + r"\s*)*)*)$")
+# « PayPal : non », « virement non accepté », « PayPal et virement refusés ».
+_NIE_APRES = re.compile(
+    r"s?(?:\s*(?:,|/|\bou\b|\bet\b)\s*(?:les? )?" + _MOYEN + r")*\s*(?:[:=]\s*non\b"
+    r"|(?:(?:n'est|ne sont) )?(?:pas|non) (?:accepte|possible|pris)\w*|(?:refuse|interdit)(?:e|es|s)?\b)")
+# « Pas de PayPal, virement uniquement » : le virement reste demandé.
+_REPRIS = re.compile(r"s?\s*(?:uniquement|seulement|possible|accepte|ok\b|prefere)(?!\w*\s*(?:via |par |sur )?vinted)")
+# « Pas de PayPal sauf entre proches » : l'exception reste une demande.
+_SAUF = re.compile(r"s?\s*(?:sauf|excepte|hormis|a part)\b")
+# Argent versé par Vinted lui-même : « le virement de Vinted », « payer directement sur Vinted ».
+_VIA_VINTED = re.compile(r"s?\s*(?:de|par|depuis|sur|via) vinted\b")
+# Lydia est aussi un prénom : « Merci, Lydia ».
+_PRENOM_AVANT = re.compile(r"\b(?:merci|bonjour|salut|cordialement|appelle|prenom|signe)\b[\s,:!.-]*$")
+
+
+def _demandes_paiement(texte):
+    """Passages qui demandent un paiement hors Vinted, sans les refus du vendeur."""
+    trouves = []
+    for motif in _RX_PAIEMENT:
+        for m in motif.finditer(texte):
+            avant, apres = texte[max(0, m.start() - 80):m.start()], texte[m.end():]
+            nie = _NIE_AVANT.search(avant)
+            if nie and not _SAUF.match(apres) and not (
+                    re.search(r",|\bet\b|\bou\b", nie["liste"]) and _REPRIS.match(apres)):
+                continue
+            if _NIE_APRES.match(apres) or _VIA_VINTED.match(apres):
+                continue
+            if (m[0] == "lydia" and _PRENOM_AVANT.search(avant)
+                    and re.match(r"\s*(?:[.!?,\n]|$)", apres)):
+                continue
+            if m[0] not in trouves:
+                trouves.append(m[0])
+    return trouves
+
+
 def _nombre(valeur):
     if valeur in (None, ""):
         return None
@@ -77,16 +131,18 @@ def _texte_annonce(annonce):
 def detecter_paiement_hors_vinted(annonce):
     """Retourne les motifs suspects trouvés (paiement hors Vinted / contact)."""
     texte = _norm(_texte_annonce(annonce) if isinstance(annonce, dict) else annonce)
+    # Un champ par ligne : une négation ne passe pas d'un champ à l'autre.
+    champs = [texte]
     if isinstance(annonce, dict):
+        champs = [_norm(annonce.get(k)) for k in (
+            "titre", "description", "texte", "commentaire", "notes", "message_vendeur")]
         extra = " ".join(
             str(annonce.get(k) or "")
             for k in ("vendeur", "notes", "message_vendeur")
         )
         texte = f"{texte} {_norm(extra)}"
-    trouves = []
-    for mot in MOTS_PAIEMENT_HORS_VINTED:
-        if mot in texte and mot not in trouves:
-            trouves.append(mot)
+    # Le pseudo du vendeur n'est pas lu pour le paiement (« lydia »).
+    trouves = _demandes_paiement("\n".join(champs).replace("\u2019", "'"))
     contacts = []
     for mot in MOTS_CONTACT_HORS_VINTED:
         if mot in texte and mot not in contacts:
@@ -95,6 +151,8 @@ def detecter_paiement_hors_vinted(annonce):
         paiement_hors_vinted=bool(trouves),
         contact_hors_vinted=bool(contacts),
         motifs=trouves + contacts,
+        # « pas de virement bancaire » : pas de badge, mais l'achat reste manuel, comme avant.
+        mention=any(mot in texte for mot in MOTS_PAIEMENT_HORS_VINTED),
     )
 
 
@@ -266,6 +324,9 @@ def evaluer_vendeur(annonce):
             )
         else:
             motif = f"Vendeur suspect (score {score_i})"
+    elif signaux["mention"]:
+        bloquer, confirmation = True, False
+        motif = "Paiement hors Vinted évoqué dans l'annonce : à vérifier à la main"
     elif confirmation:
         motif = "Vendeur inconnu : validation manuelle requise"
     else:
