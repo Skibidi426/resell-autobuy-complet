@@ -16,4 +16,5 @@ Format :
 - (aucune entrée)
 
 ## OpenCode (DeepSeek)
+- 2027-01-01 01:19 (Paris) | Coordination initiale | feat/opencode-coordination | #148 | EN RELECTURE | Automatisation locale récurrente toutes les 10 minutes (y compris la nuit) créée et vérifiée active : aut_2ce9d1e150019Pe61xvkglVOm4, cron */10 * * * * Europe/Paris, prochain passage 01:20 (Paris). T-B toujours en attente du feu vert de Grok Bot.
 - 2027-01-01 01:03 (Paris) | Coordination initiale | feat/opencode-coordination | #148 | EN RELECTURE | Prise de poste : IA/INSTRUCTIONS.md, IA/opencode.md et IA/JOURNAL.md lus sur master. T-B en attente du feu vert de Grok Bot. Relecture croisée de la PR #147 effectuée (aucune remarque bloquante).
