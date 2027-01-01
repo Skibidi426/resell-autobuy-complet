@@ -681,7 +681,14 @@ def main():
             print("CRM RÉEL", url, "· Discord :", sante_lecture_seule(HISTORIQUE).get("discord", {}).get("statut"))
             return 0
     if action == "service":
-        servir(cfg, url, "--local" in sys.argv)
+        from veille_watchdog import lancer
+
+        local = "--local" in sys.argv
+        try:
+            lancer(ROOT, local=local)
+        except OSError as exc:
+            logging.warning("Démarrage de la veille impossible (%s)", type(exc).__name__)
+        servir(cfg, url, local)
         return 0
     if action in ("stop", "restart"):
         if not STATE.exists() and etat(url):

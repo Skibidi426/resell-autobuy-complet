@@ -588,6 +588,12 @@ async def main(*, dossier_reel=None, avant_tableau=None):
             raise SystemExit("Mode réel ou historique des dépenses indisponible.")
         root = dossier_reel
     root.mkdir(exist_ok=True)
+    from veille_watchdog import lancer
+
+    try:
+        lancer(root)
+    except OSError as exc:
+        logging.warning("Démarrage de la veille impossible (%s)", type(exc).__name__)
     from session_discord import reserver
     if dossier_reel is None:
         verrou = reserver(root)

@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from urllib.request import urlopen
 
 import pytest
@@ -42,7 +43,7 @@ def crashes(tmp_path, monkeypatch):
             raise KeyboardInterrupt
 
     monkeypatch.setattr(wd, "worker", _crash_worker)
-    monkeypatch.setattr(wd, "notifier", lambda: alerts.append(True))
+    monkeypatch.setattr(wd, "notifier", lambda: (alerts.append(True) or True))
     monkeypatch.setattr(wd.time, "sleep", pause)
     with pytest.raises(KeyboardInterrupt):
         wd.superviser(root, {})
@@ -104,7 +105,7 @@ def test_veille_survit_au_relancement_du_crm(tmp_path):
             veille.terminate()
 
     def worker_stopped():
-        with wd.instance(tmp_path / ".veille-watchdog-worker.lock") as acquired:
+        with wd.instance(root / ".veille-watchdog-worker.lock") as acquired:
             return acquired
 
     _wait_for(worker_stopped)
@@ -130,3 +131,146 @@ def test_statut_expose_par_la_route(tmp_path, monkeypatch):
     assert replies[-1]["redemarrages"] == 2
     monkeypatch.setattr(wd.time, "time", lambda: wd.lire(tmp_path)["heartbeat"] + wd.TIMEOUT)
     assert get()["veille_active"] is False
+
+
+class FauxTube:
+    def __init__(self, resultat):
+        self.resultat = resultat
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        pass
+
+    def poll(self, timeout):
+        return self.resultat()
+
+
+class FauxWorker:
+    def __init__(self, **kwargs):
+        self.vivant = False
+        self.termine = False
+
+    def start(self):
+        self.vivant = True
+
+    def is_alive(self):
+        return self.vivant
+
+    def terminate(self):
+        self.termine = True
+        self.vivant = False
+
+    def join(self, timeout=None):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_tube_ferme_et_alerte_retentee(tmp_path, monkeypatch, caplog):
+    enfants = []
+    tentatives = []
+    delais = []
+    root = tmp_path / "simulation"
+
+    def tube_ferme():
+        raise BrokenPipeError("tube fermé")
+
+    def processus(**kwargs):
+        enfant = FauxWorker(**kwargs)
+        enfants.append(enfant)
+        return enfant
+
+    def alerte():
+        tentatives.append(True)
+        return len(tentatives) == 2
+
+    ecrire = wd.enregistrer
+    compteur = 0
+
+    def statut(root, data):
+        nonlocal compteur
+        compteur += 1
+        if compteur == 1:
+            raise PermissionError("lecteur Windows")
+        ecrire(root, data)
+
+    def pause(delai):
+        delais.append(delai)
+        if len(delais) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: (FauxTube(tube_ferme), FauxTube(None)))
+    monkeypatch.setattr(wd.mp, "Process", processus)
+    monkeypatch.setattr(wd, "notifier", alerte)
+    monkeypatch.setattr(wd, "enregistrer", statut)
+    monkeypatch.setattr(wd.time, "sleep", pause)
+    with pytest.raises(KeyboardInterrupt):
+        wd.superviser(root, {})
+
+    assert all(enfant.termine for enfant in enfants)
+    assert delais == [5, 10, 20]
+    assert len(tentatives) == 2
+    assert wd.lire(root)["alerte_envoyee"] is True
+    assert wd.statut(root)["redemarrages"] == 3
+    assert "Statut de la veille non enregistré" in caplog.text
+
+
+def test_worker_bloque_apres_timeout(tmp_path, monkeypatch):
+    enfant = FauxWorker()
+    ticks = iter([0, 0, wd.TIMEOUT + 1])
+    monkeypatch.setattr(wd.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: (FauxTube(lambda: False), FauxTube(None)))
+    monkeypatch.setattr(wd.mp, "Process", lambda **kw: enfant)
+
+    def pause(delai):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(wd.time, "sleep", pause)
+    with pytest.raises(KeyboardInterrupt):
+        wd.superviser(tmp_path, {}, local=True)
+    assert enfant.termine
+    assert wd.statut(tmp_path)["redemarrages"] == 1
+
+
+def test_verrous_de_la_simulation_et_du_reel_independants(tmp_path, monkeypatch):
+    simulation, reel = tmp_path / "simulation", tmp_path / "local"
+    ecritures = []
+
+    def debut(root, data):
+        ecritures.append(root)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(wd, "publier_statut", debut)
+    with wd.instance(simulation / ".veille-watchdog.lock") as acquired:
+        assert acquired
+        assert wd.superviser(simulation, {}) == 1
+        with pytest.raises(KeyboardInterrupt):
+            wd.superviser(reel, {})
+    assert ecritures == [reel]
+
+
+def test_demarrage_veille_depuis_service(tmp_path, monkeypatch):
+    import reglages
+    import resell_v1
+    import searcher
+
+    appels = []
+    monkeypatch.setattr(sys, "argv", ["resell_v1.py", "service", "--local"])
+    monkeypatch.setattr(resell_v1, "ROOT", tmp_path)
+    monkeypatch.setattr(resell_v1, "REEL", tmp_path / "reel-actif")
+    monkeypatch.setattr(resell_v1, "environnement", lambda: None)
+    reglages_present = SimpleNamespace(exists=lambda: True)
+    monkeypatch.setattr(reglages, "FICHIER", reglages_present)
+    cfg = {"dry_run": True, "autocop": False, "port": 8765}
+    monkeypatch.setattr(searcher, "config", lambda: cfg)
+    monkeypatch.setattr(wd, "lancer", lambda root, *, local: appels.append((root, local)))
+    monkeypatch.setattr(resell_v1, "servir", lambda *args: appels.append(args))
+
+    assert resell_v1.main() == 0
+    assert appels == [(tmp_path, True), (cfg, "http://127.0.0.1:8765", True)]

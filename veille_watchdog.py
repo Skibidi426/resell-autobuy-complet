@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -86,11 +87,13 @@ async def alerter():
         await owner.send("Veille ChatGPT × Leboncoin interrompue. Redémarrage automatique en cours.")
 
 
-def notifier():
+def notifier() -> bool:
     try:
         asyncio.run(asyncio.wait_for(alerter(), timeout=12))
     except (Exception, SystemExit) as exc:
         LOG.warning("Envoi de l’alerte impossible (%s)", type(exc).__name__)
+        return False
+    return True
 
 
 async def importer(root, cfg, pulse, local):
@@ -132,6 +135,7 @@ def worker(root, cfg, pulse, local, lock_dir):
         with pulse, instance(lock_dir / ".veille-watchdog-worker.lock") as acquired:
             if not acquired:
                 raise RuntimeError("Import déjà en cours")
+            configurer_journal(root / "veille_watchdog_worker.log")
             parent = mp.parent_process()
 
             def quitter_si_orphelin():
@@ -145,89 +149,105 @@ def worker(root, cfg, pulse, local, lock_dir):
         raise SystemExit(1) from None
 
 
-def superviser(root, cfg, local=False, lock_dir=None):
-    lock_dir = root.parent if lock_dir is None else lock_dir
-    with instance(lock_dir / ".veille-watchdog.lock") as acquired:
+def publier_statut(root, data):
+    try:
+        enregistrer(root, data)
+    except OSError as exc:
+        LOG.warning("Statut de la veille non enregistré (%s)", type(exc).__name__)
+
+
+def superviser(root, cfg, local=False):
+    with instance(root / ".veille-watchdog.lock") as acquired:
         if not acquired:
-            return
-        root.mkdir(parents=True, exist_ok=True)
+            LOG.info("Une veille surveille déjà ce dossier de données.")
+            return 1
         data = {**lire(root), "active": False}
         delay = PERIOD
-        incident = bool(data.get("incident"))
+        alerte_envoyee = bool(data.get("alerte_envoyee", data.get("incident")))
         while True:
-            enregistrer(root, data)
+            publier_statut(root, data)
             rx, tx = mp.Pipe(duplex=False)
-            child = mp.Process(target=worker, args=(root, cfg, tx, local, lock_dir), daemon=True)
-            child.start()
-            tx.close()
-            last = time.monotonic()
-            healthy_since = None
-            try:
-                with rx:
+            with rx, tx:
+                child = mp.Process(target=worker, args=(root, cfg, tx, local, root), daemon=True)
+                child.start()
+                tx.close()
+                last = time.monotonic()
+                healthy_since = None
+                try:
                     while child.is_alive() and time.monotonic() - last < TIMEOUT:
-                        if not rx.poll(1):
-                            continue
                         try:
+                            if not rx.poll(1):
+                                continue
                             stamp = rx.recv()
-                        except EOFError:
+                        except (EOFError, OSError):
                             break
                         last = time.monotonic()
                         if healthy_since is None:
                             healthy_since = last
                         if last - healthy_since >= TIMEOUT:
-                            delay, incident = PERIOD, False
+                            delay, alerte_envoyee = PERIOD, False
                         data.update(
-                            active=True, heartbeat=stamp, incident=incident,
+                            active=True, heartbeat=stamp, alerte_envoyee=alerte_envoyee,
                             dernier_heartbeat=datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
                         )
-                        enregistrer(root, data)
-            finally:
-                if child.is_alive():
-                    child.terminate()
-                    child.join(5)
-                if child.is_alive():
-                    child.kill()
-                child.join()
-                child.close()
+                        publier_statut(root, data)
+                finally:
+                    if child.is_alive():
+                        child.terminate()
+                        child.join(5)
+                    if child.is_alive():
+                        child.kill()
+                    child.join()
+                    child.close()
 
-            data.update(active=False, incident=True,
-                        redemarrages=data.get("redemarrages", 0) + 1)
-            enregistrer(root, data)
+            data.update(active=False, redemarrages=data.get("redemarrages", 0) + 1)
+            publier_statut(root, data)
             LOG.warning("Import interrompu. Relance dans %s s.", delay)
-            if not incident:
-                incident = True
-                if not local:
-                    notifier()
+            if not local and not alerte_envoyee:
+                alerte_envoyee = notifier()
+                data["alerte_envoyee"] = alerte_envoyee
+                publier_statut(root, data)
             time.sleep(delay)
             delay = min(delay * 2, 300)
 
 
+def configurer_journal(path):
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=[RotatingFileHandler(path, maxBytes=1_048_576, backupCount=3,
+                                      encoding="utf-8", delay=True)],
+    )
+
+
+def lancer(root, *, local=False):
+    """Démarre la veille hors du groupe de processus du lanceur CRM."""
+    script = Path(__file__).resolve()
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    args = [sys.executable, "-X", "utf8", str(script), "--root", str(Path(root).resolve())]
+    if local:
+        args.append("--local")
+    subprocess.Popen(
+        args, cwd=script.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, creationflags=flags, start_new_session=os.name != "nt",
+    )
+
+
 def main():
-    base = Path(__file__).resolve().parent
-    if "--launch" in sys.argv:
-        with (base / "veille_watchdog.log").open("ab") as log:
-            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-            subprocess.Popen(
-                [sys.executable, "-X", "utf8", str(Path(__file__).resolve()),
-                 *(arg for arg in sys.argv[1:] if arg in ("--local", "--reel"))],
-                cwd=base, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                creationflags=flags, start_new_session=os.name != "nt",
-            )
-        return
+    from argparse import ArgumentParser
 
-    from resell_v1 import HISTORIQUE, ROOT, environnement
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--local", action="store_true")
+    args = parser.parse_args()
+    args.root.mkdir(parents=True, exist_ok=True)
+    configurer_journal(args.root / "veille_watchdog.log")
 
-    reel = "--reel" in sys.argv
-    if not reel:
-        environnement()
     from searcher import config
 
-    cfg = config()
-    root = HISTORIQUE if reel else ROOT
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    superviser(root, cfg, local="--local" in sys.argv, lock_dir=base)
+    return superviser(args.root, config(), local=args.local)
 
 
 if __name__ == "__main__":
     mp.freeze_support()
-    main()
+    raise SystemExit(main())
