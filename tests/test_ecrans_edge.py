@@ -342,6 +342,17 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_cockpit_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            page.locator("#kpis", has_text="bonne(s) affaire(s)").wait_for()
+            self.assertTrue(page.locator("#cockpit-status").is_hidden())
+            self.assertEqual(page.locator("#kpis .skeleton").count(), 0)
+            page.route("**/api/radar/pepites*", lambda route: route.fulfill(status=500, body="{}"))
+            page.click("#pepites-refresh")
+            page.locator("#pepites-liste", has_text="Pépites indisponibles").wait_for()
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()
