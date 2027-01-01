@@ -31,6 +31,8 @@ from securite_vinted import FUSEAU
 PARIS = FUSEAU  # repli CET/CEST si tzdata manque (Windows)
 LOG = logging.getLogger("flux_crm")
 
+LECTURE_PAGE = 200
+LECTURE_MAX = 2000  # annonces relues au plus pour remplir une vue filtrée
 _NICHES_VALIDES = ("iphone", "ddr5", "ddr4")
 _SOURCES_VALIDES = ("vinted", "dossier")
 _FORMATS_VALIDES = {"dimm": "dimm", "sodimm": "sodimm", "tous": "any", "any": "any"}
@@ -388,8 +390,6 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         raise ValueError("plateforme doit être toutes, vinted ou leboncoin.")
     admissibles_seuls = str(q.get("admissibles", "0") or "0").strip().lower() in ("1", "true", "oui")
 
-    filtre = plateforme != "toutes" or niche_filtre != "tous" or admissibles_seuls
-    sql_limit = min(limit * 5, 500) if filtre else limit
     # Filtré en base : sinon les annonces Vinted, plus nombreuses, cachent celles de Leboncoin.
     # La base appelle est_url_leboncoin : même règle d'hôte que partout. LIKE évite d'analyser les autres URL.
     est_lbc = "(COALESCE(url, '') LIKE '%leboncoin.fr%' AND est_lbc(url))"
@@ -397,21 +397,40 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
     annonces = []
     dernier_id = 0
     with database(root) as db:
-        db.create_function("est_lbc", 1, est_url_leboncoin, deterministic=True)
         row_max = db.execute("SELECT MAX(id) FROM events").fetchone()
         dernier_id = int(row_max[0] or 0) if row_max else 0
-        rows = db.execute(
-            f"SELECT id, data, ts FROM events WHERE id > ?{sql_hote} ORDER BY id DESC LIMIT ?",
-            (depuis_id, sql_limit),
-        ).fetchall()
 
-    for ev_id, raw, ts in rows:
+    def lignes():
+        """Par pages, jusqu'à remplir la vue : une limite fixe laisserait les annonces écartées cacher les bonnes."""
+        avant = dernier_id + 1
+        for _ in range(LECTURE_MAX // LECTURE_PAGE):
+            with database(root) as db:  # fermée entre deux pages : le calcul ne bloque pas la veille
+                db.create_function("est_lbc", 1, est_url_leboncoin, deterministic=True)
+                page = db.execute(
+                    f"SELECT id, data, ts FROM events WHERE id > ? AND id < ?{sql_hote} ORDER BY id DESC LIMIT ?",
+                    (depuis_id, avant, LECTURE_PAGE),
+                ).fetchall()
+            yield from page
+            if len(page) < LECTURE_PAGE:
+                return
+            avant = page[-1][0]
+
+    calculs_restants = min(limit * 5, 500)  # classer une annonce coûte cher, la lire presque rien
+    for ev_id, raw, ts in lignes():
         try:
             data = json.loads(raw)
             if not isinstance(data, dict):
                 continue
         except (ValueError, TypeError):
             continue
+        # Écartées avant tout calcul : lire loin en arrière reste rapide.
+        if niche_filtre != "tous" and _inferer_niche(data) != niche_filtre:
+            continue
+        if admissibles_seuls and str(data.get("motif") or "").strip():
+            continue
+        if not calculs_restants:
+            break
+        calculs_restants -= 1
         fiche = normaliser_annonce(ev_id, data, ts=ts)
         if plateforme != "toutes" and (fiche["plateforme"] == LEBONCOIN) != (plateforme == LEBONCOIN):
             continue
@@ -422,12 +441,14 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
             fiche["pepite"] = bool(rent.get("pepite"))
             fiche["suspect"] = bool(rent.get("suspect"))
             fiche["verdict"] = _verdict_flux(fiche, rent)
+            if rent.get("profit") is not None:
+                # Un seul calcul par carte : celui qui décide du verdict.
+                fiche.update(marge_estimee_eur=rent["profit"], prix_max_a_payer_eur=rent["prix_max"],
+                             reparation_estimee_eur=rent["reparations"])
             if rent.get("statut") != "confirmee":
                 fiche["admissible"] = False
                 if not fiche.get("motif"):
                     fiche["motif"] = ("Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ") + "; ".join(rent.get("motifs") or [])
-        if niche_filtre != "tous" and fiche["niche"] != niche_filtre:
-            continue
         if admissibles_seuls and not fiche["admissible"]:
             continue
         annonces.append(fiche)

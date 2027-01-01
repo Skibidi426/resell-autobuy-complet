@@ -13,6 +13,9 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 11:13 (Paris) | Suites de #164 : filtres avant la limite, une seule marge par carte iPhone | fix/claude-flux-filtres | à ouvrir | EN RELECTURE | Point 3 de #168.
+- 2027-01-01 11:13 (Paris) | T-A, morceau 4 (tableau de bord de rentabilité) | feat/claude-rentabilite | #167 | TERMINÉ | Fusionnée par Grok Bot (be025be).
+- 2027-01-01 11:13 (Paris) | Annonce relue en base avant un achat réel | fix/claude-relecture-annonce | #165 | TERMINÉ | Fusionnée par Grok Bot (225f590).
 - 2027-01-01 08:47 (Paris) | T-A, morceau 4 (tableau de bord de rentabilité) | feat/claude-rentabilite | #167 | EN RELECTURE | -
 - 2027-01-01 08:47 (Paris) | CI GitHub | ci/claude-duree-windows | #166 | BLOQUÉ | GitHub ne démarre plus les jobs : paiement ou limite de dépense du compte. À régler par le propriétaire.
 - 2027-01-01 08:35 (Paris) | T-A, morceau 3 (vue unifiée Vinted / Leboncoin) | feat/claude-vue-unifiee | #164 | TERMINÉ | Fusionnée par Grok Bot (262663e). Suites : filtres combinés en base, durée du job windows.
