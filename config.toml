@@ -92,3 +92,7 @@ lbc_backoff_max_s = 3600
 lbc_pause_blocage_s = 7200
 lbc_prix_min_euros = 40
 lbc_canal_discord = "veille-chatgpt-lbc"
+
+# Calibrage autobuy Vinted (DDR5 16 Go, iPhone 11-15) : voir calibrage_autobuy.json
+# et IA/calibrage-autobuy.md. Le calibrage n'ajoute qu'un plafond de prix d'achat ;
+# il n'arme jamais l'autocop et ne change ni dry_run ni autocop.

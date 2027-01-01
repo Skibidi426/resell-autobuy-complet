@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "source_revente": "neufouoccasion.fr, releve du 1er janvier 2027 (annonces Leboncoin) : prix vendre vite, plus bas que le prix median demande.",
+  "frais_achat_euros": 8.0,
+  "prix_plancher_iphone_euros": 15.0,
+  "iphone": {
+    "marge_cible_euros": {
+      "defaut": 40.0,
+      "iPhone 11": 30.0,
+      "iPhone 11 Pro": 30.0,
+      "iPhone 11 Pro Max": 30.0
+    },
+    "revente_rapide_euros": {
+      "iPhone 11": 100.0,
+      "iPhone 11 Pro": 130.0,
+      "iPhone 11 Pro Max": 150.0,
+      "iPhone 12": 130.0,
+      "iPhone 12 mini": 120.0,
+      "iPhone 12 Pro": 185.0,
+      "iPhone 12 Pro Max": 210.0,
+      "iPhone 13": 200.0,
+      "iPhone 13 mini": 180.0,
+      "iPhone 13 Pro": 265.0,
+      "iPhone 13 Pro Max": 300.0,
+      "iPhone 14": 250.0,
+      "iPhone 14 Plus": 280.0,
+      "iPhone 14 Pro": 340.0,
+      "iPhone 14 Pro Max": 390.0,
+      "iPhone 15": 345.0,
+      "iPhone 15 Plus": 380.0,
+      "iPhone 15 Pro": 450.0,
+      "iPhone 15 Pro Max": 536.0
+    },
+    "bonus_stockage_euros": {
+      "128": 15.0,
+      "256": 35.0,
+      "512": 60.0,
+      "1024": 90.0
+    },
+    "decote_panne_supplementaire_euros": 10.0
+  },
+  "ddr5": {
+    "source_revente": "flipdeal.fr, cote occasion janvier 2027 : DDR5 16 Go mediane 190 EUR, bon prix sous 155 EUR ; DDR5 32 Go mediane 386 EUR.",
+    "16": {
+      "revente_prudente_euros": 150.0,
+      "frais_achat_euros": 8.0,
+      "marge_cible_euros": 40.0,
+      "prix_max_article_euros": 50.0,
+      "prix_plancher_euros": 10.0
+    },
+    "32": {
+      "revente_prudente_euros": 290.0,
+      "frais_achat_euros": 8.0,
+      "marge_cible_euros": 40.0,
+      "prix_max_article_euros": 50.0,
+      "prix_plancher_euros": 10.0
+    }
+  }
+}
