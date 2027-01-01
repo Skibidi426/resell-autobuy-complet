@@ -1,3 +1,22 @@
+## TÂCHE PRIORITAIRE (01/01, 01:26)
+
+Périmètre :
+- Worktree séparé, branche `feat/veille-lbc-watchdog` depuis master à jour.
+- Nouveau module `veille_watchdog.py` : fait tourner l'import ChatGPT (dossier `inbox_chatgpt_lbc/` et passerelle Discord) dans un processus indépendant du CRM et du bot. Lancer ou relancer l'app (`Lancer-Resell.bat`, le CRM) ne doit jamais l'arrêter.
+- Verrou d'instance unique : jamais deux veilles en parallèle.
+- Heartbeat écrit régulièrement. En cas de blocage ou de plantage : redémarrage automatique avec backoff, et alerte Discord au propriétaire seulement (`891710592568676402`), au maximum une par incident.
+- État exposé dans `GET /api/leboncoin/statut` : `veille_active`, `dernier_heartbeat`, `redemarrages`.
+- Démarrage intégré au lanceur sans casser l'existant.
+
+Critères de validation :
+- Tests pytest : verrou unique, redémarrage après un crash simulé, alerte envoyée une seule fois, survie au relancement du CRM, statut exposé. Les suites existantes (`test_chatgpt_lbc`, `test_import_lbc`, `test_routes_leboncoin`, `test_passerelle_chatgpt_lbc`, `test_securite_api_crm`) restent vertes.
+- CI GitHub en panne : coller en commentaire de la PR la sortie complète de pytest lancé en local.
+- Interdits : modifier `config.toml`, toucher à `sources/`, commiter un secret, pousser directement sur master, tout achat Leboncoin automatique.
+- Tant que la migration n'est pas finie, ne pas toucher aux processus du bot ou du CRM en cours.
+- Ouvrir la PR vers master et tenir `IA/JOURNAL.md` à jour. Grok Bot relit puis fusionne.
+
+---
+
 # IA/codex.md — Consignes pour Codex
 
 Lis et surveille **très attentivement** `IA/INSTRUCTIONS.md`, ce fichier et `IA/JOURNAL.md`, au début de chaque session et après chaque tâche (voir section 1 de `IA/INSTRUCTIONS.md`).
