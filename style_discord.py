@@ -102,6 +102,8 @@ def badge_vendeur(note=None, avis=None):
         avis_n = int(avis) if avis not in (None, "") else None
     except (TypeError, ValueError):
         avis_n = None
+    if avis_n == 0 and not note_f:
+        return "⭐ Vendeur sans avis"
     if note_f is None and avis_n is None:
         return "⭐ Vendeur"
     if note_f is None:

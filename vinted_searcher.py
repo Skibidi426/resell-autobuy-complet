@@ -858,6 +858,61 @@ def _url_photo(brut):
     return texte
 
 
+def _cle_photo(url):
+    """Même photo, quelle que soit sa taille ou sa signature."""
+    m = re.search(r"/t/([^/?]+)/", str(url))
+    return m.group(1) if m else str(url)
+
+
+def completer_photos(page_html, photos):
+    """Ajoute les photos que la galerie ne montre pas, lues dans les données de la page.
+
+    Une liste n'est retenue que si elle contient déjà une photo de la galerie :
+    celles des annonces similaires sont donc ignorées. Aucun clic, aucune requête."""
+    connues = {_cle_photo(u): u for u in photos}
+    if not connues:
+        return photos
+    page = page_html or ""
+    for m in re.finditer(r'photos(\\*)"\s*:\s*(?=\[)', page):
+        brut = page[m.end() : m.end() + 60000]
+        if m.group(1):
+            brut = brut.replace('\\"', '"').replace("\\\\", "\\")
+        try:
+            liste, _ = json.JSONDecoder().raw_decode(brut)
+        except ValueError:
+            continue
+        trouvees = {}
+        for p in liste:
+            url = _url_photo(p.get("url") or p.get("full_size_url")) if isinstance(p, dict) else ""
+            if url:
+                trouvees.setdefault(_cle_photo(url), url)
+        if connues.keys() & trouvees.keys():
+            ajouts = [u for cle, u in trouvees.items() if cle not in connues]
+            return (list(photos) + ajouts)[:MAX_PHOTOS_FICHE]
+    return photos
+
+
+ETATS_VINTED = (
+    r"Neuf avec étiquette|Neuf sans étiquette|Très bon état|Bon état|Satisfaisant"
+    r"|(?:Pas|Non) (?:entièrement|totalement|complètement) fonctionnel"
+)
+RE_ETAT_MARQUE = re.compile(
+    r'<[^>]*(?:itemprop="status"|data-testid="[^"]*(?:status|condition)[^"]*")[^>]*>.{0,600}?'
+    r">\s*(" + ETATS_VINTED + r")\s*<", re.S)
+RE_ETAT = re.compile(r">\s*(" + ETATS_VINTED + r")\s*<")
+
+
+def extraire_etat_html(page_html):
+    """État choisi par le vendeur dans Vinted, ou "" en cas de doute."""
+    page = page_html or ""
+    m = RE_ETAT_MARQUE.search(page)
+    if m:
+        return m.group(1)
+    # Sans repère, un seul état sur toute la page : sinon il peut venir d'une annonce similaire.
+    etats = set(RE_ETAT.findall(page))
+    return etats.pop() if len(etats) == 1 else ""
+
+
 def extraire_photos_html(page_html):
     """URLs photo http(s) d'une page catalogue ou fiche Vinted."""
     page = page_html or ""
@@ -1069,6 +1124,8 @@ def fiche_vers_json(url, fiche):
         payload["avis_vendeur"] = fiche.get("avis_vendeur")
     if fiche.get("note_vendeur") not in (None, ""):
         payload["note_vendeur"] = fiche.get("note_vendeur")
+    if fiche.get("etat_vinted"):
+        payload["etat_vinted"] = str(fiche["etat_vinted"])[:40]
     photos = []
     for cle in ("photo", "photos", "photo_urls"):
         val = fiche.get(cle)
@@ -1394,6 +1451,13 @@ def lire_fiche_page(page, url):
         if photos:
             fiche["photos"] = photos
             fiche["photo_urls"] = photos
+    if isinstance(fiche, dict):
+        photos = completer_photos(html_page, list(fiche.get("photos") or []))
+        if photos:
+            fiche["photos"] = fiche["photo_urls"] = photos
+        etat = extraire_etat_html(html_page)
+        if etat:
+            fiche["etat_vinted"] = etat
     return fiche
 
 

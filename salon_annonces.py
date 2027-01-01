@@ -62,6 +62,9 @@ def carte(x, rent=None):
     e.add_field(name="Marge nette", value=avis_claude._euros(float(marge)) if marge is not None else "inconnue",
                 inline=True)
     e.add_field(name="Verdict", value=verdict, inline=True)
+    etat = _texte_ia(x.get("etat_vinted"), 40)
+    if etat:
+        e.add_field(name="État Vinted", value=etat, inline=True)
     if _photo(x):
         e.set_image(url=_photo(x))
     return e
