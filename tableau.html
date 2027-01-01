@@ -47,6 +47,7 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 20v-5h-5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-percent" viewBox="0 0 24 24"><path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></symbol>
   <symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol>
   <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 9h6v6H9z"/><path d="M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9Zm6 0V6.5A2.5 2.5 0 1 1 17.5 9H15Zm0 6v2.5a2.5 2.5 0 1 0 2.5-2.5H15Zm-6 0v2.5A2.5 2.5 0 1 1 6.5 15H9Z"/></symbol>
 </svg>
@@ -65,6 +66,7 @@
     <button type="button" class="nav" data-view="bilan" data-key="3"><svg class="ico"><use href="#i-moon"/></svg><span>Bilan nocturne</span></button>
     <p class="nav-label">Commerce</p>
     <button type="button" class="nav" data-view="stock" data-key="4"><svg class="ico"><use href="#i-box"/></svg><span>Stock &amp; P&amp;L</span><em class="nav-count" id="nav-stock"></em></button>
+    <button type="button" class="nav" data-view="marges"><svg class="ico"><use href="#i-percent"/></svg><span>Rentabilité</span></button>
     <button type="button" class="nav" data-view="revente" data-tab="revente" data-key="5"><svg class="ico"><use href="#i-studio"/></svg><span>Studio Revente</span></button>
     <button type="button" class="nav" data-view="argus" data-key="6"><svg class="ico"><use href="#i-argus"/></svg><span>Argus &amp; réparation</span></button>
     <button type="button" class="nav" data-view="reparation"><svg class="ico"><use href="#i-wrench"/></svg><span>Réparation</span><em class="nav-count" id="nav-reparation"></em></button>
@@ -335,6 +337,28 @@
     <div class="table-wrap"><table class="table" id="rh-table"><thead><tr><th>Vente</th><th>Travail</th><th>Minutes</th><th class="num">Profit</th><th class="num">€/h</th><th class="num">€/h après URSSAF</th></tr></thead><tbody></tbody></table></div>
   </div>
   <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Tous les articles</h2></div></div><div class="table-wrap"><table class="table" id="stock"><thead><tr><th>Titre</th><th>Niche</th><th class="num">Achat</th><th class="num">Coût total</th><th>Statut</th><th class="num">Marge</th><th></th></tr></thead><tbody></tbody></table></div></div>
+</section>
+
+<!-- ============ RENTABILITÉ ============ -->
+<section class="view" id="view-marges" data-title="Rentabilité" hidden>
+  <div class="toolbar">
+    <div class="segmented" id="mg-periode" role="group" aria-label="Période">
+      <button type="button" data-periode="mois" class="on" aria-pressed="true">Mois</button><button type="button" data-periode="trimestre" aria-pressed="false">Trimestre</button><button type="button" data-periode="annee" aria-pressed="false">Année</button><button type="button" data-periode="tout" aria-pressed="false">Tout</button>
+    </div>
+    <label class="field inline"><span>Niche</span><select id="mg-niche"><option value="tous">Toutes</option><option value="iphone">iPhone</option><option value="ddr5">DDR5</option><option value="ddr4">DDR4</option></select></label>
+    <span class="muted" id="mg-mention"></span>
+  </div>
+  <div class="kpis" id="mg-kpis"></div>
+  <div class="grid-2">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Où part l'argent des ventes</h2></div></div><div id="mg-partage"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Coût des réparations</h2><span class="muted" id="mg-rep-sub"></span></div><button type="button" class="btn ghost sm" data-go="reparation">Ouvrir l'atelier</button></div><div id="mg-rep"></div></div>
+  </div>
+  <div class="grid-2">
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Bénéfice net par mois</h2><span class="muted">12 derniers mois</span></div></div><div id="mg-mois"></div></div>
+    <div class="card"><div class="card-head"><div class="card-title"><h2>Encore en stock</h2><span class="muted" id="mg-stock-sub"></span></div><button type="button" class="btn ghost sm" data-go="stock">Ouvrir le stock</button></div><div id="mg-stock"></div></div>
+  </div>
+  <div class="card flush" id="mg-niches-carte" hidden><div class="card-head pad"><div class="card-title"><h2>Par niche</h2></div></div><div class="table-wrap"><table class="table" id="mg-niches"><thead><tr><th>Niche</th><th class="num">Net</th><th class="num">Marge</th><th class="num">Ventes</th><th class="num">Encaissé</th><th class="num">Réparations</th><th class="num">ROI</th><th class="num">Délai</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Détail des ventes</h2><span class="muted" id="mg-ventes-sub"></span></div></div><div class="table-wrap"><table class="table" id="mg-ventes"><thead><tr><th>Article</th><th class="num">Net</th><th class="num">Marge</th><th class="num">Vente</th><th class="num">Achat et frais</th><th class="num">Réparation</th><th class="num">URSSAF</th><th class="num">ROI</th><th class="num">Délai</th><th class="num" title="Prix de vente réel moins prix estimé à l'achat">Écart au prévu</th><th>Vendu le</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
 <!-- ============ STUDIO ============ -->

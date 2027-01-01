@@ -193,7 +193,7 @@ document.addEventListener('click', e => {
 });
 
 const LOADERS = {
-  cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, revente: loadRevente,
+  cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
   alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos
 };
@@ -1058,6 +1058,93 @@ $('colis-form').onsubmit = async e => {
     if (S.view === 'stock') loadView(true);
   } catch (err) { out.textContent = err.message; out.className = 'bad'; }
 };
+
+/* =====================================================================
+   Rentabilité (/api/rentabilite/tableau) : ce que chaque vente a vraiment rapporté
+   ===================================================================== */
+const MG = { periode: 'mois' };
+const joursTxt = v => v === null || v === undefined ? '—' : nf.format(v) + ' j';
+const MG_PERIODES = { mois: 'ce mois-ci', trimestre: 'ce trimestre', annee: 'cette année', tout: 'au total' };
+const mgQuery = () => 'periode=' + MG.periode + '&niche=' + $('mg-niche').value;
+async function loadMarges() {
+  const q = mgQuery(), r = await api('api/rentabilite/tableau?' + q);
+  if (q === mgQuery()) renderMarges(r);  // filtre changé pendant l'attente : loadView relit
+}
+async function ouvrirDealParId(id) {
+  try {
+    const deal = (await api('api/crm/inventaire')).find(d => d.id === id);
+    if (deal) ouvrirDeal(deal); else toast('Article introuvable, recharge la page');
+  } catch (err) { toast(err.message); }
+}
+const lienDeal = x => h('button', { type: 'button', class: 'lien-deal', title: x.titre, text: x.titre, on: { click: () => ouvrirDealParId(x.id) } });
+function renderMarges(r) {
+  const t = r.total, rep = r.reparations, st = r.stock, quand = MG_PERIODES[MG.periode];
+  const vide = 'Aucune vente ' + quand + '. Passe un article en « Vendu » avec son prix réel pour le voir ici.';
+  $('mg-mention').textContent = r.mention;
+  $('mg-kpis').replaceChildren(
+    tile('Bénéfice net', t.nb ? signe(t.net_cts) : '—', t.nb ? 'en moyenne ' + signe(t.net_moyen_cts) + ' par vente' : 'aucune vente ' + quand, { cls: tone(t.net_cts) }),
+    tile('Encaissé', euro(t.vente_cts), num(t.nb) + (t.nb > 1 ? ' ventes' : ' vente') + (t.nb_pertes ? ' · ' + num(t.nb_pertes) + ' à perte' : '')),
+    tile('Marge nette', pct(t.marge_pct), 'part du prix de vente gardée', { cls: tone(t.net_cts) }),
+    tile('Retour sur mise', pct(t.roi_pct), 'bénéfice / argent dépensé', { cls: tone(t.net_cts) }),
+    tile('Réparations', euro(rep.total_cts), rep.nb ? num(rep.nb) + (rep.nb > 1 ? ' articles' : ' article') + ' · ' + euro(rep.moyenne_cts) + ' en moyenne' : 'aucune réparation vendue'),
+    tile('Délai de vente', joursTxt(t.jours_moyens), 'de l\'entrée en stock à la vente'));
+
+  // Répartition : le net n'a pas de segment quand il est négatif, la perte est écrite en toutes lettres.
+  const parts = [['Achat', t.achat_cts, 'var(--series-1)'], ['Frais Vinted', t.frais_cts, 'color-mix(in srgb, var(--series-1) 55%, var(--surface-3))'],
+    ['Réparation', t.reparation_cts, 'var(--warn)'], ['URSSAF', t.cotisations_cts, 'color-mix(in srgb, var(--muted) 60%, var(--surface-3))'],
+    [t.net_cts < 0 ? 'Perte' : 'Bénéfice net', t.net_cts, 'var(--series-2)']];
+  $('mg-partage').replaceChildren(...(t.nb ? [
+    C.stack(parts.map(([label, value, color]) => ({ label, value, color, tip: [{ label: 'Montant', value: euro(value) }] }))),
+    h('div', { class: 'dl' }, parts.map(([label, value, color]) => h('div', {},
+      h('span', {}, h('i', { class: 'dot', style: { background: value > 0 ? color : 'transparent', boxShadow: 'none' } }), label),
+      h('b', { class: value < 0 ? 'neg' : '', text: euro(value) + (t.vente_cts ? ' · ' + pct(Math.round(1000 * value / t.vente_cts) / 10) : '') }))))
+  ] : [empty(vide)]));
+
+  $('mg-rep-sub').textContent = rep.part_pct === null ? '' : pct(rep.part_pct) + ' du prix de vente des articles réparés';
+  $('mg-rep').replaceChildren(rep.par_type.length
+    ? dl(rep.par_type.map(x => [x.libelle + (x.nb ? ' × ' + num(x.nb) : ''), euro(x.cout_cts)]))
+    : empty('Aucune réparation sur les articles vendus ' + quand + '.'));
+
+  const mois = r.par_mois.filter((m, i, l) => l.slice(0, i + 1).some(x => x.nb));
+  S.redraw.marges_mois = () => C.diverging($('mg-mois'), mois.map(m => ({
+    label: new Date(m.mois + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }), value: m.net_cts, display: m.nb ? signe(m.net_cts) : '—',
+    tip: [{ label: 'Bénéfice net', value: signe(m.net_cts) }, { label: 'Encaissé', value: euro(m.vente_cts) }, { label: 'Ventes', value: num(m.nb) }]
+  })), { empty: 'Aucune vente sur les 12 derniers mois.', label: 'Bénéfice net par mois' });
+  if (S.view === 'marges') S.redraw.marges_mois();
+
+  $('mg-stock-sub').textContent = st.nb ? num(st.nb) + (st.nb > 1 ? ' articles' : ' article') : '';
+  $('mg-stock').replaceChildren(st.nb || st.nb_a_suivre ? dl([['Argent immobilisé', euro(st.cout_cts)],
+    ['Bénéfice attendu au prix estimé', h('b', { class: tone(st.marge_attendue_cts), text: signe(st.marge_attendue_cts) })],
+    st.sans_estimation && ['Sans prix de revente estimé', num(st.sans_estimation)]]) : empty('Le stock est vide.'));
+  if (st.nb_a_suivre) $('mg-stock').append(h('h3', { class: 'section-title', text: 'À corriger · ' + num(st.nb_a_suivre) }),
+    h('ul', { class: 'mg-suivre' }, st.a_suivre.map(x => h('li', {}, lienDeal(x),
+      h('span', { class: x.marge_cts === null ? 'muted' : 'neg', text: x.motif + (x.marge_cts === null ? '' : ' · ' + signe(x.marge_cts)) })))));
+
+  $('mg-niches-carte').hidden = r.par_niche.length < 2;
+  $('mg-niches').querySelector('tbody').replaceChildren(...r.par_niche.map(n => h('tr', {},
+    h('td', {}, badge((n.niche || '?').toUpperCase(), n.niche === 'iphone' ? 'info' : 'accent')),
+    h('td', { class: 'num' }, h('b', { class: tone(n.net_cts), text: signe(n.net_cts) })),
+    h('td', { class: 'num dim', text: pct(n.marge_pct) }),
+    ...[num(n.nb), euro(n.vente_cts), euro(n.reparation_cts)].map(v => h('td', { class: 'num', text: v })),
+    ...[pct(n.roi_pct), joursTxt(n.jours_moyens)].map(v => h('td', { class: 'num dim', text: v })))));
+
+  const tb = $('mg-ventes').querySelector('tbody');
+  $('mg-ventes-sub').textContent = r.ventes.length ? 'clique un article pour le corriger' : '';
+  if (!r.ventes.length) return emptyRow(tb, 11, vide);
+  tb.replaceChildren(...r.ventes.map(v => h('tr', {},
+    h('td', { class: 'title' }, lienDeal(v)),
+    h('td', { class: 'num' }, h('b', { class: tone(v.net_cts), text: signe(v.net_cts) })),
+    h('td', { class: 'num dim', text: pct(v.marge_pct) }),
+    ...[v.vente_cts, v.achat_cts + v.frais_cts, v.reparation_cts, v.cotisations_cts].map(x => h('td', { class: 'num', text: euro(x) })),
+    ...[pct(v.roi_pct), joursTxt(v.jours), v.ecart_prevu_cts === null ? '—' : signe(v.ecart_prevu_cts)].map(x => h('td', { class: 'num dim', text: x })),
+    h('td', {}, v.vendu_at ? new Date(v.vendu_at * 1000).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : '—', v.plateforme ? h('small', { class: 'muted', text: ' · ' + v.plateforme }) : ''))));
+}
+document.querySelectorAll('#mg-periode button').forEach(b => b.onclick = () => {
+  MG.periode = b.dataset.periode;
+  document.querySelectorAll('#mg-periode button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+  loadView(true);
+});
+$('mg-niche').onchange = () => loadView(true);
 
 let DEAL_EDITE = null;
 const CTS_FIELDS = ['prix_achat_cts', 'frais_vinted_cts', 'cout_reparation_cts', 'prix_revente_estime_cts', 'prix_revente_reel_cts'];
@@ -3942,7 +4029,7 @@ async function chargerCi() {
 /* =====================================================================
    Boucles
    ===================================================================== */
-const REDRAW_VUE = { activity: 'cockpit', marges: 'stock', croissance: 'croissance', checkouts: 'checkouts' };
+const REDRAW_VUE = { activity: 'cockpit', marges: 'stock', marges_mois: 'marges', croissance: 'croissance', checkouts: 'checkouts' };
 function redrawAll() { if (S.stopped) return; for (const k in S.redraw) { try { if (S.view === REDRAW_VUE[k]) S.redraw[k](); } catch (e) { /* ignore */ } } }
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawAll, 150); });
