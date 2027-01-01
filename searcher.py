@@ -224,6 +224,7 @@ def _config():
     c.setdefault("vision_antipiege", True)
     c.setdefault("max_tentatives_autocop_jour", 6)
     c.setdefault("leboncoin_actif", False)
+    c.setdefault("lbc_scraper_actif", False)
     mots = c.get("mots_exclus") or []
     requetes = c.get("requetes_vinted") or []
     bloques = c.get("vendeurs_bloques") or []
@@ -282,6 +283,7 @@ def _config():
         or type(c.get("vision_antipiege", True)) is not bool
         or not 0 <= int(c.get("max_tentatives_autocop_jour", 6)) <= 30
         or type(c["leboncoin_actif"]) is not bool
+        or type(c["lbc_scraper_actif"]) is not bool
     ):
         raise ValueError("Configuration invalide")
     c["avis_vendeur_min"] = avis_min
@@ -314,6 +316,12 @@ def _config():
         raise ValueError("Configuration invalide")
     if "ia_active" in c and type(c["ia_active"]) is not bool:
         raise ValueError("Configuration invalide")
+    if any(k.startswith("lbc_") for k in c):
+        try:
+            from scraper_leboncoin import reglages_scraper
+            c.update(reglages_scraper(c))
+        except (TypeError, ValueError):
+            raise ValueError("Configuration invalide")
     try:
         from fiscalite_resell import valider_taux_urssaf
 
@@ -798,7 +806,7 @@ def ingest(root, d, cfg, start=None):
         pass
     # Les règles viennent de recalculer decision_regle : on reverrouille.
     verrouiller_leboncoin(x)
-    if isinstance(d, dict) and d.get("source_collecte") in ("codex_inbox_lbc", "chatgpt_lbc"):
+    if isinstance(d, dict) and d.get("source_collecte") in ("codex_inbox_lbc", "chatgpt_lbc", "lbc_scraper_direct"):
         # Conserver la provenance et les mises à jour silencieuses des imports Leboncoin.
         for cle in ("source_collecte", "id_leboncoin", "import_sans_alerte", "maj_silencieuse", "maj_alerte",
                     "estimation_collecteur"):

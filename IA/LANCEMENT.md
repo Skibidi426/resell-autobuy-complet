@@ -62,3 +62,9 @@ Le superviseur fonctionne en **mode relève** : il ne remplace pas une session d
 - Quand l'IA est arrêtée, le worker la relance avec le prompt de relance (« Relis TRES attentivement IA/INSTRUCTIONS.md, IA/<ia>.md et IA/JOURNAL.md ... ») sur sa branche en cours, lue dans `IA/JOURNAL.md` (section de l'IA, ligne la plus récente dont la branche existe ; les journaux des worktrees locaux sont aussi consultés). Si le worktree du superviseur contient des modifications non committées, il ne change pas de branche.
 - Inchangés : pause de 20 min sur limite d'usage, arrêt quand `IA/JOURNAL.md` contient `TOUT FINI`, verrou d'instance unique et logs dans `IA\logs\`.
 - Les modes sans confirmation (`bypassPermissions` pour Claude, pas de sandbox pour Codex) sont le choix de l'utilisateur ; les règles communes restent obligatoires (aucun secret, `config.toml` et `sources/` intouchés, aucun achat).
+
+## Scraper Leboncoin direct (6 modèles iPhone 13 / 14)
+Guide complet : `IA/SCRAPER-LEBONCOIN.md`.
+- Connexion manuelle (1 fois, profil dédié `Edge-Leboncoin`) : `python scraper_leboncoin.py --connexion` (ou `POST /api/leboncoin/connexion`).
+- Activation : passer `lbc_scraper_actif = true` dans le `config.toml` local (supervisé automatiquement par `veille_watchdog.py`, heartbeat visible dans `GET /api/leboncoin/statut`).
+- Arrêt : remettre `lbc_scraper_actif = false` ou créer `lbc_scraper.stop` dans le dossier de données.
