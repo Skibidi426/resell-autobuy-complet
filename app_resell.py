@@ -12,6 +12,7 @@ import sys
 import time
 import tempfile
 import urllib.request
+from journal_arret import noter_arret
 
 URL = "http://127.0.0.1:47832"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -169,8 +170,10 @@ def arreter(root, process):
                 "Origin": URL, "Content-Type": "application/json"})
             with HTTP.open(request, timeout=3) as response:
                 if not json.load(response).get("stop"):
+                    noter_arret(root, "fermeture de l'application, route /stop sans effet")
                     (root / "STOP").touch()
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            noter_arret(root, f"fermeture de l'application, CRM injoignable ({type(exc).__name__})")
             (root / "STOP").touch()
     try:
         process.wait(timeout=45)

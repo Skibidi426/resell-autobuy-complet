@@ -13,6 +13,7 @@ import sys
 import time
 import tomllib
 import urllib.request
+from journal_arret import noter_arret
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE / "simulation"
@@ -283,6 +284,7 @@ def servir(cfg, url, local):
             while tableau.is_alive() and not STOP.exists():
                 tableau.join(1)
         finally:
+            noter_arret(ROOT, "service V1 terminé")
             STOP.touch()
             if lbc is not None:
                 lbc.join(12)
@@ -334,6 +336,7 @@ def lancer_reel():
         if not permitted(config()) or not config().get("autocop"):
             raise RuntimeError("Réglages modifiés")
         if STATE.exists():
+            noter_arret(ROOT, "service V1, passage en mode réel")
             STOP.touch()
             for _ in range(120):
                 if not STATE.exists():
@@ -662,6 +665,7 @@ def main():
     url = f"http://127.0.0.1:{cfg['port']}"
     if REEL.exists():
         if action in ("stop", "restart"):
+            noter_arret(HISTORIQUE, f"mode réel, commande {action}")
             (HISTORIQUE / "STOP").touch()
             for _ in range(100):
                 if not REEL.exists():
@@ -694,6 +698,7 @@ def main():
         if not STATE.exists() and etat(url):
             print("Instance externe détectée : arrêt refusé.")
             return 1
+        noter_arret(ROOT, f"service V1, commande {action}")
         STOP.touch()
         for _ in range(60):
             if not STATE.exists() and not etat(url):

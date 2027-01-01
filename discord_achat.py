@@ -5,6 +5,7 @@ from acces_discord import connexion
 import json
 import logging
 import multiprocessing as mp
+import sqlite3
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from playwright.async_api import async_playwright
 import reglages
 from achat import Achat, permitted, reprendre_simulations, simulation_active
 from assistant_ram import serve
+from journal_arret import cause, noter_arret
 from plateformes import est_url_vinted
 from searcher import JOURNAL, ROOT, config, database, fresh, plafond_livre_centimes
 from salon_reglages import brancher_alertes
@@ -26,6 +28,7 @@ from securite_discord import (
 )
 
 LOG = logging.getLogger("achat")
+DELAI_BASE_VERROUILLEE = 1.0
 
 
 class Ping(discord.ui.View):
@@ -359,11 +362,15 @@ async def notify(channel, engine, x):
     )
     if view is not None:
         view.message_id = msg.id
-    _memoriser_prix_signale(engine.root, x)
-    if a_verifier:
-        from moteur_rentabilite import marquer_notifiee
+    try:
+        _memoriser_prix_signale(engine.root, x)
+        if a_verifier:
+            from moteur_rentabilite import marquer_notifiee
 
-        marquer_notifiee(engine.root, x)
+            marquer_notifiee(engine.root, x)
+    except sqlite3.OperationalError as exc:
+        # L'alerte est partie : surtout ne pas la renvoyer au prochain tour.
+        LOG.warning("Alerte %s non mémorisée (%s)", x["id"], exc)
     try:
         import salon_annonces
 
@@ -430,6 +437,18 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
     engine.client_discord = client  # pour la copie au salon des annonces
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
+    while not (engine.root / "STOP").exists():
+        try:
+            await _veiller(client, engine, start, channel, autobuy_queue, seen)
+        except sqlite3.OperationalError as exc:
+            # Base verrouillée sur un PC chargé : on réessaie, la veille ne s'arrête jamais.
+            # `seen` est gardé : une annonce déjà traitée n'est ni réalertée ni rachetée.
+            LOG.warning("Base indisponible, nouvel essai (%s)", exc)
+            await asyncio.sleep(DELAI_BASE_VERROUILLEE)
+
+
+async def _veiller(client, engine, start, channel, autobuy_queue, seen):
+    """Boucle de veille, jusqu'à STOP ou une base verrouillée."""
     derniere_batterie = 0.0
     dernier_relire = 0.0
     dernier_ipc = 0.0
@@ -495,6 +514,9 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
                     # MP refusé ou Discord indisponible : l'alerte est perdue,
                     # la surveillance continue.
                     LOG.warning("Alerte %s non envoyée (%s)", x["id"], type(exc).__name__)
+                except sqlite3.OperationalError:
+                    seen.discard(x["id"])  # rien n'est encore envoyé : à refaire au prochain tour
+                    raise
                 # AUTOCOP : achat 100 % automatique si une règle armée correspond.
                 if engine.autocop_actif():
                     if x.get("auto_eligible"):
@@ -741,6 +763,7 @@ async def main(*, dossier_reel=None, avant_tableau=None):
         )
         dashboard.start()
         tasks = []
+        motif_arret = "fin du bot"
         try:
             if not await asyncio.to_thread(attendre_tableau, dashboard, ready):
                 raise SystemExit(
@@ -922,9 +945,17 @@ async def main(*, dossier_reel=None, avant_tableau=None):
                 for t in tasks:
                     if t.done():
                         t.result()
+                        if (root / "STOP").exists():
+                            break
+                        motif_arret = "connexion Discord ou veille terminée"
                         return
                 await asyncio.sleep(0.1)
+            motif_arret = "fichier STOP trouvé" if (root / "STOP").exists() else "tableau CRM fermé"
+        except BaseException as exc:
+            motif_arret = cause(exc)
+            raise
         finally:
+            noter_arret(root, f"bot Discord, {motif_arret}")
             if ready.is_set():
                 (root / "STOP").touch()
             for tache_sync in (
