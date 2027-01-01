@@ -328,6 +328,9 @@ def doute_fiche_technique_ddr5(item, cfg=None):
         return False
     if item.get("motif") or item.get("confirmation_manuelle_vendeur") or item.get("paiement_hors_vinted"):
         return False
+    # Un blocage vendeur (score suspect, scoring indisponible) n'est jamais levé.
+    if str(item.get("motif_vendeur") or "").strip() or str(item.get("niveau_vendeur") or "").strip().lower() == "suspect":
+        return False
     if item.get("blocage_autocop") and not item.get("doute_description"):
         return False
     if not evaluer_ddr5(item, cfg)["ok"]:

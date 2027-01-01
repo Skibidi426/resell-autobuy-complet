@@ -166,3 +166,10 @@ def test_icloud_refuse():
 def test_prix_plancher_iphone():
     item = _iphone(14.99, "iPhone 13", "écran cassé")
     assert C.evaluer_iphone(item, cfg())["ok"] is False
+
+
+def test_doute_non_leve_si_vendeur_bloque():
+    item = _ddr5(20, doute_description=True, blocage_autocop=True, motif_vendeur="Vendeur suspect")
+    assert C.doute_fiche_technique_ddr5(item, cfg()) is False
+    item2 = _ddr5(20, doute_description=True, blocage_autocop=True, niveau_vendeur="suspect")
+    assert C.doute_fiche_technique_ddr5(item2, cfg()) is False
