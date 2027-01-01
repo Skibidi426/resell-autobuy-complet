@@ -115,7 +115,7 @@ def test_avis_jamais_dans_un_salon_devenu_public(tmp_path):
     assert len(salon.envois) == 1 and "reference" not in mp.envois[0]
 
 
-def _poster(monkeypatch, root, salon):
+def _poster(monkeypatch, root, salon, connect=None):
     import discord
 
     import acces_discord
@@ -124,7 +124,7 @@ def _poster(monkeypatch, root, salon):
         guilds = []
 
         def __init__(self, **k):
-            pass
+            self.pret = asyncio.Event()
 
         async def __aenter__(self):
             return self
@@ -133,10 +133,14 @@ def _poster(monkeypatch, root, salon):
             return False
 
         async def connect(self, **k):
+            if connect is not None:
+                await connect()
             self.guilds = [salon.guild]
+            self.pret.set()
+            await asyncio.Event().wait()  # la vraie passerelle reste ouverte
 
         async def wait_until_ready(self):
-            await asyncio.sleep(0)
+            await self.pret.wait()
 
     async def rien(client):
         pass
@@ -144,8 +148,13 @@ def _poster(monkeypatch, root, salon):
     monkeypatch.setattr(discord, "Client", Client)
     monkeypatch.setattr(acces_discord, "connexion", rien)
     d = dict(title="iPhone 13", url="https://www.leboncoin.fr/ad/telephones/2912345678")
-    return asyncio.run(scraper_leboncoin._poster_embeds_salon_async(
-        [d], {"proprietaire_id": OWNER, "_root": str(root)}))
+
+    async def envoi():
+        n = await asyncio.wait_for(scraper_leboncoin._poster_embeds_salon_async(
+            [d], {"proprietaire_id": OWNER, "_root": str(root)}), 5)
+        assert len(asyncio.all_tasks()) == 1  # aucune tâche laissée derrière
+        return n
+    return asyncio.run(envoi())
 
 
 def test_leboncoin_publie_seulement_dans_un_salon_prive(tmp_path, monkeypatch):
@@ -154,3 +163,31 @@ def test_leboncoin_publie_seulement_dans_un_salon_prive(tmp_path, monkeypatch):
     prive = Salon(nom="veille-chatgpt-lbc")
     assert _poster(monkeypatch, tmp_path, prive) == 1
     assert prive.envois[0]["allowed_mentions"].everyone is False
+
+
+def test_leboncoin_passerelle_en_panne_ne_bloque_pas(tmp_path, monkeypatch, caplog):
+    async def refusee():
+        raise OSError("réseau coupé")
+
+    async def muette():
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(scraper_leboncoin, "DELAI_PASSERELLE_S", 0.05)
+    for connect in (refusee, muette):
+        caplog.clear()
+        salon = Salon(nom="veille-chatgpt-lbc")
+        assert _poster(monkeypatch, tmp_path, salon, connect) == 0 and not salon.envois
+        assert "Passerelle Discord indisponible" in caplog.text
+
+
+def test_leboncoin_envoi_en_panne_ferme_la_passerelle(tmp_path, monkeypatch):
+    async def envoi():
+        try:
+            await scraper_leboncoin._poster_embeds_salon_async([dict(title="iPhone 13")], {"proprietaire_id": OWNER})
+        except OSError:
+            return len(asyncio.all_tasks())
+
+    salon = Salon(nom="veille-chatgpt-lbc")
+    _poster(monkeypatch, tmp_path, salon)  # installe le faux client
+    salon.panne = True
+    assert asyncio.run(envoi()) == 1

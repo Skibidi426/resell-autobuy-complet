@@ -892,6 +892,9 @@ def notifier_blocage_mp(root: Path, cfg: dict, motif: str, reprise_ts: float, *,
     return True
 
 
+DELAI_PASSERELLE_S = 10  # l'envoi complet est coupé à 20 s par poster_annonces_discord
+
+
 async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int:
     import discord
     from acces_discord import connexion
@@ -908,47 +911,56 @@ async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int
         await connexion(client)
         # Sans la passerelle, la liste des serveurs reste vide et rien ne part.
         passerelle = asyncio.create_task(client.connect(reconnect=False))
-        await client.wait_until_ready()
-        salon = None
-        for guild in client.guilds:
-            if owner_id and getattr(guild, "owner_id", None) not in (None, owner_id):
-                continue
-            for nom in noms:
-                for ch in getattr(guild, "text_channels", []):
-                    if str(getattr(ch, "name", "")).lower() == nom and prive(ch, owner_id):
-                        salon = ch
+        pret = asyncio.create_task(client.wait_until_ready())
+        try:
+            # Une passerelle refusée ne rend jamais le client « prêt » : on s'arrête dès qu'elle tombe.
+            await asyncio.wait({passerelle, pret}, timeout=DELAI_PASSERELLE_S, return_when=asyncio.FIRST_COMPLETED)
+            if not pret.done():
+                LOG.warning("Passerelle Discord indisponible : annonces Leboncoin non publiées dans le salon")
+                return 0
+            salon = None
+            for guild in client.guilds:
+                if owner_id and getattr(guild, "owner_id", None) not in (None, owner_id):
+                    continue
+                for nom in noms:
+                    for ch in getattr(guild, "text_channels", []):
+                        if str(getattr(ch, "name", "")).lower() == nom and prive(ch, owner_id):
+                            salon = ch
+                            break
+                    if salon is not None:
                         break
                 if salon is not None:
                     break
-            if salon is not None:
-                break
-        if salon is None:
-            LOG.warning("Aucun salon Leboncoin privé : annonces laissées au MP du bot et au CRM")
-            passerelle.cancel()
-            return 0
-        for d in embeds_dicts:
-            e = discord.Embed(
-                title=d.get("title"),
-                url=d.get("url"),
-                description=d.get("description") or None,
-                color=d.get("color", 0x10B981),
-            )
-            for f in d.get("fields") or []:
-                e.add_field(name=f["name"], value=f["value"], inline=bool(f.get("inline")))
-            if d.get("image"):
-                e.set_image(url=d["image"])
-            if d.get("footer"):
-                e.set_footer(text=d["footer"])
-            msg = await salon.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
-            envoyes += 1
-            if cfg.get("_root"):
-                try:
-                    import avis_claude
+            if salon is None:
+                LOG.warning("Aucun salon Leboncoin privé : annonces laissées au MP du bot et au CRM")
+                return 0
+            for d in embeds_dicts:
+                e = discord.Embed(
+                    title=d.get("title"),
+                    url=d.get("url"),
+                    description=d.get("description") or None,
+                    color=d.get("color", 0x10B981),
+                )
+                for f in d.get("fields") or []:
+                    e.add_field(name=f["name"], value=f["value"], inline=bool(f.get("inline")))
+                if d.get("image"):
+                    e.set_image(url=d["image"])
+                if d.get("footer"):
+                    e.set_footer(text=d["footer"])
+                msg = await salon.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+                envoyes += 1
+                if cfg.get("_root"):
+                    try:
+                        import avis_claude
 
-                    avis_claude.noter_message(cfg["_root"], d.get("url"), salon.id, msg.id, remplacer=True)
-                except Exception as exc:
-                    LOG.warning("Alerte non reliée à la relecture (%s)", type(exc).__name__)
-        passerelle.cancel()
+                        avis_claude.noter_message(cfg["_root"], d.get("url"), salon.id, msg.id, remplacer=True)
+                    except Exception as exc:
+                        LOG.warning("Alerte non reliée à la relecture (%s)", type(exc).__name__)
+        finally:
+            pret.cancel()
+            passerelle.cancel()
+            # Lit aussi l'erreur éventuelle de la passerelle.
+            await asyncio.gather(pret, passerelle, return_exceptions=True)
     return envoyes
 
 
