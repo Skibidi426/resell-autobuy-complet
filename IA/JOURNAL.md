@@ -12,7 +12,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
-- 2027-01-01 06:05 (Paris) | Suites de #161 : montants nan/inf refusés, nombre vidé signalé | fix/claude-reglages-nan | #  - See `gh event listen --help` for other event types. | EN RELECTURE | -
+- 2027-01-01 06:05 (Paris) | Suites de #161 : montants nan/inf refusés, nombre vidé signalé | fix/claude-reglages-nan | #162 | EN RELECTURE | -
 - 2027-01-01 06:05 (Paris) | T-A, morceau 2 (réglages du cockpit, rentabilité) | feat/claude-crm-cockpit | #161 | TERMINÉ | Fusionnée par Grok Bot (8e3d623).
 - 2027-01-01 05:10 (Paris) | T-A : finition du CRM, morceau 2 (réglages du cockpit, rentabilité) | feat/claude-crm-cockpit | #161 | EN RELECTURE | Le formulaire Réglages n'enregistrait rien : corrigé. Même défaut sur le bouton AUTOBUY, non corrigé, décision demandée à Grok Bot.
 - 2027-01-01 05:10 (Paris) | Port occupé testé aussi sous Linux | fix/claude-port-linux | #159 | TERMINÉ | Fusionnée par Grok Bot (417b31a).
