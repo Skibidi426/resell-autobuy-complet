@@ -160,7 +160,7 @@ class Tests(unittest.TestCase):
         self.browser_scenario(False)
 
     def browser_scenario(self, dry):
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import expect, sync_playwright
 
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -185,9 +185,14 @@ class Tests(unittest.TestCase):
                         else r.abort()
                     ),
                 )
+                page.route(
+                    origin + "/api/systeme/ci",
+                    lambda r: r.fulfill(json={"etat": "rouge", "url": "https://example.invalid/ci"}),
+                )
                 page.goto(origin, timeout=45000)
                 page.locator(".flux-raw-details > summary").click(timeout=45000)
                 page.get_by_text("Searcher local actif", exact=False).wait_for(timeout=45000)
+                page.get_by_role("link", name="Voir sur GitHub").wait_for(timeout=45000)
                 t = time.perf_counter()
                 if dry:
                     page.click("#demo")
@@ -198,9 +203,9 @@ class Tests(unittest.TestCase):
                     "Import → affichage Edge %.0f ms"
                     % ((time.perf_counter() - t) * 1000)
                 )
-                # Liens qui sortent du tableau : aucun vers Vinted en simulation.
-                liens = page.locator('a[href^="http"]')
-                self.assertEqual(liens.count(), 0 if dry else 1)
+                # La bannière CI a son propre lien, hors des cartes de la veille.
+                liens = page.locator('#list article a[href^="http"]')
+                expect(liens).to_have_count(0 if dry else 1)
                 if not dry:
                     self.assertEqual(
                         liens.get_attribute("href"),
