@@ -18,6 +18,13 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 00:52 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | EN RELECTURE | À confirmer par le deuxième essai réel
+- 2027-01-02 00:52 (Paris) | #176, passage au nouveau PC : export, import, vérifications, guide | feat/claude-migration-pc | #228 | EN RELECTURE | CI verte ; à essayer sur le vrai nouveau PC
+- 2027-01-02 00:52 (Paris) | #176, 60 pages/h et 600/jour, pause de nuit, arrêt 24 h au premier blocage | fix/claude-rythme-lent | #227 | FUSIONNÉE | -
+- 2027-01-02 00:52 (Paris) | #176, « iPhone » après le numéro, autres marques écartées au titre | fix/claude-iphone-apres-numero | #225 | FUSIONNÉE | -
+- 2027-01-02 00:52 (Paris) | #176, état lu sur la fiche principale seulement | fix/claude-etat-annonce-principale | #223 | FUSIONNÉE | -
+- 2027-01-02 00:52 (Paris) | #176, photos cachées, état Vinted, vendeur sans avis | fix/claude-photos-etat | #221 | FUSIONNÉE | -
+- 2027-01-02 00:52 (Paris) | #176, bot fermé et réglé en alertes seules | production | - | EN ATTENTE | Vinted interdit avant le 03/01 à 00:00 ; relance prévue le 03/01 à 07:00
 - 2027-01-01 23:30 (Paris) | #176, mise à jour et redémarrage du bot | production | - | EN ATTENTE | `df6d990` déployé, le propriétaire doit se connecter à Vinted puis appuyer sur Entrée
 - 2027-01-01 23:22 (Paris) | #176, photos cachées, état Vinted, vendeur sans avis | fix/claude-photos-etat | #221 | EN RELECTURE | À confirmer par le deuxième essai réel, accepté après le redémarrage
 - 2027-01-01 23:22 (Paris) | #176, panne du bot à 18:50 | fix/claude-panne-base | #219 | FUSIONNÉE | Base verrouillée : nouvel essai ; cause de chaque arrêt notée
