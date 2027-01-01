@@ -33,8 +33,16 @@ def test_leboncoin_visible_malgre_beaucoup_d_annonces_vinted(tmp_path):
 
 
 def test_plateforme_d_apres_l_hote_reel(tmp_path):
-    ram(tmp_path, 1, "https://www.vinted.fr/items/%d?ref=https://www.leboncoin.fr/ad/x/1")
-    assert lire(tmp_path, plateforme="leboncoin") == []
+    """Une URL Vinted qui cite Leboncoin reste Vinted et ne prend la place d'aucune annonce Leboncoin."""
+    hotes = ("https://leboncoin.fr", "https://www.leboncoin.fr", "https://m.leboncoin.fr", "https://WWW.LEBONCOIN.FR")
+    for n, hote in enumerate(hotes, 1):
+        ram(tmp_path, n, hote + "/ad/informatique/%d")
+    for n in range(10, 30):
+        ram(tmp_path, n, "https://www.vinted.fr/items/%d?ref=https://www.leboncoin.fr/ad/x/1")
+    vinted = lire(tmp_path, plateforme="vinted")
+    assert len(vinted) == 20 and {a["plateforme"] for a in vinted} == {"vinted"}
+    lbc = lire(tmp_path, plateforme="leboncoin", limit=4)  # 20 lignes lues en base au plus
+    assert len(lbc) == 4 and {a["plateforme"] for a in lbc} == {"leboncoin"}
     with pytest.raises(ValueError):
         lire(tmp_path, plateforme="ebay' OR 1=1")
 

@@ -391,11 +391,13 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
     filtre = plateforme != "toutes" or niche_filtre != "tous" or admissibles_seuls
     sql_limit = min(limit * 5, 500) if filtre else limit
     # Filtré en base : sinon les annonces Vinted, plus nombreuses, cachent celles de Leboncoin.
-    sql_hote = {"toutes": "", LEBONCOIN: " AND url LIKE 'https://%leboncoin.fr/%'",
-                VINTED: " AND COALESCE(url, '') NOT LIKE 'https://%leboncoin.fr/%'"}[plateforme]
+    # La base appelle est_url_leboncoin : même règle d'hôte que partout. LIKE évite d'analyser les autres URL.
+    est_lbc = "(COALESCE(url, '') LIKE '%leboncoin.fr%' AND est_lbc(url))"
+    sql_hote = {"toutes": "", LEBONCOIN: f" AND {est_lbc}", VINTED: f" AND NOT {est_lbc}"}[plateforme]
     annonces = []
     dernier_id = 0
     with database(root) as db:
+        db.create_function("est_lbc", 1, est_url_leboncoin, deterministic=True)
         row_max = db.execute("SELECT MAX(id) FROM events").fetchone()
         dernier_id = int(row_max[0] or 0) if row_max else 0
         rows = db.execute(
