@@ -897,8 +897,8 @@ ETATS_VINTED = (
     r"|(?:Pas|Non) (?:entièrement|totalement|complètement) fonctionnel"
 )
 RE_ETAT_MARQUE = re.compile(
-    r'<[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>.{0,600}?'
-    r">\s*(" + ETATS_VINTED + r")\s*<", re.S)
+    r'<[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>'
+    r"(?:.{0,600}?>)?\s*(" + ETATS_VINTED + r")\s*<", re.S)
 # Seule la fiche principale écrit le mot « État » devant la valeur, pas les annonces recommandées.
 RE_ETAT_LIBELLE = re.compile(r">\s*État\s*:?\s*(?:<[^>]*>\s*){1,8}(" + ETATS_VINTED + r")\s*<")
 

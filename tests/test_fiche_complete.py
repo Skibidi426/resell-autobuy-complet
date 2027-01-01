@@ -44,6 +44,8 @@ def test_huit_photos_au_plus():
 
 @pytest.mark.parametrize("page,etat", [
     ('<div data-testid="item-attributes-status"><span>État</span><span>Bon état</span></div><p>Très bon état</p>', "Bon état"),
+    ('<div data-testid="item-attributes-status">Bon état</div>', "Bon état"),
+    ('<div data-testid="item-attributes-status">vendu en Bon état</div>', ""),
     ("<div><span>État</span></div><div><span> Pas entièrement fonctionnel </span></div>", "Pas entièrement fonctionnel"),
     ("<dt>État</dt><dd>Bon état</dd><dt>État</dt><dd>Satisfaisant</dd>", ""),
     # Seule une annonce recommandée affiche un état : il n'est jamais attribué à la fiche.
