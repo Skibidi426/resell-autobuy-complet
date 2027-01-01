@@ -1526,15 +1526,23 @@ function renderReparation(p) {
     tile('Risque moyen', num(risque.moyen), 'score 35–64'),
     tile('Risque élevé', num(risque.eleve), num(k.nb_a_eviter) + ' à éviter', { cls: risque.eleve ? 'neg' : '' })
   );
-  $('rp-sub').textContent = (p.nb || 0) + ' téléphone(s) · source ' + (p.source || 'tout');
+  $('rp-sub').textContent = (p.nb || 0) + ' téléphone(s)' + (p.source === 'annonces' ? ' · annonces détectées' : p.source === 'stock' ? ' · stock atelier' : '');
   const sel = $('rp-modele');
   if (sel.options.length <= 1) {
     (p.modeles || []).forEach(m => sel.append(h('option', { value: m, text: m })));
   }
+  $('rp-risque-aide').replaceChildren(
+    h('p', { text: 'Le score va de 0 à 100. Un iCloud / FMI bloqué, une carte mère suspecte ou un flip non rentable passe en risque élevé et « À éviter ».' }),
+    h('ul', {},
+      h('li', { text: 'Faible : réparation simple, marge correcte, pièces disponibles.' }),
+      h('li', { text: 'Moyen : Face ID inconnu, iCloud non confirmé, pièce à commander ou 3 pannes.' }),
+      h('li', { text: 'Élevé : iCloud bloqué, oxydation / carte mère, cumul lourd ou bénéfice net négatif.' })
+    )
+  );
   const tb = $('rp-table').querySelector('tbody');
   const rows = p.opportunites || [];
   renderDonneurs(rows);
-  if (!rows.length) { emptyRow(tb, 9, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.'); return; }
+  if (!rows.length) { emptyRow(tb, 10, 'Aucun téléphone à réparer pour ces filtres. Les DDR5 et les téléphones sains restent exclus.'); return; }
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'title', title: x.titre || '' }, x.titre || x.modele, x.a_eviter ? h('div', {}, badge('À éviter', 'bad')) : null, badgeDonneur(x)),
     h('td', {}, badge(x.source === 'stock' ? 'Stock atelier' : 'Annonce', x.source === 'stock' ? 'info' : 'accent')),
@@ -1548,14 +1556,6 @@ function renderReparation(p) {
     h('td', { class: 'num', text: eur(x.euro_par_heure) }),
     h('td', { class: 'nego-cell' }, (x.source !== 'stock' && !x.historique && x.prix_achat_eur != null && Number(x.prix_achat_eur) > 0) ? boutonNegocier(demandeNegoReparation(x)) : null)
   )));
-  $('rp-risque-aide').replaceChildren(
-    h('p', { text: 'Le score va de 0 à 100. Un iCloud / FMI bloqué, une carte mère suspecte ou un flip non rentable passe en risque élevé et « À éviter ».' }),
-    h('ul', {},
-      h('li', { text: 'Faible : réparation simple, marge correcte, pièces disponibles.' }),
-      h('li', { text: 'Moyen : Face ID inconnu, iCloud non confirmé, pièce à commander ou 3 pannes.' }),
-      h('li', { text: 'Élevé : iCloud bloqué, oxydation / carte mère, cumul lourd ou bénéfice net négatif.' })
-    )
-  );
 }
 
 function badgeDonneur(x) {
@@ -1759,13 +1759,13 @@ function simulerReparation() {
           h('div', {}, h('span', { text: 'Prix d’achat maximum' }), h('b', { text: eur(r.prix_max_a_payer_eur) }), h('small', { class: 'muted', text: 'pour garder ' + eur(r.benefice_net_cible_eur) + ' net' })),
           h('div', {}, h('span', { text: 'Temps estimé' }), h('b', { text: num(r.temps_minutes) + ' min' }), h('small', { class: 'muted', text: eur(r.euro_par_heure) + ' / h' })),
           h('div', {}, h('span', { text: 'Risque' }), h('b', { text: (r.niveau_risque_libelle || '') + ' · ' + num(r.score_risque) }), h('small', { class: 'muted', text: (r.facteurs_risque || []).slice(0, 2).join(' · ') })),
-          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + ' · URSSAF ' + pct((r.taux_urssaf || 0) * 100) + (Number(r.taux_urssaf || 0) <= 0 ? ' · Marge avant URSSAF (taux à 0 % — à configurer)' : '') }))
+          h('div', {}, h('span', { text: 'Bénéfice net' }), h('b', { class: tone(r.benefice_net_eur), text: signeE(r.benefice_net_eur) }), h('small', { class: 'muted', text: coteReparation(r) + ' · marge ' + pct(r.marge_nette_pct) + (Number(r.taux_urssaf || 0) <= 0 ? ' · Marge avant URSSAF (taux à 0 % — à configurer)' : ' · URSSAF ' + pct(r.taux_urssaf * 100)) }))
         )
       ];
       blocs.push(outilsAnnonce(r.modele, 'iphone', Math.round(r.prix_revente_eur * 100),
-        r.benefice_net_eur == null ? null : Math.round(r.benefice_net_eur * 100), 'Simulation après cotisations', r.pannes_libelles));
+        r.benefice_net_eur == null ? null : Math.round(r.benefice_net_eur * 100), 'Revente estimée', r.pannes_libelles));
       if (r.a_eviter) blocs.push(h('p', { class: 'bad', text: 'À éviter : ' + (r.facteurs_risque || []).join(' · ') }));
-      blocs.push(h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f }))));
+      else blocs.push(h('ul', { class: 'rp-facteurs' }, (r.facteurs_risque || []).map(f => h('li', { text: f }))));
       out.replaceChildren(...blocs);
     } catch (err) { out.replaceChildren(h('p', { class: 'muted', text: err.message })); }
   }, 180);
@@ -1807,7 +1807,7 @@ function chiffresAtelier(t) {
   return h('div', { class: 'at-chiffres' },
     chiffreAt('Coût de revient ' + (t.revient_reel ? 'réel' : 'estimé'), euro(t.revient_cts),
       t.revient_reel ? 'pièces ' + euro(t.pieces_cts) : 'aucune pièce au carnet'),
-    chiffreAt('Coût estimé', t.revient_estime_cts === null ? '—' : euro(t.revient_estime_cts),
+    chiffreAt('Coût prévu', t.revient_estime_cts === null ? '—' : euro(t.revient_estime_cts),
       ecart === null ? 'écart connu dès la première pièce' : ecart ? 'écart ' + signe(ecart) : 'aucun écart', ecart > 0 ? 'neg' : ''),
     chiffreAt('Marge nette' + (t.revient_reel && t.source_vente === 'reelle' ? ' réelle' : ' estimée'),
       t.marge_nette_cts === null ? '—' : signe(t.marge_nette_cts),
@@ -1834,9 +1834,9 @@ function ligneAtelier(t) {
       t.etape === 'vendu' ? null : h('button', { type: 'button', class: 'btn sm', dataset: { action: 'qc' }, text: 'Contrôle ' + t.qc.score + '/10', on: { click: () => ouvrirAtelier(t, 'qc') } }),
       h('button', { type: 'button', class: 'btn sm', dataset: { action: 'pieces' }, text: 'Pièces (' + t.pieces.length + ')', on: { click: () => ouvrirAtelier(t, 'pieces') } }),
       t.etape === 'teste' || t.etape === 'en_vente'
-        ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null),
-      h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce-complete' }, text: 'Préparer l\'annonce (Vinted / LBC)',
-        on: { click: e => ouvrirAnnonceComplete(t, e.currentTarget) } }));
+        ? h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce' }, on: { click: e => ouvrirAnnonce(t, e.currentTarget) } }, icon('copy'), 'Annonce') : null,
+      t.etape === 'vendu' ? null : h('button', { type: 'button', class: 'btn sm', dataset: { action: 'annonce-complete' }, text: 'Préparer l\'annonce (Vinted / LBC)',
+        on: { click: e => ouvrirAnnonceComplete(t, e.currentTarget) } })));
 }
 function renderAtelier(p) {
   // Une lecture partie avant la dernière écriture arrive parfois après elle.

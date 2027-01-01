@@ -16,6 +16,7 @@ Format :
 ## Claude Code
 - 2027-01-01 18:56 (Paris) | #168 point 4, page Niches | feat/claude-niches | #194 | EN RELECTURE | Recherches réellement lancées, modèles regroupés
 - 2027-01-01 19:52 (Paris) | #168, badge « Paiement hors Vinted » | fix/claude-paiement-vendeur | à ouvrir | EN RELECTURE | Virement, PayPal, Lydia, Wero reconnus, refus du vendeur compris
+- 2027-01-01 19:41 (Paris) | #168 point 4, page Réparation | feat/claude-reparation | à ouvrir | EN RELECTURE | Boutons, calculateur et états vides, affichage seulement
 - 2027-01-01 17:36 (Paris) | #168 point 4, page Mes Négos | feat/claude-negos | à ouvrir | EN RELECTURE | Statut en liste déroulante, prix lisibles
 - 2027-01-01 16:59 (Paris) | #168 point 4, page Bilan | feat/claude-bilan | à ouvrir | EN RELECTURE | Une information par ligne, plus de doublon avec la surveillance. 105 tests ciblés verts sous Windows.
 - 2027-01-01 16:37 (Paris) | #168 point 4, page Vendeurs | feat/claude-vendeurs | à ouvrir | EN RELECTURE | Répartition montrée une seule fois, pas de faux score à 0 sans vendeur. 110 tests ciblés verts sous Windows.
