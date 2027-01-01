@@ -34,8 +34,8 @@ Une intégration directe ultérieure passe par une API côté PC avec une autori
 
 ## Construction et installation
 
-1. Construire la cible **iOS appareil** sur un runner macOS hébergé avec une version Xcode fixée. Les PR exécutent les tests sur simulateur avec des réponses synthétiques.
-2. Créer un workflow manuel pour compiler l’app iOS et empaqueter le dossier `Resell.app` dans `Payload/` pour produire l’IPA à signer. Le premier essai sur appareil valide la compatibilité effective du paquet et de ses capacités avec la signature Sideloadly.
+1. Dans GitHub Actions, ouvrir le workflow **iPhone**. Il s’exécute sur les PR iOS et peut être lancé manuellement avec **Run workflow**. Le runner macOS lance les tests Swift et compile pour le simulateur et pour l’iPhone.
+2. Dans le rapport d’une exécution réussie, télécharger l’artefact **Resell-iPhone-unsigned** et extraire `Resell.ipa`. Le premier essai sur appareil valide la compatibilité du paquet avec la signature Sideloadly.
 3. Récupérer l’IPA sur Windows et l’installer par USB avec Sideloadly. Le propriétaire s’authentifie lui-même dans Sideloadly et active le mode développeur si iOS le demande. Avec un compte Apple gratuit, prévoir un renouvellement après sept jours. Le PC n’a besoin ni d’un Mac local ni de Xcode pour installer l’IPA. [FAQ Sideloadly](https://sideloadly.io/faq)
 4. Réserver tout workflow de signature Apple automatisée à un environnement privé et approuvé. Le dépôt public et ses artefacts ne contiennent aucun identifiant de signature, profil de provisionnement, jeton CRM ni donnée réelle. [Signature Apple sur les runners macOS](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)
 
