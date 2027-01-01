@@ -1,5 +1,6 @@
 """Isole les tests des réglages enregistrés depuis Discord et de GitHub."""
 import os
+import sys
 import tempfile
 import time
 
@@ -14,6 +15,8 @@ os.environ["AUTOBUY_SANS_CI"] = "1"  # etat_ci n'appelle jamais GitHub pendant l
 
 def pytest_runtest_setup():
     """Chaque test part de ChatGPT gratuit désactivé, sans état de session."""
+    if "scraper_vinted" in sys.modules:
+        sys.modules["scraper_vinted"].NUIT = ()  # un test ne dépend pas de l'heure où il tourne
     for cle in ("AUTOBUY_IA_REGLAGES", "AUTOBUY_CHATGPT_ETAT"):
         chemin = os.environ.get(cle)
         if chemin and os.path.isfile(chemin):
