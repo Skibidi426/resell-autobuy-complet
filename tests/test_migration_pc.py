@@ -156,3 +156,17 @@ def test_verifier_lit_sans_rien_ecrire(pc):
     assert points["Bases de données (1 trouvée(s))"] is True
     assert points["Mode alertes seules (simulation, pilote désarmé)"] is False
     assert sorted(p for p in ancien.rglob("*")) == avant
+
+
+@pytest.mark.parametrize("ligne", ["dry_run = false  # mode reel", "autre = 1"])
+def test_config_en_mode_reel_importee_en_alertes_seules(pc, ligne):
+    ancien, nouveau, cle = pc
+    port = M.tomllib.loads((ancien / "config.toml").read_text("utf-8"))["port"]
+    ecrire(ancien, "config.toml", f"port = {port}\n{ligne}\nplafond_euros = \"12.00\"\n[bloc]\ndry_run = false\n")
+    archive, _ = M.exporter(cle, ancien)
+    M.importer(archive, nouveau, remplacer=True)
+    texte = (nouveau / "config.toml").read_text("utf-8")
+    cfg = M.tomllib.loads(texte)
+    assert ligne.replace("false", "true") in texte
+    assert cfg["dry_run"] is True and cfg["plafond_euros"] == "12.00"
+    assert dict((t, bon) for bon, t in M.verifier(nouveau))["Mode alertes seules (simulation, pilote désarmé)"] is True

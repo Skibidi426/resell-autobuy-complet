@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -217,6 +218,23 @@ def _forcer_alertes(etape):
         raise Refus("reglages.json ou autopilote.json abîmé dans l'export : rien n'a été importé.") from None
 
 
+def _config_en_simulation(chemin):
+    """dry_run = true dans config.toml, sans changer une autre ligne."""
+    try:
+        texte = chemin.read_bytes().decode("utf-8-sig")
+        if tomllib.loads(texte).get("dry_run") is True:
+            return
+        bloc = re.search(r"(?m)^[ \t]*\[", texte)  # la clé générale est avant le premier [bloc]
+        tete, suite = (texte[:bloc.start()], texte[bloc.start():]) if bloc else (texte, "")
+        tete, n = re.subn(r"(?m)^([ \t]*dry_run[ \t]*=[ \t]*)[^\s#]+", r"\g<1>true", tete, count=1)
+        texte = ("" if n else "dry_run = true\n") + tete + suite
+        if tomllib.loads(texte).get("dry_run") is not True:
+            raise ValueError
+    except ValueError:
+        raise Refus("config.toml illisible dans l'export : rien n'a été importé.") from None
+    chemin.write_bytes(texte.encode("utf-8"))
+
+
 def _meme_texte(a, b):
     return a.read_bytes().replace(b"\r\n", b"\n") == b.read_bytes().replace(b"\r\n", b"\n")
 
@@ -238,6 +256,8 @@ def importer(archive, racine=PROJET, remplacer=False):
                 cible.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(nom) as source, cible.open("wb") as sortie:
                     shutil.copyfileobj(source, sortie)
+        if "config.toml" in noms:
+            _config_en_simulation(etape / "config.toml")
         # config.toml vient aussi du dépôt : identique, on n'y touche pas.
         if "config.toml" in noms and _meme_texte(etape / "config.toml", racine / "config.toml"):
             (etape / "config.toml").unlink()
