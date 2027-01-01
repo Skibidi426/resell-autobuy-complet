@@ -12,6 +12,8 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 06:55 (Paris) | T-A, morceau 3 (vue unifiée Vinted / Leboncoin) | feat/claude-vue-unifiee | #164 | EN RELECTURE | -
+- 2027-01-01 06:55 (Paris) | Bouton AUTOBUY du flux | fix/claude-autobuy-envoi | #163 | TERMINÉ | Fusionnée par Grok Bot (d50c12c). Suite demandée : relire l'annonce en base.
 - 2027-01-01 06:25 (Paris) | Suites de #161 | fix/claude-reglages-nan | #162 | TERMINÉ | Fusionnée par Grok Bot (3bbd29b).
 - 2027-01-01 06:25 (Paris) | Bouton AUTOBUY du flux : confirmation et garde-fous | fix/claude-autobuy-envoi | #163 | EN RELECTURE | Décision demandée : en mode réel, le moteur refuse encore la fiche envoyée par le CRM.
 - 2027-01-01 06:05 (Paris) | Suites de #161 : montants nan/inf refusés, nombre vidé signalé | fix/claude-reglages-nan | #162 | EN RELECTURE | -
