@@ -1845,7 +1845,7 @@ function renderAtelier(p) {
     return e && Date.now() - e.quand < 20000 && e.tel.version > x.version ? e.tel : x;
   });
   AT.data = p;
-  $('at-sub').textContent = num(p.nb_atelier) + ' en atelier · ' + euro(p.immobilise_cts) + ' immobilisés' +
+  $('at-sub').textContent = num(p.nb_atelier) + ' en atelier · ' + num(p.nb_en_vente) + ' en vente · ' + euro(p.immobilise_cts) + ' immobilisés' +
     (p.nb_bloques ? ' · ' + num(p.nb_bloques) + ' bloqué(s) depuis plus de 7 jours' : '');
   $('at-liste').replaceChildren(...(p.telephones.length ? p.telephones.map(ligneAtelier)
     : [empty('Aucun téléphone acheté pour l’instant. Ajoute le premier pour suivre ses pièces et sa marge.')]));

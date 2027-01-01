@@ -587,6 +587,7 @@ def payload_atelier(root, cfg=None, maintenant=None, tous_les_vendus=False):
         points_qc=[dict(cle=c, libelle=l, critique=c in POINTS_CRITIQUES) for c, l in POINTS_QC.items()],
         taux_urssaf=float(taux),
         nb_atelier=sum(f["etape"] in ETAPES_ATELIER for f in fiches),
+        nb_en_vente=sum(f["etape"] == "en_vente" for f in fiches),
         nb_bloques=sum(f["bloque"] for f in fiches),
         # Argent vraiment sorti : achats, frais et pièces du carnet, sans les estimations.
         immobilise_cts=sum(f["achat_frais_cts"] + f["pieces_cts"] for f in encours),
