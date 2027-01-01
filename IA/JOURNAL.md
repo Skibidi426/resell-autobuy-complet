@@ -14,6 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 15:21 (Paris) | #176, suites de #181 (8 photos, prix Leboncoin en centimes, heure de Paris sans tzdata). Page Santé #182 fusionnée | fix/claude-avis-suite | à ouvrir | prêt à relire ; ensuite scraper Vinted, puis Checkouts, Vendeurs, Bilan, Négos, Niches, Réparation | aucun
 - 2027-01-01 15:13 (Paris) | #168 point 4, page Santé en mots simples | feat/claude-sante | à ouvrir | prêt à relire | aucun
 - 2027-01-01 15:13 (Paris) | #176, avis de Claude | feat/claude-avis-pepites | #181 | fusionnée ; suite : tes deux remarques, puis le scraper Vinted | aucun
 - 2027-01-01 14:59 (Paris) | #176, avis de Claude sur chaque bonne annonce : file, rapport Discord en réponse à l'alerte, affichage CRM | feat/claude-avis-pepites | à ouvrir | prêt à relire | aucun
