@@ -25,7 +25,7 @@ from plateformes import (
     texte_localisation,
 )
 from reglages_extra import CLES as CLES_EXTRA, ecrire_toml, lire_extra, valider as valider_extra
-from searcher import cents, database, plafond_livre_centimes
+from searcher import cents, database, fresh, plafond_livre_centimes
 from securite_vinted import FUSEAU
 
 PARIS = FUSEAU  # repli CET/CEST si tzdata manque (Windows)
@@ -634,6 +634,23 @@ def _refus_budget_pilote(root: Path, cfg: dict, prix_c: int) -> str:
     return ""
 
 
+def _relire_annonce(root: Path, ident: int, url: str, niche: str, prix_c: int) -> tuple[dict, str]:
+    """(fiche en base, '') ou ({}, motif). Le moteur reçoit la fiche enregistrée, jamais celle de la page."""
+    fiche = next((x for x in fresh(root, 0) if x["id"] == ident), None)
+    if fiche is None:
+        return {}, "Annonce trop ancienne (plus de 90 s), modifiée ou inconnue : vérifie-la sur Vinted."
+    prix = fiche.get("prix")
+    if valider_url_vinted(fiche.get("url")) != url or _inferer_niche(fiche) != niche:
+        return {}, "Cette annonce ne correspond pas à celle confirmée."
+    if fiche.get("motif") != "" or fiche.get("disponible") is not True:
+        return {}, "Annonce écartée ou plus disponible."
+    if isinstance(prix, bool) or not isinstance(prix, int) or prix <= 0:
+        return {}, "Prix enregistré illisible."
+    if prix > prix_c:
+        return {}, "Le prix a augmenté depuis ta confirmation."
+    return dict(fiche, source="crm_autobuy"), ""
+
+
 def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queue=None) -> tuple[dict, int]:
     """Traite une demande POST /api/crm/autobuy avec tous les garde-fous."""
     if not isinstance(data, dict):
@@ -673,7 +690,6 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
     if isinstance(ident, bool) or not re.fullmatch(r"[0-9]{1,18}", str(ident)):
         return {"ok": False, "error": "Identifiant d'annonce invalide."}, 400
 
-    titre = str(data.get("titre") or "Annonce Vinted").strip()[:200]
     niche = str(data.get("niche") or "ddr5").strip().lower()
     if niche not in _NICHES_VALIDES:
         return {"ok": False, "error": "Niche inconnue : achat à faire à la main."}, 400
@@ -703,15 +719,9 @@ def traiter_autobuy(root: Path, cfg: dict, data: dict, engine=None, autobuy_queu
     if refus:
         return {"ok": False, "mode": "reel", "error": refus}, 409
 
-    fiche = {
-        "id": int(ident),
-        "url": url,
-        "titre": titre,
-        "prix": prix_c,
-        "niche": niche,
-        "ts": time.time(),
-        "source": "crm_autobuy",
-    }
+    fiche, refus = _relire_annonce(root, int(ident), url, niche, prix_c)
+    if refus:
+        return {"ok": False, "mode": "reel", "error": refus + " Aucun achat lancé."}, 409
 
     if engine is not None:
         def _lancer():

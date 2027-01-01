@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 import assistant_ram
 import pilote
 import reglages
-from searcher import config
+from searcher import config, database
 
 
 class ParentFactice:
@@ -69,6 +70,14 @@ def _req(srv, method: str, path: str, body: dict | None = None):
 
 
 @pytest.fixture
+def annonce(tmp_path):
+    """L'annonce demandée, telle que la veille l'a enregistrée : relue avant un achat réel."""
+    with database(tmp_path) as db:
+        fiche = {"url": DEMANDE_REELLE["url"], "titre": "iPhone 13", "prix": 5500, "niche": "iphone", "motif": "", "disponible": True}
+        db.execute("INSERT INTO events(id, url, data, ts, ms) VALUES(1, ?, ?, ?, 1)", (fiche["url"], json.dumps(fiche), time.time()))
+
+
+@pytest.fixture
 def serveur(tmp_path, monkeypatch):
     monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
     pilote.sauvegarder(tmp_path, {"arme": True, "confirme": True, "budget_euros": 100.0, "regles": []})
@@ -86,6 +95,7 @@ def serveur(tmp_path, monkeypatch):
 
 
 DEMANDE_REELLE = {
+    "id": 1,
     "url": "https://www.vinted.fr/items/42",
     "titre": "iPhone 13",
     "prix": 55,
@@ -162,7 +172,7 @@ def test_autobuy_refuse_503_si_parent_mort_meme_en_simulation(serveur, monkeypat
     assert rep["ok"] is False
 
 
-def test_autobuy_transmis_si_parent_vivant(serveur, monkeypatch):
+def test_autobuy_transmis_si_parent_vivant(serveur, annonce, monkeypatch):
     _simuler_parent(monkeypatch, ParentFactice(True))
     file = queue.Queue()
     srv = serveur(cfg_override={"dry_run": False}, autobuy_queue=file)
@@ -180,7 +190,7 @@ def test_autobuy_autonome_inchange_simulation(serveur):
     assert rep["mode"] == "simulation"
 
 
-def test_autobuy_autonome_inchange_reel_avec_file(serveur):
+def test_autobuy_autonome_inchange_reel_avec_file(serveur, annonce):
     file = queue.Queue()
     srv = serveur(cfg_override={"dry_run": False}, autobuy_queue=file)
     code, rep = _req(srv, "POST", "/api/crm/autobuy", DEMANDE_REELLE)

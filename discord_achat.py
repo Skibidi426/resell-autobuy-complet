@@ -14,7 +14,7 @@ import reglages
 from achat import Achat, permitted, reprendre_simulations, simulation_active
 from assistant_ram import serve
 from plateformes import est_url_vinted
-from searcher import JOURNAL, ROOT, config, database, plafond_livre_centimes
+from searcher import JOURNAL, ROOT, config, fresh, plafond_livre_centimes
 from salon_reglages import brancher_alertes
 from securite_discord import (
     REFUS_PROPRIETAIRE,
@@ -25,17 +25,6 @@ from securite_discord import (
 )
 
 LOG = logging.getLogger("achat")
-
-
-def fresh(root, after):
-    with database(root) as db:
-        data = db.execute(
-            """SELECT id,data,ts FROM events a WHERE ts>=? AND
-          NOT EXISTS(SELECT 1 FROM events b WHERE b.url=a.url AND b.id>a.id)
-          ORDER BY id DESC""",
-            (max(after, time.time() - 90),),
-        ).fetchall()
-    return [dict(json.loads(row), id=i, ts=t) for i, row, t in data]
 
 
 class Ping(discord.ui.View):
