@@ -77,6 +77,7 @@ Format :
 ## Codex
 - 2027-01-01 23:46 (Paris) | Validation isolée Leboncoin #178 : fixture de 8 annonces, import valide archivé, rejet tracé, heartbeat préservé après relance du CRM de test, six suites pytest vertes | docs/codex-validation-veille-lbc | à ouvrir | TERMINÉ | Essai réel en attente du feu vert de Grok Bot
 - 2027-01-01 23:27 (Paris) | CRM Croissance : test Edge aligné sur le message de projection et le graphique masqué | feat/codex-crm-croissance | #220 | EN RELECTURE | CI Edge à vérifier
+- 2027-01-01 23:16 (Paris) | IPA Resell : compilation macOS réussie, paquet iPhoneOS arm64 vérifié | feat/codex-iphone-ipa | #218 | EN RELECTURE | Installation sur iPhone à vérifier
 - 2027-01-01 23:06 (Paris) | IPA Resell : relance sur runner Intel | feat/codex-iphone-ipa | #218 | EN RELECTURE | GitHub a annulé le premier job faute de capacité macOS arm64
 - 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
 - 2027-01-01 22:40 (Paris) | Construction de l’IPA Resell dans GitHub Actions | feat/codex-iphone-ipa | à ouvrir | EN RELECTURE | Compilation appareil et installation à valider
