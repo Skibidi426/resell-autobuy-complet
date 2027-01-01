@@ -873,6 +873,7 @@ def completer_photos(page_html, photos):
     if not connues:
         return photos
     page = page_html or ""
+    ajouts = {}
     for m in re.finditer(r'photos(\\*)"\s*:\s*(?=\[)', page):
         brut = page[m.end() : m.end() + 60000]
         if m.group(1):
@@ -887,9 +888,8 @@ def completer_photos(page_html, photos):
             if url:
                 trouvees.setdefault(_cle_photo(url), url)
         if connues.keys() & trouvees.keys():
-            ajouts = [u for cle, u in trouvees.items() if cle not in connues]
-            return (list(photos) + ajouts)[:MAX_PHOTOS_FICHE]
-    return photos
+            ajouts.update((cle, u) for cle, u in trouvees.items() if cle not in connues and cle not in ajouts)
+    return (list(photos) + list(ajouts.values()))[:MAX_PHOTOS_FICHE] if ajouts else photos
 
 
 ETATS_VINTED = (
@@ -897,9 +897,10 @@ ETATS_VINTED = (
     r"|(?:Pas|Non) (?:entièrement|totalement|complètement) fonctionnel"
 )
 RE_ETAT_MARQUE = re.compile(
-    r'<[^>]*(?:itemprop="status"|data-testid="[^"]*(?:status|condition)[^"]*")[^>]*>.{0,600}?'
+    r'<[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>.{0,600}?'
     r">\s*(" + ETATS_VINTED + r")\s*<", re.S)
-RE_ETAT = re.compile(r">\s*(" + ETATS_VINTED + r")\s*<")
+# Seule la fiche principale écrit le mot « État » devant la valeur, pas les annonces recommandées.
+RE_ETAT_LIBELLE = re.compile(r">\s*État\s*:?\s*(?:<[^>]*>\s*){1,8}(" + ETATS_VINTED + r")\s*<")
 
 
 def extraire_etat_html(page_html):
@@ -908,8 +909,7 @@ def extraire_etat_html(page_html):
     m = RE_ETAT_MARQUE.search(page)
     if m:
         return m.group(1)
-    # Sans repère, un seul état sur toute la page : sinon il peut venir d'une annonce similaire.
-    etats = set(RE_ETAT.findall(page))
+    etats = set(RE_ETAT_LIBELLE.findall(page))
     return etats.pop() if len(etats) == 1 else ""
 
 

@@ -32,6 +32,11 @@ def test_galerie_gardee_si_rien_de_sur(page):
     assert vs.completer_photos(page, GALERIE) == GALERIE
 
 
+def test_apercu_court_puis_liste_complete():
+    court = json.dumps([{"url": photo(n)} for n in range(1, 6)])
+    assert vs.completer_photos(f'{{"photos":{court}}},{{"photos":{LISTE}}}', GALERIE) == [photo(n) for n in range(1, 8)]
+
+
 def test_huit_photos_au_plus():
     page = json.dumps({"photos": [{"url": photo(n)} for n in range(1, 21)]})
     assert len(vs.completer_photos(page, GALERIE)) == vs.MAX_PHOTOS_FICHE
@@ -39,8 +44,11 @@ def test_huit_photos_au_plus():
 
 @pytest.mark.parametrize("page,etat", [
     ('<div data-testid="item-attributes-status"><span>État</span><span>Bon état</span></div><p>Très bon état</p>', "Bon état"),
-    ("<span> Pas entièrement fonctionnel </span>", "Pas entièrement fonctionnel"),
-    ("<p>Bon état</p><p>Satisfaisant</p>", ""),
+    ("<div><span>État</span></div><div><span> Pas entièrement fonctionnel </span></div>", "Pas entièrement fonctionnel"),
+    ("<dt>État</dt><dd>Bon état</dd><dt>État</dt><dd>Satisfaisant</dd>", ""),
+    # Seule une annonce recommandée affiche un état : il n'est jamais attribué à la fiche.
+    ('<h1>iPhone 13</h1><h2>Annonces similaires</h2><p>Bon état</p>', ""),
+    ('<h1>iPhone 13</h1><div data-testid="product-item-id-2--status"><p>Bon état</p></div>', ""),
     ("<p>vendu en Bon état général</p>", ""),
     ("", ""),
 ])
@@ -68,3 +76,10 @@ def test_vendeur_sans_avis_n_est_pas_mal_note():
 
 def test_un_vendeur_sans_avis_reste_refuse_par_la_note_minimale():
     assert searcher.filtre_vendeur(dict(avis_vendeur=0, note_vendeur=0), dict(note_vendeur_min=4)) == "Vendeur insuffisant"
+
+
+def test_note_vide_dans_le_crm_quand_le_vendeur_n_a_pas_d_avis():
+    import flux_crm
+
+    base = dict(id="1", titre="iPhone 13", prix="100")
+    assert flux_crm.normaliser_annonce(1, dict(base, avis_vendeur=0, note_vendeur=0))["vendeur_note"] is None
