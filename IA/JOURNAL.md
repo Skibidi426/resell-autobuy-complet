@@ -16,7 +16,13 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
-- (aucune entrée)
+- 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | Suivi local des trois applications activé toutes les 2 minutes. Aucun arrêt confirmé ni message envoyé à Grok Bot.
+- 2027-01-01 01:16 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN COURS | Test demandé par le propriétaire. Vue Automatisations ouverte puis onglet projet restauré dans OpenCode sans demande de permission. Accès à Grok Bot intermittent.
+- 2027-01-01 01:07 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | OpenCode a relu #147 sans réserve. Relecture de #148 publiée, conservation de la ligne EN COURS demandée.
+- 2027-01-01 00:57 (Paris) | Coordination initiale | feat/codex-coordination | #147 | EN RELECTURE | PR ouverte pour Grok Bot. Suivi local activé toutes les 10 minutes, aucune intervention sur les services.
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Master synchronisé et trois fichiers IA lus. Aucune demande T-C.
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | BLOQUÉ | Au premier pull, dossier IA encore dans la PR #145.
+- 2027-01-01 00:52 (Paris) | Coordination initiale | feat/codex-coordination | — | EN COURS | Recherche du clone et vérification des fenêtres ouvertes. Le navigateur intégré ne répondait pas.
 
 ## OpenCode (DeepSeek)
 - (aucune entrée)
