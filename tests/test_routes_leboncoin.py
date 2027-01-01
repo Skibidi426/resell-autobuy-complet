@@ -97,6 +97,7 @@ def test_statut_fallback_sans_chatgpt_lbc(tmp_path, monkeypatch):
     assert code == 200
     assert set(payload) == {
         "leboncoin_actif", "collecteur_direct", "inbox", "dernieres_annonces",
+        "veille_active", "dernier_heartbeat", "redemarrages",
     }
     assert payload["leboncoin_actif"] is True
     assert payload["collecteur_direct"] is True
@@ -183,7 +184,10 @@ def test_get_delegue_a_chatgpt_lbc(tmp_path, monkeypatch):
     handler = FauxHandler(tmp_path, {"leboncoin_actif": True, "marge_min_eur": 40})
 
     assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/statut", tmp_path)
-    assert handler.dernier == ({"ok": "statut"}, 200)
+    assert handler.dernier == ({
+        "ok": "statut", "veille_active": False, "dernier_heartbeat": None,
+        "redemarrages": 0,
+    }, 200)
     assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/prompt", tmp_path)
     assert handler.dernier == ({"ok": "prompt"}, 200)
     assert appels == [

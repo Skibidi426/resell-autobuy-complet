@@ -90,3 +90,7 @@ Desktop.ini
 
 # Logs du superviseur IA
 IA/logs/
+
+# Veille ChatGPT × Leboncoin
+/.veille-watchdog*.lock
+/veille_watchdog.log

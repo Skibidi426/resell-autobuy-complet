@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 
@@ -108,7 +109,7 @@ def _archiver_fichier(chemin: Path, dossier_cible: Path, raison: str | None = No
     return dest
 
 
-def importer_dossier_chatgpt(root, cfg, dossier=None) -> list[tuple[str, dict]]:
+def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False) -> list[tuple[str, dict]]:
     """Importe les fichiers .json/.txt/.md déposés dans inbox_chatgpt_lbc/ vers le CRM."""
     inbox = Path(dossier) if dossier is not None else (Path(root) / DOSSIER_INBOX_NOM)
     if not inbox.exists():
@@ -125,7 +126,12 @@ def importer_dossier_chatgpt(root, cfg, dossier=None) -> list[tuple[str, dict]]:
                 resultats.append((fichier.name, {"ok": False, "rejets": 1}))
                 continue
             texte = fichier.read_text(encoding="utf-8-sig")
-            bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, texte)
+            if reessayer_io:
+                bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, texte, reessayer_io=True)
+            else:
+                bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, texte)
+            if bilan.get("erreurs"):
+                LOG.warning("Import fichier ChatGPT %s : %s rejet(s)", fichier.name, len(bilan["erreurs"]))
             if bilan.get("details") or not bilan.get("erreurs"):
                 _archiver_fichier(fichier, inbox / "traites")
             else:
@@ -134,6 +140,8 @@ def importer_dossier_chatgpt(root, cfg, dossier=None) -> list[tuple[str, dict]]:
             resultats.append((fichier.name, bilan))
         except Exception as exc:
             LOG.warning("Import fichier ChatGPT %s échoué (%s)", fichier.name, type(exc).__name__)
+            if reessayer_io and isinstance(exc, (OSError, sqlite3.Error)):
+                raise
             try:
                 _archiver_fichier(fichier, inbox / "rejets", f"erreur {type(exc).__name__}")
             except OSError:
