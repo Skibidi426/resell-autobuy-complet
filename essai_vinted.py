@@ -21,8 +21,42 @@ import vinted_searcher as vs
 from searcher import config, database, scan
 
 PASSES_MAX = 5
+STRUCTURES_MAX = 4  # pages d'annonce dont la forme est relevée
 # Champs attendus dans une fiche bien lue : un taux bas montre que la page Vinted a changé.
 CHAMPS = ("description", "photos", "vendeur", "avis_vendeur", "note_vendeur")
+
+# Forme d'une page d'annonce, sans texte du vendeur : où sont les photos et l'état.
+STRUCTURE = r"""() => {
+  const html = document.documentElement.innerHTML;
+  const photo = u => (String(u).match(/vinted\.net\/t\/([^/?"\\]+)/) || [])[1];
+  const uniques = l => [...new Set(l.filter(Boolean))].length;
+  const marqueurs = [...new Set([...document.querySelectorAll('[data-testid]')].map(e => e.dataset.testid))]
+    .filter(t => /photo|image|gallery|status|condition|attribute/i.test(t))
+    .map(t => t.replace(/\d+/g, 'N'));
+  const ld = [...document.querySelectorAll('script[type="application/ld+json"]')]
+    .map(e => { try { return JSON.parse(e.textContent); } catch { return null; } })
+    .find(x => x && x['@type'] === 'Product') || {};
+  const porteur = [...document.querySelectorAll('body *')].find(e => !e.children.length
+    && /^(?:Neuf avec étiquette|Neuf sans étiquette|Très bon état|Bon état|Satisfaisant)$/.test(e.textContent.trim()));
+  const etat = porteur ? porteur.textContent.trim() : '';
+  const parent = porteur && porteur.closest('[data-testid]');
+  return {
+    photos_affichees: uniques([...document.querySelectorAll('img')].map(e => photo(e.src))),
+    photos_page: uniques(html.match(/vinted\.net\/t\/[^/?"\\]+/g) || []),
+    photos_ld: [].concat(ld.image || []).length,
+    champs_ld: Object.keys(ld),
+    marqueurs: [...new Set(marqueurs)].slice(0, 30),
+    etat, etat_marqueur: parent ? parent.dataset.testid : '',
+  };
+}"""
+
+
+def relever_structure(page):
+    """Forme de la page ouverte, ou None. Ne recharge rien."""
+    try:
+        return page.evaluate(STRUCTURE)
+    except Exception:
+        return None
 
 
 def reglages(root):
@@ -70,6 +104,16 @@ def essayer(root, passes=2, page=None):
     vs._ALERTE["root"] = root  # une alerte de blocage reste dans ce dossier
     vs.verifier_isolation_profils()
     nav, etat, faites, souci = V.Navigateur(), V.lire_etat(root), [], ""
+    formes, lire_fiche = [], vs.lire_fiche_page
+
+    def lire_et_relever(page, url):
+        fiche = lire_fiche(page, url)
+        if fiche and not fiche.get("disparue") and len(formes) < STRUCTURES_MAX:
+            forme = relever_structure(page)
+            formes.extend([forme] if forme else [])
+        return fiche
+
+    vs.lire_fiche_page = lire_et_relever
     try:
         page = page or nav.ouvrir()
         for numero in range(max(1, min(passes, PASSES_MAX))):
@@ -89,9 +133,11 @@ def essayer(root, passes=2, page=None):
         if page is None:
             souci += "\nEdge-Recherche est peut-être déjà ouvert par le bot."
     finally:
+        vs.lire_fiche_page = lire_fiche
         nav.fermer()
     scan(root, cfg)
     texte = resumer(root, faites)
+    texte += "".join("\nStructure : " + json.dumps(f, ensure_ascii=False) for f in formes)
     return (1 if souci else 0), f"{texte}\n{souci}".strip()
 
 
