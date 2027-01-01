@@ -800,6 +800,12 @@ def traiter_annonces(root: Path, cfg: dict, annonces: list[dict], *, envoyer_dis
         if doit_alerter:
             bilan["rentables"] += 1
             bilan["embeds"].append(construire_embed_leboncoin(item, root=root))
+            try:
+                import avis_claude
+
+                avis_claude.proposer(root, item)
+            except Exception as exc:
+                LOG.warning("Annonce non proposée à la relecture (%s)", type(exc).__name__)
 
         with database(root) as db:
             _table_vus(db)
@@ -831,7 +837,7 @@ def traiter_annonces(root: Path, cfg: dict, annonces: list[dict], *, envoyer_dis
         })
 
     if bilan["embeds"] and envoyer_discord is not None:
-        envoyer_discord(bilan["embeds"], cfg)
+        envoyer_discord(bilan["embeds"], dict(cfg or {}, _root=str(root)))
 
     return bilan
 
@@ -929,8 +935,15 @@ async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int
                 e.set_image(url=d["image"])
             if d.get("footer"):
                 e.set_footer(text=d["footer"])
-            await salon.send(embed=e)
+            msg = await salon.send(embed=e)
             envoyes += 1
+            if cfg.get("_root"):
+                try:
+                    import avis_claude
+
+                    avis_claude.noter_message(cfg["_root"], d.get("url"), salon.id, msg.id)
+                except Exception as exc:
+                    LOG.warning("Alerte non reliée à la relecture (%s)", type(exc).__name__)
     return envoyes
 
 

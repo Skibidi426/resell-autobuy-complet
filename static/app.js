@@ -258,6 +258,18 @@ function show() {
 // iPhone : la cote prudente décide, la cote marché est affichée à côté pour comparer.
 const COTES_AIDE = 'Revente prudente (utilisée pour décider) · revente au prix du marché';
 const deuxCotes = x => x.cote_prudente_cts ? euro(x.cote_prudente_cts) + ' · ' + (x.cote_marche_cts ? euro(x.cote_marche_cts) : '—') : '—';
+// Rapport de relecture : un conseil affiché sous l'annonce, sans aucun effet sur l'achat.
+function avisClaude(a) {
+  const ligne = (nom, v) => v || v === 0 ? [h('dt', { text: nom }), h('dd', { text: v })] : [];
+  const e = v => v === undefined || v === null ? '' : eur(v);
+  return h('details', { class: 'avis-claude' },
+    h('summary', {}, badge(a.avis, a.avis === 'ACHETER' ? 'ok' : a.avis === 'PASSER' ? 'bad' : 'warn'),
+      h('span', { text: 'Avis de Claude · ' + nf.format(a.note) + '/10' + (a.prix_cible ? ' · proposer ' + eur(a.prix_cible) : '') })),
+    h('p', { text: a.justification }),
+    h('dl', {}, ...ligne('Modèle', a.modele), ...ligne('État', a.etat), ...ligne('Drapeaux rouges', a.drapeaux),
+      ...ligne('Réparations', [a.reparations, e(a.cout_reparations)].filter(Boolean).join(' · ')),
+      ...ligne('Revente réaliste', e(a.revente)), ...ligne('Marge nette', e(a.marge_nette))));
+}
 function ligneFlux(x, dry) {
   const admissible = !x.motif && x.latest;
   const row = h('article', { class: 'feed-row ' + (admissible ? 'is-ok' : 'is-muted') + (S.freshIds.has(x.id) ? ' fresh' : '') });
@@ -273,6 +285,7 @@ function ligneFlux(x, dry) {
   const specs = !x.latest ? 'Version précédente' : x.motif || (iphone ? [x.modele, x.cote_prudente_cts ? 'cotes ' + deuxCotes(x) : ''].filter(Boolean).join(' · ') : [x.go ? x.go + ' Go' : '', x.format, /x/i.test(x.kit || '') ? x.kit : ''].filter(Boolean).join(' / '));
   const info = h('div', { class: 'feed-info' }, titre,
     h('small', { text: new Date(x.ts * 1000).toLocaleString('fr-FR') + ' · ' + ms(x.ms) + ' · ' + specs }));
+  if (x.latest && x.avis_claude) info.append(avisClaude(x.avis_claude));
   const metrics = h('div', { class: 'feed-metrics' });
   if (admissible) {
     if (x.marge_nette) metrics.append(h('div', { class: 'metric' }, h('span', { text: 'Marge' }), h('b', { class: tone(x.marge_nette), text: signeE(x.marge_nette) })));
@@ -4181,6 +4194,13 @@ function confirmerAchat(a, reglages) {
   });
 }
 
+// L'avis arrive quelques minutes après l'annonce : la carte déjà affichée est complétée.
+function remplirAvisFlux(zone, a) {
+  const r = (FLUX.avis || {})[a.url];
+  if (!r || zone.dataset.ts === String(r.ts)) return;
+  zone.dataset.ts = String(r.ts);
+  zone.replaceChildren(avisClaude(r));
+}
 function creerCarteFlux(a, estNouveau) {
   const card = h('article', { class: 'flux-card' + (estNouveau ? ' is-new' : ''), 'data-id': String(a.id) });
 
@@ -4258,6 +4278,10 @@ function creerCarteFlux(a, estNouveau) {
     badgesTop.append(h('span', { class: 'badge ok', text: 'Pépite réparation' }));
   }
   if (metrics.childNodes.length) body.append(metrics);
+
+  const avis = h('div', { class: 'flux-avis' });
+  remplirAvisFlux(avis, a);
+  body.append(avis);
 
   const diagReparation = a.niche === 'iphone' ? ligneDiagnosticReparation(a) : null;
   if (diagReparation) {
@@ -4384,6 +4408,14 @@ function afficherDelta(data, reinitialiser) {
       if (lat.textContent !== txt) lat.textContent = txt;
       const cls = data.mode_pause ? 'badge warn' : 'badge info';
       if (lat.className !== cls) lat.className = cls;
+    }
+
+    if (data.avis_claude) {
+      FLUX.avis = data.avis_claude;
+      for (const a of FLUX.items) {
+        const zone = document.querySelector(`#flux-live-cards [data-id="${Number(a.id)}"] .flux-avis`);
+        if (zone) remplirAvisFlux(zone, a);
+      }
     }
 
     if (typeof data.dernier_id === 'number' && data.dernier_id > FLUX.dernierId) {

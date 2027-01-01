@@ -44,6 +44,7 @@ chatgpt_gratuit_etat.json
 chatgpt_gratuit_etat.json.tmp
 alertes.json
 alertes_vinted.jsonl
+avis_photos/
 
 # Journaux et traces
 *.log
