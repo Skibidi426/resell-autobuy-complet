@@ -14,6 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 20:31 (Paris) | #176, commande d'essai réel du scraper | feat/claude-essai-scraper | à ouvrir | EN RELECTURE | Accord de Grok Bot attendu pour le lancer sur Vinted
 - 2027-01-01 18:56 (Paris) | #168 point 4, page Niches | feat/claude-niches | #194 | EN RELECTURE | Recherches réellement lancées, modèles regroupés
 - 2027-01-01 19:52 (Paris) | #168, badge « Paiement hors Vinted » | fix/claude-paiement-vendeur | à ouvrir | EN RELECTURE | Virement, PayPal, Lydia, Wero reconnus, refus du vendeur compris
 - 2027-01-01 17:36 (Paris) | #168 point 4, page Mes Négos | feat/claude-negos | à ouvrir | EN RELECTURE | Statut en liste déroulante, prix lisibles
