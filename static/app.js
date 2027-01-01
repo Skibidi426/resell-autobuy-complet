@@ -2902,19 +2902,18 @@ async function loadCroissance() {
   }
   // Le radar relit l'historique CRM : inutile de le recalculer à chaque frappe des paramètres.
   const radarFrais = Date.now() - RADAR.at > 30000;
-  const [sim, op, radar, ob] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')], 'croissance');
-  renderObjectifs(ob);
-  await chargerCapital().catch(e => { S.erreur.croissance = S.erreur.croissance || e; renderCapital(null); });
-  if (sim) {
-    renderCroissance(sim);
-  } else {
+  const projection = api('api/croissance/simulation?' + q).then(renderCroissance, erreur => {
     delete S.redraw.croissance;
     $('cr-calib').textContent = '';
     $('cr-status').textContent = 'Projection indisponible. Réessaie dans un instant.';
     $('cr-status').hidden = false;
     for (const id of ['cr-kpis', 'cr-chart', 'cr-legend']) $(id).hidden = true;
     $('cr-jalons').parentElement.hidden = true;
-  }
+    throw erreur;
+  });
+  const [, op, radar, ob] = await settle([projection, api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')], 'croissance');
+  renderObjectifs(ob);
+  await chargerCapital().catch(e => { S.erreur.croissance = S.erreur.croissance || e; renderCapital(null); });
   if (op) renderOpportunites(op);
   if (radar) { RADAR.at = Date.now(); renderRadar(radar); }
 }
