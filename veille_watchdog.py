@@ -18,6 +18,8 @@ import time
 OWNER_ID = 891710592568676402
 PERIOD = 5
 TIMEOUT = 90
+REPRISE_ALERTE_S = 30
+ARRET = "veille.stop"
 LOG = logging.getLogger(__name__)
 
 
@@ -77,19 +79,23 @@ def enregistrer(root, data):
             time.sleep(0.05)
 
 
-async def alerter():
+async def alerter(*, retablie=False):
     import discord
     from acces_discord import connexion
 
     async with discord.Client(intents=discord.Intents.none()) as client:
         await connexion(client)
         owner = await client.fetch_user(OWNER_ID)
-        await owner.send("Veille ChatGPT × Leboncoin interrompue. Redémarrage automatique en cours.")
+        if retablie:
+            message = "Veille ChatGPT × Leboncoin interrompue puis rétablie."
+        else:
+            message = "Veille ChatGPT × Leboncoin interrompue. Redémarrage automatique en cours."
+        await owner.send(message)
 
 
-def notifier() -> bool:
+def notifier(*, retablie=False) -> bool:
     try:
-        asyncio.run(asyncio.wait_for(alerter(), timeout=12))
+        asyncio.run(asyncio.wait_for(alerter(retablie=retablie), timeout=12))
     except (Exception, SystemExit) as exc:
         LOG.warning("Envoi de l’alerte impossible (%s)", type(exc).__name__)
         return False
@@ -156,6 +162,15 @@ def publier_statut(root, data):
         LOG.warning("Statut de la veille non enregistré (%s)", type(exc).__name__)
 
 
+def attendre_reprise(arret, delai):
+    limite = time.monotonic() + delai
+    while not arret.exists():
+        reste = limite - time.monotonic()
+        if reste <= 0:
+            return
+        time.sleep(min(1, reste))
+
+
 def superviser(root, cfg, local=False):
     with instance(root / ".veille-watchdog.lock") as acquired:
         if not acquired:
@@ -163,8 +178,11 @@ def superviser(root, cfg, local=False):
             return 1
         data = {**lire(root), "active": False}
         delay = PERIOD
-        alerte_envoyee = bool(data.get("alerte_envoyee", data.get("incident")))
-        while True:
+        incident = bool(data.get("incident"))
+        alerte_envoyee = bool(data.get("alerte_envoyee", incident))
+        prochaine_alerte_reprise = 0.0
+        arret = root / ARRET
+        while not arret.exists():
             publier_statut(root, data)
             rx, tx = mp.Pipe(duplex=False)
             with rx, tx:
@@ -174,7 +192,7 @@ def superviser(root, cfg, local=False):
                 last = time.monotonic()
                 healthy_since = None
                 try:
-                    while child.is_alive() and time.monotonic() - last < TIMEOUT:
+                    while not arret.exists() and child.is_alive() and time.monotonic() - last < TIMEOUT:
                         try:
                             if not rx.poll(1):
                                 continue
@@ -184,10 +202,16 @@ def superviser(root, cfg, local=False):
                         last = time.monotonic()
                         if healthy_since is None:
                             healthy_since = last
+                        if incident and not local and not alerte_envoyee and last >= prochaine_alerte_reprise:
+                            alerte_envoyee = notifier(retablie=True)
+                            prochaine_alerte_reprise = last + REPRISE_ALERTE_S
                         if last - healthy_since >= TIMEOUT:
-                            delay, alerte_envoyee = PERIOD, False
+                            delay = PERIOD
+                            if local or alerte_envoyee:
+                                incident, alerte_envoyee = False, False
                         data.update(
                             active=True, heartbeat=stamp, alerte_envoyee=alerte_envoyee,
+                            incident=incident,
                             dernier_heartbeat=datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
                         )
                         publier_statut(root, data)
@@ -200,15 +224,25 @@ def superviser(root, cfg, local=False):
                     child.join()
                     child.close()
 
-            data.update(active=False, redemarrages=data.get("redemarrages", 0) + 1)
+            if arret.exists():
+                break
+
+            incident = True
+            data.update(active=False, incident=True,
+                        redemarrages=data.get("redemarrages", 0) + 1)
             publier_statut(root, data)
             LOG.warning("Import interrompu. Relance dans %s s.", delay)
             if not local and not alerte_envoyee:
                 alerte_envoyee = notifier()
                 data["alerte_envoyee"] = alerte_envoyee
                 publier_statut(root, data)
-            time.sleep(delay)
+            attendre_reprise(arret, delay)
             delay = min(delay * 2, 300)
+
+        data["active"] = False
+        publier_statut(root, data)
+        LOG.info("Arrêt demandé par %s.", ARRET)
+        return 0
 
 
 def configurer_journal(path):

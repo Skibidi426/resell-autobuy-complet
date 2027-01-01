@@ -37,14 +37,14 @@ def crashes(tmp_path, monkeypatch):
     delays = []
     alerts = []
 
-    def pause(seconds):
+    def pause(arret, seconds):
         delays.append(seconds)
         if len(delays) == 3:
             raise KeyboardInterrupt
 
     monkeypatch.setattr(wd, "worker", _crash_worker)
     monkeypatch.setattr(wd, "notifier", lambda: (alerts.append(True) or True))
-    monkeypatch.setattr(wd.time, "sleep", pause)
+    monkeypatch.setattr(wd, "attendre_reprise", pause)
     with pytest.raises(KeyboardInterrupt):
         wd.superviser(root, {})
 
@@ -200,7 +200,7 @@ def test_tube_ferme_et_alerte_retentee(tmp_path, monkeypatch, caplog):
             raise PermissionError("lecteur Windows")
         ecrire(root, data)
 
-    def pause(delai):
+    def pause(arret, delai):
         delais.append(delai)
         if len(delais) == 3:
             raise KeyboardInterrupt
@@ -209,7 +209,7 @@ def test_tube_ferme_et_alerte_retentee(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(wd.mp, "Process", processus)
     monkeypatch.setattr(wd, "notifier", alerte)
     monkeypatch.setattr(wd, "enregistrer", statut)
-    monkeypatch.setattr(wd.time, "sleep", pause)
+    monkeypatch.setattr(wd, "attendre_reprise", pause)
     with pytest.raises(KeyboardInterrupt):
         wd.superviser(root, {})
 
@@ -228,10 +228,10 @@ def test_worker_bloque_apres_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: (FauxTube(lambda: False), FauxTube(None)))
     monkeypatch.setattr(wd.mp, "Process", lambda **kw: enfant)
 
-    def pause(delai):
+    def pause(arret, delai):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(wd.time, "sleep", pause)
+    monkeypatch.setattr(wd, "attendre_reprise", pause)
     with pytest.raises(KeyboardInterrupt):
         wd.superviser(tmp_path, {}, local=True)
     assert enfant.termine
@@ -305,3 +305,57 @@ def test_mode_explicite_dans_le_watchdog_detache(tmp_path, monkeypatch, simulati
     monkeypatch.setattr(sys, "argv", args[script:])
     wd.main()
     assert appels == [(tmp_path, {"dry_run": simulation}, simulation)]
+
+
+def test_alerte_de_retablissement_apres_echec_discord(tmp_path, monkeypatch):
+    alertes = []
+    worker_suivant = iter([FauxWorker(), FauxWorker()])
+    polls = iter([True, True])
+
+    def tube_echec():
+        raise BrokenPipeError
+
+    def stop_test():
+        if next(polls, False):
+            return True
+        raise KeyboardInterrupt
+
+    panne = FauxTube(tube_echec)
+    reprise = FauxTube(stop_test)
+    reprise.recv = time.time
+    tubes = iter([(panne, FauxTube(None)), (reprise, FauxTube(None))])
+    monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: next(tubes))
+    monkeypatch.setattr(wd.mp, "Process", lambda **kw: next(worker_suivant))
+    monkeypatch.setattr(wd, "attendre_reprise", lambda arret, delai: None)
+
+    def alerte(*, retablie=False):
+        alertes.append(retablie)
+        return retablie
+
+    monkeypatch.setattr(wd, "notifier", alerte)
+    with pytest.raises(KeyboardInterrupt):
+        wd.superviser(tmp_path, {})
+    assert alertes == [False, True]
+    assert wd.lire(tmp_path)["alerte_envoyee"] is True
+
+
+def test_fichier_arret_libere_le_verrou_sans_alerte(tmp_path, monkeypatch):
+    enfant = FauxWorker()
+
+    def demander_arret():
+        (tmp_path / wd.ARRET).touch()
+        return False
+
+    def alerte_inattendue(**kwargs):
+        pytest.fail("Un arrêt volontaire ne doit pas déclencher une alerte")
+
+    monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: (FauxTube(demander_arret), FauxTube(None)))
+    monkeypatch.setattr(wd.mp, "Process", lambda **kw: enfant)
+    monkeypatch.setattr(wd, "notifier", alerte_inattendue)
+
+    assert wd.superviser(tmp_path, {}) == 0
+    assert enfant.termine
+    assert wd.statut(tmp_path)["veille_active"] is False
+    assert wd.statut(tmp_path)["redemarrages"] == 0
+    with wd.instance(tmp_path / ".veille-watchdog.lock") as acquired:
+        assert acquired
