@@ -11,12 +11,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 import reglages
+import scraper_vinted
 import searcher
 import vinted_searcher as vs
 from test_vinted_searcher import CAPTCHA, CATALOGUE, FICHE
 
 
-def attendre(condition, delai=30):
+def producteur_arrete():
+    thread = searcher._PRODUCTEUR["thread"]
+    return thread is None or not thread.is_alive()
+
+
+def attendre(condition, delai=180):  # Edge met jusqu'à 40 s à se fermer sur un PC chargé
     fin = time.monotonic() + delai
     while time.monotonic() < fin:
         if condition():
@@ -59,8 +65,6 @@ class ChaineVinted(unittest.TestCase):
             patch.object(vs, "_ouvrir_contexte", ouvrir_local),
             patch.object(vs, "_pause", pause),
             patch.dict(os.environ, LOCALAPPDATA=str(self.dossier)),
-            patch.dict(vs._BLOCAGE, fin=0.0),
-            patch.dict(vs._ECHECS, n=0),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -69,6 +73,7 @@ class ChaineVinted(unittest.TestCase):
         t = threading.Thread(target=searcher.run, args=(self.root, searcher.config()), daemon=True)
         t.start()
         self.addCleanup(t.join, 15)
+        self.addCleanup(attendre, producteur_arrete)
         self.addCleanup((self.root / "STOP").touch)
 
     def test_edge_catalogue_jusqu_a_la_base(self):
@@ -86,7 +91,7 @@ class ChaineVinted(unittest.TestCase):
         self.assertTrue(all(u.startswith(vs.VINTED) for u in self.demandes), self.demandes)
         # Retour au mode dossier depuis Discord : Edge se ferme, plus aucune lecture.
         reglages.enregistrer({"source_annonces": "dossier"})
-        self.assertTrue(attendre(lambda: not (searcher._PRODUCTEUR["thread"] or threading.Thread()).is_alive()))
+        self.assertTrue(attendre(producteur_arrete))
         n = len(self.demandes)
         time.sleep(0.5)
         self.assertEqual(len(self.demandes), n)
@@ -95,9 +100,9 @@ class ChaineVinted(unittest.TestCase):
     def test_edge_verification_met_en_pause(self):
         self.catalogue = CAPTCHA
         reglages.enregistrer({"source_annonces": "vinted"})
-        with self.assertLogs("vinted_searcher", "WARNING") as journal:
+        with self.assertLogs("scraper_vinted", "WARNING") as journal:
             self.veille()
-            self.assertTrue(attendre(lambda: vs._BLOCAGE["fin"] > time.time()))
+            self.assertTrue(attendre(lambda: scraper_vinted.lire_etat(self.root)["reprise_ts"] > time.time() + 1700))
         self.assertIn("Aucun contournement", journal.output[0])
         self.assertFalse(list((self.root / "entree").glob("*")))
 

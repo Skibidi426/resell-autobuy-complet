@@ -1273,11 +1273,11 @@ def _est_timeout_playwright(exc):
     return isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
 
 
-def lire_catalogue_page(page, cfg, query=None):
+def lire_catalogue_page(page, cfg, query=None, url=None):
     response = None
     try:
         response = page.goto(
-            url_recherche(cfg, query=query), wait_until="domcontentloaded", timeout=30000
+            url or url_recherche(cfg, query=query), wait_until="domcontentloaded", timeout=30000
         )
     except Exception as exc:
         if not _est_timeout_playwright(exc):
