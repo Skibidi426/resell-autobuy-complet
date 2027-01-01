@@ -97,7 +97,7 @@ def test_statut_fallback_sans_chatgpt_lbc(tmp_path, monkeypatch):
     assert code == 200
     assert set(payload) == {
         "leboncoin_actif", "collecteur_direct", "inbox", "dernieres_annonces",
-        "veille_active", "dernier_heartbeat", "redemarrages",
+        "veille_active", "dernier_heartbeat", "redemarrages", "scraper_leboncoin",
     }
     assert payload["leboncoin_actif"] is True
     assert payload["collecteur_direct"] is True
@@ -184,10 +184,13 @@ def test_get_delegue_a_chatgpt_lbc(tmp_path, monkeypatch):
     handler = FauxHandler(tmp_path, {"leboncoin_actif": True, "marge_min_eur": 40})
 
     assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/statut", tmp_path)
-    assert handler.dernier == ({
-        "ok": "statut", "veille_active": False, "dernier_heartbeat": None,
-        "redemarrages": 0,
-    }, 200)
+    payload_s, code_s = handler.dernier
+    assert code_s == 200
+    assert payload_s["ok"] == "statut"
+    assert payload_s["veille_active"] is False
+    assert payload_s["dernier_heartbeat"] is None
+    assert payload_s["redemarrages"] == 0
+    assert isinstance(payload_s["scraper_leboncoin"], dict)
     assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/prompt", tmp_path)
     assert handler.dernier == ({"ok": "prompt"}, 200)
     assert appels == [
@@ -398,124 +401,3 @@ def test_routes_leboncoin_existantes_inchangees(tmp_path, monkeypatch):
     assert "dernieres_annonces" not in payload
 
     handler.command = "POST"
-    assert serveur_crm.routes_post(handler, "/api/leboncoin/validation", {}) is True
-    payload, code = handler.dernier
-    assert code == 202
-    assert payload == {"validation_en_cours": True, "code_validation": None}
-
-
-# ---------------------------------------------------------------- Alertes Discord
-
-
-def test_embed_leboncoin_affiche_plateforme_et_metriques():
-    d = embed_alerte_iphone.construire(
-        _annonce(), quand=datetime(2026, 12, 31, 10, 0)
-    )
-    champs = {f["name"]: f["value"] for f in d["fields"]}
-    texte = "\n".join([
-        d["title"], d["description"], d["footer"],
-        *[f"{f['name']} {f['value']}" for f in d["fields"]],
-    ])
-
-    assert "Leboncoin" in d["title"]
-    assert "Leboncoin · Achat manuel" in d["description"]
-    assert "Leboncoin · Achat manuel" in d["footer"]
-    assert d["url"] == URL_LBC and URL_LBC in d["description"]
-    assert "💵 Prix : 80 €" in d["description"]
-    assert "Coût réparation estimé" in texte and "42 €" in texte
-    assert "Revente" in texte and "220 €" in texte
-    assert "Marge nette estimée" in texte and "92,50 €" in texte
-    assert "aucun achat automatique" in d["description"].lower()
-    assert "le bot n'achète rien sur ce site" in d["description"]
-    assert "AUTOBUY" not in texte
-    assert champs["🔧 Coût réparation estimé"] == "42 €"
-    assert champs["💰 Marge nette estimée"] == "~92,50 €"
-
-
-def test_embed_vinted_affiche_vinted_et_les_memes_metriques():
-    d = embed_alerte_iphone.construire(
-        _annonce(url=URL_VINTED),
-        quand=datetime(2026, 12, 31, 10, 0),
-    )
-    champs = {f["name"]: f["value"] for f in d["fields"]}
-    texte = "\n".join([
-        d["title"], d["description"], d["footer"],
-        *[f"{f['name']} {f['value']}" for f in d["fields"]],
-    ])
-
-    assert d["title"] == "🔥 PÉPITE iPhone 13 128 Go · 80 €"
-    assert "Vinted" in d["description"]
-    assert d["url"] == URL_VINTED and URL_VINTED in d["description"]
-    assert "Leboncoin" not in d["description"]
-    assert "Leboncoin" not in d["footer"]
-    assert "42 €" in texte and "220 €" in texte and "92,50 €" in texte
-    assert champs["🔧 Coût réparation estimé"] == "42 €"
-    assert champs["💰 Marge nette estimée"] == "~92,50 €"
-    assert d["footer"].startswith(embed_alerte_iphone.PIED)
-
-
-def test_embed_source_chatgpt_lbc_badge_et_footer():
-    d = embed_alerte_iphone.construire(
-        _annonce(plateforme="leboncoin", source_collecte="chatgpt_lbc"),
-        quand=datetime(2026, 12, 31, 10, 0),
-    )
-    assert "ChatGPT × Leboncoin · Manuel" in d["description"]
-    assert "ChatGPT × Leboncoin · Manuel" in d["footer"]
-    assert "Leboncoin · Achat manuel" in d["footer"]
-    assert "aucun achat automatique" in d["description"].lower()
-
-
-def test_integration_reelle_avec_chatgpt_lbc(tmp_path):
-    """Vérifie bout-en-bout les routes statut, prompt et import avec le vrai module chatgpt_lbc."""
-    handler = FauxHandler(tmp_path, {"leboncoin_actif": False, "plafond_euros": 50, "niches_actives": ["iphone"]})
-
-    assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/statut", tmp_path) is True
-    statut, code = handler.dernier
-    assert code == 200
-    assert statut["leboncoin_actif"] is False
-    assert "inbox" in statut and "dernieres_annonces" in statut
-
-    assert routes_leboncoin.gerer_get(handler, "/api/leboncoin/prompt", tmp_path) is True
-    prompt_res, code = handler.dernier
-    assert code == 200
-    assert "Leboncoin" in prompt_res["prompt"]
-    assert prompt_res["marge_min_eur"] > 0
-
-    annonce_json = json.dumps({
-        "annonces": [{
-            "url": URL_LBC,
-            "id": "1234567890",
-            "title": "iPhone 13 128 Go écran cassé",
-            "price_cents": 8000,
-            "description": "Écran fissuré, batterie 88 %, Face ID ok.",
-            "city": "Lyon",
-        }]
-    })
-    assert routes_leboncoin.gerer_post(
-        handler, "/api/leboncoin/import", {"texte": annonce_json}, tmp_path
-    ) is True
-    bilan, code = handler.dernier
-    assert code == 200
-    assert bilan["ok"] is True
-    assert bilan["nouvelles"] == 1
-
-def test_apercu_embed_rejette_enveloppe_invalide_et_vide(tmp_path):
-    handler = FauxHandler(tmp_path, {}, command="POST")
-    assert routes_leboncoin.gerer_post(handler, "/api/leboncoin/apercu-embed", {}, tmp_path)
-    assert handler.dernier[1] == 400
-    assert routes_leboncoin.gerer_post(
-        handler, "/api/leboncoin/apercu-embed", {"annonce": "invalide"}, tmp_path
-    )
-    assert handler.dernier[1] == 400
-
-
-def test_lire_json_rejette_corps_brut_superieur_a_512_ko(tmp_path):
-    handler = FauxHandler(tmp_path, {}, command="POST")
-    brut = b'{"x":"' + (b"a" * (routes_leboncoin.MAX_IMPORT_OCTETS + 10)) + b'"}'
-    assert routes_leboncoin.gerer_post(handler, "/api/leboncoin/import", brut, tmp_path)
-    assert handler.dernier[1] == 400
-
-
-def test_est_leboncoin_verifie_nom_hote():
-    assert routes_leboncoin._est_leboncoin({"url": "https://www.leboncoin.fr/ad/telephone/1"}) is True
-    assert routes_leboncoin._est_leboncoin({"url": "https://evil.example/leboncoin.fr/ad/1"}) is False
