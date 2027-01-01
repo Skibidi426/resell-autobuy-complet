@@ -365,7 +365,7 @@
 
 <!-- ============ STUDIO ============ -->
 <section class="view" id="view-revente" data-title="Studio Revente" hidden>
-  <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</span><span class="badge neutral" id="ia-statut"></span></div>
+  <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Prépare ton brouillon et publie-le toi-même sur Vinted.</span><span class="badge neutral" id="ia-statut"></span></div>
   <div class="card">
     <h2>Offres Leboncoin</h2>
     <p class="muted">Suivi manuel. Aucun envoi automatique. Une proposition par vendeur sur 24 h, dix au total sur cette période.</p>
@@ -404,7 +404,7 @@
       </div>
       <div class="actions">
         <button type="button" class="btn primary" id="rv-generer"><svg class="ico"><use href="#i-wand"/></svg>Générer l'annonce</button>
-        <button type="button" class="btn" id="rv-sauver">Sauver le brouillon</button>
+        <button type="button" class="btn" id="rv-sauver">Enregistrer le brouillon</button>
       </div>
       <div class="divider"></div>
       <div class="form-grid">
@@ -416,13 +416,13 @@
     <div class="col">
       <div class="card listing">
         <div class="card-head"><div class="card-title"><h2>Aperçu de l'annonce</h2></div>
-          <div class="card-tools"><button type="button" class="btn ghost sm" id="rv-copy-titre"><svg class="ico"><use href="#i-copy"/></svg>Titre</button><button type="button" class="btn ghost sm" id="rv-copy-desc"><svg class="ico"><use href="#i-copy"/></svg>Description</button></div></div>
+          <div class="card-tools"><button type="button" class="btn ghost sm" id="rv-copy-titre" disabled><svg class="ico"><use href="#i-copy"/></svg>Copier le titre</button><button type="button" class="btn ghost sm" id="rv-copy-desc" disabled><svg class="ico"><use href="#i-copy"/></svg>Copier la description</button></div></div>
         <div class="listing-body">
           <div class="listing-photo"><img id="studio-apercu" alt="Photo studio" hidden><span class="listing-ph" id="studio-ph">Photo studio</span></div>
           <div class="listing-text">
             <label class="field"><span>Titre Vinted</span><input id="rv-out-titre" maxlength="80" readonly></label>
             <label class="field"><span>Description</span><textarea id="rv-out-desc" rows="9" readonly></textarea></label>
-            <p id="rv-meta" class="muted"></p>
+            <p id="rv-meta" class="muted" role="status"></p>
           </div>
         </div>
       </div>
@@ -430,7 +430,10 @@
     </div>
   </div>
   <div class="card" id="calendrier"><div class="card-head"><div class="card-title"><h2>Quand publier</h2><span class="muted" id="cp-sub"></span></div><span class="badge neutral">tu publies toi-même</span></div><div class="week" id="cp-semaine"></div><p class="gauge-note" id="cp-note"></p></div>
-  <div class="card"><div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2></div></div><div id="brouillons" class="draft-grid"></div></div>
+  <div class="card">
+    <div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2><span id="rv-drafts-status" class="muted" role="status">Chargement des brouillons…</span></div></div>
+    <div id="brouillons" class="draft-grid"></div>
+  </div>
 </section>
 
 <!-- ============ RÉPARATION ============ -->
