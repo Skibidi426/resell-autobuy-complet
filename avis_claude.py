@@ -34,9 +34,9 @@ ESSAIS_MAX = 3
 PHOTOS_MAX = 8
 OCTETS_MAX = 6_000_000
 CHAMPS = (
-    "url", "titre", "description", "prix", "niche", "modele", "stockage", "batterie", "etat", "go", "format",
+    "url", "titre", "description", "prix", "niche", "modele", "stockage", "batterie_pct", "etat", "go", "format",
     "vendeur", "avis_vendeur", "note_vendeur", "localisation", "date_iso", "score_confiance", "defauts_detectes",
-    "marge_nette", "rentabilite", "plateforme",
+    "marge_nette", "rentabilite", "plateforme", "capacite_a_verifier",
 )
 TEXTES = {  # champ du rapport : (titre affiché, longueur maximale)
     "modele": ("Modèle", 120),

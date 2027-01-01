@@ -84,3 +84,28 @@ def test_identite_titre_seul(tmp_path):
     assert notifier_si_confirmee(tmp_path, R, a)
     assert not notifier_si_confirmee(tmp_path, R, dict(titre="TELEPHONE-14 pro"))
     assert not notifier_si_confirmee(tmp_path, R, {})
+
+
+def _a(ident, **k):
+    return dict(titre="iPhone 13", url=f"https://www.vinted.fr/items/{ident}-x", **k)
+
+
+def test_deux_vendeurs_differents_sont_deux_annonces(tmp_path):
+    assert notifier_si_confirmee(tmp_path, R, _a(10001, vendeur="lea"))
+    assert notifier_si_confirmee(tmp_path, R, _a(10002, vendeur="tom"))
+
+
+@pytest.mark.parametrize("prix,rappel", [(180, False), (175, False), (160, True), (185, True)])
+def test_meme_vendeur_republie(tmp_path, prix, rappel):
+    assert notifier_si_confirmee(tmp_path, R, _a(10001, vendeur="Lea"))
+    r = dict(R, prix=prix)
+    assert bool(notifier_si_confirmee(tmp_path, r, _a(10002, vendeur="lea"))) is rappel
+    assert r.get("republication") == (None if rappel else "sure")
+
+
+@pytest.mark.parametrize("avant,apres", [({}, {}), (dict(vendeur="lea"), {}), ({}, dict(vendeur="lea"))])
+def test_vendeur_inconnu_republication_incertaine(tmp_path, avant, apres):
+    assert notifier_si_confirmee(tmp_path, R, _a(10001, **avant))
+    r = dict(R)
+    assert notifier_si_confirmee(tmp_path, r, _a(10002, **apres)) is None
+    assert r["republication"] == "incertaine"

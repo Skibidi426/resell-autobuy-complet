@@ -532,6 +532,9 @@ def analyser(d, cfg, ddr5=None):
     if iphone is not None and _annonce_iphone(d):
         # Refus d'un iPhone : il garde sa niche pour l'onglet Réparation.
         return iphone
+    for item in candidats:
+        if item.get("capacite_a_verifier"):
+            return item
     return candidats[0] if candidats else analyse_ddr5(d, cfg)
 
 

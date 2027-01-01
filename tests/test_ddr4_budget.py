@@ -35,3 +35,10 @@ def test_pieges(piege):
 def test_budget():
     x = analyser("iPhone 13 lentille caméra cassée", "190.00")
     assert x["budget_reparation_cts"] > 23000 and x["motif"]
+
+
+def test_bon_vendeur_ne_leve_pas_le_verrou_ddr4():
+    annonce = dict(url="https://www.vinted.fr/items/5000001", titre="RAM DDR4 SO-DIMM 16 Go", prix="15.00",
+                   description="Barrette testée, fonctionne.", disponible=True,
+                   vendeur="lea", avis_vendeur=50, note_vendeur=4.9)
+    assert searcher.analyser_ram(annonce, searcher.config(), "ddr4")["blocage_autocop"] is True
