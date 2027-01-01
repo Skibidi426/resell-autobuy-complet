@@ -12,6 +12,8 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 08:47 (Paris) | T-A, morceau 4 (tableau de bord de rentabilité) | feat/claude-rentabilite | #167 | EN RELECTURE | -
+- 2027-01-01 08:47 (Paris) | CI GitHub | ci/claude-duree-windows | #166 | BLOQUÉ | GitHub ne démarre plus les jobs : paiement ou limite de dépense du compte. À régler par le propriétaire.
 - 2027-01-01 06:55 (Paris) | T-A, morceau 3 (vue unifiée Vinted / Leboncoin) | feat/claude-vue-unifiee | #164 | EN RELECTURE | -
 - 2027-01-01 06:55 (Paris) | Bouton AUTOBUY du flux | fix/claude-autobuy-envoi | #163 | TERMINÉ | Fusionnée par Grok Bot (d50c12c). Suite demandée : relire l'annonce en base.
 - 2027-01-01 06:25 (Paris) | Suites de #161 | fix/claude-reglages-nan | #162 | TERMINÉ | Fusionnée par Grok Bot (3bbd29b).
