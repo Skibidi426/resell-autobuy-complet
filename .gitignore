@@ -87,3 +87,6 @@ Desktop.ini
 /.Resell-*
 /test-local.log
 .DS_Store
+
+# Logs du superviseur IA
+IA/logs/
