@@ -408,6 +408,31 @@ def test_annonce_retiree_marquee_vue_tout_de_suite(tmp_path, monkeypatch):
     assert passe(tmp_path)[0]["ecartees"] == 1 and vs.prix_vu(tmp_path, "1")[0]
 
 
+@pytest.mark.parametrize("statut,etat,html,bloque", [
+    (404, "ok", '<script src="https://captcha-delivery.com/c.js"></script>', False),
+    (410, "ok", '<script src="https://captcha-delivery.com/c.js"></script>', False),
+    (404, "verification", "<html></html>", True),
+    (404, "ok", "<title>Just a moment...</title>", True),
+    (403, "ok", "<html></html>", True),
+])
+def test_annonce_retiree_et_vrai_blocage(statut, etat, html, bloque):
+    page = NS(goto=lambda url, **k: NS(status=statut), evaluate=lambda js: etat, content=lambda: html)
+    if bloque:
+        with pytest.raises(vs.BlocageVinted):
+            vs.lire_fiche_page(page, "https://www.vinted.fr/items/1")
+    else:
+        assert vs.lire_fiche_page(page, "https://www.vinted.fr/items/1") == {"disparue": True}
+
+
+def test_ancien_producteur_reconnait_une_annonce_retiree(tmp_path, monkeypatch):
+    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [annonce(1)])
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: {"disparue": True})
+    monkeypatch.setattr(vs, "fiche_vers_json", lambda *a: pytest.fail("fiche retirée convertie"))
+    monkeypatch.setattr(vs, "_pause", lambda *a, **k: True)
+    assert vs.produire_une_fois(tmp_path, CFG, object(), query="iphone 13") == 0
+    assert vs.prix_vu(tmp_path, "1")[0]
+
+
 def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch, boucle):
     import crm
 

@@ -57,6 +57,7 @@ RE_REFUS = re.compile(
     r"<title>\s*(?:Just a moment|Access denied|Attention Required)",
     re.I,
 )
+ANNONCE_RETIREE = (404, 410)
 RE_TITRE_REFUS = re.compile(r"<title>\s*(?:Just a moment|Access denied|Attention Required)", re.I)
 RE_LIEN_ANNONCE = re.compile(r'''<a\b[^>]*\shref=["'](?:https://www\.vinted\.fr)?/items/\d+''', re.I)
 RE_JUNK_CATALOGUE = re.compile(
@@ -1278,7 +1279,8 @@ def _verifier_page(page, response=None, attendu=None):
     if etat in ("bloque", "verification"):
         raise BlocageVinted(etat)
     # Page saine avec son contenu : un script intégré ou le texte d'un vendeur n'est pas un refus.
-    sain = (etat == "ok" and statut is not None and 200 <= statut < 300 and attendu is not None
+    sain = (etat == "ok" and statut is not None and attendu is not None
+            and (200 <= statut < 300 or statut in ANNONCE_RETIREE)
             and not RE_TITRE_REFUS.search(contenu) and attendu(contenu))
     if not sain and page_bloquee(contenu, statut):
         raise BlocageVinted(f"HTTP {statut}")
@@ -1365,8 +1367,9 @@ def lire_catalogue_page(page, cfg, query=None, url=None):
 
 def lire_fiche_page(page, url):
     response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    _verifier_page(page, response, attendu=_produit_present)
-    if response is not None and response.status in (404, 410):
+    retiree = response is not None and response.status in ANNONCE_RETIREE
+    _verifier_page(page, response, attendu=(lambda contenu: True) if retiree else _produit_present)
+    if retiree:
         return {"disparue": True}  # annonce retirée : inutile de la relire
     fiche = None
     html_page = ""
@@ -1446,7 +1449,7 @@ def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None, *, bila
                 prix_connu = cents(_prix_texte(fiche.get("prix")))
         except (TypeError, ValueError):
             prix_connu = None
-        if not fiche:
+        if not fiche or fiche.get("disparue"):
             vus.add(ident)
             marquer_vu(root, ident, prix_connu)
             continue

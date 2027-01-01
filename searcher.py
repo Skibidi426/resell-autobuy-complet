@@ -852,6 +852,9 @@ def ingest(root, d, cfg, start=None):
         if d["source_collecte"] == "chatgpt_lbc" and x.get("statut_rentabilite") != "confirmee":
             x["import_sans_alerte"] = True
         verrouiller_leboncoin(x)
+    baisse = d.get("baisse_pct") if isinstance(d, dict) else None
+    if type(baisse) in (int, float) and 0 < baisse < 100:
+        x["baisse_pct"] = baisse  # calculée par le scraper, affichée dans l'alerte du salon et l'avis
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
