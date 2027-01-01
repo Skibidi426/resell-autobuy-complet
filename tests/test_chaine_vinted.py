@@ -197,6 +197,11 @@ def test_pas_de_seconde_alerte_sauf_baisse_de_prix(tmp_path, monkeypatch, annonc
     searcher.scan(tmp_path, CFG)
     assert len(canal.alertes()) == 2
 
+    # Republiée sous un autre numéro, au prix déjà annoncé, elle ne rappelle pas.
+    republication = dict(moins_cher, id=str(int(annonce["id"]) + 80))
+    chaine(tmp_path, monkeypatch, republication, canal)
+    assert len(canal.alertes()) == 2
+
 
 def test_vendeur_inconnu_pas_de_second_ping_mais_un_avis(tmp_path, monkeypatch):
     canal, lire = MP(), vs.fiche_vers_json

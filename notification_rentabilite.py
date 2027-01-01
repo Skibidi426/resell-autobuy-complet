@@ -159,6 +159,24 @@ def notifier_si_confirmee(root, resultat, annonce, *, antispam=None):
         return texte
 
 
+def memoriser(root, resultat, annonce):
+    """Retenir le prix déjà signalé, sans renvoyer d'alerte.
+
+    Une baisse de prix est annoncée à part. Sans cette trace, la même annonce
+    republiée au nouveau prix repasserait pour une bonne affaire jamais vue.
+    """
+    if not isinstance(resultat, dict) or resultat.get("statut") != "confirmee":
+        return
+    cles = tuple(_cles(resultat, annonce))
+    if not cles:
+        return
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "notifications_rentabilite.sqlite")) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS notifications (cle TEXT PRIMARY KEY)")
+        db.executemany("INSERT OR IGNORE INTO notifications VALUES (?)", [(c,) for c in cles])
+
+
 def resume_revues(liste):
     """Accepte des résultats seuls ou des couples (résultat, annonce)."""
     lignes = []

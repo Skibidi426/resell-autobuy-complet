@@ -6,6 +6,7 @@ import json
 import logging
 import multiprocessing as mp
 import time
+from pathlib import Path
 
 import discord
 from playwright.async_api import async_playwright
@@ -109,6 +110,50 @@ def _prix_en_baisse(root, x):
     return bool(avant) and x["prix"] < json.loads(avant[0]).get("prix", 0)
 
 
+def _cle_prix_signale(x):
+    """Même vendeur, même titre, même prix : une republication de l'annonce déjà signalée."""
+    import unicodedata
+
+    titre = unicodedata.normalize("NFKD", str(x.get("titre") or "").casefold())
+    titre = "".join(c for c in titre if c.isalnum())
+    prix = x.get("prix")
+    if not titre or type(prix) is not int:
+        return None
+    vendeur = str(x.get("vendeur") or "").strip().casefold().replace(":", "")
+    return f"prix-signale:{vendeur}:{titre}:{prix}"
+
+
+def _deja_signale_a_ce_prix(root, x):
+    cle = _cle_prix_signale(x)
+    if not cle:
+        return False
+    import sqlite3
+    from contextlib import closing
+
+    chemin = Path(root) / "notifications_rentabilite.sqlite"
+    if not chemin.exists():
+        return False
+    with closing(sqlite3.connect(chemin)) as db:
+        try:
+            return db.execute("SELECT 1 FROM notifications WHERE cle=?", (cle,)).fetchone() is not None
+        except sqlite3.OperationalError:
+            return False
+
+
+def _memoriser_prix_signale(root, x):
+    cle = _cle_prix_signale(x)
+    if not cle:
+        return
+    import sqlite3
+    from contextlib import closing
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "notifications_rentabilite.sqlite")) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS notifications (cle TEXT PRIMARY KEY)")
+        db.execute("INSERT OR IGNORE INTO notifications VALUES (?)", (cle,))
+
+
 def _a_verifier(engine, x):
     """RAM à la capacité douteuse : alerte sans bouton, une seule fois sauf baisse de prix."""
     from moteur_rentabilite import deja_notifiee
@@ -124,13 +169,20 @@ async def notify(channel, engine, x):
     a_verifier = bool(x.get("capacite_a_verifier"))
     if not (_a_verifier(engine, x) if a_verifier else engine.valid(x)):
         return
+    # Déjà relancée pour une baisse : republication au même prix, pas de nouvelle alerte.
+    # L'avis de Claude peut encore partir : le vendeur n'est pas toujours connu.
+    if _deja_signale_a_ce_prix(engine.root, x) and not _prix_en_baisse(engine.root, x):
+        import avis_claude
+
+        await asyncio.to_thread(avis_claude.proposer, engine.root, x)
+        return
     rent = (x or {}).get("rentabilite")
     from moteur_rentabilite import est_iphone, statut_annonce
     if not isinstance(rent, dict) and est_iphone(x or {}):
         rent = statut_annonce(x, engine.root)
     if isinstance(rent, dict):
         from moteur_rentabilite import deja_notifiee, marquer_notifiee
-        from notification_rentabilite import formater, notifier_si_confirmee
+        from notification_rentabilite import formater, memoriser, notifier_si_confirmee
 
         class _SansLimite:
             def proposer(self, *a, **k):
@@ -171,6 +223,8 @@ async def notify(channel, engine, x):
             return
         texte = (formater(rent, x) if baisse
                  else notifier_si_confirmee(engine.root, rent, x, antispam=_SansLimite()))
+        if baisse:
+            memoriser(engine.root, rent, x)
         marquer_notifiee(engine.root, x)
         if not texte:
             if rent.get("republication") == "incertaine":
@@ -305,6 +359,7 @@ async def notify(channel, engine, x):
     )
     if view is not None:
         view.message_id = msg.id
+    _memoriser_prix_signale(engine.root, x)
     if a_verifier:
         from moteur_rentabilite import marquer_notifiee
 
