@@ -11,6 +11,7 @@ import achat
 import avis_claude as A
 import discord_achat
 import reglages
+import salon_annonces
 import scraper_vinted as V
 import searcher
 import vinted_searcher as vs
@@ -186,7 +187,9 @@ def test_pas_de_seconde_alerte_sauf_baisse_de_prix(tmp_path, monkeypatch, annonc
     moins_cher = dict(annonce, prix=baisse)
     assert chaine(tmp_path, monkeypatch, moins_cher, canal)["depots"] == 1
     assert len(canal.alertes()) == 2
-    assert relire_et_envoyer(tmp_path, canal)["prix"] == int(float(baisse) * 100)
+    x = relire_et_envoyer(tmp_path, canal)
+    assert x["prix"] == int(float(baisse) * 100) and round(x["baisse_pct"]) == 11
+    assert "baisse de 11 %" in json.dumps(salon_annonces.carte(x).to_dict(), ensure_ascii=False)
     assert canal.envois[-1]["reference"].message_id == canal.alertes()[1]["id"]
 
     # La même fiche redéposée au même prix (texte retouché) ne rappelle pas.
