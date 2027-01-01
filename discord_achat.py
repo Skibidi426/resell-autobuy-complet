@@ -126,10 +126,18 @@ def _cle_prix_signale(x):
     return f"prix-signale:{vendeur}:{titre}:{prix}"
 
 
+def _cle_url_signalee(x):
+    url = str(x.get("url") or "").split("?")[0].rstrip("/")
+    return "url-signalee:" + url if url else None
+
+
 def _deja_signale_a_ce_prix(root, x):
+    """Vrai si une baisse a déjà été signalée, puis l'annonce est republiée à ce prix."""
     cle = _cle_prix_signale(x)
-    if not cle:
+    url = _cle_url_signalee(x)
+    if not cle or not url:
         return False
+    cle = "baisse:" + cle
     import sqlite3
     from contextlib import closing
 
@@ -138,14 +146,17 @@ def _deja_signale_a_ce_prix(root, x):
         return False
     with closing(sqlite3.connect(chemin)) as db:
         try:
-            return db.execute("SELECT 1 FROM notifications WHERE cle=?", (cle,)).fetchone() is not None
+            meme_prix = db.execute("SELECT 1 FROM notifications WHERE cle=?", (cle,)).fetchone()
+            meme_url = db.execute("SELECT 1 FROM notifications WHERE cle=?", (url,)).fetchone()
         except sqlite3.OperationalError:
             return False
+        return meme_prix is not None and meme_url is None
 
 
-def _memoriser_prix_signale(root, x):
-    cle = _cle_prix_signale(x)
-    if not cle:
+def _memoriser_prix_signale(root, x, baisse=False):
+    prix = _cle_prix_signale(x)
+    cles = [c for c in (_cle_url_signalee(x), ("baisse:" + prix) if baisse and prix else None) if c]
+    if not cles:
         return
     import sqlite3
     from contextlib import closing
@@ -154,7 +165,7 @@ def _memoriser_prix_signale(root, x):
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "notifications_rentabilite.sqlite")) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS notifications (cle TEXT PRIMARY KEY)")
-        db.execute("INSERT OR IGNORE INTO notifications VALUES (?)", (cle,))
+        db.executemany("INSERT OR IGNORE INTO notifications VALUES (?)", [(c,) for c in cles])
 
 
 def _a_verifier(engine, x):
@@ -363,7 +374,7 @@ async def notify(channel, engine, x):
     if view is not None:
         view.message_id = msg.id
     try:
-        _memoriser_prix_signale(engine.root, x)
+        _memoriser_prix_signale(engine.root, x, baisse=_prix_en_baisse(engine.root, x))
         if a_verifier:
             from moteur_rentabilite import marquer_notifiee
 
