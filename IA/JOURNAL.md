@@ -8,6 +8,9 @@ Format :
 
 ## Grok Bot
 - 2027-01-01 12:34 (Paris) | Plafond pilote illisible : blocage de l'achat et motif journalisé | fix/plafond-pilote-illisible | à ouvrir | EN RELECTURE | -
+
+## Grok Bot 2
+- 2027-01-01 21:38 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | à ouvrir | EN COURS | -
 - 2027-01-01 10:34 (Paris) | Budget du jour : tous les achats reels et reverification des achats CRM | fix/budget-achats-clic | #170 | EN RELECTURE | -
 - 2027-01-01 01:42 (Paris) | Ordres de nuit publiés pour Claude Code (T-A CRM + relecture Codex + messager PC) et feu vert Phase 2 activé | docs/ordres-claude-nuit | — | TERMINÉ | —
 - 2027-01-01 01:29 (Paris) | Grok Bot : tâche watchdog veille LBC attribuée à Codex | docs/tache-codex-watchdog | — | EN COURS | —

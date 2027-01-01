@@ -263,6 +263,16 @@ class Etapes(Base):
         crm.modifier_inventaire(self.root, ident, dict(statut="en_reparation", notes="même statut"))
         self.assertEqual(self.tel(ident)["etape"], "teste", "une note ne change pas l'étape")
 
+    def test_en_tete_compte_aussi_les_telephones_en_vente(self):
+        # Cas de l'issue #198 : 0 en atelier, 2 en vente à 95 € et 155 €, 250 € immobilisés.
+        for prix in (9500, 15500):
+            ident = self.deal(prix_achat_cts=prix, frais_vinted_cts=0, cout_reparation_cts=0)
+            self.etape(ident, "en_vente")
+        p = A.payload_atelier(self.root)
+        self.assertEqual((p["nb_atelier"], p["nb_en_vente"], p["immobilise_cts"]), (0, 2, 25000))
+        js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("num(p.nb_atelier) + ' en atelier · ' + num(p.nb_en_vente) + ' en vente · '", js)
+
     def test_hors_atelier(self):
         annule, ram = self.deal(statut="annule"), self.deal(niche="ddr5", titre="RAM DDR5 16 Go")
         self.assertEqual(A.payload_atelier(self.root)["telephones"], [])
