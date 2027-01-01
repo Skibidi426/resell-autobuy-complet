@@ -668,6 +668,12 @@ svg .spark-area { fill: var(--series-1); opacity: .10; }
 .sig-grid b { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .sig-grid b.warn { color: var(--warn-tx); }
 .dl b small { margin-left: 6px; font-size: 11.5px; font-weight: 400; }
+.lien-deal { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 550; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.lien-deal:hover { color: var(--accent-text); text-decoration: underline; }
+.lien-deal:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.mg-suivre { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; }
+.mg-suivre li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.mg-suivre li > span { flex: none; }
 .dl .dot { margin-left: 3px; } /* place pour son halo */
 /* ---------- Stock : colis en retard, repricing ---------- */
 .veille-stock { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }

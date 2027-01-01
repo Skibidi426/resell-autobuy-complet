@@ -26,7 +26,8 @@ suivent le même schéma.
 Allocation du capital (`/api/capital/allocation`) et diagnostics iPhone
 (`/api/reparation/diagnostics`, `/api/reparation/diagnostics/enregistrer`,
 `/api/reparation/diagnostics/fiche.html`) suivent le même schéma.
-Rentabilité horaire (`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
+Rentabilité : tableau de bord (`/api/rentabilite/tableau`) et gain horaire
+(`/api/rentabilite/horaire`, `/api/rentabilite/temps`)
 et calendrier de publication (`/api/revente/calendrier`) suivent le même schéma.
 Onglet Réparation (`/api/reparations/opportunites`, `/api/reparations/simuler`)
 suit le même schéma. L'atelier (`/api/reparations/atelier`, `…/annonce`, POST `…/etape`,
@@ -374,6 +375,10 @@ def traiter_get(chemin, root, cfg=None, limite=50, heures=12, depuis=None, query
     if chemin == "/api/reparation/diagnostics/fiche.html":
         # HTML servi par routes_get (Content-Type text/html), pas en JSON.
         return None
+    if chemin == "/api/rentabilite/tableau":
+        from tableau_rentabilite import payload_tableau
+
+        return payload_tableau(root, query=query, cfg=cfg), 200
     if chemin == "/api/rentabilite/horaire":
         from rentabilite_horaire import payload_horaire
 
@@ -951,6 +956,11 @@ def _routes_get(handler, chemin):
         from rentabilite_horaire import payload_horaire
 
         handler.reply(payload_horaire(racine, cfg=handler.server.cfg, query=q))
+        return True
+    if chemin == "/api/rentabilite/tableau":
+        from tableau_rentabilite import payload_tableau
+
+        handler.reply(payload_tableau(racine, query=q, cfg=handler.server.cfg))
         return True
     if chemin.startswith("/api/rentabilite/"):
         handler.reply({}, 404)
