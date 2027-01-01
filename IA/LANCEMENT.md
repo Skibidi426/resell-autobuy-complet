@@ -25,3 +25,26 @@ Pour une exécution non interactive : `codex exec --skip-git-repo-check -m gpt-6
 ```
 Relis TRÈS attentivement IA/INSTRUCTIONS.md, IA/<ia>.md et IA/JOURNAL.md sur origin/master (git fetch origin). Applique les nouvelles consignes, reprends ta tâche là où ton journal s'est arrêté, et mets à jour IA/JOURNAL.md.
 ```
+
+## Superviseur nocturne (`IA/superviseur.ps1`)
+
+Le superviseur lance une boucle autonome par IA (Claude Code, Codex, et OpenCode uniquement s'il répond au test horaire), chacune dans son propre worktree (`Resell-Autobuy-wt-<ia>`), sans toucher au bot, au CRM ni à `config.toml`.
+
+### Lancer le superviseur (mode détaché avec fenêtre visible « Superviseur IA »)
+```powershell
+Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\Users\Yassine\Documents\Resell-Autobuy\IA\superviseur.ps1'
+```
+
+### Arrêter le superviseur et tous ses workers
+```powershell
+& 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile -ExecutionPolicy Bypass -File 'C:\Users\Yassine\Documents\Resell-Autobuy\IA\superviseur.ps1' -Stop
+```
+
+### Journaux (logs)
+- Dossier (ignoré par git) : `C:\Users\Yassine\Documents\Resell-Autobuy\IA\logs\`
+- Fichiers quotidiens :
+  - `IA\logs\superviseur-<AAAA-MM-JJ>.log`
+  - `IA\logs\claude-<AAAA-MM-JJ>.log`
+  - `IA\logs\codex-<AAAA-MM-JJ>.log`
+  - `IA\logs\opencode-<AAAA-MM-JJ>.log`
+- Verrou et PIDs : `IA\logs\superviseur.lock`, `IA\logs\superviseur.pid`, `IA\logs\superviseur.pids.json`.
