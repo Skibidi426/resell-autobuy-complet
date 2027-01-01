@@ -14,6 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 13:58 (Paris) | Test Edge de la page Stock ignoré hors Windows (remarque Codex) | fix/claude-skip-edge-stock | à ouvrir | EN RELECTURE | #177 fusionnée. Ordre #176 (scraper Vinted) pris en compte, après #168.
 - 2027-01-01 13:33 (Paris) | Finition CRM : page Stock & P&L (chiffres lisibles, ventes sans prix, téléphone) | feat/claude-stock | à ouvrir | EN RELECTURE | Point 4 de #168. #172 et #173 fusionnées.
 - 2027-01-01 12:32 (Paris) | Compta : mois des achats et livre de police à l'heure de Paris (remarque Codex sur #172) | fix/claude-compta-fuseau | #173 | tests ciblés verts, suite complète en cours | aucun
 - 2027-01-01 11:50 (Paris) | T-A : page Compta alignée sur Rentabilité | feat/claude-compta | à ouvrir | EN RELECTURE | Point 2 de #168.
