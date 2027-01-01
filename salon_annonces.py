@@ -57,7 +57,8 @@ def carte(x, rent=None):
     e = _embed("AUTOBUY_ALERTE", _texte_ia(x.get("titre"), 250) or "Annonce Vinted", niche=x.get("niche") or "ddr5",
                url=x["url"], footer_extra="Achat manuel · aucun paiement par le bot" if a_verifier
                else "Le bouton AUTOBUY reste dans ton MP")
-    e.add_field(name="Prix", value=avis_claude._euros(x["prix"] / 100), inline=True)
+    baisse = f" (baisse de {x['baisse_pct']:.0f} %)" if x.get("baisse_pct") else ""
+    e.add_field(name="Prix", value=avis_claude._euros(x["prix"] / 100) + baisse, inline=True)
     e.add_field(name="Marge nette", value=avis_claude._euros(float(marge)) if marge is not None else "inconnue",
                 inline=True)
     e.add_field(name="Verdict", value=verdict, inline=True)

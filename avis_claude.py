@@ -36,7 +36,7 @@ OCTETS_MAX = 6_000_000
 CHAMPS = (
     "url", "titre", "description", "prix", "niche", "modele", "stockage", "batterie_pct", "etat", "go", "format",
     "vendeur", "avis_vendeur", "note_vendeur", "localisation", "date_iso", "score_confiance", "defauts_detectes",
-    "marge_nette", "rentabilite", "plateforme", "capacite_a_verifier",
+    "marge_nette", "rentabilite", "plateforme", "capacite_a_verifier", "baisse_pct",
 )
 TEXTES = {  # champ du rapport : (titre affiché, longueur maximale)
     "modele": ("Modèle", 120),
