@@ -94,3 +94,5 @@ IA/logs/
 # Veille ChatGPT × Leboncoin
 /.veille-watchdog*.lock
 /veille_watchdog.log
+/chatgpt_lbc_imports_etat.json
+/chatgpt_lbc_imports_etat.json.tmp

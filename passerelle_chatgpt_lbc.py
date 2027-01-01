@@ -71,6 +71,7 @@ def _etat_import_vide() -> dict:
         "dernier_echec_ts": 0.0,
         "derniere_erreur": "",
         "dernier_succes_ts": 0.0,
+        "fichiers": {},
     }
 
 
@@ -93,6 +94,29 @@ def lire_etat_import(root) -> dict:
         except (TypeError, ValueError):
             base[cle] = 0.0
     base["derniere_erreur"] = str(data.get("derniere_erreur") or "")[:MAX_RAISON]
+    fichiers = data.get("fichiers")
+    if isinstance(fichiers, dict):
+        propres = {}
+        for nom, info in list(fichiers.items())[:200]:
+            if not isinstance(nom, str) or not isinstance(info, dict):
+                continue
+            try:
+                tentatives = max(0, int(info.get("tentatives") or 0))
+                prochain = max(0.0, float(info.get("prochain_essai_ts") or 0.0))
+            except (TypeError, ValueError):
+                continue
+            entree = {"tentatives": tentatives, "prochain_essai_ts": prochain}
+            ids = info.get("ids_traites")
+            if isinstance(ids, list):
+                ids_propres = []
+                for ident in ids[:200]:
+                    valeur = str(ident).strip()
+                    if valeur and valeur not in ids_propres:
+                        ids_propres.append(valeur)
+                if ids_propres:
+                    entree["ids_traites"] = ids_propres
+            propres[nom[:200]] = entree
+        base["fichiers"] = propres
     return base
 
 
@@ -105,7 +129,9 @@ def _ecrire_etat_import(root, etat: dict) -> None:
         LOG.warning("État import ChatGPT LBC non enregistré")
 
 
-def _enregistrer_echec_etat(root, etat: dict, maintenant: float, raison: str, transitoire=False) -> None:
+def _enregistrer_echec_etat(root, etat: dict, maintenant: float, raison: str,
+                           transitoire=False) -> None:
+    """Backoff global réservé aux erreurs globales (dossier, base SQLite)."""
     etat["echecs_consecutifs"] = int(etat.get("echecs_consecutifs") or 0) + 1
     etat["prochain_essai_ts"] = maintenant + delai_reprise_import(etat["echecs_consecutifs"] - 1)
     etat["dernier_echec_ts"] = maintenant
@@ -242,11 +268,11 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
     """Importe les fichiers .json/.txt/.md de inbox_chatgpt_lbc/ vers le CRM.
 
     Chaque échec est journalisé dans ``chatgpt_lbc_imports.log``. Une erreur
-    temporaire laisse le fichier en place ; après un échec, le passage suivant
-    attend un délai progressif avant de réessayer. L'état est persistant pour
-    survivre aux redémarrages sans rejouer les fichiers déjà archivés.
-    ``reessayer_io=True`` conserve le contrat du watchdog : les erreurs d'E/S
-    ou SQLite sont journalisées puis propagées pour déclencher son redémarrage.
+    locale à un fichier (lecture/archivage) laisse ce fichier en place avec un
+    délai progressif par fichier, sans bloquer les exports suivants. Les
+    erreurs globales (inbox inaccessible, base SQLite) sont propagées quand
+    ``reessayer_io=True`` pour que le watchdog redémarre avec son propre backoff.
+    Un rejet définitif est archivé et journalisé sans délai de blocage.
     """
     root = Path(root)
     inbox = Path(dossier) if dossier is not None else (root / DOSSIER_INBOX_NOM)
@@ -254,13 +280,30 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
         return []
     maintenant = time.time() if maintenant is None else float(maintenant)
     etat = lire_etat_import(root)
+    fichiers_etat = etat.get("fichiers")
+    if not isinstance(fichiers_etat, dict):
+        fichiers_etat = {}
+        etat["fichiers"] = fichiers_etat
     if not reessayer_io and float(etat.get("prochain_essai_ts") or 0.0) > maintenant:
         return []
     try:
-        fichiers = sorted(
+        candidats = sorted(
             p for p in inbox.iterdir()
             if p.is_file() and p.suffix.lower() in EXTENSIONS_AUTORISEES
-        )[:MAX_FICHIERS_PAR_PASSE]
+        )
+        fichiers = []
+        for candidat in candidats:
+            precedent = fichiers_etat.get(candidat.name)
+            if isinstance(precedent, dict):
+                try:
+                    prochain = float(precedent.get("prochain_essai_ts") or 0.0)
+                except (TypeError, ValueError):
+                    prochain = 0.0
+                if prochain > maintenant:
+                    continue
+            fichiers.append(candidat)
+            if len(fichiers) >= MAX_FICHIERS_PAR_PASSE:
+                break
     except OSError as exc:
         raison = f"Lecture du dossier impossible ({type(exc).__name__})"
         _journaliser_echec(root, inbox.name, raison, transitoire=True)
@@ -270,15 +313,61 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
         return []
 
     resultats = []
-    echec_passage = None
+    echec_global = None
+    echec_definitif = None
+    modifie = False
     source_courante = inbox.name
 
-    def signaler(raison, transitoire):
-        nonlocal echec_passage
+    def journaliser(raison, transitoire):
         raison_propre = " ".join(str(raison or "inconnue").split())[:MAX_RAISON]
         _journaliser_echec(root, source_courante, raison_propre, transitoire)
-        echec_passage = {"raison": raison_propre, "transitoire": bool(transitoire)}
         return raison_propre
+
+    def oublier_fichier(nom):
+        nonlocal modifie
+        if nom in fichiers_etat:
+            fichiers_etat.pop(nom, None)
+            modifie = True
+
+    def noter_echec_local(nom, ids_traites=None):
+        nonlocal modifie
+        precedent = fichiers_etat.get(nom)
+        precedent = precedent if isinstance(precedent, dict) else {}
+        tentatives = int(precedent.get("tentatives") or 0) + 1
+        entree = {
+            "tentatives": tentatives,
+            "prochain_essai_ts": maintenant + delai_reprise_import(tentatives - 1),
+        }
+        ids = []
+        anciens = precedent.get("ids_traites") if isinstance(precedent.get("ids_traites"), list) else []
+        for ident in list(anciens) + list(ids_traites or []):
+            valeur = str(ident).strip()
+            if valeur and valeur not in ids:
+                ids.append(valeur)
+        if ids:
+            entree["ids_traites"] = ids
+        fichiers_etat[nom] = entree
+        modifie = True
+        return entree
+
+    def memoriser_ids_fichier(nom, ids_traites):
+        nonlocal modifie
+        precedent = fichiers_etat.get(nom)
+        precedent = precedent if isinstance(precedent, dict) else {}
+        ids = []
+        anciens = precedent.get("ids_traites") if isinstance(precedent.get("ids_traites"), list) else []
+        for ident in list(anciens) + list(ids_traites or []):
+            valeur = str(ident).strip()
+            if valeur and valeur not in ids:
+                ids.append(valeur)
+        if not ids:
+            return
+        fichiers_etat[nom] = {
+            "tentatives": int(precedent.get("tentatives") or 0),
+            "prochain_essai_ts": 0.0,
+            "ids_traites": ids,
+        }
+        modifie = True
 
     def archiver(fichier, cible, raison=None):
         try:
@@ -287,34 +376,55 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
         except OSError as exc:
             return exc
 
-    def propager_si_watchdog(exc):
-        if reessayer_io and isinstance(exc, (OSError, sqlite3.Error)):
-            return True
-        return False
+    def echec_local(fichier, raison, transitoire, ids_traites=None):
+        nonlocal modifie
+        raison_propre = journaliser(raison, transitoire)
+        entree = noter_echec_local(fichier.name, ids_traites=ids_traites)
+        resultats.append((fichier.name, {
+            "ok": False, "rejets": 0, "transitoire": True,
+            "erreur": raison_propre, "prochain_essai_ts": entree["prochain_essai_ts"],
+        }))
+        modifie = True
+
+    def rejet_definitif(fichier, raison):
+        nonlocal echec_definitif, modifie
+        raison_propre = " ".join(str(raison or "invalide").split())[:MAX_RAISON]
+        echec_definitif = {"raison": raison_propre, "transitoire": False}
+        oublier_fichier(fichier.name)
+        modifie = True
+        return raison_propre
 
     for fichier in fichiers:
         source_courante = fichier.name
+        precedent = fichiers_etat.get(fichier.name)
+        precedent = precedent if isinstance(precedent, dict) else {}
+        try:
+            prochain = float(precedent.get("prochain_essai_ts") or 0.0)
+        except (TypeError, ValueError):
+            prochain = 0.0
+        if prochain > maintenant:
+            continue
+        ids_ignores = set()
+        if isinstance(precedent.get("ids_traites"), list):
+            ids_ignores = {str(x) for x in precedent["ids_traites"] if str(x).strip()}
+
         try:
             taille = fichier.stat().st_size
+        except FileNotFoundError:
+            oublier_fichier(fichier.name)
+            continue
         except OSError as exc:
-            raison = signaler(f"Stat fichier impossible ({type(exc).__name__})", True)
-            if propager_si_watchdog(exc):
-                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                raise
-            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            echec_local(fichier, f"Stat fichier impossible ({type(exc).__name__})", True)
             continue
 
         if taille > chatgpt_lbc.MAX_OCTETS:
             raison = "Fichier trop volumineux (> 512 Ko)"
             exc_arch = archiver(fichier, inbox / "rejets", raison)
             if exc_arch is not None:
-                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
-                if propager_si_watchdog(exc_arch):
-                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                    raise exc_arch
-                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
             else:
-                signaler(raison, False)
+                journaliser(raison, False)
+                rejet_definitif(fichier, raison)
                 resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
             continue
 
@@ -324,90 +434,104 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
             raison = "Encodage UTF-8 invalide"
             exc_arch = archiver(fichier, inbox / "rejets", raison)
             if exc_arch is not None:
-                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
-                if propager_si_watchdog(exc_arch):
-                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                    raise exc_arch
-                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
             else:
-                signaler(raison, False)
+                journaliser(raison, False)
+                rejet_definitif(fichier, raison)
                 resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
             continue
+        except FileNotFoundError:
+            oublier_fichier(fichier.name)
+            continue
         except OSError as exc:
-            raison = signaler(f"Lecture impossible ({type(exc).__name__})", True)
-            if propager_si_watchdog(exc):
-                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                raise
-            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            # Erreur locale à ce fichier : backoff par fichier, jamais propager au watchdog.
+            echec_local(fichier, f"Lecture impossible ({type(exc).__name__})", True)
             continue
 
         try:
             bilan = chatgpt_lbc.importer_depuis_texte(
-                root, cfg, texte, reessayer_io=reessayer_io
+                root, cfg, texte, reessayer_io=reessayer_io, ids_ignores=ids_ignores
             )
+        except sqlite3.IntegrityError as exc:
+            # Données invalides définitives : rejet du fichier, pas de redémarrage watchdog.
+            raison = f"Import invalide ({type(exc).__name__})"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
+            else:
+                journaliser(raison, False)
+                rejet_definitif(fichier, raison)
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+            continue
         except (sqlite3.Error, OSError) as exc:
-            raison = signaler(
+            # Erreur globale (base SQLite ou E/S interne) : le watchdog reprend la main.
+            raison = journaliser(
                 f"Import temporairement impossible ({type(exc).__name__}: {str(exc)[:120]})", True
             )
-            if propager_si_watchdog(exc):
-                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+            ids = getattr(exc, "ids_traites", [])
+            if ids:
+                memoriser_ids_fichier(fichier.name, ids)
+            _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+            if reessayer_io:
                 raise
-            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
-            continue
+            echec_global = raison
+            resultats.append((fichier.name, {
+                "ok": False, "rejets": 0, "transitoire": True, "erreur": raison,
+            }))
+            break
         except Exception as exc:
             raison = f"Erreur interne {type(exc).__name__}"
             exc_arch = archiver(fichier, inbox / "rejets", raison)
             if exc_arch is not None:
-                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
-                if propager_si_watchdog(exc_arch):
-                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                    raise exc_arch
-                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
             else:
-                signaler(raison, False)
+                journaliser(raison, False)
+                rejet_definitif(fichier, raison)
                 resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
             continue
 
         erreurs_brutes = list(bilan.get("erreurs") or [])
         for erreur in erreurs_brutes:
             if isinstance(erreur, dict):
-                _journaliser_echec(
-                    root, fichier.name, erreur.get("raison") or "invalide",
-                    bool(erreur.get("transitoire")),
+                journaliser(
+                    erreur.get("raison") or "invalide", bool(erreur.get("transitoire"))
                 )
             else:
-                _journaliser_echec(root, fichier.name, "rejet invalide")
+                journaliser("rejet invalide", False)
         erreurs = [e for e in erreurs_brutes if isinstance(e, dict)]
         transitoires = [e for e in erreurs if e.get("transitoire")]
         permanentes = [e for e in erreurs if not e.get("transitoire")]
         details = list(bilan.get("details") or [])
 
         if transitoires:
-            # Une partie seulement a échoué pour une raison temporaire : garder le
-            # fichier pour retenter les annonces manquantes (réimport idempotent).
+            # Réimporter uniquement les annonces manquantes au prochain essai.
+            nouveaux_ids = [
+                str(detail.get("id")) for detail in details if detail.get("id") is not None
+            ]
             raison = "; ".join(str(e.get("raison", "invalide")) for e in transitoires[:3])[:MAX_RAISON]
-            echec_passage = {"raison": raison, "transitoire": True}
+            entree = noter_echec_local(fichier.name, ids_traites=nouveaux_ids)
             resultat_lot = dict(bilan)
             resultat_lot.update({
                 "ok": False, "transitoire": True, "erreur": raison,
-                "rejets": len(permanentes),
+                "rejets": len(permanentes), "prochain_essai_ts": entree["prochain_essai_ts"],
             })
             resultats.append((fichier.name, resultat_lot))
         elif details or not erreurs_brutes:
             exc_arch = archiver(fichier, inbox / "traites")
             if exc_arch is not None:
-                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
-                if propager_si_watchdog(exc_arch):
-                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                    raise exc_arch
-                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                ids_ok = [
+                    str(detail.get("id")) for detail in details
+                    if detail.get("id") is not None
+                ]
+                echec_local(
+                    fichier, f"Archivage impossible ({type(exc_arch).__name__})",
+                    True, ids_traites=ids_ok,
+                )
                 continue
+            oublier_fichier(fichier.name)
             if erreurs_brutes:
                 base = permanentes or erreurs
-                echec_passage = {
-                    "raison": str(base[0].get("raison") or "erreur partielle")[:MAX_RAISON],
-                    "transitoire": False,
-                }
+                rejet_definitif(fichier, base[0].get("raison") or "erreur partielle")
             resultats.append((fichier.name, bilan))
         else:
             raison = "; ".join(
@@ -415,25 +539,30 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
             )[:MAX_RAISON] or "rejet invalide"
             exc_arch = archiver(fichier, inbox / "rejets", raison)
             if exc_arch is not None:
-                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
-                if propager_si_watchdog(exc_arch):
-                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
-                    raise exc_arch
-                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                echec_local(fichier, f"Archivage impossible ({type(exc_arch).__name__})", True)
             else:
-                echec_passage = {"raison": raison, "transitoire": False}
+                rejet_definitif(fichier, raison)
                 resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
 
-    if echec_passage is not None:
-        _enregistrer_echec_etat(
-            root, etat, maintenant, echec_passage["raison"], echec_passage["transitoire"]
+    if echec_global is None:
+        if etat.get("echecs_consecutifs") or etat.get("prochain_essai_ts"):
+            etat["echecs_consecutifs"] = 0
+            etat["prochain_essai_ts"] = 0.0
+            modifie = True
+        succes = any(
+            isinstance(resultat, dict)
+            and (resultat.get("details") or (resultat.get("ok") and not resultat.get("rejets")))
+            for _, resultat in resultats
         )
-    elif resultats or etat.get("echecs_consecutifs") or etat.get("prochain_essai_ts"):
-        etat["echecs_consecutifs"] = 0
-        etat["prochain_essai_ts"] = 0.0
-        etat["derniere_erreur"] = ""
-        if resultats:
+        if succes:
             etat["dernier_succes_ts"] = maintenant
+            modifie = True
+        if echec_definitif is not None:
+            # Rejet définitif : tracé, mais aucun délai ne bloque les fichiers suivants.
+            etat["dernier_echec_ts"] = maintenant
+            etat["derniere_erreur"] = str(echec_definitif["raison"])[:MAX_RAISON]
+            modifie = True
+    if modifie or resultats:
         _ecrire_etat_import(root, etat)
     return resultats
 
