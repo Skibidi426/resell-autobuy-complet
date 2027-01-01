@@ -101,7 +101,9 @@ def instance_unique():
 def demarrer(base, local):
     port = int(URL.rsplit(":", 1)[1])
     with socket.socket() as test:
-        test.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        exclusif = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows seulement
+        if exclusif is not None:
+            test.setsockopt(socket.SOL_SOCKET, exclusif, 1)
         try:
             test.bind(("127.0.0.1", port))
         except OSError:

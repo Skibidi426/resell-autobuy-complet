@@ -41,7 +41,10 @@ def test_priorite_et_refus_si_dossier_force_invalide(maison, monkeypatch):
         app.resoudre_base(exe)
 
 
-def test_port_occupe_affiche_erreur_sans_demarrer(maison, monkeypatch):
+@pytest.mark.parametrize("hors_windows", [False, True])
+def test_port_occupe_affiche_erreur_sans_demarrer(maison, monkeypatch, hors_windows):
+    if hors_windows:
+        monkeypatch.delattr(socket, "SO_EXCLUSIVEADDRUSE", raising=False)
     base = projet(maison / "essai")
     monkeypatch.setattr(app, "__file__", str(base / "app_resell.py"))
     monkeypatch.setattr(app, "URL", app.URL)
