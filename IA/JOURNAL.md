@@ -13,6 +13,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+-  (Paris) | Compta : mois des achats et livre de police à l'heure de Paris (remarque Codex sur #172) | fix/claude-compta-fuseau | à ouvrir | tests ciblés verts, suite complète en cours | aucun
 - 2027-01-01 11:50 (Paris) | T-A : page Compta alignée sur Rentabilité | feat/claude-compta | à ouvrir | EN RELECTURE | Point 2 de #168.
 - 2027-01-01 11:50 (Paris) | Suites de #164 | fix/claude-flux-filtres | #171 | TERMINÉ | Fusionnée par Grok Bot (9bf4255). Suite complète verte sous Linux sur master (2557 tests), lancée par Grok Bot.
 - 2027-01-01 11:13 (Paris) | Suites de #164 : filtres avant la limite, une seule marge par carte iPhone | fix/claude-flux-filtres | à ouvrir | EN RELECTURE | Point 3 de #168.
