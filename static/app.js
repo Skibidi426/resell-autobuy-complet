@@ -721,18 +721,17 @@ document.querySelectorAll('#bilan-heures button').forEach(b => b.onclick = () =>
 async function loadBilan() {
   const b = await api('api/rapport/bilan?heures=' + bilanHeures);
   const an = b.annonces || {}, bl = b.bloquees || {}, ac = b.achats || {}, wd = b.watchdog || {}, rg = b.regles_autocop || {};
-  $('bilan-fenetre').textContent = 'Du ' + dateHeure(b.depuis_ts) + ' au ' + dateHeure(b.jusqua_ts) + ' · sources : ' + ((b.sources_lues || []).join(', ') || 'aucune');
+  $('bilan-fenetre').textContent = 'Du ' + dateHeure(b.depuis_ts) + ' au ' + dateHeure(b.jusqua_ts) + ((b.sources_lues || []).length ? '' : ' · aucune donnée enregistrée');
   $('bilan-kpis').replaceChildren(
     tile('Annonces analysées', num(an.total), 'DDR5 ' + num(an.ddr5) + ' · iPhone ' + num(an.iphone)),
-    tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms || null), 'moyenne sur la fenêtre'),
+    tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms || null), 'en moyenne'),
     tile('Bloquées', num(bl.total), 'anti-piège ' + num(bl.anti_piege) + ' · vendeur ' + num(bl.score_vendeur)),
     tile('Achats', num(ac.total), 'réels ' + num(ac.reels) + ' · simulés ' + num(ac.simules)),
-    tile('Watchdog', motEtat(wd.statut), num(wd.redemarrages) + ' redémarrage(s) · ' + num(wd.erreurs) + ' erreur(s)', { cls: { ok: 'pos', bad: 'neg' }[statutTone(wd.statut)] }),
-    tile('Règles Autocop', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : 'actives / total')
+    tile('Règles d’achat auto', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : 'actives')
   );
   const tb = $('bilan-top').querySelector('tbody');
   const top = b.meilleures_affaires || [];
-  if (!top.length) emptyRow(tb, 8, 'Aucune affaire sur cette fenêtre.');
+  if (!top.length) emptyRow(tb, 8, 'Aucune bonne affaire sur cette période. Essaie une durée plus longue.');
   else tb.replaceChildren(...top.map(a => h('tr', {},
     h('td', { class: 'title', text: a.titre, title: a.titre }),
     h('td', {}, badge((a.niche || '').toUpperCase(), a.niche === 'iphone' ? 'info' : 'accent')),
@@ -745,15 +744,17 @@ async function loadBilan() {
   )));
   const al = wd.alertes || {}, ss = b.sante_session || {};
   $('bilan-sys').replaceChildren(dl([
-    ['Statut watchdog', badge(motEtat(wd.statut), statutTone(wd.statut))],
-    ['Scans · erreurs', num(wd.scans) + ' · ' + num(wd.erreurs)],
-    ['Erreurs consécutives', num(wd.erreurs_consecutives)],
-    ['Dernier scan', wd.dernier_scan_iso ? new Date(wd.dernier_scan_iso).toLocaleString('fr-FR') : '—'],
-    ['Captcha · 3DS · session', num(al.captcha) + ' · ' + num(al['3ds']) + ' · ' + num(al.expiration_session)],
-    ['Uptime', duree(wd.uptime_s)],
-    ['Session checkout', motEtat(ss.etat)],
+    ['État', badge(motEtat(wd.statut), statutTone(wd.statut))],
     ['Mode', b.dry_run ? 'Simulation' : 'Réel'],
-    ['Journal des achats', ac.journal_present ? 'présent' : 'absent']
+    ['En marche depuis', duree(wd.uptime_s)],
+    ['Recherches', num(wd.scans)],
+    ['Dernière recherche', wd.dernier_scan_iso ? dateHeure(Date.parse(wd.dernier_scan_iso) / 1000) : 'aucune'],
+    ['Erreurs', num(wd.erreurs) + (wd.erreurs_consecutives ? ', dont ' + num(wd.erreurs_consecutives) + ' à la suite' : '')],
+    ['Redémarrages', num(wd.redemarrages)],
+    ['Captchas', num(al.captcha)],
+    ['Demandes 3D Secure', num(al['3ds'])],
+    ['Sessions expirées', num(al.expiration_session)],
+    ['Session d’achat', motEtat(ss.etat)]
   ]));
 }
 
