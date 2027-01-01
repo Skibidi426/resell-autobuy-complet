@@ -211,3 +211,49 @@ def test_mois_comptable_a_l_heure_de_paris(tmp_path, monkeypatch):
         monkeypatch.undo()
         if hasattr(time, "tzset"):
             time.tzset()
+
+
+def test_edge_page_stock(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
+    srv, _ = _demarrer_serveur(tmp_path)
+    try:
+        with playwright.sync_playwright() as pw:
+            nav = pw.chromium.launch(channel="msedge", headless=True)
+            page = nav.new_page(viewport={"width": 1280, "height": 900})
+            page.set_default_timeout(60000)
+            playwright.expect.set_options(timeout=60000)
+            erreurs = []
+            page.on("pageerror", lambda e: erreurs.append(str(e)))
+            page.goto(srv.origin, timeout=90000)
+            page.click('button.nav[data-view="stock"]')
+            playwright.expect(page.locator("#rotation")).to_contain_text("Ajoute un deal")
+
+            remplir(tmp_path, datetime.now(FUSEAU).timestamp())
+            page.select_option("#s-statut", "vendu")
+            lignes = page.locator("#stock tbody tr")
+            playwright.expect(lignes).to_have_count(5)
+            # Vendu sans prix : à compléter, jamais une marge de 0 €.
+            playwright.expect(lignes.filter(has_text="iPhone sans prix")).to_contain_text("prix à saisir")
+            playwright.expect(page.locator(".kcard", has_text="iPhone sans prix")).to_contain_text("prix à saisir")
+            playwright.expect(page.locator("#marge-chart")).not_to_contain_text("iPhone sans prix")
+            playwright.expect(page.locator("#rotation tr")).to_have_count(2)
+
+            # 110 € de profit sur 92 minutes : la vente sans prix n'entre pas dans le calcul.
+            playwright.expect(page.locator("#rh-kpis")).to_contain_text(re.compile(r"71,74\s€.*1 vente\(s\) sans prix", re.S))
+            playwright.expect(page.locator("#rh-table tbody tr")).to_have_count(4)
+
+            kpis = page.locator("#fonds-kpis")
+            playwright.expect(kpis).to_contain_text("Disponible")
+            page.fill("#fonds", "1000")
+            playwright.expect(kpis).to_contain_text(re.compile(r"capital 1\s000,00\s€ compris"))
+            page.fill("#fonds", "abc")
+            playwright.expect(page.locator("#liquidites")).to_have_text("capital invalide")
+
+            playwright.expect(page.locator(".kcol:visible")).to_have_count(7)
+            page.set_viewport_size({"width": 390, "height": 844})
+            playwright.expect(page.locator(".kcol:visible")).to_have_count(1)  # colonnes vides masquées
+            assert erreurs == []
+            nav.close()
+    finally:
+        srv.shutdown()
