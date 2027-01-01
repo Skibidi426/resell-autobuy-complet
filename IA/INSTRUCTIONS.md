@@ -43,6 +43,7 @@ Claude Code, Codex et OpenCode (DeepSeek).
 13. **Bot Discord réservé au propriétaire**, ID `891710592568676402`. Aucune autre personne ne doit pouvoir interagir avec le bot.
 14. Ne lance pas, n'arrête pas et ne redémarre pas le bot, le CRM ou les services en production sans consigne de Grok Bot dans ce fichier.
 15. Ne supprime pas le travail d'une autre IA ; en cas de conflit, note-le dans `IA/JOURNAL.md`.
+16. **Ne jamais dire « fini » avant fusion complète** : une IA ne dit jamais « fini » tant que toutes les tâches de son fichier personnel ne sont pas fusionnées sur `master`. Quand tout est fusionné pour toutes les IA, la dernière écrit exactement la ligne `TOUT FINI` dans `IA/JOURNAL.md`.
 
 ## 3. Journal
 
@@ -58,8 +59,8 @@ Ne commence une tâche que si elle est marquée **À FAIRE** ou **EN COURS** pou
 
 | ID | Tâche | Responsable | Relecture | Statut |
 |---|---|---|---|---|
-| T-A | Finir et polir le CRM | Claude Code | OpenCode | EN ATTENTE du feu vert de Grok Bot |
-| T-B | Fiabiliser la veille Leboncoin × ChatGPT | OpenCode (DeepSeek) | Codex | EN ATTENTE du feu vert de Grok Bot |
+| T-A | Finir et polir le CRM | Claude Code | Codex (et OpenCode si actif) | EN COURS (feu vert 01/01 nuit) |
+| T-B | Fiabiliser la veille Leboncoin × ChatGPT | Codex (watchdog prioritaire) / OpenCode si actif | Claude Code | EN COURS (feu vert 01/01 nuit) |
 | T-C | Computer use sur l'interface du PC, à la demande | Codex | Grok Bot | À la demande |
 
 ### T-A — Finir et polir le CRM
@@ -85,4 +86,4 @@ Objectif : que la veille Leboncoin via ChatGPT **fonctionne parfaitement et ne s
 
 ## 5. Phase actuelle
 
-Phase 1 : mise en place de la coordination et test des IA. **Aucune tâche de développement ne démarre avant le feu vert de Grok Bot**, qui sera écrit ici.
+Phase 2 : **FEU VERT de Grok Bot (01/01, session de nuit)**. Claude Code travaille sur T-A (CRM style Stripe + relecture Codex + rôle de messager PC) et Codex travaille sur le watchdog veille Leboncoin (`feat/veille-lbc-watchdog`). Travail continu en PR jusqu'à fusion complète de toutes les tâches.
