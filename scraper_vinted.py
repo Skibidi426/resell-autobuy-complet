@@ -1,0 +1,410 @@
+"""Scraper Vinted : RAM DDR5 16 Go à 50 € au plus et iPhone 11 à 15 cassés, mini compris.
+
+Une passe = une recherche : pages du catalogue, puis fiches nouvelles ou en baisse,
+déposées dans <root>/entree/*.json que ``searcher.scan`` analyse.
+
+- Pagination : la page suivante n'est lue que si rien n'est déjà connu sur la première,
+  c'est-à-dire s'il manque peut-être des annonces depuis le dernier passage.
+- Reprise : la rotation, le volume du jour et une pause en cours sont sur disque.
+  Une fiche n'est marquée vue qu'après son dépôt.
+- Rythme : délais aléatoires, pages limitées par heure et par jour.
+- Blocage : pause de 30 min à 4 h et alerte au propriétaire, puis deux fois moins vite
+  pendant 6 h. Aucun contournement de captcha ni de protection.
+
+Profil anonyme ``Edge-Recherche`` uniquement. La lecture des pages est dans vinted_searcher.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import random
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlencode
+
+import calibrage_autobuy
+import vinted_searcher as vs
+from fichiers import ecrire_json, lire_json
+from fiscalite_resell import FUSEAU
+from niches import MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives
+from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
+
+LOG = logging.getLogger("scraper_vinted")
+FICHIER_ETAT = "scraper_vinted_etat.json"
+PRIX_MAX_DDR5 = 50.0
+PAGES_MAX = 3                # pages de catalogue par recherche
+FICHES_MAX = 8               # fiches ouvertes par passe ; le reste attend le passage suivant
+PAGES_HEURE_MAX = 200
+PAGES_JOUR_MAX = 2500
+ESSAIS_FICHE_MAX = 3
+DELAI_PAGE_S = (3.0, 8.0)    # entre deux pages d'une même passe
+REVISITE_FREQUENTE_S = 180   # Vinted garde une recherche en mémoire environ 2 minutes
+BLOCAGE_BASE_S = 1800
+BLOCAGE_MAX_S = 4 * 3600
+RALENTI_S = 6 * 3600
+VIDES_MAX = 10               # recherches sans aucune annonce : la page Vinted a sans doute changé
+RE_AUTRE_IPHONE = re.compile(r"\bi\s*phone\s*(?:[4-9]|10|1[6-9]|x[rs]?|se)\b", re.I)
+
+
+class SessionConnectee(vs.BlocageVinted):
+    """Un compte est connecté dans le profil de recherche, qui doit rester anonyme."""
+
+
+# ---------------------------------------------------------------- Recherches
+
+
+def recherches(cfg):
+    """Requêtes des réglages, complétées pour couvrir chaque iPhone de 11 à 15."""
+    textes = list(vs.requetes_catalogue(cfg))
+    if "iphone" in niches_actives(cfg):
+        connues = {t.lower() for t in textes}
+        textes += [q for q in (f"{m} écran cassé".lower() for m in MODELES_IPHONE) if q not in connues]
+    return textes
+
+
+def frequentes(textes):
+    """Les recherches larges, revues plus souvent : elles montrent les nouveautés de tous les modèles."""
+    iphone = [t for t in textes if "iphone" in t.lower() and not RE_MODELE.search(t)]
+    ram = [t for t in textes if "iphone" not in t.lower()]
+    return iphone[:1] + ram[:1]
+
+
+def bornes(cfg, texte):
+    """(prix minimum, prix maximum) en euros. Le moteur de rentabilité décide ensuite."""
+    plafond = plafond_recherche_centimes(cfg) / 100
+    if "iphone" not in texte.lower():
+        return 0.0, plafond if "ddr4" in texte.lower() else min(PRIX_MAX_DDR5, plafond)
+    mini, maxi = vs._bornes_recherche_iphone(cfg, texte)
+    if maxi <= 0:
+        try:
+            table = calibrage_autobuy.charger(cfg.get("_root"))
+        except calibrage_autobuy.CalibrageInvalide:
+            table = None
+        maxi = calibrage_autobuy.prix_max_iphone(modele_iphone(texte), cfg=table) or plafond
+    return (mini if mini <= maxi else 0.0), maxi
+
+
+def url_recherche(cfg, texte, page=1):
+    mini, maxi = bornes(cfg, texte)
+    params = {"search_text": texte, "order": "newest_first", "price_to": f"{maxi:.2f}"}
+    if mini > 0:
+        params["price_from"] = f"{mini:.2f}"
+    if page > 1:
+        params["page"] = page
+    return f"{vs.VINTED}/catalog?" + urlencode(params)
+
+
+def hors_cible(titre):
+    """Accessoire ou iPhone hors 11 à 15, reconnu au titre : inutile d'ouvrir la fiche."""
+    titre = str(titre or "")
+    return vs.catalogue_junk(titre) or bool(RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre))
+
+
+# ---------------------------------------------------------------- État sur disque
+
+
+def _nombre(valeur):
+    bon = isinstance(valeur, (int, float)) and not isinstance(valeur, bool) and math.isfinite(valeur)
+    return max(0, valeur) if bon else 0
+
+
+def lire_etat(root):
+    """État enregistré. Un fichier absent ou abîmé repart de zéro, sans planter."""
+    try:
+        brut = lire_json(Path(root) / FICHIER_ETAT)
+    except (OSError, ValueError):
+        brut = {}
+    brut = brut if isinstance(brut, dict) else {}
+    etat = {k: _nombre(brut.get(k)) for k in ("blocages", "reprise_ts", "ralenti_ts", "erreurs", "essai_ts", "vides",
+                                              "pages_heure", "pages_jour")}
+    etat.update({k: str(brut.get(k) or "") for k in ("heure", "jour", "motif")})
+    for cle in ("vues", "fiches_ratees"):
+        valeurs = brut.get(cle)
+        etat[cle] = {str(k): _nombre(v) for k, v in valeurs.items()} if isinstance(valeurs, dict) else {}
+    return etat
+
+
+def ecrire_etat(root, etat):
+    ecrire_json(Path(root) / FICHIER_ETAT, etat, indent=1)
+
+
+def _tourner_compteurs(etat, ts):
+    heure = datetime.fromtimestamp(ts, FUSEAU).strftime("%Y-%m-%d %H")
+    if etat["heure"] != heure:
+        etat.update(heure=heure, pages_heure=0)
+    if etat["jour"] != heure[:10]:
+        etat.update(jour=heure[:10], pages_jour=0)
+
+
+def volume_atteint(etat, ts=None):
+    _tourner_compteurs(etat, time.time() if ts is None else ts)
+    return etat["pages_heure"] >= PAGES_HEURE_MAX or etat["pages_jour"] >= PAGES_JOUR_MAX
+
+
+def compter_page(root, etat):
+    """Avant chaque lecture : une page qui échoue compte aussi."""
+    _tourner_compteurs(etat, time.time())
+    etat["pages_heure"] += 1
+    etat["pages_jour"] += 1
+    ecrire_etat(root, etat)
+
+
+def attente_due(etat, ts=None):
+    """(secondes à attendre, raison) avant la prochaine lecture."""
+    ts = time.time() if ts is None else ts
+    for cle, raison in (("reprise_ts", "bloque"), ("essai_ts", "erreur")):
+        if etat[cle] > ts:
+            return etat[cle] - ts, raison
+    return (60.0, "volume") if volume_atteint(etat, ts) else (0.0, "")
+
+
+def choisir(textes, etat, ts=None):
+    """Une recherche large si elle date de plus de 3 minutes, sinon la plus anciennement vue."""
+    ts = time.time() if ts is None else ts
+    anciennete = lambda t: etat["vues"].get(t, 0)
+    dues = [t for t in frequentes(textes) if ts - anciennete(t) >= REVISITE_FREQUENTE_S]
+    return min(dues or textes, key=anciennete)
+
+
+# ---------------------------------------------------------------- Une passe
+
+
+def _souffler(root, arret):
+    return vs._pause(root, random.uniform(*DELAI_PAGE_S), arret)
+
+
+def lire_recherche(root, cfg, page, texte, etat, arret=None, deja_visitee=True):
+    """Annonces du catalogue, sans doublon, de la plus récente à la plus ancienne."""
+    annonces = {}
+    for numero in range(1, PAGES_MAX + 1):
+        if numero > 1 and (volume_atteint(etat) or not _souffler(root, arret)):
+            break
+        compter_page(root, etat)
+        try:
+            lot = vs.lire_catalogue_page(page, cfg, texte, url=url_recherche(cfg, texte, numero))
+        except vs.BlocageVinted:
+            raise
+        except Exception:
+            if not annonces:
+                raise
+            LOG.warning("Page %d illisible, on garde les précédentes", numero)
+            break
+        if vs.session_recherche_connectee(page):
+            raise SessionConnectee("compte Vinted connecté dans Edge-Recherche, déconnecte-le")
+        nouvelles = {x["id"]: x for x in lot if x["id"] not in annonces}
+        annonces.update(nouvelles)
+        if not nouvelles or not deja_visitee or any(vs.prix_vu(root, x["id"])[0] for x in lot):
+            break
+    return list(annonces.values())
+
+
+def _centimes(prix):
+    try:
+        return cents(prix) if prix else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _ouvrir_fiche(root, page, annonce, etat):
+    """Fiche lue, None si elle est vide, ou False s'il faudra réessayer."""
+    compter_page(root, etat)
+    try:
+        fiche = vs.lire_fiche_page(page, annonce["url"])
+    except vs.BlocageVinted:
+        raise
+    except Exception as exc:
+        essais = etat["fiches_ratees"].get(annonce["id"], 0) + 1
+        LOG.warning("Fiche %s illisible (%s, essai %d)", annonce["id"], type(exc).__name__, essais)
+        if essais < ESSAIS_FICHE_MAX:
+            etat["fiches_ratees"][annonce["id"]] = essais
+            if vs._est_timeout_playwright(exc):
+                return False
+            raise
+        fiche = None
+    etat["fiches_ratees"].pop(annonce["id"], None)
+    return fiche
+
+
+def _deposer(root, annonce, fiche, prix):
+    """Dépose la fiche pour l'analyse. False si elle est inutilisable."""
+    if not (fiche.get("photos") or fiche.get("photo_urls")):
+        fiche = dict(fiche, photos=annonce.get("photos") or [])
+    try:
+        payload = vs.fiche_vers_json(annonce["url"], fiche)
+    except (TypeError, ValueError):
+        return False
+    _, ancien = vs.prix_vu(root, annonce["id"])
+    if ancien and prix and prix < ancien:
+        payload["baisse_pct"] = vs.baisse_pct(ancien, prix)
+    vs.ecrire_annonce(root, payload)
+    return True
+
+
+def traiter(root, page, annonces, etat, arret=None):
+    """Ouvre les fiches nouvelles ou en baisse. Renvoie None si la passe est interrompue."""
+    bilan = dict(catalogue=len(annonces), connus=0, depots=0, ecartees=0, reportees=0)
+    ouvertes = 0
+    for x in annonces:
+        if vs._doit_arreter(root, arret):
+            return None
+        if not vs.doit_revoir(root, x["id"], x.get("prix")):
+            bilan["connus"] += 1
+            continue
+        prix = _centimes(x.get("prix"))
+        if hors_cible(x.get("titre")):
+            vs.marquer_vu(root, x["id"], prix)
+            bilan["ecartees"] += 1
+            continue
+        if ouvertes >= FICHES_MAX or volume_atteint(etat):
+            bilan["reportees"] += 1  # pas marquée vue : reprise au passage suivant
+            continue
+        if not _souffler(root, arret):
+            return None
+        ouvertes += 1
+        fiche = _ouvrir_fiche(root, page, x, etat)
+        if fiche is False:
+            bilan["reportees"] += 1
+            continue
+        if fiche and _deposer(root, x, fiche, prix):
+            bilan["depots"] += 1
+        else:
+            bilan["ecartees"] += 1
+        # Le prix du catalogue d'abord : c'est lui que doit_revoir compare.
+        vs.marquer_vu(root, x["id"], prix or _centimes(vs._prix_texte((fiche or {}).get("prix"))))
+    return bilan
+
+
+def une_passe(root, cfg, page, etat, arret=None):
+    """Lit une recherche et dépose ses nouveautés."""
+    cfg = dict(cfg, _root=str(root))
+    textes = recherches(cfg)
+    etat["vues"] = {t: ts for t, ts in etat["vues"].items() if t in textes}
+    texte = choisir(textes, etat)
+    deja_visitee = texte in etat["vues"]
+    etat["vues"][texte] = time.time()  # même en échec : une recherche en panne ne bloque pas les autres
+    annonces = lire_recherche(root, cfg, page, texte, etat, arret, deja_visitee)
+    bilan = traiter(root, page, annonces, etat, arret)
+    etat["erreurs"] = 0
+    etat["vides"] = 0 if annonces else etat["vides"] + 1
+    if etat["ralenti_ts"] < time.time():
+        etat["blocages"] = 0
+    ecrire_etat(root, etat)
+    return bilan
+
+
+# ---------------------------------------------------------------- Blocages et boucle
+
+
+def _signaler(root, cfg, *santes, scan=False, alerte=None):
+    """Santé du CRM et surveillance : accessoires, jamais bloquantes."""
+    try:
+        import crm
+        import watchdog_resell
+
+        for composant, valeurs in santes:
+            crm.noter_sante(root, composant, **valeurs)
+        if scan:
+            watchdog_resell.noter_scan(root, cfg, source="edge_recherche")
+        if alerte:
+            watchdog_resell.noter_alerte(root, cfg, type_=alerte[0], detail=alerte[1])
+    except Exception as exc:
+        LOG.warning("Santé non enregistrée (%s)", type(exc).__name__)
+
+
+def enregistrer_blocage(root, cfg, etat, exc, ts=None):
+    """Pause longue, enregistrée sur disque, et une seule alerte au propriétaire."""
+    ts = time.time() if ts is None else ts
+    etat["blocages"] += 1
+    attente = min(BLOCAGE_MAX_S, BLOCAGE_BASE_S * 2 ** min(etat["blocages"] - 1, 5) * random.uniform(1, 1.25))
+    etat.update(reprise_ts=ts + attente, ralenti_ts=ts + attente + RALENTI_S, motif=str(exc)[:200])
+    ecrire_etat(root, etat)
+    reprise = datetime.fromtimestamp(etat["reprise_ts"], FUSEAU).strftime("%H:%M")
+    LOG.warning("Vinted demande une pause (%s). Reprise à %s. Aucun contournement.", exc, reprise)
+    vs.alerter_blocage(f"Recherche Vinted en pause ({exc}). Reprise à {reprise}. Aucun contournement.", root=root)
+    session = isinstance(exc, SessionConnectee)
+    _signaler(root, cfg, ("searcher", dict(statut="bloque", detail=str(exc), erreurs=int(etat["blocages"]))),
+              ("edge_recherche", dict(statut="bloque", detail=f"Reprise à {reprise}")),
+              alerte=("expiration_session" if session else "captcha", str(exc)))
+
+
+class Navigateur:
+    """Edge ouvert à la demande, toujours refermé."""
+
+    def __init__(self):
+        self.pw = self.ctx = self.page = None
+
+    def ouvrir(self):
+        if self.page is None:
+            self.pw, self.ctx, self.page = vs._ouvrir_contexte()
+        return self.page
+
+    def perdu(self):
+        return self.page is None or self.page.is_closed()
+
+    def fermer(self):
+        for objet, geste in ((self.ctx, "close"), (self.pw, "stop")):
+            try:
+                if objet is not None:
+                    getattr(objet, geste)()
+            except Exception as exc:
+                LOG.warning("Fermeture d'Edge incomplète (%s)", type(exc).__name__)
+        self.pw = self.ctx = self.page = None
+
+
+def boucle_sync(root, cfg, arret=None):
+    """Tourne jusqu'à STOP, PAUSE ou un changement de source."""
+    root = Path(root)
+    vs._ALERTE["root"] = root
+    vs.verifier_isolation_profils()
+    nav = Navigateur()
+    etat = lire_etat(root)
+    try:
+        while not vs._doit_arreter(root, arret):
+            try:
+                cfg = config()
+            except (OSError, ValueError):
+                pass  # réglages en cours d'écriture : on garde les derniers
+            if not source_vinted_active(cfg):
+                return
+            attente, raison = attente_due(etat)
+            if attente:
+                if raison != "erreur":
+                    nav.fermer()
+                    detail = etat["motif"] if raison == "bloque" else "Volume de pages atteint, reprise automatique"
+                    _signaler(root, cfg, ("edge_recherche", dict(
+                        statut="bloque" if raison == "bloque" else "pause", detail=detail)))
+                vs._pause(root, min(attente, 60), arret)
+                continue
+            try:
+                bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret)
+                if bilan is None:
+                    continue
+                if etat["vides"] >= VIDES_MAX:
+                    LOG.warning("%d recherches vides d'affilée", etat["vides"])
+                    _signaler(root, cfg, ("searcher", dict(
+                        statut="erreur", detail="Aucune annonce lue : la page Vinted a peut-être changé")))
+                else:
+                    _signaler(root, cfg, ("searcher", dict(detail=f"passe {bilan['depots']} dépôt(s)")),
+                              ("edge_recherche", dict(detail="Recherche en cours", extra=bilan)), scan=True)
+            except vs.BlocageVinted as exc:
+                enregistrer_blocage(root, cfg, etat, exc)
+                continue
+            except Exception as exc:
+                etat["erreurs"] += 1
+                delai = vs.delai_backoff(min(etat["erreurs"], 10), base=vs.backoff_base(cfg))
+                etat["essai_ts"] = time.time() + delai
+                ecrire_etat(root, etat)
+                cause = (str(exc).splitlines() or [""])[0][:160]
+                LOG.warning("Lecture Vinted interrompue (%s : %s), nouvel essai dans %.0f s",
+                            type(exc).__name__, cause, delai)
+                _signaler(root, cfg, ("searcher", dict(statut="erreur", detail=type(exc).__name__,
+                                                       erreurs=int(etat["erreurs"]))))
+                if etat["erreurs"] >= 2 or nav.perdu():
+                    nav.fermer()
+                continue
+            lenteur = 2 if etat["ralenti_ts"] > time.time() else 1
+            vs._pause(root, vs.intervalle_effectif(cfg) * lenteur, arret)
+    finally:
+        nav.fermer()

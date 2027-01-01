@@ -1,0 +1,317 @@
+"""Scraper Vinted : pagination, doublons, reprise, rythme et blocages. Sans réseau ni navigateur."""
+import json
+import threading
+import time
+from types import SimpleNamespace as NS
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+import scraper_vinted as V
+import searcher
+import vinted_searcher as vs
+
+CFG = dict(searcher.config(), niches_actives=["ddr5", "iphone"])
+
+
+def annonce(ident, prix="45.00", titre="Barrette RAM DDR5 16 Go"):
+    return dict(id=str(ident), url=f"https://www.vinted.fr/items/{ident}", titre=titre, prix=prix,
+                description="", photos=[])
+
+
+class Site:
+    """Catalogue et fiches servis en mémoire."""
+
+    def __init__(self, monkeypatch, *pages):
+        self.pages, self.urls, self.fiches, self.pannes = list(pages), [], [], {}
+        monkeypatch.setattr(vs, "lire_catalogue_page", self.catalogue)
+        monkeypatch.setattr(vs, "lire_fiche_page", self.fiche)
+        monkeypatch.setattr(vs, "_pause", lambda root, s, arret=None: not vs._doit_arreter(root, arret))
+
+    def catalogue(self, page, cfg, query=None, url=None):
+        self.urls.append(url)
+        numero = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        if isinstance(panne := self.pannes.get(f"page{numero}"), Exception):
+            raise panne
+        return self.pages[numero - 1] if numero <= len(self.pages) else []
+
+    def fiche(self, page, url):
+        ident = url.rsplit("/", 1)[-1]
+        self.fiches.append(ident)
+        if ident in self.pannes:
+            raise self.pannes[ident]
+        return dict(titre="Barrette RAM DDR5 16 Go", description="Testée, fonctionne", prix="45.00", disponible=True)
+
+
+def passe(root, etat=None, visitee=True):
+    etat = V.lire_etat(root) if etat is None else etat
+    if visitee:
+        etat["vues"] = {t: 1 for t in V.recherches(CFG)}
+    return V.une_passe(root, CFG, None, etat), etat
+
+
+def deposees(root):
+    fichiers = sorted((root / "entree").glob("*.json")) if (root / "entree").exists() else []
+    return [json.loads(f.read_text(encoding="utf-8")) for f in fichiers]
+
+
+# ---------------------------------------------------------------- Recherches et prix
+
+
+def test_couvre_la_ram_et_chaque_iphone_de_11_a_15():
+    textes = V.recherches(CFG)
+    for modele in V.MODELES_IPHONE:
+        assert f"{modele} écran cassé".lower() in textes
+    assert "iphone 13 mini écran cassé" in textes and "iphone 12 mini écran cassé" in textes
+    assert len(textes) == len(set(textes))
+    assert not any("iphone" in t for t in V.recherches(dict(CFG, niches_actives=["ddr5"])))
+
+
+def test_ram_ddr5_jamais_au_dessus_de_50_euros():
+    for texte in V.recherches(CFG):
+        mini, maxi = V.bornes(CFG, texte)
+        assert 0 <= mini <= maxi
+        if "iphone" not in texte:
+            assert maxi == 50
+
+
+def test_url_de_recherche():
+    q = parse_qs(urlsplit(V.url_recherche(CFG, "ddr5 16go", 2)).query)
+    assert q == dict(search_text=["ddr5 16go"], order=["newest_first"], price_to=["50.00"], page=["2"])
+    assert "page=" not in V.url_recherche(CFG, "ddr5 16go")
+
+
+def test_calibrage_illisible_n_arrete_pas_la_recherche(tmp_path):
+    (tmp_path / "calibrage_autobuy.json").write_text("{", encoding="utf-8")
+    assert V.bornes(dict(CFG, _root=str(tmp_path)), "iphone 15 écran cassé")[1] > 40
+
+
+@pytest.mark.parametrize("titre,ecarte", [
+    ("iPhone 8 écran cassé", True), ("iPhone XR", True), ("iPhone 16 Pro", True), ("Coque iPhone 13", True),
+    ("iPhone 13 mini écran cassé", False), ("iPhone 12 HS", False), ("iPhone 8 et iPhone 12", False),
+    ("iPhone écran cassé", False), ("Barrette DDR5 16 Go", False), ("Barrette DDR4 16 Go", True),
+])
+def test_tri_au_titre(titre, ecarte):
+    assert V.hors_cible(titre) is ecarte
+
+
+def test_recherches_larges_plus_souvent_puis_la_plus_ancienne():
+    textes = V.recherches(CFG)
+    etat = dict(vues={t: 1000 + i for i, t in enumerate(textes)})
+    larges = V.frequentes(textes)
+    assert larges == ["iphone écran cassé", "ddr5 16go"]
+    assert V.choisir(textes, etat, ts=5000) in larges
+    for t in larges:
+        etat["vues"][t] = 5000
+    assert V.choisir(textes, etat, ts=5010) == textes[0]
+
+
+# ---------------------------------------------------------------- Pagination, doublons, reprise
+
+
+def test_page_suivante_seulement_s_il_manque_des_annonces(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2)], [annonce(2), annonce(3)], [annonce(4)], [annonce(5)])
+    bilan, _ = passe(tmp_path)
+    assert len(site.urls) == V.PAGES_MAX
+    assert site.fiches == ["1", "2", "3", "4"]  # l'annonce 2, vue deux fois, n'est ouverte qu'une fois
+    assert bilan["depots"] == 4 == len(deposees(tmp_path))
+    site.urls.clear()
+    bilan, _ = passe(tmp_path)
+    assert len(site.urls) == 1  # annonces déjà connues : rien ne manque
+    assert bilan["connus"] == 2 and bilan["depots"] == 0
+
+
+def test_premiere_visite_une_seule_page(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1)], [annonce(2)])
+    passe(tmp_path, visitee=False)
+    assert len(site.urls) == 1
+
+
+def test_page_2_en_panne_garde_la_premiere(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1)])
+    site.pannes["page2"] = TimeoutError()
+    assert passe(tmp_path)[0]["depots"] == 1
+
+
+def test_baisse_de_prix_rouvre_la_fiche(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1, "50.00")])
+    passe(tmp_path)
+    site.pages = [[annonce(1, "40.00")]]
+    assert passe(tmp_path)[0]["depots"] == 1
+    assert deposees(tmp_path)[-1]["baisse_pct"] == 20
+
+
+def test_trop_de_nouveautes_le_reste_au_passage_suivant(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(i) for i in range(1, V.FICHES_MAX + 4)])
+    bilan, _ = passe(tmp_path)
+    assert (bilan["depots"], bilan["reportees"]) == (V.FICHES_MAX, 3)
+    bilan, _ = passe(tmp_path)
+    assert bilan["depots"] == 3
+    assert len(site.fiches) == len(set(site.fiches))
+
+
+def test_fiche_trop_lente_reessayee_puis_abandonnee(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    site.pannes["1"] = TimeoutError()
+    for _ in range(V.ESSAIS_FICHE_MAX + 2):
+        passe(tmp_path)
+    assert site.fiches.count("1") == V.ESSAIS_FICHE_MAX
+    assert site.fiches.count("2") == 1
+    assert V.lire_etat(tmp_path)["fiches_ratees"] == {}
+
+
+def test_erreur_au_milieu_rien_n_est_perdu(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2), annonce(3)])
+    site.pannes["2"] = RuntimeError("Edge fermé")
+    with pytest.raises(RuntimeError):
+        passe(tmp_path)
+    site.pannes.clear()
+    passe(tmp_path)
+    assert site.fiches == ["1", "2", "2", "3"]
+
+
+def test_fiche_toujours_en_erreur_ne_bloque_pas_les_suivantes(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    site.pannes["1"] = RuntimeError("ERR_FAILED")
+    for _ in range(V.ESSAIS_FICHE_MAX - 1):
+        with pytest.raises(RuntimeError):
+            passe(tmp_path, etat := V.lire_etat(tmp_path))
+        V.ecrire_etat(tmp_path, etat)
+    assert passe(tmp_path)[0]["depots"] == 1
+    assert site.fiches == ["1"] * V.ESSAIS_FICHE_MAX + ["2"]
+
+
+def test_arret_au_milieu(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    arret, lire = threading.Event(), site.fiche
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: (arret.set(), lire(p, u))[1])
+    etat = V.lire_etat(tmp_path)
+    assert V.une_passe(tmp_path, CFG, None, etat, arret) is None
+    assert site.fiches == ["1"]
+
+
+# ---------------------------------------------------------------- État et rythme
+
+
+@pytest.mark.parametrize("contenu", ["{", "[]", '{"vues": 3, "reprise_ts": "x", "pages_heure": NaN, "blocages": -4}'])
+def test_etat_abime_repart_de_zero(tmp_path, contenu):
+    (tmp_path / V.FICHIER_ETAT).write_text(contenu, encoding="utf-8")
+    etat = V.lire_etat(tmp_path)
+    assert (etat["vues"], etat["reprise_ts"], etat["pages_heure"], etat["blocages"]) == ({}, 0, 0, 0)
+
+
+def test_volume_limite_par_heure_et_par_jour(tmp_path):
+    etat, midi = V.lire_etat(tmp_path), 1_800_000_000
+    assert not V.volume_atteint(etat, midi)
+    etat["pages_heure"] = V.PAGES_HEURE_MAX
+    assert V.attente_due(etat, midi)[1] == "volume"
+    assert not V.volume_atteint(etat, midi + 3600)
+    etat["pages_jour"] = V.PAGES_JOUR_MAX
+    assert V.volume_atteint(etat, midi + 3600)
+    assert not V.volume_atteint(etat, midi + 86400)
+
+
+def test_volume_atteint_en_pleine_passe(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    monkeypatch.setattr(V, "PAGES_HEURE_MAX", 3)  # 2 pages de catalogue, 1 fiche
+    bilan, _ = passe(tmp_path)
+    assert site.fiches == ["1"] and bilan["reportees"] == 1
+
+
+def test_delais_aleatoires(tmp_path, monkeypatch):
+    attentes = []
+    monkeypatch.setattr(vs, "_pause", lambda root, s, arret=None: attentes.append(s) or True)
+    for _ in range(30):
+        V._souffler(tmp_path, None)
+    assert len(set(attentes)) > 20
+    assert all(V.DELAI_PAGE_S[0] <= s <= V.DELAI_PAGE_S[1] for s in attentes)
+
+
+# ---------------------------------------------------------------- Blocages et boucle
+
+
+@pytest.fixture
+def boucle(tmp_path, monkeypatch):
+    """Boucle réelle avec un faux navigateur ; s'arrête à la n-ième longue attente."""
+    ouverts, alertes, attentes = [], [], []
+    monkeypatch.setattr(vs, "verifier_isolation_profils", lambda: True)
+    def ouvrir():
+        ouverts.append(1)
+        return NS(stop=lambda: None), NS(close=lambda: None), NS(is_closed=lambda: False)
+    monkeypatch.setattr(vs, "_ouvrir_contexte", ouvrir)
+    monkeypatch.setattr(vs, "alerter_blocage", lambda message, root=None: alertes.append(message))
+    monkeypatch.setattr(V, "config", lambda: dict(CFG, source_annonces="vinted"))
+
+    def lancer(tours):
+        arret = threading.Event()
+
+        def pause(root, secondes, _=None):
+            if secondes > V.DELAI_PAGE_S[1] or secondes <= 0:
+                attentes.append(secondes)
+                if len(attentes) >= tours:
+                    arret.set()
+            return not arret.is_set()
+        monkeypatch.setattr(vs, "_pause", pause)
+        V.boucle_sync(tmp_path, CFG, arret)
+    return NS(lancer=lancer, ouverts=ouverts, alertes=alertes, attentes=attentes)
+
+
+def test_blocage_pause_longue_et_une_seule_alerte(tmp_path, monkeypatch, boucle):
+    site = Site(monkeypatch)
+    site.pannes["page1"] = vs.BlocageVinted("captcha")
+    boucle.lancer(4)
+    assert len(site.urls) == 1 and len(boucle.alertes) == 1
+    assert "Aucun contournement" in boucle.alertes[0]
+    etat = V.lire_etat(tmp_path)
+    assert 1700 < etat["reprise_ts"] - time.time() < 2300
+    # Redémarrage du bot : la pause tient toujours, sans ouvrir Edge ni alerter encore.
+    boucle.ouverts.clear()
+    boucle.attentes.clear()
+    boucle.lancer(2)
+    assert len(site.urls) == 1 and len(boucle.alertes) == 1 and not boucle.ouverts
+
+
+def test_pauses_de_plus_en_plus_longues_jusqu_a_4_heures(tmp_path, monkeypatch, boucle):
+    etat, durees = V.lire_etat(tmp_path), []
+    for _ in range(6):
+        V.enregistrer_blocage(tmp_path, CFG, etat, vs.BlocageVinted("429"), ts=1000)
+        durees.append(etat["reprise_ts"] - 1000)
+    assert 1800 <= durees[0] <= 2250 and 3600 <= durees[1] <= 4500 and durees[-1] == V.BLOCAGE_MAX_S
+    assert etat["ralenti_ts"] == etat["reprise_ts"] + V.RALENTI_S
+
+
+def test_compte_connecte_arrete_la_recherche(tmp_path, monkeypatch, boucle):
+    site = Site(monkeypatch, [annonce(1)])
+    monkeypatch.setattr(vs, "session_recherche_connectee", lambda page: True)
+    boucle.lancer(2)
+    assert not site.fiches and not deposees(tmp_path)
+    assert len(boucle.alertes) == 1 and "Edge-Recherche" in boucle.alertes[0]
+
+
+def test_erreur_reseau_attend_sans_alerter(tmp_path, monkeypatch, boucle):
+    site = Site(monkeypatch)
+    site.pannes["page1"] = RuntimeError("réseau coupé")
+    boucle.lancer(2)
+    etat = V.lire_etat(tmp_path)
+    assert etat["erreurs"] == 1 and len(site.urls) == 1 and not boucle.alertes
+    assert etat["essai_ts"] > time.time() + 20
+
+
+def test_deux_fois_plus_lent_apres_un_blocage(tmp_path, monkeypatch, boucle):
+    Site(monkeypatch, [annonce(1)])
+    monkeypatch.setattr(vs, "intervalle_effectif", lambda cfg: 20)
+    boucle.lancer(1)
+    etat = V.lire_etat(tmp_path)
+    etat["ralenti_ts"] = time.time() + 999
+    V.ecrire_etat(tmp_path, etat)
+    boucle.lancer(2)
+    assert boucle.attentes == [20, 40]
+
+
+def test_profil_personnel_refuse(tmp_path, monkeypatch):
+    import edge_projet
+
+    monkeypatch.setattr(vs, "profil_navigateur", lambda: edge_projet.PROFIL)
+    monkeypatch.setattr(vs, "_ouvrir_contexte", lambda: pytest.fail("Edge ouvert"))
+    with pytest.raises(RuntimeError):
+        V.boucle_sync(tmp_path, CFG)

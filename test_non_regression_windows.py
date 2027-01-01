@@ -366,7 +366,7 @@ class ProducteurVinted(Base):
 
         vinted = dict(searcher.config(), source_annonces="vinted")
         dossier = dict(vinted, source_annonces="dossier")
-        with patch("vinted_searcher.boucle_sync", boucle):
+        with patch("scraper_vinted.boucle_sync", boucle):
             departs = [threading.Thread(target=searcher.assurer_producteur, args=(self.root, vinted))
                        for _ in range(8)]
             for t in departs:

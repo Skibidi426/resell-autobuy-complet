@@ -920,7 +920,7 @@ def assurer_producteur(root, cfg):
         if thread is not None:
             # Arrêt déjà demandé : on attend qu'il ait fermé son navigateur.
             return None if stop.is_set() else thread
-        from vinted_searcher import boucle_sync
+        from scraper_vinted import boucle_sync
 
         stop = threading.Event()
         thread = threading.Thread(

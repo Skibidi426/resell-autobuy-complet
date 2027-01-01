@@ -14,6 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 16:08 (Paris) | #176 étape 1, nouveau scraper Vinted | feat/claude-scraper-vinted | à ouvrir | EN RELECTURE | DDR5 16 Go à 50 € au plus et iPhone 11 à 15, mini compris. Pages suivantes, doublons, reprise après redémarrage, pages limitées, pause et alerte en cas de blocage. Tests ciblés verts sous Windows, sans réseau. Production non touchée.
 - 2027-01-01 15:21 (Paris) | #176, suites de #181 (8 photos, prix Leboncoin en centimes, heure de Paris sans tzdata). Page Santé #182 fusionnée | fix/claude-avis-suite | à ouvrir | prêt à relire ; ensuite scraper Vinted, puis Checkouts, Vendeurs, Bilan, Négos, Niches, Réparation | aucun
 - 2027-01-01 15:13 (Paris) | #168 point 4, page Santé en mots simples | feat/claude-sante | à ouvrir | prêt à relire | aucun
 - 2027-01-01 15:13 (Paris) | #176, avis de Claude | feat/claude-avis-pepites | #181 | fusionnée ; suite : tes deux remarques, puis le scraper Vinted | aucun

@@ -64,7 +64,7 @@ class SourceAnnonces(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            with patch("vinted_searcher.boucle_sync", faux_boucle):
+            with patch("scraper_vinted.boucle_sync", faux_boucle):
                 thread = assurer_producteur(
                     root, dict(config(), source_annonces="vinted")
                 )
