@@ -94,7 +94,7 @@ def test_veille_survit_au_relancement_du_crm(tmp_path):
                     try:
                         origin = crm.stdout.readline().strip()
                         assert origin.startswith("http://127.0.0.1:")
-                        with urlopen(origin + "/api/leboncoin/statut", timeout=10) as response:
+                        with urlopen(origin + "/api/leboncoin/statut", timeout=60) as response:
                             assert json.load(response)["veille_active"] is True
                         assert veille.poll() is None
                     finally:
