@@ -855,6 +855,9 @@ def ingest(root, d, cfg, start=None):
     baisse = d.get("baisse_pct") if isinstance(d, dict) else None
     if type(baisse) in (int, float) and 0 < baisse < 100:
         x["baisse_pct"] = baisse  # calculée par le scraper, affichée dans l'alerte du salon et l'avis
+    etat = d.get("etat_vinted") if isinstance(d, dict) else None
+    if isinstance(etat, str) and etat.strip():
+        x["etat_vinted"] = etat.strip()[:40]  # choisi par le vendeur, pour l'alerte et l'avis
     data = json.dumps(x, ensure_ascii=False)
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")

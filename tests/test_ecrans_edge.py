@@ -177,12 +177,13 @@ class Ecrans(unittest.TestCase):
     def test_edge_projection_sous_dix_ventes(self):
         def scenario(page):
             self.vue(page, "croissance")
-            page.locator("#cr-chart", has_text="2 vente(s) réelle(s) sur 10").wait_for()
-            for ident in ("#cr-kpis", "#cr-legend", "#cr-jalons"):
+            page.locator("#cr-status", has_text="Ventes enregistrées : 2 sur 10").wait_for()
+            for ident in ("#cr-chart", "#cr-kpis", "#cr-legend", "#cr-jalons"):
                 self.assertFalse(page.is_visible(ident), ident)
             page.fill("#cr-marge", "20")
             page.fill("#cr-rotation", "6")
             page.locator("#cr-chart svg").wait_for()
+            self.assertTrue(page.locator("#cr-status").is_hidden())
             self.assertIn("hypothèse", page.inner_text("#cr-calib"))
             self.assertTrue(page.is_visible("#cr-kpis") and page.is_visible("#cr-jalons"))
 

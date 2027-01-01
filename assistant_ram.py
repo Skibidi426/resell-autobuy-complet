@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from filtre_iphone import cotes_revente
+from journal_arret import cause, noter_arret
 from plateformes import verrouiller_leboncoin
 from searcher import (
     JOURNAL,
@@ -411,6 +412,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(d, dict):
                 raise ValueError()
         if chemin == "/stop":
+            noter_arret(s.root, f"route /stop du CRM, appelée depuis {self.client_address[0]}, "
+                                f"origine {self.headers.get('Origin')}, "
+                                f"programme {self.headers.get('User-Agent') or 'inconnu'}")
             (s.root / "STOP").touch()
             return self.reply({"stop": True})
         if chemin.startswith("/api/crm/"):
@@ -830,9 +834,14 @@ def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None
                     subprocess.Popen([str(edge), s.origin])
             while not stop.exists():
                 s.handle_request()
+            motif_arret = "fichier STOP trouvé"
         except KeyboardInterrupt:
-            pass
+            motif_arret = "Ctrl+C"
+        except BaseException as exc:
+            motif_arret = cause(exc)
+            raise
         finally:
+            noter_arret(root, f"tableau CRM, {motif_arret}")
             stop.touch()
             s.worker.join(7)
             if s.worker.is_alive():

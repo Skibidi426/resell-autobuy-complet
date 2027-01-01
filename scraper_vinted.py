@@ -28,7 +28,7 @@ import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
-from niches import MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
+from niches import AUTRE_TELEPHONE, MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
 from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
 
 LOG = logging.getLogger("scraper_vinted")
@@ -36,17 +36,19 @@ FICHIER_ETAT = "scraper_vinted_etat.json"
 PRIX_MAX_DDR5 = 50.0
 PAGES_MAX = 3                # pages de catalogue par recherche
 FICHES_MAX = 8               # fiches ouvertes par passe ; le reste attend le passage suivant
-PAGES_HEURE_MAX = 200
-PAGES_JOUR_MAX = 2500
+# Rythme baissé après le blocage Vinted du 01/01/2027 : ne pas remonter sans accord de Grok Bot.
+PAGES_HEURE_MAX = 60
+PAGES_JOUR_MAX = 600
 ESSAIS_FICHE_MAX = 3
 ILLISIBLES_MAX = 8           # fiches vides d'affilée : on n'en abandonne plus aucune
-# Pages permises à chaque heure de Paris, de 0 h à 23 h (2 440 au total) : le soir d'abord.
-QUOTA_HEURE = (40,) * 7 + (110,) * 2 + (90,) * 3 + (130,) * 2 + (100,) * 4 + (190,) * 5 + (60,)
+NUIT = (23, 0, 1, 2, 3, 4, 5, 6)  # aucune page de 23 h à 7 h, heure de Paris
+# Pages permises à chaque heure de Paris, de 0 h à 23 h (599 hors nuit) : le soir d'abord.
+QUOTA_HEURE = (25,) * 12 + (35,) * 2 + (26,) * 4 + (60,) * 5 + (25,)
 DELAI_PAGE_S = (3.0, 8.0)    # entre deux pages d'une même passe
 REVISITE_FREQUENTE_S = 180   # Vinted garde une recherche en mémoire environ 2 minutes
-BLOCAGE_BASE_S = 1800
-BLOCAGE_MAX_S = 4 * 3600
-RALENTI_S = 6 * 3600
+BLOCAGE_BASE_S = 24 * 3600   # au premier refus, plus aucune page pendant une journée
+BLOCAGE_MAX_S = 72 * 3600
+RALENTI_S = 24 * 3600
 VIDES_MAX = 10               # recherches sans aucune annonce : la page Vinted a sans doute changé
 RE_AUTRE_IPHONE = re.compile(r"\bi\s*phone\s*(?:[4-9]|10|1[6-9]|x[rs]?|se)\b", re.I)
 
@@ -124,7 +126,7 @@ def url_recherche(cfg, texte, page=1):
 
 
 _AUTRE_APPAREIL = re.compile(
-    r"ddr|\b(?:ram|go ?pro|hero|xiaomi|redmi|poco|samsung|galaxy|huawei|honor|oppo|realme|pixel|oneplus|mac|macbook|ipad|watch|pc|ssd)\b", re.I
+    r"ddr|\b(?:ram|go ?pro|hero|mac|macbook|ipad|watch|pc|ssd)\b", re.I
 )
 
 
@@ -139,6 +141,8 @@ def hors_cible(titre, cfg=None):
     # La liste des rebuts RAM (« hs », « ddr4 »…) ne juge pas un téléphone.
     # « 13 Pro Max écran HS » : la fiche dira si c'est un iPhone.
     pro_nu = re.search(r"\b1[1-5]\s*pro\b", titre, re.I) and not _AUTRE_APPAREIL.search(titre)
+    if pro_nu and AUTRE_TELEPHONE.search(titre) and not re.search(r"\bi\s*phone\b", titre, re.I):
+        return True  # « OnePlus 13 Pro », « Xiaomi 13 Pro »
     if pro_nu or re.search(r"\bi\s*phone\b|\bt[ée]l[ée]phone\b|\bsmartphone\b", titre, re.I):
         from analyse_claude import pas_un_telephone
 
@@ -195,7 +199,8 @@ def volume_atteint(etat, ts=None):
 
 
 def _quota(etat):
-    return min(PAGES_HEURE_MAX, QUOTA_HEURE[int(etat["heure"][-2:])])
+    heure = int(etat["heure"][-2:])
+    return 0 if heure in NUIT else min(PAGES_HEURE_MAX, QUOTA_HEURE[heure])
 
 
 def delai_passe(etat, pages, intervalle, ts=None):
@@ -405,12 +410,12 @@ def enregistrer_blocage(root, cfg, etat, exc, ts=None):
     attente = min(BLOCAGE_MAX_S, BLOCAGE_BASE_S * 2 ** min(etat["blocages"] - 1, 5) * random.uniform(1, 1.25))
     etat.update(reprise_ts=ts + attente, ralenti_ts=ts + attente + RALENTI_S, motif=str(exc)[:200])
     ecrire_etat(root, etat)
-    reprise = datetime.fromtimestamp(etat["reprise_ts"], FUSEAU).strftime("%H:%M")
-    LOG.warning("Vinted demande une pause (%s). Reprise à %s. Aucun contournement.", exc, reprise)
-    vs.alerter_blocage(f"Recherche Vinted en pause ({exc}). Reprise à {reprise}. Aucun contournement.", root=root)
+    reprise = datetime.fromtimestamp(etat["reprise_ts"], FUSEAU).strftime("%d/%m à %H:%M")
+    LOG.warning("Vinted demande une pause (%s). Reprise le %s. Aucun contournement.", exc, reprise)
+    vs.alerter_blocage(f"Recherche Vinted en pause ({exc}). Reprise le {reprise}. Aucun contournement.", root=root)
     session = isinstance(exc, SessionConnectee)
     _signaler(root, cfg, ("searcher", dict(statut="bloque", detail=str(exc), erreurs=int(etat["blocages"]))),
-              ("edge_recherche", dict(statut="bloque", detail=f"Reprise à {reprise}")),
+              ("edge_recherche", dict(statut="bloque", detail=f"Reprise le {reprise}")),
               alerte=("expiration_session" if session else "captcha", str(exc)))
 
 
@@ -458,7 +463,9 @@ def boucle_sync(root, cfg, arret=None):
             if attente:
                 if raison != "erreur":
                     nav.fermer()
-                    detail = etat["motif"] if raison == "bloque" else "Volume de pages atteint, reprise automatique"
+                    nuit = raison == "volume" and etat["heure"][-2:] in {f"{h:02}" for h in NUIT}
+                    detail = (etat["motif"] if raison == "bloque" else "Pause de nuit, reprise à 7 h" if nuit
+                              else "Volume de pages atteint, reprise automatique")
                     if pause_signalee != (raison, detail):  # une écriture par pause, pas une par minute
                         pause_signalee = (raison, detail)
                         _signaler(root, cfg, ("edge_recherche", dict(
