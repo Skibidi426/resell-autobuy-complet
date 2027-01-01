@@ -128,7 +128,7 @@ def delai_reprise_import(tentatives, base=None, plafond=None) -> float:
 def _journaliser_echec(root, source, raison, transitoire=False) -> None:
     """Trace chaque échec d'import dans un journal local et dans logging."""
     raison_propre = " ".join(str(raison or "inconnue").split())[:MAX_RAISON]
-    nom = Path(str(source or "inconnu")).name[:120] or "inconnu"
+    nom = " ".join(Path(str(source or "inconnu")).name.split())[:120] or "inconnu"
     try:
         horodatage = datetime.now().astimezone().isoformat(timespec="seconds")
     except (OSError, ValueError):
@@ -190,7 +190,11 @@ def _construire_embed_pour_detail(root, detail: dict):
 def traiter_texte_vers_crm_et_embeds(root, cfg, texte: str) -> dict:
     """Importe le texte ChatGPT dans le CRM et prépare le résumé + embeds Discord pour les affaires rentables."""
     contenu = _nettoyer_prefixe(texte)
-    bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, contenu)
+    try:
+        bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, contenu)
+    except Exception as exc:
+        _journaliser_echec(root, "message_discord", f"Erreur interne {type(exc).__name__}")
+        raise
     _tracer_erreurs_bilan(root, "message_discord", bilan)
 
     embeds = []
