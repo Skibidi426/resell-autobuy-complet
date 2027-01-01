@@ -990,6 +990,17 @@ class Achat:
             return None
         if not eligible_autocop_seuil(x, self.cfg):
             return None
+        # Calibrage : prix d'achat max par modèle / panne (iPhone) et DDR5.
+        # Plafond supplémentaire uniquement ; ne lève aucun verrou existant.
+        try:
+            from calibrage_autobuy import motif_refus_calibrage
+
+            motif_calibrage = motif_refus_calibrage(x, self.root)
+        except Exception:
+            motif_calibrage = "Calibrage autobuy indisponible : achat automatique bloqué."
+        if motif_calibrage:
+            LOG.info("Autocop abort : %s", motif_calibrage)
+            return None
         if not simulation_active(self.cfg):
             from securite_vinted import autoriser_autocop_journalier, noter_tentative_autocop
 

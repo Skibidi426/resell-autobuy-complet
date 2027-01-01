@@ -715,6 +715,17 @@ def analyser_ram(d, cfg, generation):
             item["motif"] = "Description illisible par le filtre, annonce écartée"
             item["blocage_autocop"] = True
             item["doute_description"] = True
+    if not ddr4 and item.get("doute_description") and not item["motif"]:
+        # Calibrage : une fiche technique DDR5 claire (capacité + fréquence écrites),
+        # sous le prix max calibré, n'est plus bloquée par un simple doute de lecture.
+        # Boîte seule, mémoire soudée, réserve du vendeur : toujours bloqué.
+        try:
+            from calibrage_autobuy import lever_doute_fiche_technique
+
+            racine = (cfg.get("_root") or cfg.get("root") or ROOT) if isinstance(cfg, dict) else ROOT
+            lever_doute_fiche_technique(item, racine)
+        except Exception:
+            pass
     return item
 
 
@@ -794,7 +805,7 @@ def ingest(root, d, cfg, start=None):
             else:
                 candidate = analyse(
                     d,
-                    dict(cfg, plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
+                    dict(cfg, _root=str(root), plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
                 )
                 if not candidate["motif"]:
                     x["auto_eligible"] = candidate
