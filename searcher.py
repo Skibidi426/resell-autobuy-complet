@@ -722,7 +722,8 @@ def analyser_ram(d, cfg, generation):
         try:
             from calibrage_autobuy import lever_doute_fiche_technique
 
-            lever_doute_fiche_technique(item)
+            racine = (cfg.get("_root") or cfg.get("root") or ROOT) if isinstance(cfg, dict) else ROOT
+            lever_doute_fiche_technique(item, racine)
         except Exception:
             pass
     return item
@@ -804,7 +805,7 @@ def ingest(root, d, cfg, start=None):
             else:
                 candidate = analyse(
                     d,
-                    dict(cfg, plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
+                    dict(cfg, _root=str(root), plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
                 )
                 if not candidate["motif"]:
                     x["auto_eligible"] = candidate

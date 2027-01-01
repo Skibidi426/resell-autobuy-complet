@@ -287,3 +287,46 @@ def test_prix_annonce_non_fini_refuse(prix):
     iphone = _iphone(120, "iPhone 13 128Gb", desc)
     iphone["prix"] = prix
     assert C.evaluer_iphone(iphone, cfg())["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "cas, prix, doute_attendu",
+    [
+        ("defaut", "40.00", False),
+        ("absent", "40.00", False),
+        ("strict", "20.00", False),
+        ("strict", "40.00", True),
+        ("illisible", "20.00", True),
+        ("nan", "20.00", True),
+    ],
+)
+def test_ingest_classement_suit_calibrage_local(tmp_path, cas, prix, doute_attendu):
+    import searcher
+    from test_integration_moteur import ANNONCE_OK
+
+    local = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    if cas == "strict":
+        local["ddr5"]["16"]["prix_max_article_euros"] = 30.0
+    elif cas == "nan":
+        local["ddr5"]["16"]["prix_max_article_euros"] = float("nan")
+    if cas == "illisible":
+        _ecrire_calibrage(tmp_path, "{ illisible")
+    elif cas != "absent":
+        _ecrire_calibrage(tmp_path, local)
+
+    reference = _ddr5(20)
+    d = dict(ANNONCE_OK, titre=reference["titre"], description=reference["description"], prix=prix)
+    # Titre réel de la fiche technique, format de bureau.
+    d["titre"] = "RAM DDR5 16GB DIMM"
+    searcher.ingest(tmp_path, d, dict(searcher.config(), dry_run=True, niches_actives=["ddr5"]))
+    with searcher.database(tmp_path) as db:
+        row = db.execute("SELECT data FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    assert row
+    item = json.loads(row[0])
+    assert not item.get("motif"), item
+    assert bool(item.get("doute_description")) is doute_attendu, item
+    assert bool(item.get("blocage_autocop")) is doute_attendu, item
+    if doute_attendu:
+        assert "calibrage_doute_leve" not in item
+    else:
+        assert item.get("calibrage_doute_leve")

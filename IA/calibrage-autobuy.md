@@ -103,6 +103,9 @@ réparables.
   sous le prix max, dont les seuls doutes sont « phrase à vérifier » ou
   « rien ne dit que ça marche », n'est plus bloquée pour l'autocop.
 
+La classification lit le calibrage du même dossier que l'achat. Si ce fichier est
+illisible ou invalide, ou si le prix dépasse son plafond, le doute reste en place.
+
 ## Backtest sur les annonces enregistrées
 
 Copie en lecture seule de `ram.sqlite` du PC (2 738 annonces uniques :

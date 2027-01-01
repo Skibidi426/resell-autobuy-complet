@@ -420,7 +420,14 @@ def doute_fiche_technique_ddr5(item, cfg=None):
 
 
 def lever_doute_fiche_technique(item, root=None):
-    if isinstance(item, dict) and doute_fiche_technique_ddr5(item, charger(root)):
+    if not isinstance(item, dict):
+        return item
+    try:
+        calibrage = charger(root)
+    except Exception:
+        # Calibrage local indisponible : conserver le doute et le blocage.
+        return item
+    if doute_fiche_technique_ddr5(item, calibrage):
         item["blocage_autocop"] = False
         item["doute_description"] = False
         item["calibrage_doute_leve"] = "fiche technique DDR5 claire sous le prix max calibre"
