@@ -280,7 +280,10 @@ def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False) -> dict:
         except (ValueError, sqlite3.Error, OSError) as exc:
             if reessayer_io and isinstance(exc, (sqlite3.Error, OSError)):
                 raise
-            erreurs.append({"id": ev["id"], "raison": str(exc)})
+            erreur = {"id": ev["id"], "raison": str(exc)}
+            if isinstance(exc, (sqlite3.Error, OSError)):
+                erreur["transitoire"] = True
+            erreurs.append(erreur)
             continue
         bilan[compteurs[resultat]] += 1
         item = import_lbc._dernier_item(root, ev["url"]) or {}

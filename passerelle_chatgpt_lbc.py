@@ -12,10 +12,12 @@ import re
 import shutil
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
 import chatgpt_lbc
 import import_lbc
+from fichiers import ecrire_json, lire_json
 from securite_discord import cfg_pour_garde, est_proprietaire_discord
 
 LOG = logging.getLogger("resell.passerelle_chatgpt_lbc")
@@ -24,6 +26,11 @@ DOSSIER_INBOX_NOM = "inbox_chatgpt_lbc"
 EXTENSIONS_AUTORISEES = {".json", ".txt", ".md"}
 SALONS_AUTORISES = {"veille-chatgpt-lbc", "veille-leboncoin", "chatgpt-lbc"}
 MAX_FICHIERS_PAR_PASSE = 20
+FICHIER_ETAT_IMPORT = "chatgpt_lbc_imports_etat.json"
+FICHIER_JOURNAL_IMPORT = "chatgpt_lbc_imports.log"
+DELAI_REPRISE_BASE_S = 30.0
+DELAI_REPRISE_MAX_S = 600.0
+MAX_RAISON = 300
 _RE_LIEN_LBC = re.compile(r"https?://(?:www\.)?leboncoin\.fr/(?:ad/)?[a-z0-9_-]+/[0-9]+", re.I)
 _RE_PREFIXE = re.compile(r"^\s*(?:!lbc|/lbc)\b", re.I)
 
@@ -47,6 +54,115 @@ def est_message_chatgpt_lbc(texte: str) -> bool:
 
 def _nettoyer_prefixe(texte: str) -> str:
     return _RE_PREFIXE.sub("", texte, count=1).strip()
+
+
+def chemin_etat_import(root) -> Path:
+    return Path(root) / FICHIER_ETAT_IMPORT
+
+
+def chemin_journal_import(root) -> Path:
+    return Path(root) / FICHIER_JOURNAL_IMPORT
+
+
+def _etat_import_vide() -> dict:
+    return {
+        "echecs_consecutifs": 0,
+        "prochain_essai_ts": 0.0,
+        "dernier_echec_ts": 0.0,
+        "derniere_erreur": "",
+        "dernier_succes_ts": 0.0,
+    }
+
+
+def lire_etat_import(root) -> dict:
+    """Relit l'état persistant ; un fichier absent ou abîmé repart de zéro."""
+    base = _etat_import_vide()
+    try:
+        data = lire_json(chemin_etat_import(root))
+    except (OSError, TypeError, ValueError, RecursionError):
+        return base
+    if not isinstance(data, dict):
+        return base
+    try:
+        base["echecs_consecutifs"] = max(0, int(data.get("echecs_consecutifs") or 0))
+    except (TypeError, ValueError):
+        base["echecs_consecutifs"] = 0
+    for cle in ("prochain_essai_ts", "dernier_echec_ts", "dernier_succes_ts"):
+        try:
+            base[cle] = max(0.0, float(data.get(cle) or 0.0))
+        except (TypeError, ValueError):
+            base[cle] = 0.0
+    base["derniere_erreur"] = str(data.get("derniere_erreur") or "")[:MAX_RAISON]
+    return base
+
+
+def _ecrire_etat_import(root, etat: dict) -> None:
+    try:
+        chemin = chemin_etat_import(root)
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        ecrire_json(chemin, etat, indent=2)
+    except (OSError, TypeError, ValueError):
+        LOG.warning("État import ChatGPT LBC non enregistré")
+
+
+def _enregistrer_echec_etat(root, etat: dict, maintenant: float, raison: str, transitoire=False) -> None:
+    etat["echecs_consecutifs"] = int(etat.get("echecs_consecutifs") or 0) + 1
+    etat["prochain_essai_ts"] = maintenant + delai_reprise_import(etat["echecs_consecutifs"] - 1)
+    etat["dernier_echec_ts"] = maintenant
+    etat["derniere_erreur"] = str(raison or "")[:MAX_RAISON]
+    _ecrire_etat_import(root, etat)
+
+
+def delai_reprise_import(tentatives, base=None, plafond=None) -> float:
+    """Délai progressif (secondes) avant de retenter un import en échec."""
+    base_s = DELAI_REPRISE_BASE_S if base is None else max(0.0, float(base))
+    plafond_s = DELAI_REPRISE_MAX_S if plafond is None else max(0.0, float(plafond))
+    n = min(max(0, int(tentatives or 0)), 30)
+    try:
+        valeur = base_s * (2 ** n)
+    except OverflowError:
+        valeur = plafond_s
+    return round(min(plafond_s, valeur), 3)
+
+
+def _journaliser_echec(root, source, raison, transitoire=False) -> None:
+    """Trace chaque échec d'import dans un journal local et dans logging."""
+    raison_propre = " ".join(str(raison or "inconnue").split())[:MAX_RAISON]
+    nom = " ".join(Path(str(source or "inconnu")).name.split())[:120] or "inconnu"
+    try:
+        horodatage = datetime.now().astimezone().isoformat(timespec="seconds")
+    except (OSError, ValueError):
+        horodatage = time.strftime("%Y-%m-%dT%H:%M:%S")
+    ligne = (
+        f"{horodatage} | ECHEC | transitoire={'oui' if transitoire else 'non'} | "
+        f"source={nom} | raison={raison_propre}\n"
+    )
+    try:
+        chemin = chemin_journal_import(root)
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        with chemin.open("a", encoding="utf-8") as flux:
+            flux.write(ligne)
+    except OSError:
+        pass
+    LOG.warning(
+        "Import ChatGPT LBC échoué : source=%s transitoire=%s raison=%s",
+        nom, bool(transitoire), raison_propre,
+    )
+
+
+def _tracer_erreurs_bilan(root, source, bilan) -> None:
+    if not isinstance(bilan, dict):
+        return
+    for erreur in bilan.get("erreurs") or []:
+        if not isinstance(erreur, dict):
+            _journaliser_echec(root, source, "rejet invalide")
+            continue
+        _journaliser_echec(
+            root,
+            source,
+            erreur.get("raison") or "invalide",
+            bool(erreur.get("transitoire")),
+        )
 
 
 def _construire_embed_pour_detail(root, detail: dict):
@@ -74,7 +190,12 @@ def _construire_embed_pour_detail(root, detail: dict):
 def traiter_texte_vers_crm_et_embeds(root, cfg, texte: str) -> dict:
     """Importe le texte ChatGPT dans le CRM et prépare le résumé + embeds Discord pour les affaires rentables."""
     contenu = _nettoyer_prefixe(texte)
-    bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, contenu)
+    try:
+        bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, contenu)
+    except Exception as exc:
+        _journaliser_echec(root, "message_discord", f"Erreur interne {type(exc).__name__}")
+        raise
+    _tracer_erreurs_bilan(root, "message_discord", bilan)
 
     embeds = []
     for detail in bilan.get("details") or []:
@@ -105,48 +226,215 @@ def _archiver_fichier(chemin: Path, dossier_cible: Path, raison: str | None = No
         dest = dossier_cible / f"{chemin.stem}_{time.time_ns()}{chemin.suffix}"
     shutil.move(str(chemin), str(dest))
     if raison:
-        dest.with_suffix(dest.suffix + ".raison.txt").write_text(str(raison)[:500], encoding="utf-8")
+        try:
+            dest.with_suffix(dest.suffix + ".raison.txt").write_text(str(raison)[:500], encoding="utf-8")
+        except OSError:
+            pass
     return dest
 
 
-def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False) -> list[tuple[str, dict]]:
-    """Importe les fichiers .json/.txt/.md déposés dans inbox_chatgpt_lbc/ vers le CRM."""
-    inbox = Path(dossier) if dossier is not None else (Path(root) / DOSSIER_INBOX_NOM)
+def _lire_texte_inbox(chemin: Path) -> str:
+    return chemin.read_text(encoding="utf-8-sig")
+
+
+def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
+                            maintenant=None) -> list[tuple[str, dict]]:
+    """Importe les fichiers .json/.txt/.md de inbox_chatgpt_lbc/ vers le CRM.
+
+    Chaque échec est journalisé dans ``chatgpt_lbc_imports.log``. Une erreur
+    temporaire laisse le fichier en place ; après un échec, le passage suivant
+    attend un délai progressif avant de réessayer. L'état est persistant pour
+    survivre aux redémarrages sans rejouer les fichiers déjà archivés.
+    ``reessayer_io=True`` conserve le contrat du watchdog : les erreurs d'E/S
+    ou SQLite sont journalisées puis propagées pour déclencher son redémarrage.
+    """
+    root = Path(root)
+    inbox = Path(dossier) if dossier is not None else (root / DOSSIER_INBOX_NOM)
     if not inbox.exists():
         return []
-    fichiers = sorted(
-        p for p in inbox.iterdir()
-        if p.is_file() and p.suffix.lower() in EXTENSIONS_AUTORISEES
-    )[:MAX_FICHIERS_PAR_PASSE]
+    maintenant = time.time() if maintenant is None else float(maintenant)
+    etat = lire_etat_import(root)
+    if not reessayer_io and float(etat.get("prochain_essai_ts") or 0.0) > maintenant:
+        return []
+    try:
+        fichiers = sorted(
+            p for p in inbox.iterdir()
+            if p.is_file() and p.suffix.lower() in EXTENSIONS_AUTORISEES
+        )[:MAX_FICHIERS_PAR_PASSE]
+    except OSError as exc:
+        raison = f"Lecture du dossier impossible ({type(exc).__name__})"
+        _journaliser_echec(root, inbox.name, raison, transitoire=True)
+        _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+        if reessayer_io:
+            raise
+        return []
+
     resultats = []
-    for fichier in fichiers:
+    echec_passage = None
+    source_courante = inbox.name
+
+    def signaler(raison, transitoire):
+        nonlocal echec_passage
+        raison_propre = " ".join(str(raison or "inconnue").split())[:MAX_RAISON]
+        _journaliser_echec(root, source_courante, raison_propre, transitoire)
+        echec_passage = {"raison": raison_propre, "transitoire": bool(transitoire)}
+        return raison_propre
+
+    def archiver(fichier, cible, raison=None):
         try:
-            if fichier.stat().st_size > chatgpt_lbc.MAX_OCTETS:
-                _archiver_fichier(fichier, inbox / "rejets", "Fichier trop volumineux (> 512 Ko)")
-                resultats.append((fichier.name, {"ok": False, "rejets": 1}))
-                continue
-            texte = fichier.read_text(encoding="utf-8-sig")
-            if reessayer_io:
-                bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, texte, reessayer_io=True)
-            else:
-                bilan = chatgpt_lbc.importer_depuis_texte(root, cfg, texte)
-            if bilan.get("erreurs"):
-                LOG.warning("Import fichier ChatGPT %s : %s rejet(s)", fichier.name, len(bilan["erreurs"]))
-            if bilan.get("details") or not bilan.get("erreurs"):
-                _archiver_fichier(fichier, inbox / "traites")
-            else:
-                raison = "; ".join(str(e.get("raison", "invalide")) for e in bilan["erreurs"][:3])
-                _archiver_fichier(fichier, inbox / "rejets", raison)
-            resultats.append((fichier.name, bilan))
-        except Exception as exc:
-            LOG.warning("Import fichier ChatGPT %s échoué (%s)", fichier.name, type(exc).__name__)
-            if reessayer_io and isinstance(exc, (OSError, sqlite3.Error)):
+            _archiver_fichier(fichier, cible, raison)
+            return None
+        except OSError as exc:
+            return exc
+
+    def propager_si_watchdog(exc):
+        if reessayer_io and isinstance(exc, (OSError, sqlite3.Error)):
+            return True
+        return False
+
+    for fichier in fichiers:
+        source_courante = fichier.name
+        try:
+            taille = fichier.stat().st_size
+        except OSError as exc:
+            raison = signaler(f"Stat fichier impossible ({type(exc).__name__})", True)
+            if propager_si_watchdog(exc):
+                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
                 raise
-            try:
-                _archiver_fichier(fichier, inbox / "rejets", f"erreur {type(exc).__name__}")
-            except OSError:
-                pass
-            resultats.append((fichier.name, {"ok": False, "rejets": 1}))
+            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            continue
+
+        if taille > chatgpt_lbc.MAX_OCTETS:
+            raison = "Fichier trop volumineux (> 512 Ko)"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
+                if propager_si_watchdog(exc_arch):
+                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                    raise exc_arch
+                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            else:
+                signaler(raison, False)
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+            continue
+
+        try:
+            texte = _lire_texte_inbox(fichier)
+        except UnicodeDecodeError:
+            raison = "Encodage UTF-8 invalide"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
+                if propager_si_watchdog(exc_arch):
+                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                    raise exc_arch
+                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            else:
+                signaler(raison, False)
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+            continue
+        except OSError as exc:
+            raison = signaler(f"Lecture impossible ({type(exc).__name__})", True)
+            if propager_si_watchdog(exc):
+                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                raise
+            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            continue
+
+        try:
+            bilan = chatgpt_lbc.importer_depuis_texte(
+                root, cfg, texte, reessayer_io=reessayer_io
+            )
+        except (sqlite3.Error, OSError) as exc:
+            raison = signaler(
+                f"Import temporairement impossible ({type(exc).__name__}: {str(exc)[:120]})", True
+            )
+            if propager_si_watchdog(exc):
+                _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                raise
+            resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            continue
+        except Exception as exc:
+            raison = f"Erreur interne {type(exc).__name__}"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
+                if propager_si_watchdog(exc_arch):
+                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                    raise exc_arch
+                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            else:
+                signaler(raison, False)
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+            continue
+
+        erreurs_brutes = list(bilan.get("erreurs") or [])
+        for erreur in erreurs_brutes:
+            if isinstance(erreur, dict):
+                _journaliser_echec(
+                    root, fichier.name, erreur.get("raison") or "invalide",
+                    bool(erreur.get("transitoire")),
+                )
+            else:
+                _journaliser_echec(root, fichier.name, "rejet invalide")
+        erreurs = [e for e in erreurs_brutes if isinstance(e, dict)]
+        transitoires = [e for e in erreurs if e.get("transitoire")]
+        permanentes = [e for e in erreurs if not e.get("transitoire")]
+        details = list(bilan.get("details") or [])
+
+        if transitoires:
+            # Une partie seulement a échoué pour une raison temporaire : garder le
+            # fichier pour retenter les annonces manquantes (réimport idempotent).
+            raison = "; ".join(str(e.get("raison", "invalide")) for e in transitoires[:3])[:MAX_RAISON]
+            echec_passage = {"raison": raison, "transitoire": True}
+            resultat_lot = dict(bilan)
+            resultat_lot.update({
+                "ok": False, "transitoire": True, "erreur": raison,
+                "rejets": len(permanentes),
+            })
+            resultats.append((fichier.name, resultat_lot))
+        elif details or not erreurs_brutes:
+            exc_arch = archiver(fichier, inbox / "traites")
+            if exc_arch is not None:
+                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
+                if propager_si_watchdog(exc_arch):
+                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                    raise exc_arch
+                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+                continue
+            if erreurs_brutes:
+                base = permanentes or erreurs
+                echec_passage = {
+                    "raison": str(base[0].get("raison") or "erreur partielle")[:MAX_RAISON],
+                    "transitoire": False,
+                }
+            resultats.append((fichier.name, bilan))
+        else:
+            raison = "; ".join(
+                str(e.get("raison", "invalide")) for e in (permanentes or erreurs)[:3]
+            )[:MAX_RAISON] or "rejet invalide"
+            exc_arch = archiver(fichier, inbox / "rejets", raison)
+            if exc_arch is not None:
+                raison = signaler(f"Archivage impossible ({type(exc_arch).__name__})", True)
+                if propager_si_watchdog(exc_arch):
+                    _enregistrer_echec_etat(root, etat, maintenant, raison, True)
+                    raise exc_arch
+                resultats.append((fichier.name, {"ok": False, "rejets": 0, "transitoire": True, "erreur": raison}))
+            else:
+                echec_passage = {"raison": raison, "transitoire": False}
+                resultats.append((fichier.name, {"ok": False, "rejets": 1, "raison": raison}))
+
+    if echec_passage is not None:
+        _enregistrer_echec_etat(
+            root, etat, maintenant, echec_passage["raison"], echec_passage["transitoire"]
+        )
+    elif resultats or etat.get("echecs_consecutifs") or etat.get("prochain_essai_ts"):
+        etat["echecs_consecutifs"] = 0
+        etat["prochain_essai_ts"] = 0.0
+        etat["derniere_erreur"] = ""
+        if resultats:
+            etat["dernier_succes_ts"] = maintenant
+        _ecrire_etat_import(root, etat)
     return resultats
 
 
