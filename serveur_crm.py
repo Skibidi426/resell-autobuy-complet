@@ -691,7 +691,7 @@ def get_export_csv(handler):
     import compta_export
 
     mois = handler._qs().get("mois")
-    body = compta_export.export_csv(handler.server.root, mois)
+    body = compta_export.export_csv(handler.server.root, mois, handler.server.cfg)
     handler.reply(body, content_type="text/csv; charset=utf-8")
 
 
@@ -701,7 +701,7 @@ def get_export_html(handler):
 
     mois = handler._qs().get("mois")
     handler.reply(
-        compta_export.export_html(handler.server.root, mois).encode("utf-8"),
+        compta_export.export_html(handler.server.root, mois, handler.server.cfg).encode("utf-8"),
         content_type="text/html; charset=utf-8",
     )
 

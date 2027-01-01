@@ -83,7 +83,7 @@ class ComptaFonctions(unittest.TestCase):
         self.assertIn("#E3E8EE", html)
         self.assertIn("tabular-nums", html)
         self.assertIn("44,00 €", html)  # coût total 4400 cts
-        self.assertIn("Profit net", html)
+        self.assertIn("Bénéfice net", html)
         self.assertIn("ROI", html)
         self.assertNotIn("<promo>", html)  # titre échappé
         self.assertIn("&lt;promo&gt;", html)

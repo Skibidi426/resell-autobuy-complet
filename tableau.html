@@ -666,7 +666,7 @@
   <h3 class="section-title">Fiscalité URSSAF · micro-BIC achat-revente</h3>
   <div class="toolbar">
     <div class="segmented" id="fisc-periode" role="group" aria-label="Période fiscale">
-      <button type="button" data-p="mois" class="on">Mois</button><button type="button" data-p="trimestre">Trimestre</button><button type="button" data-p="annee">Année</button><button type="button" data-p="tout">Tout</button>
+      <button type="button" data-p="mois" class="on" aria-pressed="true">Mois</button><button type="button" data-p="trimestre" aria-pressed="false">Trimestre</button><button type="button" data-p="annee" aria-pressed="false">Année</button><button type="button" data-p="tout" aria-pressed="false">Tout</button>
     </div>
     <label class="field inline fisc-taux-champ"><span>URSSAF</span><input id="fisc-taux-saisie" type="number" min="0" max="100" step="0.1" value="0" inputmode="decimal" aria-label="Taux URSSAF configurable en pourcentage"><span>%</span></label>
     <button type="button" class="btn" id="fisc-taux-sauver">Enregistrer le taux</button>
@@ -679,7 +679,7 @@
   <div class="kpis" id="fisc-kpis"></div>
   <div class="grid-fisc">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Plafonds micro-BIC &amp; TVA</h2><span class="muted" id="fisc-annee"></span></div><span class="badge" id="fisc-etat"></span></div><div id="fisc-plafonds" class="gauges"></div></div>
-    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Ventilation par niche</h2><span class="muted" id="fisc-taux"></span></div></div><div class="table-wrap"><table class="table" id="fisc-niches"><thead><tr><th>Niche</th><th class="num">Ventes</th><th class="num">CA encaissé</th><th class="num">URSSAF</th><th class="num">Coûts</th><th class="num">Net-net</th><th class="num">Marge</th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Par niche</h2><span class="muted" id="fisc-taux"></span></div><button type="button" class="btn ghost sm" data-go="marges">Détail par vente</button></div><div class="table-wrap"><table class="table" id="fisc-niches"><thead><tr><th>Niche</th><th class="num">Bénéfice net</th><th class="num">Marge</th><th class="num">Ventes</th><th class="num">CA encaissé</th><th class="num">URSSAF</th><th class="num">Coûts</th></tr></thead><tbody></tbody></table></div></div>
   </div>
   <h3 class="section-title" id="tresorerie">Trésorerie &amp; Prochain achat</h3>
   <div class="banner" id="tr-erreur" role="alert" hidden></div>
@@ -709,7 +709,7 @@
     <p class="gauge-note">Une vente suivie (à expédier, en transit, livrée) reste hors du cash libre tant qu'elle n'est pas marquée encaissée. Les ventes plus anciennes, sans suivi, restent comptées encaissées. Aucun message n'est envoyé à l'acheteur.</p>
   </div>
   <h3 class="section-title">Exports comptables</h3>
-  <div class="grid-3">
+  <div class="grid-2">
     <div class="card export-card">
       <svg class="ico lg"><use href="#i-download"/></svg>
       <h2>Inventaire P&amp;L</h2>
@@ -725,7 +725,7 @@
     <div class="card export-card">
       <svg class="ico lg"><use href="#i-argus"/></svg>
       <h2>Synthèse imprimable</h2>
-      <p class="muted">Rapport HTML style facture : profit net, ROI, détail par mois.</p>
+      <p class="muted">Rapport HTML style facture : bénéfice net, ROI, détail par article.</p>
       <button type="button" class="btn" id="compta-html"><svg class="ico"><use href="#i-external"/></svg>Ouvrir la synthèse</button>
     </div>
     <div class="card export-card">
