@@ -96,6 +96,7 @@ AUTRE_TELEPHONE = re.compile(
 )
 # « 13 Pro Max écran HS iPhone » : la variante est exigée, « 14 jours iPhone » n'est pas un modèle.
 _NUMERO_NOMME = re.compile(r"(?<![\w.,/-])(1[1-5])\s*(?:pro\s*max|pro|mini)\b", re.I)
+# Même motif que _NUMERO_NOMME, lu sans être consommé : « iPhone » est ajouté juste avant le numéro.
 _NUMERO_AVANT = re.compile(
     _NUMERO_NOMME.pattern.replace("(1[1-5])", "(?=1[1-5]") +
     r"(?:\s*\b(?:64|128|256|512)\s*(?:go|gb|g)\b"

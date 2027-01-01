@@ -437,6 +437,7 @@ def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch
     import crm
 
     notes = []
+    monkeypatch.setattr(V, "QUOTA_HEURE", (60,) * 24)  # assez de pages pour relire toutes les fiches
     monkeypatch.setattr(crm, "noter_sante", lambda root, composant, **k: notes.append((composant, k.get("statut"))))
     Site(monkeypatch, [annonce(i) for i in range(1, V.ILLISIBLES_MAX + 1)])
     monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: None)
