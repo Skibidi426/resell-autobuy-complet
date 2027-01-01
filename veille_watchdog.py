@@ -220,11 +220,12 @@ def configurer_journal(path):
     )
 
 
-def lancer(root, *, local=False):
+def lancer(root, *, simulation, local=False):
     """Démarre la veille hors du groupe de processus du lanceur CRM."""
     script = Path(__file__).resolve()
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     args = [sys.executable, "-X", "utf8", str(script), "--root", str(Path(root).resolve())]
+    args.append("--simulation" if simulation else "--reel")
     if local:
         args.append("--local")
     subprocess.Popen(
@@ -239,7 +240,17 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--local", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--simulation", action="store_true")
+    mode.add_argument("--reel", action="store_true")
     args = parser.parse_args()
+    if args.simulation:
+        from resell_v1 import environnement
+
+        os.environ.pop("RESELL_REEL_V1", None)
+        environnement()
+    else:
+        os.environ.pop("RESELL_SIMULATION_V1", None)
     args.root.mkdir(parents=True, exist_ok=True)
     configurer_journal(args.root / "veille_watchdog.log")
 

@@ -269,8 +269,39 @@ def test_demarrage_veille_depuis_service(tmp_path, monkeypatch):
     monkeypatch.setattr(reglages, "FICHIER", reglages_present)
     cfg = {"dry_run": True, "autocop": False, "port": 8765}
     monkeypatch.setattr(searcher, "config", lambda: cfg)
-    monkeypatch.setattr(wd, "lancer", lambda root, *, local: appels.append((root, local)))
+    monkeypatch.setattr(
+        wd, "lancer", lambda root, *, simulation, local: appels.append((root, simulation, local))
+    )
     monkeypatch.setattr(resell_v1, "servir", lambda *args: appels.append(args))
 
     assert resell_v1.main() == 0
-    assert appels == [(tmp_path, True), (cfg, "http://127.0.0.1:8765", True)]
+    assert appels == [(tmp_path, True, True), (cfg, "http://127.0.0.1:8765", True)]
+
+
+@pytest.mark.parametrize("simulation", [True, False])
+def test_mode_explicite_dans_le_watchdog_detache(tmp_path, monkeypatch, simulation):
+    import searcher
+
+    appels = []
+    monkeypatch.setattr(wd.os, "environ", {"RESELL_REEL_V1": "1", "RESELL_SIMULATION_V1": "1"})
+    monkeypatch.setattr(wd, "configurer_journal", lambda path: None)
+    monkeypatch.setattr(wd.subprocess, "Popen", lambda args, **kw: appels.append(args))
+
+    def config():
+        env_simulation = wd.os.environ.get("RESELL_SIMULATION_V1") == "1"
+        assert env_simulation is simulation
+        if simulation:
+            assert "RESELL_REEL_V1" not in wd.os.environ
+            assert wd.os.environ["RESELL_COLLECTE_V1"] == "0"
+        return {"dry_run": env_simulation}
+
+    monkeypatch.setattr(searcher, "config", config)
+    monkeypatch.setattr(wd, "superviser", lambda root, cfg, local: appels.append((root, cfg, local)))
+
+    wd.lancer(tmp_path, simulation=simulation, local=simulation)
+    args = appels.pop()
+    assert ("--simulation" if simulation else "--reel") in args
+    script = next(i for i, arg in enumerate(args) if arg.endswith("veille_watchdog.py"))
+    monkeypatch.setattr(sys, "argv", args[script:])
+    wd.main()
+    assert appels == [(tmp_path, {"dry_run": simulation}, simulation)]

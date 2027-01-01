@@ -588,12 +588,6 @@ async def main(*, dossier_reel=None, avant_tableau=None):
             raise SystemExit("Mode réel ou historique des dépenses indisponible.")
         root = dossier_reel
     root.mkdir(exist_ok=True)
-    from veille_watchdog import lancer
-
-    try:
-        lancer(root)
-    except OSError as exc:
-        logging.warning("Démarrage de la veille impossible (%s)", type(exc).__name__)
     from session_discord import reserver
     if dossier_reel is None:
         verrou = reserver(root)
@@ -635,6 +629,13 @@ async def main(*, dossier_reel=None, avant_tableau=None):
         if dossier_reel is not None:
             await asyncio.to_thread(avant_tableau)
             verrou = reserver(root)
+        from veille_watchdog import lancer
+
+        try:
+            # Le mode local hors Discord passe exclusivement par resell_v1 service.
+            lancer(root, simulation=cfg["dry_run"])
+        except OSError as exc:
+            logging.warning("Démarrage de la veille impossible (%s)", type(exc).__name__)
         ready = mp.Event()
         autobuy_queue = mp.Queue()
         dashboard = mp.Process(

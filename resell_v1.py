@@ -685,7 +685,7 @@ def main():
 
         local = "--local" in sys.argv
         try:
-            lancer(ROOT, local=local)
+            lancer(ROOT, simulation=True, local=local)
         except OSError as exc:
             logging.warning("Démarrage de la veille impossible (%s)", type(exc).__name__)
         servir(cfg, url, local)
