@@ -18,7 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import crm
-from fiscalite_resell import resoudre_taux_urssaf
+from fiscalite_resell import FUSEAU, resoudre_taux_urssaf
 from recap_reparation import euros_cts, mention_marge_urssaf
 
 CAPITAL_INITIAL_DEFAUT_CTS = 23000  # 230 €
@@ -479,7 +479,7 @@ def cellule_sure(valeur):
 
 def _jour(ts):
     try:
-        return datetime.fromtimestamp(float(ts)).strftime("%d/%m/%Y") if ts else ""
+        return datetime.fromtimestamp(float(ts), FUSEAU).strftime("%d/%m/%Y") if ts else ""
     except (TypeError, ValueError, OSError, OverflowError):
         return ""
 

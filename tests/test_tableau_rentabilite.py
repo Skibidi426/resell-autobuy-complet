@@ -3,6 +3,7 @@ import csv
 import io
 import re
 import sys
+import time
 from datetime import datetime
 
 import pytest
@@ -14,7 +15,7 @@ from fiscalite_resell import calculer_fiscalite, enregistrer_taux_urssaf
 from securite_vinted import FUSEAU
 from tableau_rentabilite import payload_tableau
 from test_crm_flux_live_reglages import _demarrer_serveur, _req
-from tresorerie_resell import resume_tresorerie
+from tresorerie_resell import livre_police_csv, resume_tresorerie
 
 MAINTENANT = datetime(2026, 3, 20, 12, tzinfo=FUSEAU).timestamp()
 JOUR = 86400
@@ -189,3 +190,24 @@ def test_compta_donne_les_memes_chiffres(tmp_path):
     assert float(lignes["2026-04"]["roi_pct"]) == pytest.approx(attendu["roi_pct"], abs=0.1)
     page = compta_export.export_html(tmp_path, "2026-04")
     assert "32,20 €" in page and "Cotisations URSSAF" in page
+
+
+def test_mois_comptable_a_l_heure_de_paris(tmp_path, monkeypatch):
+    """1er avril 0 h 30 à Paris, encore le 31 mars en UTC : achat et vente comptent en avril."""
+    monkeypatch.setenv("TZ", "UTC")
+    if hasattr(time, "tzset"):
+        time.tzset()
+    else:  # Windows : la machine est simulée en UTC
+        monkeypatch.setattr(compta_export.time, "localtime", time.gmtime)
+    try:
+        nuit = datetime(2026, 4, 1, 0, 30, tzinfo=FUSEAU).timestamp()
+        deal(tmp_path, "DDR5 de minuit", niche="ddr5", achat=4000, frais=0, reel=7000, entree=0, maintenant=nuit)
+        lignes = list(csv.DictReader(io.StringIO(compta_export.export_csv(tmp_path, "2026-04").decode("utf-8-sig")), delimiter=";"))
+        assert [(x["mois"], x["achats_eur"], x["ventes_eur"]) for x in lignes] == [("2026-04", "40.00", "70.00")]
+        assert not list(csv.DictReader(io.StringIO(compta_export.export_csv(tmp_path, "2026-03").decode("utf-8-sig")), delimiter=";"))
+        assert [compta_export._mois_de({"created_at": x}) for x in (None, "", 0, -1)] == ["—"] * 4
+        assert "01/04/2026" in livre_police_csv(tmp_path)
+    finally:
+        monkeypatch.undo()
+        if hasattr(time, "tzset"):
+            time.tzset()

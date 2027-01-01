@@ -15,10 +15,11 @@ import html
 import io
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import crm
-from fiscalite_resell import _mois_de as _mois_vente, resoudre_taux_urssaf
+from fiscalite_resell import FUSEAU, _mois_de as _mois_vente, resoudre_taux_urssaf
 from tresorerie_resell import _cotisations, _vendu_clos
 
 BOM_UTF8 = b"\xef\xbb\xbf"
@@ -91,7 +92,7 @@ def _mois_de(row):
         ts = float(row.get("created_at") or 0)
     except (TypeError, ValueError):
         ts = 0.0
-    return time.strftime("%Y-%m", time.localtime(ts)) if ts > 0 else "—"
+    return datetime.fromtimestamp(ts, FUSEAU).strftime("%Y-%m") if ts > 0 else "—"
 
 
 def _mois_actifs(row):
