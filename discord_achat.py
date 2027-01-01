@@ -271,10 +271,9 @@ async def notify(channel, engine, x):
     if view is not None:
         view.message_id = msg.id
     try:
-        import avis_claude
+        import salon_annonces
 
-        await asyncio.to_thread(avis_claude.proposer, engine.root, dict(x),
-                                canal_id=getattr(channel, "id", None), message_id=getattr(msg, "id", None))
+        await salon_annonces.suivre(engine, channel, msg, x, rent)
     except Exception as exc:
         LOG.warning("Annonce non proposée à la relecture (%s)", type(exc).__name__)
     LOG.info(
@@ -334,6 +333,7 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         "Veille DDR5 prête pour les nouvelles fiches importées. " + mode,
         allowed_mentions=discord.AllowedMentions.none(),
     )
+    engine.client_discord = client  # pour la copie au salon des annonces
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     derniere_batterie = 0.0

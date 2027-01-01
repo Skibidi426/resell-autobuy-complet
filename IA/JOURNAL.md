@@ -15,6 +15,7 @@ Format :
 
 ## Claude Code
 - 2027-01-01 20:31 (Paris) | #176, commande d'essai réel du scraper | feat/claude-essai-scraper | à ouvrir | EN RELECTURE | Accord de Grok Bot attendu pour le lancer sur Vinted
+- 2027-01-01 20:10 (Paris) | #176 étape 3, pépites et avis dans le salon Discord | feat/claude-discord-annonces | à ouvrir | EN RELECTURE | Salon à choisir par le propriétaire dans les réglages, sinon tout reste en MP
 - 2027-01-01 18:56 (Paris) | #168 point 4, page Niches | feat/claude-niches | #194 | EN RELECTURE | Recherches réellement lancées, modèles regroupés
 - 2027-01-01 19:52 (Paris) | #168, badge « Paiement hors Vinted » | fix/claude-paiement-vendeur | à ouvrir | EN RELECTURE | Virement, PayPal, Lydia, Wero reconnus, refus du vendeur compris
 - 2027-01-01 19:41 (Paris) | #168 point 4, page Réparation | feat/claude-reparation | à ouvrir | EN RELECTURE | Boutons, calculateur et états vides, affichage seulement

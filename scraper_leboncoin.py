@@ -895,6 +895,7 @@ def notifier_blocage_mp(root: Path, cfg: dict, motif: str, reprise_ts: float, *,
 async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int:
     import discord
     from acces_discord import connexion
+    from salons_pilote import prive
 
     reglages = reglages_scraper(cfg)
     cible = str(reglages.get("lbc_canal_discord") or CANAL_DISCORD_DEFAUT).strip().lower()
@@ -905,13 +906,16 @@ async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int
     intents = discord.Intents(guilds=True)
     async with discord.Client(intents=intents) as client:
         await connexion(client)
+        # Sans la passerelle, la liste des serveurs reste vide et rien ne part.
+        passerelle = asyncio.create_task(client.connect(reconnect=False))
+        await client.wait_until_ready()
         salon = None
         for guild in client.guilds:
             if owner_id and getattr(guild, "owner_id", None) not in (None, owner_id):
                 continue
             for nom in noms:
                 for ch in getattr(guild, "text_channels", []):
-                    if str(getattr(ch, "name", "")).lower() == nom:
+                    if str(getattr(ch, "name", "")).lower() == nom and prive(ch, owner_id):
                         salon = ch
                         break
                 if salon is not None:
@@ -919,6 +923,8 @@ async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int
             if salon is not None:
                 break
         if salon is None:
+            LOG.warning("Aucun salon Leboncoin privé : annonces laissées au MP du bot et au CRM")
+            passerelle.cancel()
             return 0
         for d in embeds_dicts:
             e = discord.Embed(
@@ -933,15 +939,16 @@ async def _poster_embeds_salon_async(embeds_dicts: list[dict], cfg: dict) -> int
                 e.set_image(url=d["image"])
             if d.get("footer"):
                 e.set_footer(text=d["footer"])
-            msg = await salon.send(embed=e)
+            msg = await salon.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
             envoyes += 1
             if cfg.get("_root"):
                 try:
                     import avis_claude
 
-                    avis_claude.noter_message(cfg["_root"], d.get("url"), salon.id, msg.id)
+                    avis_claude.noter_message(cfg["_root"], d.get("url"), salon.id, msg.id, remplacer=True)
                 except Exception as exc:
                     LOG.warning("Alerte non reliée à la relecture (%s)", type(exc).__name__)
+        passerelle.cancel()
     return envoyes
 
 
