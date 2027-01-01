@@ -1,0 +1,70 @@
+"""Photos cachées, état Vinted et vendeur sans avis, sans ouvrir de page en plus."""
+import json
+
+import pytest
+
+import avis_claude
+import salon_annonces
+import searcher
+import style_discord
+import vinted_searcher as vs
+
+
+def photo(n, taille="f800"):
+    return f"https://images1.vinted.net/t/0{n}_abc/{taille}/17{n}.webp?s=sig{n}"
+
+
+GALERIE = [photo(n) for n in range(1, 6)]
+LISTE = json.dumps([{"id": n, "url": photo(n)} for n in range(1, 8)])
+AUTRE = json.dumps([{"id": n, "url": photo(n)} for n in (91, 92)])
+
+
+@pytest.mark.parametrize("echappe", [False, True], ids=["json", "json_dans_un_script"])
+def test_photos_cachees_ajoutees_sans_celles_des_annonces_similaires(echappe):
+    page = f'{{"photos":{AUTRE}}},{{"photos": {LISTE},"id":1}}'
+    if echappe:
+        page = json.dumps(page)
+    assert vs.completer_photos(f"<script>{page}</script>", GALERIE) == [photo(n) for n in range(1, 8)]
+
+
+@pytest.mark.parametrize("page", ["", '{"photos":[', f'{{"photos":{AUTRE}}}', '{"photos":[1,null,{"url":3}]}'])
+def test_galerie_gardee_si_rien_de_sur(page):
+    assert vs.completer_photos(page, GALERIE) == GALERIE
+
+
+def test_huit_photos_au_plus():
+    page = json.dumps({"photos": [{"url": photo(n)} for n in range(1, 21)]})
+    assert len(vs.completer_photos(page, GALERIE)) == vs.MAX_PHOTOS_FICHE
+
+
+@pytest.mark.parametrize("page,etat", [
+    ('<div data-testid="item-attributes-status"><span>État</span><span>Bon état</span></div><p>Très bon état</p>', "Bon état"),
+    ("<span> Pas entièrement fonctionnel </span>", "Pas entièrement fonctionnel"),
+    ("<p>Bon état</p><p>Satisfaisant</p>", ""),
+    ("<p>vendu en Bon état général</p>", ""),
+    ("", ""),
+])
+def test_etat_vinted_lu_ou_laisse_vide(page, etat):
+    assert vs.extraire_etat_html(page) == etat
+
+
+def test_etat_de_la_page_jusqu_a_l_alerte_et_l_avis(tmp_path):
+    fiche = dict(titre="Barrette DDR5 16 Go", description="DDR5 16 Go DIMM", prix="40", etat_vinted="Bon état",
+                 disponible=True)
+    d = vs.fiche_vers_json("https://www.vinted.fr/items/1", fiche)
+    cfg = dict(searcher.config(), niches_actives=["ddr5"], dry_run=True)
+    searcher.ingest(tmp_path, d, cfg)
+    with searcher.database(tmp_path) as db:
+        x = json.loads(db.execute("SELECT data FROM events").fetchone()[0])
+    assert x["etat_vinted"] == "Bon état"
+    assert "etat_vinted" in avis_claude.CHAMPS
+    assert ("État Vinted", "Bon état") in [(c.name, c.value) for c in salon_annonces.carte(x).fields]
+
+
+def test_vendeur_sans_avis_n_est_pas_mal_note():
+    assert style_discord.badge_vendeur(0, 0) == "⭐ Vendeur sans avis"
+    assert style_discord.badge_vendeur(1.5, 4) == "⭐ Vendeur 1.5 (4 avis)"
+
+
+def test_un_vendeur_sans_avis_reste_refuse_par_la_note_minimale():
+    assert searcher.filtre_vendeur(dict(avis_vendeur=0, note_vendeur=0), dict(note_vendeur_min=4)) == "Vendeur insuffisant"

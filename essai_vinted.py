@@ -23,7 +23,7 @@ from searcher import config, database, scan
 PASSES_MAX = 5
 STRUCTURES_MAX = 4  # pages d'annonce dont la forme est relevée
 # Champs attendus dans une fiche bien lue : un taux bas montre que la page Vinted a changé.
-CHAMPS = ("description", "photos", "vendeur", "avis_vendeur", "note_vendeur")
+CHAMPS = ("description", "photos", "vendeur", "avis_vendeur", "note_vendeur", "etat_vinted")
 
 # Forme d'une page d'annonce, sans texte du vendeur : où sont les photos et l'état.
 STRUCTURE = r"""() => {
