@@ -39,6 +39,7 @@ jobs:
           ditto -c -k --keepParent "$staging/Payload" "$RUNNER_TEMP/Resell.ipa"
           unzip -tq "$RUNNER_TEMP/Resell.ipa"
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
         with:
           name: Resell-iPhone-unsigned
           path: ${{ runner.temp }}/Resell.ipa
