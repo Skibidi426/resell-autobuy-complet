@@ -16,4 +16,4 @@ Format :
 - (aucune entrée)
 
 ## OpenCode (DeepSeek)
-- 2027-01-01 01:02 (Paris) | Coordination initiale | feat/opencode-coordination | — | EN COURS | Prise de poste : IA/INSTRUCTIONS.md, IA/opencode.md et IA/JOURNAL.md lus sur master. T-B en attente du feu vert de Grok Bot. Relecture croisée de la PR #147 effectuée (aucune remarque bloquante).
+- 2027-01-01 01:03 (Paris) | Coordination initiale | feat/opencode-coordination | #148 | EN RELECTURE | Prise de poste : IA/INSTRUCTIONS.md, IA/opencode.md et IA/JOURNAL.md lus sur master. T-B en attente du feu vert de Grok Bot. Relecture croisée de la PR #147 effectuée (aucune remarque bloquante).
