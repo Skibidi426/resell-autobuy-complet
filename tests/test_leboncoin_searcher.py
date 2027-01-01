@@ -704,10 +704,11 @@ def test_argus_et_bilan_ignorent_leboncoin(root):
 
 
 def test_requetes_des_niches_actives_seulement():
-    # Leboncoin : uniquement les iPhone écran cassé 12–14 Pro Max, quelle que soit la niche.
+    # Leboncoin : uniquement les iPhone écran cassé 12–14 Pro Max, sans le 12 mini, quelle que soit la niche.
     assert L.recherches(cfg(niches_actives=["ddr5"])) == L.recherches(cfg())
     toutes = L.recherches(cfg())
-    assert len(toutes) == 12 and all(n == "iphone" and q.endswith(" écran cassé") for n, q in toutes)
+    assert len(toutes) == 11 and all(n == "iphone" and q.endswith(" écran cassé") for n, q in toutes)
+    assert not any("12 mini" in q for _, q in toutes)
     url = L.url_recherche(cfg(plafond_euros="50.00"), "ddr5", "ram ddr5")
     assert url == "https://www.leboncoin.fr/recherche?text=ram+ddr5&price=10-50&sort=time&order=desc"
 
@@ -1158,7 +1159,7 @@ def test_recherches_par_cycle_fenetre_glissante():
     vus = set()
     for r in range(0, 12, 4):
         vus |= {q for _, q in L.recherches(c, r)}
-    assert len(vus) == 12
+    assert len(vus) == 11
 
 
 def test_captcha_resolu_sort_de_restreint(root):
