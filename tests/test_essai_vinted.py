@@ -39,6 +39,7 @@ def site(monkeypatch):
     monkeypatch.setattr(vs, "session_recherche_connectee", lambda page: False)
     monkeypatch.setattr(vs, "_pause", lambda root, s, arret=None: Site.pauses.append(s) or True)
     monkeypatch.setitem(vs._ALERTE, "cb", None)
+    monkeypatch.setitem(vs._ALERTE, "root", None)
     return Site
 
 

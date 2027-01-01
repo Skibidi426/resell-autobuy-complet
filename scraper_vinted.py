@@ -39,6 +39,9 @@ FICHES_MAX = 8               # fiches ouvertes par passe ; le reste attend le pa
 PAGES_HEURE_MAX = 200
 PAGES_JOUR_MAX = 2500
 ESSAIS_FICHE_MAX = 3
+ILLISIBLES_MAX = 8           # fiches vides d'affilée : on n'en abandonne plus aucune
+# Pages permises à chaque heure de Paris, de 0 h à 23 h (2 440 au total) : le soir d'abord.
+QUOTA_HEURE = (40,) * 7 + (110,) * 2 + (90,) * 3 + (130,) * 2 + (100,) * 4 + (190,) * 5 + (60,)
 DELAI_PAGE_S = (3.0, 8.0)    # entre deux pages d'une même passe
 REVISITE_FREQUENTE_S = 180   # Vinted garde une recherche en mémoire environ 2 minutes
 BLOCAGE_BASE_S = 1800
@@ -158,10 +161,10 @@ def lire_etat(root):
     except (OSError, ValueError):
         brut = {}
     brut = brut if isinstance(brut, dict) else {}
-    etat = {k: _nombre(brut.get(k)) for k in ("blocages", "reprise_ts", "ralenti_ts", "erreurs", "essai_ts", "vides",
+    etat = {k: _nombre(brut.get(k)) for k in ("blocages", "reprise_ts", "ralenti_ts", "erreurs", "essai_ts", "vides", "illisibles",
                                               "pages_heure", "pages_jour")}
     etat.update({k: str(brut.get(k) or "") for k in ("heure", "jour", "motif")})
-    for cle in ("vues", "fiches_ratees"):
+    for cle in ("vues", "fiches_ratees", "reportees"):
         valeurs = brut.get(cle)
         etat[cle] = {str(k): _nombre(v) for k, v in valeurs.items()} if isinstance(valeurs, dict) else {}
     return etat
@@ -181,7 +184,21 @@ def _tourner_compteurs(etat, ts):
 
 def volume_atteint(etat, ts=None):
     _tourner_compteurs(etat, time.time() if ts is None else ts)
-    return etat["pages_heure"] >= PAGES_HEURE_MAX or etat["pages_jour"] >= PAGES_JOUR_MAX
+    return etat["pages_heure"] >= _quota(etat) or etat["pages_jour"] >= PAGES_JOUR_MAX
+
+
+def _quota(etat):
+    return min(PAGES_HEURE_MAX, QUOTA_HEURE[int(etat["heure"][-2:])])
+
+
+def delai_passe(etat, pages, intervalle, ts=None):
+    """Attente après une passe : étale les pages restantes sur la fin de l'heure."""
+    ts = time.time() if ts is None else ts
+    _tourner_compteurs(etat, ts)
+    secondes, restantes = 3600 - ts % 3600, _quota(etat) - etat["pages_heure"]
+    if restantes <= 0:
+        return intervalle
+    return max(intervalle, min(secondes, secondes * pages / restantes * random.uniform(0.8, 1.2)))
 
 
 def compter_page(root, etat):
@@ -217,10 +234,12 @@ def _souffler(root, arret):
 
 
 def lire_recherche(root, cfg, page, texte, etat, arret=None, deja_visitee=True):
-    """Annonces du catalogue, sans doublon, de la plus récente à la plus ancienne."""
-    annonces = {}
+    """(annonces sans doublon, de la plus récente à la plus ancienne ; pagination coupée ?)."""
+    annonces, coupee = {}, False
+    suite = texte in etat["reportees"]  # des annonces attendent peut-être en page 2 ou 3
     for numero in range(1, PAGES_MAX + 1):
         if numero > 1 and (volume_atteint(etat) or not _souffler(root, arret)):
+            coupee = True
             break
         compter_page(root, etat)
         try:
@@ -231,14 +250,15 @@ def lire_recherche(root, cfg, page, texte, etat, arret=None, deja_visitee=True):
             if not annonces:
                 raise
             LOG.warning("Page %d illisible, on garde les précédentes", numero)
+            coupee = True
             break
         if vs.session_recherche_connectee(page):
             raise SessionConnectee("compte Vinted connecté dans Edge-Recherche, déconnecte-le")
         nouvelles = {x["id"]: x for x in lot if x["id"] not in annonces}
         annonces.update(nouvelles)
-        if not nouvelles or not deja_visitee or any(vs.prix_vu(root, x["id"])[0] for x in lot):
+        if not nouvelles or not deja_visitee or (not suite and any(vs.prix_vu(root, x["id"])[0] for x in lot)):
             break
-    return list(annonces.values())
+    return list(annonces.values()), coupee
 
 
 def _centimes(prix):
@@ -263,9 +283,22 @@ def _ouvrir_fiche(root, page, annonce, etat):
             if vs._est_timeout_playwright(exc):
                 return False
             raise
-        fiche = None
+        etat["fiches_ratees"].pop(annonce["id"], None)
+        return None
+    if not (fiche or {}).get("disparue") and not (fiche and vs._prix_texte(fiche.get("prix"))):
+        # Page vide, erreur du site ou sans prix : on la relira.
+        etat["illisibles"] += 1
+        essais = etat["fiches_ratees"].get(annonce["id"], 0) + 1
+        LOG.warning("Fiche %s vide ou sans prix (essai %d)", annonce["id"], essais)
+        if etat["illisibles"] >= ILLISIBLES_MAX:
+            return False
+        if essais < ESSAIS_FICHE_MAX:
+            etat["fiches_ratees"][annonce["id"]] = essais
+            return False
+    else:
+        etat["illisibles"] = 0
     etat["fiches_ratees"].pop(annonce["id"], None)
-    return fiche
+    return None if (fiche or {}).get("disparue") else fiche
 
 
 def _deposer(root, annonce, fiche, prix):
@@ -325,8 +358,12 @@ def une_passe(root, cfg, page, etat, arret=None):
     texte = choisir(textes, etat)
     deja_visitee = texte in etat["vues"]
     etat["vues"][texte] = time.time()  # même en échec : une recherche en panne ne bloque pas les autres
-    annonces = lire_recherche(root, cfg, page, texte, etat, arret, deja_visitee)
+    etat["reportees"] = {t: v for t, v in etat["reportees"].items() if t in textes}
+    annonces, coupee = lire_recherche(root, cfg, page, texte, etat, arret, deja_visitee)
+    etat["reportees"][texte] = 1  # reste posé si la passe est interrompue
     bilan = traiter(root, page, annonces, etat, arret, cfg)
+    if bilan is not None and not bilan["reportees"] and not coupee:
+        del etat["reportees"][texte]
     etat["erreurs"] = 0
     etat["vides"] = 0 if annonces else etat["vides"] + 1
     if etat["ralenti_ts"] < time.time():
@@ -423,16 +460,23 @@ def boucle_sync(root, cfg, arret=None):
                 continue
             pause_signalee = None
             try:
+                _tourner_compteurs(etat, time.time())
+                avant = etat["pages_jour"]
                 bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret)
                 if bilan is None:
                     continue
                 if etat["vides"] >= VIDES_MAX:
                     LOG.warning("%d recherches vides d'affilée", etat["vides"])
-                    _signaler(root, cfg, ("searcher", dict(
-                        statut="erreur", detail="Aucune annonce lue : la page Vinted a peut-être changé")))
+                    santes = [("searcher", dict(
+                        statut="erreur", detail="Aucune annonce lue : la page Vinted a peut-être changé"))]
+                elif etat["illisibles"] >= ILLISIBLES_MAX:
+                    LOG.warning("%d fiches illisibles d'affilée", etat["illisibles"])
+                    santes = [("searcher", dict(
+                        statut="erreur", detail="Fiches illisibles : la page Vinted a peut-être changé"))]
                 else:
-                    _signaler(root, cfg, ("searcher", dict(detail=f"passe {bilan['depots']} dépôt(s)")),
-                              ("edge_recherche", dict(detail="Recherche en cours", extra=bilan)), scan=True)
+                    santes = [("searcher", dict(detail=f"passe {bilan['depots']} dépôt(s)")),
+                              ("edge_recherche", dict(detail="Recherche en cours", extra=bilan))]
+                _signaler(root, cfg, *santes, scan=len(santes) > 1)
             except vs.BlocageVinted as exc:
                 enregistrer_blocage(root, cfg, etat, exc)
                 continue
@@ -450,6 +494,11 @@ def boucle_sync(root, cfg, arret=None):
                     nav.fermer()
                 continue
             lenteur = 2 if etat["ralenti_ts"] > time.time() else 1
-            vs._pause(root, vs.intervalle_effectif(cfg) * lenteur, arret)
+            pages = max(1, etat["pages_jour"] - avant)
+            reste = delai_passe(etat, pages, vs.intervalle_effectif(cfg)) * lenteur
+            # Par tranches : le CRM juge un signal périmé après 3 minutes.
+            while vs._pause(root, min(reste, 120), arret) and reste > 120:
+                reste -= 120
+                _signaler(root, cfg, *santes)
     finally:
         nav.fermer()

@@ -57,6 +57,8 @@ RE_REFUS = re.compile(
     r"<title>\s*(?:Just a moment|Access denied|Attention Required)",
     re.I,
 )
+RE_TITRE_REFUS = re.compile(r"<title>\s*(?:Just a moment|Access denied|Attention Required)", re.I)
+RE_LIEN_ANNONCE = re.compile(r'''<a\b[^>]*\shref=["'](?:https://www\.vinted\.fr)?/items/\d+''', re.I)
 RE_JUNK_CATALOGUE = re.compile(
     r"(?<!\w)(?:ddr[ -]?[34]|ecc|hs|pour pieces|boite vide|radiateur seul|"
     r"waterblock|coque|verre trempe)(?!\w)",
@@ -387,11 +389,11 @@ SESSION_CONNECTEE = r"""() => {
  const visible=e=>e.getClientRects().length>0&&e.checkVisibility({visibilityProperty:true,opacityProperty:true});
  if([...document.querySelectorAll('input[type="password"]')].some(visible))return false;
  const deconnexion=[...document.querySelectorAll('header a,header button')]
-   .some(e=>visible(e)&&/^(s\.?inscrire|se connecter|connexion|log ?in|sign ?up)$/i.test((e.innerText||'').trim()));
- if(deconnexion)return false;
+   .some(e=>visible(e)&&/^(s['’.]?inscrire(\s*\|\s*se connecter)?|se connecter|connexion|log ?in|sign ?up)$/i.test((e.innerText||'').trim()));
+ if(deconnexion||[...document.querySelectorAll('[data-testid="header--login-button"]')].some(visible))return false;
  return [...document.querySelectorAll('header a[href],header [data-testid]')]
    .some(e=>visible(e)&&(
-     /^\/(inbox|member\/\d+|settings|wallet|notifications|items\/new)/.test(e.getAttribute('href')||'')||
+     /^\/(inbox|member\/\d+|settings|wallet|notifications)/.test(e.getAttribute('href')||'')||
      /user-menu|profile|avatar|inbox|notifications/i.test(e.dataset.testid||'')));
 }"""
 
@@ -894,9 +896,9 @@ def extraire_photos_html(page_html):
     return urls[:MAX_PHOTOS_FICHE]
 
 
-def extraire_catalogue(page_html):
+def extraire_catalogue(page_html, verifier=True):
     """Lit une page catalogue HTML (fixture, Playwright, DOM Vinted actuel)."""
-    if page_bloquee(page_html):
+    if verifier and page_bloquee(page_html):
         raise BlocageVinted("page de vérification anti-bot")
     page = page_html or ""
     liens = {int(i): chemin for chemin, i in RE_LIEN.findall(page)}
@@ -972,8 +974,8 @@ def extraire_catalogue(page_html):
     return list(par_id.values())
 
 
-def lire_fiche_html(page_html):
-    if page_bloquee(page_html):
+def lire_fiche_html(page_html, verifier=True):
+    if verifier and page_bloquee(page_html):
         raise BlocageVinted("page de vérification anti-bot")
     produit = None
     for bloc in RE_LDJSON.findall(page_html or ""):
@@ -1249,24 +1251,37 @@ def _ouvrir_contexte():
     canal = canal_navigateur()
     if canal:
         kwargs["channel"] = canal
-    ctx = pw.chromium.launch_persistent_context(**kwargs)
-    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    try:
+        ctx = pw.chromium.launch_persistent_context(**kwargs)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    except BaseException:  # profil verrouillé : sans stop(), aucun nouvel essai possible
+        pw.stop()
+        raise
     return pw, ctx, page
 
 
-def _verifier_page(page, response=None):
+def _produit_present(contenu):
+    return any(re.search(r'"@type"\s*:\s*"Product"', bloc) for bloc in RE_LDJSON.findall(contenu))
+
+
+def _verifier_page(page, response=None, attendu=None):
     statut = response.status if response is not None else None
     try:
         etat = page.evaluate(ETAT_PAGE)
     except Exception:
-        etat = "ok"
+        etat = None
     contenu = ""
     try:
         contenu = page.content()
     except Exception:
         pass
-    if etat in ("bloque", "verification") or page_bloquee(contenu, statut):
-        raise BlocageVinted(etat if etat != "ok" else f"HTTP {statut}")
+    if etat in ("bloque", "verification"):
+        raise BlocageVinted(etat)
+    # Page saine avec son contenu : un script intégré ou le texte d'un vendeur n'est pas un refus.
+    sain = (etat == "ok" and statut is not None and 200 <= statut < 300 and attendu is not None
+            and not RE_TITRE_REFUS.search(contenu) and attendu(contenu))
+    if not sain and page_bloquee(contenu, statut):
+        raise BlocageVinted(f"HTTP {statut}")
 
 
 def _est_timeout_playwright(exc):
@@ -1292,14 +1307,14 @@ def lire_catalogue_page(page, cfg, query=None, url=None):
             raise
         except Exception:
             raise exc
-    _verifier_page(page, response)
+    _verifier_page(page, response, attendu=RE_LIEN_ANNONCE.search)
     try:
         bruts = page.evaluate(EXTRAIRE_CATALOGUE)
     except Exception:
         bruts = []
     html_items = []
     try:
-        html_items = extraire_catalogue(page.content())
+        html_items = extraire_catalogue(page.content(), verifier=False)
     except BlocageVinted:
         raise
     except Exception:
@@ -1350,7 +1365,9 @@ def lire_catalogue_page(page, cfg, query=None, url=None):
 
 def lire_fiche_page(page, url):
     response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    _verifier_page(page, response)
+    _verifier_page(page, response, attendu=_produit_present)
+    if response is not None and response.status in (404, 410):
+        return {"disparue": True}  # annonce retirée : inutile de la relire
     fiche = None
     html_page = ""
     try:
@@ -1362,7 +1379,7 @@ def lire_fiche_page(page, url):
     except Exception:
         fiche = None
     if not fiche:
-        fiche = lire_fiche_html(html_page)
+        fiche = lire_fiche_html(html_page, verifier=False)
     elif isinstance(fiche, dict):
         photos = []
         for src in list(fiche.get("photos") or fiche.get("photo_urls") or []):
