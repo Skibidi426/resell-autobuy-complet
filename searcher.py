@@ -1016,6 +1016,21 @@ def cfg_live(cfg):
     return fusion
 
 
+def faut_noter_sante(en_pause, pause_signalee, pause_echec, maintenant, dernier_battement):
+    """Dit s'il faut écrire la santé maintenant.
+
+    La première écriture de pause part tout de suite. Si elle échoue, le nouvel
+    essai attend 5 s, comme le battement hors pause. La reprise écrit « ok » tout de suite.
+    """
+    if pause_signalee and not en_pause:
+        return True
+    if en_pause and not pause_signalee:
+        return (not pause_echec) or (maintenant - dernier_battement >= 5.0)
+    if not en_pause:
+        return maintenant - dernier_battement >= 5.0
+    return False
+
+
 def noter_battement(root, live, pause_signalee):
     """Écrit la santé du searcher. Pendant une pause : une fois au début, puis plus rien.
 
@@ -1048,6 +1063,7 @@ def run(root, cfg):
     dernier_battement = 0.0
     dernier_watchdog = 0.0
     pause_signalee = False
+    pause_echec = False
     while not (root / "STOP").exists():
         try:
             live = cfg_live(live)
@@ -1065,11 +1081,12 @@ def run(root, cfg):
             # En pause, une seule écriture au début, une autre à la reprise.
             maintenant = time.monotonic()
             en_pause = (root / "PAUSE").exists()
-            entree_pause = en_pause and not pause_signalee
-            reprise = pause_signalee and not en_pause
-            if entree_pause or reprise or (not en_pause and maintenant - dernier_battement >= 5.0):
+            if faut_noter_sante(en_pause, pause_signalee, pause_echec, maintenant, dernier_battement):
                 pause_signalee = noter_battement(root, live, pause_signalee and en_pause)
+                pause_echec = en_pause and not pause_signalee
                 dernier_battement = maintenant
+            if not en_pause:
+                pause_echec = False
             # Le watchdog reste relancé toutes les 5 s, y compris pendant une pause.
             if maintenant - dernier_watchdog >= 5.0:
                 try:

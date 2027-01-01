@@ -26,6 +26,17 @@ def test_pause_une_ecriture_puis_une_a_la_reprise(tmp_path, monkeypatch):
     assert notes == [("searcher", "ok"), ("searcher", "pause"), ("searcher", "ok")]
 
 
+def test_nouvel_essai_de_pause_attend_cinq_secondes():
+    # Première entrée en pause : tout de suite, même si le battement « ok » est récent.
+    assert searcher.faut_noter_sante(True, False, False, 10.0, 9.0) is True
+    # Échec : pas de nouvel essai avant 5 s.
+    assert searcher.faut_noter_sante(True, False, True, 12.0, 10.0) is False
+    assert searcher.faut_noter_sante(True, False, True, 15.0, 10.0) is True
+    # Pause déjà signalée : plus d'écriture. Reprise : « ok » tout de suite.
+    assert searcher.faut_noter_sante(True, True, False, 16.0, 10.0) is False
+    assert searcher.faut_noter_sante(False, True, False, 16.0, 15.5) is True
+
+
 def test_ecriture_pause_ratee_sera_retentee(tmp_path, monkeypatch):
     (tmp_path / "PAUSE").touch()
 
