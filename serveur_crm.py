@@ -789,6 +789,18 @@ def _routes_get(handler, chemin):
             )
         )
         return True
+    if chemin == "/api/mobile/annonces":
+        from flux_crm import payload_flux_annonces
+
+        plateforme = handler._qs().get("plateforme", "toutes")
+        flux = payload_flux_annonces(racine, handler.server.cfg, {
+            "plateforme": plateforme, "limit": 25, "admissibles": True,
+        })
+        champs = ("id", "titre", "plateforme", "niche", "prix", "url")
+        handler.reply({"annonces": [
+            {champ: annonce[champ] for champ in champs} for annonce in flux["annonces"]
+        ]})
+        return True
     if chemin == "/api/stock/audit-reparations":
         from crm import audit_reparations
         handler.reply(audit_reparations(racine))

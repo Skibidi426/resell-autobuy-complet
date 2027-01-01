@@ -56,6 +56,8 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 18:34 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN RELECTURE | Deux tests ciblés verts sous Windows. Compilation du simulateur et tests Swift prévus sur la CI macOS. Aucun service en cours touché.
+- 2027-01-01 18:23 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN COURS | Client SwiftUI, accès par jeton et flux de lecture dédié. Travail en worktree.
 - 2027-01-01 17:42 (Paris) | #169, conception de l’app iPhone | feat/codex-conception-iphone | à ouvrir | EN RELECTURE | Contrats CRM, accès privé, commandes de service, recherche ChatGPT et construction cloud documentés. Aucune implémentation lancée.
 - 2027-01-01 17:39 (Paris) | #169, conception de l’app iPhone | feat/codex-conception-iphone | à ouvrir | EN COURS | Revue visuelle bloquée par l’attachement du navigateur. Plan iOS et accès distant préparés sans intervention sur les services.
 - 2027-01-01 15:49 (Paris) | #169, isoler le démarrage Discord du watchdog détaché dans les tests | fix/codex-watchdog-isolation | à ouvrir | EN RELECTURE | 5 tests Discord réussis sous Windows. Appel du lanceur vérifié avec la racine temporaire et le mode simulation.

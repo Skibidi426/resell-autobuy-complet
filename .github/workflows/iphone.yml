@@ -1,0 +1,22 @@
+name: iPhone
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/iphone.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path ios
+      - run: >-
+          xcodebuild -project ios/Resell.xcodeproj -scheme Resell
+          -destination 'generic/platform=iOS Simulator'
+          -configuration Debug CODE_SIGNING_ALLOWED=NO build
