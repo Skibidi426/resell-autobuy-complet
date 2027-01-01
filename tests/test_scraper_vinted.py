@@ -3,6 +3,7 @@ import json
 import re
 import threading
 import time
+from datetime import datetime
 from types import SimpleNamespace as NS
 from urllib.parse import parse_qs, urlsplit
 
@@ -310,7 +311,7 @@ def test_blocage_pause_longue_et_une_seule_alerte(tmp_path, monkeypatch, boucle)
     assert len(site.urls) == 1 and len(boucle.alertes) == 1
     assert "Aucun contournement" in boucle.alertes[0]
     etat = V.lire_etat(tmp_path)
-    assert 1700 < etat["reprise_ts"] - time.time() < 2300
+    assert 24 * 3600 - 60 < etat["reprise_ts"] - time.time() <= 30 * 3600
     # Redémarrage du bot : la pause tient toujours, sans ouvrir Edge ni alerter encore.
     boucle.ouverts.clear()
     boucle.attentes.clear()
@@ -318,12 +319,12 @@ def test_blocage_pause_longue_et_une_seule_alerte(tmp_path, monkeypatch, boucle)
     assert len(site.urls) == 1 and len(boucle.alertes) == 1 and not boucle.ouverts
 
 
-def test_pauses_de_plus_en_plus_longues_jusqu_a_4_heures(tmp_path, monkeypatch, boucle):
+def test_pauses_de_plus_en_plus_longues_jusqu_a_3_jours(tmp_path, monkeypatch, boucle):
     etat, durees = V.lire_etat(tmp_path), []
     for _ in range(6):
         V.enregistrer_blocage(tmp_path, CFG, etat, vs.BlocageVinted("429"), ts=1000)
         durees.append(etat["reprise_ts"] - 1000)
-    assert 1800 <= durees[0] <= 2250 and 3600 <= durees[1] <= 4500 and durees[-1] == V.BLOCAGE_MAX_S
+    assert 24 * 3600 <= durees[0] <= 30 * 3600 and 48 * 3600 <= durees[1] <= 60 * 3600 and durees[-1] == V.BLOCAGE_MAX_S
     assert etat["ralenti_ts"] == etat["reprise_ts"] + V.RALENTI_S
 
 
@@ -437,6 +438,7 @@ def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch
     import crm
 
     notes = []
+    monkeypatch.setattr(V, "QUOTA_HEURE", (60,) * 24)  # assez de pages pour relire toutes les fiches
     monkeypatch.setattr(crm, "noter_sante", lambda root, composant, **k: notes.append((composant, k.get("statut"))))
     Site(monkeypatch, [annonce(i) for i in range(1, V.ILLISIBLES_MAX + 1)])
     monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: None)
@@ -448,18 +450,32 @@ def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch
     assert ("searcher", "erreur") in notes and ("edge_recherche", None) not in notes
 
 
+NUIT = V.NUIT  # lu avant que conftest.py ne l'ouvre pour les autres tests
+
+
+def test_aucune_page_la_nuit(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "NUIT", NUIT)
+    jour = datetime(2027, 1, 15, tzinfo=V.FUSEAU)
+    fermees = [h for h in range(24) if V.attente_due(V.lire_etat(tmp_path), jour.replace(hour=h).timestamp())[1]]
+    assert fermees == [0, 1, 2, 3, 4, 5, 6, 23]
+
+
+def test_rythme_maximum_apres_le_blocage():
+    assert (V.PAGES_HEURE_MAX, V.PAGES_JOUR_MAX) == (60, 600)
+
+
 def test_quota_horaire_favorise_le_soir():
-    assert len(V.QUOTA_HEURE) == 24 and sum(V.QUOTA_HEURE) <= V.PAGES_JOUR_MAX
+    assert len(V.QUOTA_HEURE) == 24 and sum(q for h, q in enumerate(V.QUOTA_HEURE) if h not in NUIT) <= V.PAGES_JOUR_MAX
     assert max(V.QUOTA_HEURE) <= V.PAGES_HEURE_MAX
     assert set(V.QUOTA_HEURE[18:23]) == {max(V.QUOTA_HEURE)} and V.QUOTA_HEURE[3] == min(V.QUOTA_HEURE)
 
 
 def test_passes_etalees_sur_l_heure(tmp_path, monkeypatch):
-    etat, neuf_heures = V.lire_etat(tmp_path), 1_800_000_000  # 9 h à Paris, 90 pages
+    etat, neuf_heures = V.lire_etat(tmp_path), 1_800_000_000  # 9 h à Paris, 25 pages
     monkeypatch.setattr(V.random, "uniform", lambda a, b: 1.0)
-    assert V.delai_passe(etat, 5, 10, neuf_heures) == 200
-    assert V.delai_passe(etat, 5, 300, neuf_heures) == 300
-    etat["pages_heure"] = 90
+    assert V.delai_passe(etat, 5, 10, neuf_heures) == 720
+    assert V.delai_passe(etat, 5, 800, neuf_heures) == 800
+    etat["pages_heure"] = 25
     assert V.volume_atteint(etat, neuf_heures)
     assert V.delai_passe(etat, 5, 10, neuf_heures) == 10
 
