@@ -155,6 +155,85 @@ def worker(root, cfg, pulse, local, lock_dir):
         raise SystemExit(1) from None
 
 
+def worker_scraper_lbc(root, cfg, pulse, lock_dir):
+    """Processus fils supervisé du scraper Leboncoin iPhone 13/14 (si activé)."""
+    try:
+        with pulse, instance(lock_dir / ".lbc-scraper-worker.lock") as acquired:
+            if not acquired:
+                raise RuntimeError("Scraper Leboncoin déjà en cours")
+            configurer_journal(root / "lbc_scraper_worker.log")
+            parent = mp.parent_process()
+
+            def quitter_si_orphelin():
+                parent.join()
+                os._exit(1)
+
+            threading.Thread(target=quitter_si_orphelin, daemon=True).start()
+            import scraper_leboncoin
+
+            scraper_leboncoin.boucle(Path(root), cfg, pulse=pulse)
+    except (Exception, SystemExit) as exc:
+        LOG.error("Processus scraper Leboncoin arrêté (%s)", type(exc).__name__)
+        raise SystemExit(1) from None
+
+
+def superviser_scraper_lbc(root, cfg, arret_event):
+    """Supervise le scraper Leboncoin en parallèle : relance automatique s'il meurt ou se fige."""
+    import scraper_leboncoin
+
+    root = Path(root)
+    arret_global = root / ARRET
+    arret_lbc = root / scraper_leboncoin.FICHIER_STOP
+    delay = PERIOD
+    timeout_s = max(TIMEOUT, int(scraper_leboncoin.HEARTBEAT_TIMEOUT_S))
+
+    while not arret_event.is_set() and not arret_global.exists() and not arret_lbc.exists():
+        rx, tx = mp.Pipe(duplex=False)
+        with rx, tx:
+            child = mp.Process(target=worker_scraper_lbc, args=(root, cfg, tx, root), daemon=True)
+            child.start()
+            tx.close()
+            last = time.monotonic()
+            try:
+                while (
+                    not arret_event.is_set()
+                    and not arret_global.exists()
+                    and not arret_lbc.exists()
+                    and child.is_alive()
+                    and time.monotonic() - last < timeout_s
+                ):
+                    try:
+                        if not rx.poll(1):
+                            continue
+                        rx.recv()
+                    except (EOFError, OSError):
+                        break
+                    last = time.monotonic()
+                    delay = PERIOD
+            finally:
+                if child.is_alive():
+                    child.terminate()
+                    child.join(5)
+                if child.is_alive():
+                    child.kill()
+                child.join()
+                child.close()
+
+        if arret_event.is_set() or arret_global.exists() or arret_lbc.exists():
+            break
+        etat = scraper_leboncoin.lire_etat(root)
+        etat["redemarrages"] = int(etat.get("redemarrages") or 0) + 1
+        etat["en_cours"] = False
+        scraper_leboncoin.ecrire_etat(root, etat)
+        LOG.warning("Scraper Leboncoin interrompu. Relance dans %s s.", delay)
+        limite = time.monotonic() + delay
+        while not arret_event.is_set() and not arret_global.exists() and not arret_lbc.exists():
+            reste = limite - time.monotonic()
+            if reste <= 0:
+                break
+            time.sleep(min(1.0, reste))
+        delay = min(delay * 2, 300)
+
 def publier_statut(root, data):
     try:
         enregistrer(root, data)
@@ -182,6 +261,15 @@ def superviser(root, cfg, local=False):
         alerte_envoyee = bool(data.get("alerte_envoyee", incident))
         prochaine_alerte_reprise = 0.0
         arret = root / ARRET
+        arret_scraper = threading.Event()
+        thread_scraper = None
+        if isinstance(cfg, dict) and cfg.get("lbc_scraper_actif") is True:
+            thread_scraper = threading.Thread(
+                target=superviser_scraper_lbc,
+                args=(root, cfg, arret_scraper),
+                daemon=True,
+            )
+            thread_scraper.start()
         while not arret.exists():
             publier_statut(root, data)
             rx, tx = mp.Pipe(duplex=False)
@@ -240,6 +328,9 @@ def superviser(root, cfg, local=False):
             attendre_reprise(arret, delay)
             delay = min(delay * 2, 300)
 
+        arret_scraper.set()
+        if thread_scraper is not None:
+            thread_scraper.join(timeout=8)
         data["active"] = False
         publier_statut(root, data)
         LOG.info("Arrêt demandé par %s.", ARRET)

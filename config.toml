@@ -75,3 +75,20 @@ taux_urssaf = 0.0
 # crm_ecoute = "127.0.0.1"
 # crm_hotes_autorises = []
 # crm_distant_lecture_seule = true
+
+# Scraper Leboncoin direct — 6 modèles iPhone 13 / 14 uniquement (achat manuel,
+# aucun autobuy). Profil Edge dédié Edge-Leboncoin. Désactivé par défaut.
+# Voir IA/SCRAPER-LEBONCOIN.md pour la connexion manuelle et l'activation.
+lbc_scraper_actif = false
+lbc_intervalle_modele_min_s = 600
+lbc_intervalle_modele_max_s = 1200
+lbc_max_pages_par_modele = 1
+lbc_max_requetes_jour = 120
+lbc_pause_nuit = true
+lbc_nuit_debut_h = 23
+lbc_nuit_fin_h = 7
+lbc_backoff_base_s = 120
+lbc_backoff_max_s = 3600
+lbc_pause_blocage_s = 7200
+lbc_prix_min_euros = 40
+lbc_canal_discord = "veille-chatgpt-lbc"

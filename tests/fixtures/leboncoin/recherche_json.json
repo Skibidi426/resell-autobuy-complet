@@ -1,0 +1,35 @@
+{
+  "ads": [
+    {
+      "id": "3002002001",
+      "url": "https://www.leboncoin.fr/ad/telephones_objets_connectes/3002002001",
+      "title": "iPhone 14 Pro Max 256 Go écran fissuré",
+      "description": "iPhone 14 Pro Max 256 Go, écran cassé, batterie 89 %, Face ID OK, débloqué sans iCloud.",
+      "price_cents": 19000,
+      "city": "Strasbourg",
+      "photos": [
+        "https://img.leboncoin.fr/api/v1/lbcpb1/images/3002002001.jpg"
+      ]
+    },
+    {
+      "id": "3002002002",
+      "url": "https://www.leboncoin.fr/ad/telephones_objets_connectes/3002002002",
+      "title": "iPhone 14 128 Go écran cassé",
+      "description": "iPhone 14 128 Go, écran cassé, batterie 87 %, Face ID OK, sans compte iCloud.",
+      "price_cents": 11500,
+      "city": "Rennes",
+      "photos": [
+        "https://img.leboncoin.fr/api/v1/lbcpb1/images/3002002002.jpg"
+      ]
+    },
+    {
+      "id": "3002002003",
+      "url": "https://www.leboncoin.fr/ad/telephones_objets_connectes/3002002003",
+      "title": "Boîte vide iPhone 13 Pro Max d'origine",
+      "description": "Boîte vide officielle avec câble.",
+      "price_cents": 4500,
+      "city": "Rouen",
+      "photos": []
+    }
+  ]
+}

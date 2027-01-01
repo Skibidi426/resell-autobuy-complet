@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -146,7 +149,15 @@ def gerer_get(handler, chemin, racine) -> bool:
 
         bilan = (_statut_fallback(handler, racine) if module is None
                  else module.statut_veille_leboncoin(racine, handler.server.cfg))
-        handler.reply({**bilan, **statut(racine)})
+        payload_statut = {**bilan, **statut(racine)}
+        try:
+            import scraper_leboncoin
+            payload_statut["scraper_leboncoin"] = scraper_leboncoin.statut_scraper(
+                racine, getattr(handler.server, "cfg", None) or {}
+            )
+        except Exception:
+            pass
+        handler.reply(payload_statut)
         return True
 
     if chemin == "/api/leboncoin/prompt":
@@ -230,8 +241,35 @@ def _embed_en_dict(resultat):
     return resultat
 
 
+_verrou_connexion_lbc = threading.Lock()
+
+
+def _lancer_connexion_lbc(server, racine) -> dict:
+    """Ouvre le profil persistant Edge-Leboncoin pour connexion manuelle (non bloquant)."""
+    with _verrou_connexion_lbc:
+        proc = getattr(server, "connexion_lbc", None)
+        code = proc.poll() if proc is not None else None
+        en_cours = proc is not None and code is None
+        if not en_cours:
+            script = Path(__file__).resolve().with_name("scraper_leboncoin.py")
+            server.connexion_lbc = subprocess.Popen(
+                [sys.executable, str(script), "--connexion", "--root", str(Path(racine).resolve())],
+                cwd=script.parent,
+            )
+            en_cours, code = True, None
+        return {"connexion_en_cours": en_cours, "code_connexion": code, "profil": "Edge-Leboncoin"}
+
+
 def gerer_post(handler, chemin, corps, racine) -> bool:
     """Traite les POST Leboncoin ; renvoie True si la route est prise en charge."""
+    if chemin == "/api/leboncoin/connexion":
+        try:
+            etat = _lancer_connexion_lbc(handler.server, racine)
+        except OSError:
+            handler.reply({"error": "Impossible d'ouvrir Edge-Leboncoin"}, 503)
+        else:
+            handler.reply(etat, 202)
+        return True
     if chemin not in ("/api/leboncoin/import", "/api/leboncoin/apercu-embed"):
         return False
 
