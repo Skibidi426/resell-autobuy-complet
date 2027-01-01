@@ -75,6 +75,12 @@ def test_page_niches_montre_les_recherches_reelles():
     assert "iphone 15 écran cassé" in groupes["iphone"]
 
 
+def test_page_niches_ne_range_pas_tout_en_ddr5():
+    cfg = dict(CFG, niches_actives=["ddr5"], requetes_pepites=[],
+               requetes_vinted=["DDR 5 32go", "ddr4 sodimm 16go", "iphone 13", "barrette memoire"])
+    assert V.recherches_par_niche(cfg) == {"ddr5": ["DDR 5 32go"]}
+
+
 def test_ram_ddr5_jamais_au_dessus_de_50_euros():
     for texte in V.recherches(CFG):
         mini, maxi = V.bornes(CFG, texte)

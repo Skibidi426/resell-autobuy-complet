@@ -3645,7 +3645,7 @@ async function loadNiches() {
     h('div', { class: 'card-head' }, h('div', { class: 'card-title' }, h('h2', { text: n.nom })), badge(n.actif ? 'Active' : 'Désactivée', n.actif ? 'ok' : 'neutral')),
     h('p', { text: n.description || '' }),
     (n.modeles || []).length ? h('div', {}, h('h3', { text: 'Modèles' }), dl(modelesParGeneration(n.modeles))) : null,
-    h('div', {}, h('h3', { text: n.actif ? 'Recherches sur Vinted' : 'Recherches prévues si tu l’actives' }),
+    h('div', {}, h('h3', { text: !n.actif ? 'Recherches prévues si tu l’actives' : n.collecte ? 'Recherches sur Vinted' : 'Recherches configurées (collecte Vinted désactivée : import de fichiers)' }),
       (n.requetes || []).length ? h('ul', { class: 'niche-mots' }, n.requetes.map(q => h('li', { text: q }))) : empty('Aucune recherche.'))
   )));
 }

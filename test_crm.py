@@ -1,5 +1,6 @@
 """CRM SQLite, P&L, export CSV et API locale 127.0.0.1."""
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -8,6 +9,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from assistant_ram import Handler, Serveur
 import scraper_vinted
@@ -273,6 +275,17 @@ class CrmHttp(unittest.TestCase):
         data = resp.read()
         conn.close()
         return resp.status, data, resp.getheader("Content-Type")
+
+    def test_niches_disent_si_la_collecte_vinted_est_active(self):
+        for source, local, attendu in (("dossier", "0", False), ("vinted", "0", True), ("vinted", "1", False)):
+            with self.subTest(source=source, local=local):
+                self.httpd.cfg["source_annonces"] = source
+                with mock.patch.dict(os.environ, RESELL_SIMULATION_V1=local, RESELL_COLLECTE_V1="0"):
+                    code, body, _ = self._req("GET", "/api/crm/niches")
+                self.assertEqual(code, 200)
+                niches = json.loads(body)
+                self.assertEqual({n["collecte"] for n in niches}, {attendu})
+                self.assertTrue(all(n["requetes"] for n in niches if n["actif"]))
 
     def test_routes_crm_et_legacy(self):
         code, body, _ = self._req("GET", "/")

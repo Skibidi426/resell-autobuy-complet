@@ -6,6 +6,7 @@ import multiprocessing as mp
 import os
 import re
 import subprocess
+import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,7 @@ from searcher import (
     database,
     plafond_livre_centimes,
     run,
+    source_vinted_active,
 )
 
 
@@ -497,7 +499,12 @@ class Handler(BaseHTTPRequestHandler):
 
             # Niche active : les recherches vraiment lancées, pas la liste d'origine.
             reelles = recherches_par_niche(s.cfg)
-            return self.reply([dict(n, requetes=reelles.get(n["id"], [])) if n["actif"] else n for n in lister(s.cfg)])
+            # Mode local sans collecte : config() force « dossier », même si le CRM dit « vinted ».
+            local = os.getenv("RESELL_SIMULATION_V1") == "1" and os.getenv("RESELL_COLLECTE_V1") != "1"
+            collecte = source_vinted_active(s.cfg) and not local
+            return self.reply([dict(n, collecte=collecte,
+                                    requetes=reelles.get(n["id"], []) if n["actif"] else n["requetes"])
+                               for n in lister(s.cfg)])
         if chemin == "/api/crm/offres":
             from offres_leboncoin import suivi
 
@@ -775,6 +782,12 @@ class Serveur(ThreadingHTTPServer):
     request_queue_size = 64
 
 
+def _precharger():
+    """Imports lents sur un PC chargé : faits avant la première page, qui n'attend que 4,5 s."""
+    import moteur_rentabilite  # noqa: F401
+    import scraper_vinted  # noqa: F401
+
+
 def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None):
     root.mkdir(exist_ok=True, parents=True)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
@@ -795,6 +808,7 @@ def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None
         auditer_demarrage(root)
         s.worker = mp.Process(target=run, args=(root, cfg))
         s.worker.start()
+        threading.Thread(target=_precharger, daemon=True, name="prechargement").start()
         if ready is not None:
             ready.set()
         try:

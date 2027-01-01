@@ -28,7 +28,7 @@ import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
-from niches import MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives
+from niches import MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
 from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
 
 LOG = logging.getLogger("scraper_vinted")
@@ -65,11 +65,23 @@ def recherches(cfg):
 
 
 def recherches_par_niche(cfg):
-    """Les mêmes requêtes, rangées par niche pour la page Niches du CRM."""
-    groupes = {}
+    """Les mêmes requêtes, rangées par niche active pour la page Niches du CRM.
+
+    Une requête qui ne relève d'aucune niche active n'apparaît dans aucun groupe."""
+    actives, groupes = niches_actives(cfg), {}
+    ddr5 = {q.lower() for q in requetes_niche("ddr5")}
     for texte in recherches(cfg):
         bas = texte.lower()
-        groupes.setdefault("iphone" if "iphone" in bas else "ddr4" if "ddr4" in bas else "ddr5", []).append(texte)
+        if "iphone" in bas:
+            niche = "iphone"
+        elif "ddr4" in bas:
+            niche = "ddr4"
+        elif bas in ddr5 or re.search(r"ddr ?5", bas):
+            niche = "ddr5"
+        else:
+            continue
+        if niche in actives:
+            groupes.setdefault(niche, []).append(texte)
     return groupes
 
 
