@@ -4885,11 +4885,11 @@ function negosCarte(n) {
     h('b', { text: n.titre || 'Annonce' }),
     badge(n.statut_suivi_libelle || n.statut_suivi, n.statut_suivi === 'acceptee' ? 'ok' : (n.statut_suivi === 'refusee' || n.statut_suivi === 'expiree' ? 'neutral' : 'accent')),
     n.relance_conseillee ? badge('Relance conseillée', 'warn') : null);
-  const infos = h('p', { class: 'muted small', text: plat + ' · prix affiché ' + formaterCentimes(n.prix_annonce_centimes)
-    + " · offre d'ouverture " + formaterCentimes(n.offre_ouverture_centimes)
-    + ' · plafond ' + formaterCentimes(n.contre_offre_max_centimes)
-    + ' · depuis ' + String(n.heures_depuis_statut ?? '—').replace('.', ',') + ' h'
-    + (n.contre_offre_vendeur_centimes ? ' · contre-offre vendeur ' + formaterCentimes(n.contre_offre_vendeur_centimes) : '') });
+  tete.append(h('span', { class: 'muted small negos-date', text: plat + ' · depuis ' + dureeStatut(n.heures_depuis_statut) }));
+  const infos = h('dl', { class: 'negos-prix' }, [
+    ['Prix affiché', n.prix_annonce_centimes], ['Ton offre', n.offre_ouverture_centimes], ['À ne pas dépasser', n.contre_offre_max_centimes],
+    n.contre_offre_vendeur_centimes ? ['Prix du vendeur', n.contre_offre_vendeur_centimes] : null
+  ].filter(Boolean).map(([nom, cts]) => h('div', {}, h('dt', { text: nom }), h('dd', { text: formaterCentimes(cts) }))));
   const actions = h('div', { class: 'negos-actions' });
   const sortie = h('output', { class: 'negos-sortie muted small' });
 
@@ -4901,15 +4901,18 @@ function negosCarte(n) {
     });
     actions.append(copier);
   }
-  for (const [code, lib] of NEGOS_STATUTS) {
-    if (code === n.statut_suivi) continue;
-    const b = h('button', { type: 'button', class: 'btn sm ghost', text: lib });
-    b.addEventListener('click', async () => {
-      try { await negosPatch(n, { statut: code }); await loadNegos(true); }
-      catch (e) { sortie.textContent = e.status === 409 ? 'Négociation modifiée ailleurs : liste rechargée.' : (e.message || 'Modification impossible'); if (e.status === 409) await loadNegos(true); }
-    });
-    actions.append(b);
-  }
+  const statut = h('select', {}, NEGOS_STATUTS.map(([code, lib]) => h('option', { value: code, text: lib })));
+  statut.value = n.statut_suivi;
+  statut.addEventListener('change', async () => {
+    statut.disabled = true;
+    try { await negosPatch(n, { statut: statut.value }); await loadNegos(true); }
+    catch (e) {
+      statut.value = n.statut_suivi; statut.disabled = false;
+      if (e.status === 409) { toast('Négociation modifiée ailleurs : liste rechargée.'); await loadNegos(true); }
+      else sortie.textContent = e.message || 'Modification impossible';
+    }
+  });
+  actions.append(h('label', { class: 'field inline' }, h('span', { text: 'Statut' }), statut));
   const arch = h('button', { type: 'button', class: 'btn sm ghost', text: 'Archiver' });
   arch.addEventListener('click', async () => {
     try { await negosPatch(n, { archiver: true }); await loadNegos(true); }
@@ -4969,12 +4972,12 @@ async function loadNegos() {
   const r = await api('api/nego/suivi');
   const c = r.compteurs || {};
   kpis.replaceChildren(
-    tile('Actives', num(c.actives || 0), 'à envoyer, envoyées ou en contre-offre'),
+    tile('En cours', num(c.actives || 0), 'pas encore terminées'),
     tile('À relancer', num(c.a_relancer || 0), 'sans réponse depuis plus de 24 h'),
     tile('Acceptées', num(c.acceptees || 0), 'à ajouter au stock'));
   const negos = Array.isArray(r.negos) ? r.negos : [];
   if (!negos.length) {
-    liste.replaceChildren(h('p', { class: 'empty', text: "Aucune négociation suivie. Utilise « Négocier » puis « Enregistrer dans le suivi d'offres »." }));
+    liste.replaceChildren(h('div', { class: 'card' }, empty('Aucune négociation pour l’instant. Sur une annonce, clique sur « Négocier », puis sur « Enregistrer dans le suivi d’offres ».')));
     return;
   }
   liste.replaceChildren(...negos.map(negosCarte));

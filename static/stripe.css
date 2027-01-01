@@ -294,6 +294,7 @@ button.chip.on { background: var(--accent-soft); color: var(--accent-text); bord
 .kpis { --col: 4; display: grid; grid-template-columns: repeat(var(--col), minmax(0, 1fr)); gap: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
 .kpis:empty { display: none; }
 /* Toujours des rangées pleines : sept tuiles font 4 puis 3, la dernière plus large. */
+.kpis:has(> .kpi:nth-child(3):last-child) { --col: 3; }
 .kpis:has(> .kpi:nth-child(5):last-child) { --col: 5; }
 .kpis:has(> .kpi:nth-child(6):last-child) { --col: 6; }
 .kpis:has(> .kpi:nth-child(7):last-child) > .kpi:last-child { grid-column: span 2; }
@@ -1133,14 +1134,18 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 
 /* Mes Negos (Boucle nuit 4) */
 .negos-liste { display: grid; gap: 12px; }
-.negos-carte { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.negos-carte { display: flex; flex-direction: column; gap: 12px; }
+.negos-date { margin-left: auto; }
+.negos-prix { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.negos-prix dt { color: var(--muted); font-size: 12px; }
+.negos-prix dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .negos-carte.relance { border-color: var(--warn, #d97706); }
 .negos-tete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.negos-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.negos-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .negos-contre-zone { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .negos-contre { width: 110px; }
 .negos-verdict-ligne { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.negos-message { font-style: italic; }
+.negos-sortie:empty, .negos-verdict:empty { display: none; }
 
 /* Radar « Pépites du jour » */
 .pepites-card { margin-bottom: 16px; }
