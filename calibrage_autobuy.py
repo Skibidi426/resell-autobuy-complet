@@ -95,30 +95,89 @@ def _norm(texte):
     return t.replace("\u2019", "'")
 
 
+class CalibrageInvalide(ValueError):
+    """Fichier de calibrage present mais inutilisable : l'achat auto doit etre refuse."""
+
+
+def _nombre_calibrage(valeur, chemin):
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        raise CalibrageInvalide("valeur non numerique : " + chemin)
+    nombre = float(valeur)
+    if not math.isfinite(nombre) or nombre < 0:
+        raise CalibrageInvalide("valeur non finie ou negative : " + chemin)
+    return nombre
+
+
+def _valider_calibrage(data):
+    _nombre_calibrage(data.get("frais_achat_euros"), "frais_achat_euros")
+    _nombre_calibrage(data.get("prix_plancher_iphone_euros"), "prix_plancher_iphone_euros")
+    iphone = data.get("iphone")
+    if not isinstance(iphone, dict):
+        raise CalibrageInvalide("bloc iphone invalide")
+    for cle in ("marge_cible_euros", "revente_rapide_euros", "bonus_stockage_euros"):
+        bloc = iphone.get(cle)
+        if not isinstance(bloc, dict):
+            raise CalibrageInvalide("bloc iphone." + cle + " invalide")
+        for nom, valeur in bloc.items():
+            _nombre_calibrage(valeur, "iphone." + cle + "." + str(nom))
+    _nombre_calibrage(iphone.get("decote_panne_supplementaire_euros"), "iphone.decote_panne_supplementaire_euros")
+    ddr5 = data.get("ddr5")
+    if not isinstance(ddr5, dict):
+        raise CalibrageInvalide("bloc ddr5 invalide")
+    for capacite in ("16", "32"):
+        ligne = ddr5.get(capacite)
+        if not isinstance(ligne, dict):
+            raise CalibrageInvalide("bloc ddr5." + capacite + " invalide")
+        for cle in (
+            "revente_prudente_euros",
+            "frais_achat_euros",
+            "marge_cible_euros",
+            "prix_max_article_euros",
+            "prix_plancher_euros",
+        ):
+            _nombre_calibrage(ligne.get(cle), "ddr5." + capacite + "." + cle)
+    return data
+
+
 def charger(root=None):
+    """Charge le calibrage.
+
+    Fichier absent : valeurs par defaut calibrees.
+    Fichier present mais illisible, mal forme, racine non objet, ou prix/seuil
+    non fini, negatif ou non numerique : leve CalibrageInvalide. Le chemin
+    d'achat traite cette erreur comme un refus (fail-closed), pour ne jamais
+    retomber sur un plafond par defaut plus large que celui configure.
+    """
     data = json.loads(json.dumps(DEFAUTS_JSON))
     if root is None:
-        return data
+        return _valider_calibrage(data)
     chemin = Path(root) / FICHIER
     if not chemin.exists():
-        return data
+        return _valider_calibrage(data)
     try:
-        lu = json.loads(chemin.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return data
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CalibrageInvalide("calibrage illisible") from exc
+    try:
+        lu = json.loads(texte)
+    except ValueError as exc:
+        raise CalibrageInvalide("calibrage mal forme") from exc
     if not isinstance(lu, dict):
-        return data
+        raise CalibrageInvalide("racine du calibrage invalide")
     for cle in ("frais_achat_euros", "prix_plancher_iphone_euros"):
-        if isinstance(lu.get(cle), (int, float)):
-            data[cle] = float(lu[cle])
+        if cle in lu:
+            data[cle] = lu[cle]
     for bloc in ("iphone", "ddr5"):
-        if isinstance(lu.get(bloc), dict):
-            for k, v in lu[bloc].items():
-                if isinstance(v, dict) and isinstance(data[bloc].get(k), dict):
-                    data[bloc][k].update(v)
-                else:
-                    data[bloc][k] = v
-    return data
+        if bloc not in lu:
+            continue
+        if not isinstance(lu[bloc], dict):
+            raise CalibrageInvalide("bloc " + bloc + " invalide")
+        for k, v in lu[bloc].items():
+            if isinstance(v, dict) and isinstance(data[bloc].get(k), dict):
+                data[bloc][k].update(v)
+            else:
+                data[bloc][k] = v
+    return _valider_calibrage(data)
 
 
 def _canon(modele, table):

@@ -173,3 +173,104 @@ def test_doute_non_leve_si_vendeur_bloque():
     assert C.doute_fiche_technique_ddr5(item, cfg()) is False
     item2 = _ddr5(20, doute_description=True, blocage_autocop=True, niveau_vendeur="suspect")
     assert C.doute_fiche_technique_ddr5(item2, cfg()) is False
+
+
+def _ecrire_calibrage(dossier, contenu):
+    chemin = Path(dossier) / C.FICHIER
+    if isinstance(contenu, str):
+        chemin.write_text(contenu, encoding="utf-8")
+    else:
+        chemin.write_text(json.dumps(contenu), encoding="utf-8")
+    return chemin
+
+
+def test_calibrage_absent_garde_les_defauts(tmp_path):
+    data = C.charger(tmp_path)
+    assert data["ddr5"]["16"]["prix_max_article_euros"] == 50.0
+
+
+def test_calibrage_illisible_ou_invalide_leve(tmp_path):
+    strict = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    strict["ddr5"]["16"]["prix_max_article_euros"] = 20.0
+    _ecrire_calibrage(tmp_path, strict)
+    assert C.charger(tmp_path)["ddr5"]["16"]["prix_max_article_euros"] == 20.0
+
+    _ecrire_calibrage(tmp_path, "{ ceci n'est pas du json")
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+    _ecrire_calibrage(tmp_path, [1, 2, 3])
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+    nan = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    nan["ddr5"]["16"]["prix_max_article_euros"] = float("nan")
+    _ecrire_calibrage(tmp_path, json.dumps(nan))
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+    infini = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    infini["frais_achat_euros"] = float("inf")
+    _ecrire_calibrage(tmp_path, json.dumps(infini))
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+    negatif = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    negatif["iphone"]["marge_cible_euros"]["defaut"] = -1
+    _ecrire_calibrage(tmp_path, negatif)
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+    texte = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    texte["ddr5"]["16"]["prix_max_article_euros"] = "20"
+    _ecrire_calibrage(tmp_path, texte)
+    with pytest.raises(C.CalibrageInvalide):
+        C.charger(tmp_path)
+
+
+def test_config_toml_hors_du_diff_calibrage():
+    texte = (ROOT / "config.toml").read_text(encoding="utf-8-sig")
+    assert "calibrage_autobuy" not in texte
+
+
+def test_autocop_refuse_si_calibrage_strict_devenu_illisible(tmp_path):
+    import asyncio
+
+    import pilote as P
+    from searcher import config, ingest
+    from test_integration_moteur import importer
+
+    strict = json.loads((ROOT / C.FICHIER).read_text(encoding="utf-8"))
+    strict["ddr5"]["16"]["prix_max_article_euros"] = 20.0
+    _ecrire_calibrage(tmp_path, strict)
+    assert C.prix_max_ddr5(16, C.charger(tmp_path)) == 20.0
+    _ecrire_calibrage(tmp_path, "{ illisible")
+
+    cfg = dict(config(), dry_run=True)
+    x = importer(tmp_path, cfg, prix="45.00")
+    etat = {
+        "arme": True,
+        "confirme": True,
+        "budget_euros": 70.0,
+        "regles": [P.analyser_reference("ddr5 ram 16go en dessous de 70€")],
+    }
+    P.sauvegarder(tmp_path, etat)
+
+    import achat as A
+
+    eng = A.Achat(tmp_path, cfg, None)
+    tentatives = []
+
+    async def interdit(*args, **kwargs):
+        tentatives.append(args)
+        raise AssertionError("tentative d'achat alors que le calibrage est illisible")
+
+    eng.checkout = interdit
+
+    class Panneaux:
+        def valide(self):
+            return True
+
+    res = asyncio.run(eng.executer_autocop(x, etat=etat, panneaux=Panneaux()))
+    assert res is None
+    assert tentatives == []
