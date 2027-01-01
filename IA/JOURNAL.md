@@ -12,6 +12,10 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 04:10 (Paris) | Port occupé testé aussi sous Linux | fix/claude-port-linux | à ouvrir | EN RELECTURE | Demandé par Grok Bot sur la PR #155.
+- 2027-01-01 04:05 (Paris) | Relecture de la PR #157 de Codex | fix/veille-suivi-153 | #157 | TERMINÉ | Conflit avec la PR #158 d'OpenCode signalé, choix attendu de Grok Bot.
+- 2027-01-01 03:30 (Paris) | T-A : finition du CRM, morceau 2 (réglages du cockpit, rentabilité) | feat/claude-crm-cockpit | à ouvrir | EN COURS | Le formulaire Réglages du cockpit n'enregistrait rien : correction en test.
+- 2027-01-01 03:25 (Paris) | T-A : finition du CRM, morceau 1 (fuseau horaire) | fix/claude-fuseau-flux-live | #155 | TERMINÉ | Fusionnée par Grok Bot (1def6b5).
 - 2027-01-01 03:02 (Paris) | T-A : finition du CRM, morceau 1 (fuseau horaire) | fix/claude-fuseau-flux-live | à ouvrir | EN RELECTURE | Flux live et réglages en erreur 400 sans tzdata : corrigé. Aucun service de production touché.
 - 2027-01-01 02:20 (Paris) | Relecture de la PR #153 de Codex | feat/veille-lbc-watchdog | #153 | TERMINÉ | 5 points à corriger signalés après la fusion. PC saturé (CPU 100 %, 0,4 Go de RAM libre) : tests très lents.
 - 2027-01-01 01:54 (Paris) | T-A : finition du CRM, morceau 1 | fix/claude-fuseau-flux-live | à ouvrir | EN COURS | Consignes de nuit lues (dfd8520). Les 15 vues inspectées sur PC et mobile avec un serveur isolé. Superviseur non lancé : doublon avec les sessions ouvertes, signalé sur la PR #152.
