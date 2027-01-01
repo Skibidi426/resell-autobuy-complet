@@ -91,10 +91,29 @@ _APPLE_NU = re.compile(
 _AUTRE_APPLE = re.compile(r"\b(?:mac|macbook|imac|ipad|ipod|watch|airpods|tv|pencil)\b", re.I)
 
 
+AUTRE_TELEPHONE = re.compile(
+    r"\b(?:xiaomi|redmi|poco|samsung|galaxy|huawei|honor|oppo|realme|pixel|one ?plus|vivo)\b", re.I
+)
+# « 13 Pro Max écran HS iPhone » : la variante est exigée, « 14 jours iPhone » n'est pas un modèle.
+_NUMERO_NOMME = re.compile(r"(?<![\w.,/-])(1[1-5])\s*(?:pro\s*max|pro|mini)\b", re.I)
+# Même motif que _NUMERO_NOMME, lu sans être consommé : « iPhone » est ajouté juste avant le numéro.
+_NUMERO_AVANT = re.compile(
+    _NUMERO_NOMME.pattern.replace("(1[1-5])", "(?=1[1-5]") +
+    r"(?:\s*\b(?:64|128|256|512)\s*(?:go|gb|g)\b"
+    r"|(?!\b(?:pour|contre|[ée]change|comme|ou|et|vs)\b)[^\d\n.;:!?/+]){0,40}?"
+    r"\bi\s*phone\b(?!\s*(?:\d|x[rs]?\b|se\b)))", re.I
+)
+
+
 def lire_apple(texte):
-    """« Apple 13 Pro » est lu « iPhone 13 Pro » ; le reste ne change pas."""
+    """« Apple 13 Pro » et « 13 Pro … iPhone » sont lus « iPhone 13 Pro » ; le reste ne change pas."""
     texte = texte or ""
-    return texte if _AUTRE_APPLE.search(texte) else _APPLE_NU.sub("iPhone ", texte)
+    if _AUTRE_APPLE.search(texte):
+        return texte
+    lu = _APPLE_NU.sub("iPhone ", texte)
+    if RE_MODELE.search(lu) or AUTRE_TELEPHONE.search(lu) or len(set(_NUMERO_NOMME.findall(lu))) != 1:
+        return lu
+    return _NUMERO_AVANT.sub("iPhone ", lu, count=1)
 
 
 RE_STOCKAGE = re.compile(r"\b(64|128|256|512)\s*(?:go|gb|g)\b", re.I)

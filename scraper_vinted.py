@@ -28,7 +28,7 @@ import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
-from niches import MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
+from niches import AUTRE_TELEPHONE, MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
 from searcher import cents, config, plafond_recherche_centimes, source_vinted_active
 
 LOG = logging.getLogger("scraper_vinted")
@@ -126,7 +126,7 @@ def url_recherche(cfg, texte, page=1):
 
 
 _AUTRE_APPAREIL = re.compile(
-    r"ddr|\b(?:ram|go ?pro|hero|xiaomi|redmi|poco|samsung|galaxy|huawei|honor|oppo|realme|pixel|oneplus|mac|macbook|ipad|watch|pc|ssd)\b", re.I
+    r"ddr|\b(?:ram|go ?pro|hero|mac|macbook|ipad|watch|pc|ssd)\b", re.I
 )
 
 
@@ -141,6 +141,8 @@ def hors_cible(titre, cfg=None):
     # La liste des rebuts RAM (« hs », « ddr4 »…) ne juge pas un téléphone.
     # « 13 Pro Max écran HS » : la fiche dira si c'est un iPhone.
     pro_nu = re.search(r"\b1[1-5]\s*pro\b", titre, re.I) and not _AUTRE_APPAREIL.search(titre)
+    if pro_nu and AUTRE_TELEPHONE.search(titre) and not re.search(r"\bi\s*phone\b", titre, re.I):
+        return True  # « OnePlus 13 Pro », « Xiaomi 13 Pro »
     if pro_nu or re.search(r"\bi\s*phone\b|\bt[ée]l[ée]phone\b|\bsmartphone\b", titre, re.I):
         from analyse_claude import pas_un_telephone
 
