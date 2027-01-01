@@ -96,3 +96,6 @@ IA/logs/
 /veille_watchdog.log
 /chatgpt_lbc_imports_etat.json
 /chatgpt_lbc_imports_etat.json.tmp
+
+# Jeton d'accès distant du CRM (app iPhone), jamais dans git
+/crm_acces_jeton

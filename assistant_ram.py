@@ -211,7 +211,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         s = self.server
-        if self.headers.get("Host") != s.origin[7:]:
+        distant = False
+        if s.cfg.get("crm_acces_distant") is True:
+            from acces_distant import controler
+
+            refus = controler(self, s.cfg)
+            if refus is not None:
+                code, payload, entetes = refus
+                return self.reply(payload, code, entetes=entetes)
+            distant = bool(getattr(self, "_acces_distant", False))
+        # Requête distante authentifiée : l'hôte a déjà été vérifié (liste autorisée).
+        if not distant and self.headers.get("Host") != s.origin[7:]:
             return self.reply({}, 403)
         chemin = self.path.split("?", 1)[0]
         if self.command == "GET":
@@ -758,8 +768,13 @@ class Serveur(ThreadingHTTPServer):
 def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None):
     root.mkdir(exist_ok=True, parents=True)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
-    with Serveur(("127.0.0.1", cfg["port"]), Handler) as s:
+    from acces_distant import actif as acces_distant_actif, adresse_ecoute, charger_jeton
+
+    ecoute = adresse_ecoute(cfg)
+    with Serveur((ecoute, cfg["port"]), Handler) as s:
         s.origin = f"http://127.0.0.1:{s.server_port}"
+        if acces_distant_actif(cfg):
+            charger_jeton()  # crée le jeton s'il manque, hors git
         s.instance = uuid.uuid4().hex
         s.root, s.cfg, s.timeout = root, cfg, 0.2
         s.engine = engine

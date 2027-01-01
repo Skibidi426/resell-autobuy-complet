@@ -776,6 +776,19 @@ def _validation_lbc(server, lancer=False):
 def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
+    if chemin == "/api/mobile/statut":
+        from acces_distant import payload_statut_mobile
+        from assistant_ram import etat_parent
+
+        handler.reply(
+            payload_statut_mobile(
+                racine,
+                handler.server.cfg,
+                worker=getattr(handler.server, "worker", None),
+                parent=etat_parent(),
+            )
+        )
+        return True
     if chemin == "/api/stock/audit-reparations":
         from crm import audit_reparations
         handler.reply(audit_reparations(racine))

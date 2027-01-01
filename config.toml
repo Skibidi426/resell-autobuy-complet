@@ -68,3 +68,10 @@ max_checkouts_par_jour = 2
 # Taux URSSAF / cotisations sur le CA encaissé. 0.0 = 0 %. Configurable de 0 à 1
 # (ou 0 à 100 si la valeur dépasse 1). Réglable aussi dans Compta & export.
 taux_urssaf = 0.0
+
+# Accès distant du CRM (app iPhone). Tout est désactivé par défaut : le CRM
+# n'écoute que 127.0.0.1 et rien ne change en local. Voir IA/securite-acces-distant.md.
+# crm_acces_distant = false
+# crm_ecoute = "127.0.0.1"
+# crm_hotes_autorises = []
+# crm_distant_lecture_seule = true
