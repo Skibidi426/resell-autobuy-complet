@@ -46,6 +46,11 @@ def test_huit_photos_au_plus():
     ('<div data-testid="item-attributes-status"><span>État</span><span>Bon état</span></div><p>Très bon état</p>', "Bon état"),
     ('<div data-testid="item-attributes-status">Bon état</div>', "Bon état"),
     ('<div data-testid="item-attributes-status">vendu en Bon état</div>', ""),
+    # La balise marquée est vide : l'état d'une annonce recommandée, ou un libellé ailleurs, ne la remplace pas.
+    ('<div data-testid="item-attributes-status"></div><h2>Annonces similaires</h2><p>Bon état</p>', ""),
+    ('<div data-testid="item-attributes-status"></div><div><span>État</span></div><div>Bon état</div>', ""),
+    ('<div data-testid="item-attributes-status"><div>État</div><div>Satisfaisant</div></div><p>Bon état</p>', "Satisfaisant"),
+    ('<div data-testid="item-attributes-status">Bon état<h2>Annonces similaires</h2><p>Satisfaisant</p>', ""),
     ("<div><span>État</span></div><div><span> Pas entièrement fonctionnel </span></div>", "Pas entièrement fonctionnel"),
     ("<dt>État</dt><dd>Bon état</dd><dt>État</dt><dd>Satisfaisant</dd>", ""),
     # Seule une annonce recommandée affiche un état : il n'est jamais attribué à la fiche.
