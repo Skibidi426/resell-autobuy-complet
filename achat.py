@@ -366,7 +366,45 @@ def _autorisation_v1(db, root, item, total, regle):
             and depense + total <= min(5000, cents(cfg["budget_jour"])))
 
 
-def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=None, *, simulation=False):
+def motif_refus_crm(root, item, total, depense=None, cfg=None):
+    """Revalide un achat réel demandé depuis le CRM, frais compris."""
+    try:
+        import pilote as P
+        from pathlib import Path
+
+        root = Path(root)
+        if (root / "STOP").exists() or (root / "PAUSE").exists():
+            return "Achat CRM arrêté ou en pause. Aucun paiement."
+        etat = P.charger(root)
+        if not (etat.get("arme") is True and etat.get("confirme") is True):
+            return "Pilote désarmé en cours de parcours. Aucun paiement."
+        if type(total) is not int or total <= 0:
+            return "Montant CRM illisible. Aucun paiement."
+        if depense is None:
+            return "Dépense du jour incertaine. Blocage prudent. Aucun paiement."
+        budget = P.budget_centimes(etat)
+        plafonds = [budget - depense]
+        plafond_pilote = P.centimes(etat["plafond_euros"]) if "plafond_euros" in etat else None
+        if plafond_pilote is not None:
+            plafonds.append(plafond_pilote)
+        if cfg is not None:
+            if not permitted(cfg):
+                return "Achat CRM désactivé. Aucun paiement."
+            plafonds.append(plafond_livre_centimes(cfg))
+        if "plafond_livre_crm" in item:
+            plafond_demande = item["plafond_livre_crm"]
+            if type(plafond_demande) is not int or plafond_demande <= 0:
+                return "Plafond de la demande CRM illisible. Aucun paiement."
+            plafonds.append(plafond_demande)
+        if total > min(plafonds):
+            return "Total livré au-dessus du budget ou du plafond CRM. Aucun paiement."
+        return ""
+    except Exception:
+        LOG.warning("Contrôle CRM illisible : achat refusé.", exc_info=True)
+        return "Contrôle CRM illisible. Blocage prudent. Aucun paiement."
+
+
+def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=None, *, simulation=False, cfg_crm=None):
     """Marque/réserve une annonce.
 
     simulation=True : réservation locale indépendante des ordres réels.
@@ -437,11 +475,19 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=N
             start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
             spent, unknown = db.execute(
                 "SELECT coalesce(sum(total_centimes),0), count(*)-count(total_centimes) "
-                "FROM orders WHERE ts>=? AND (auto=1 OR auto IS NULL)", (start,)
+                "FROM orders WHERE ts>=?", (start,)
             ).fetchone()
             if unknown or spent + total_centimes > P.budget_centimes(state):
                 return False
             if "plafond_euros" in state and total_centimes > cents(state["plafond_euros"]):
+                return False
+        if reserve and item.get("source") == "crm_autobuy":
+            start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+            spent, unknown = db.execute(
+                "SELECT coalesce(sum(total_centimes),0), count(*)-count(total_centimes) "
+                "FROM orders WHERE ts>=?", (start,)
+            ).fetchone()
+            if motif_refus_crm(root, item, total_centimes, None if unknown else spent, cfg_crm):
                 return False
         if reserve:
             db.execute(
@@ -787,9 +833,11 @@ class Achat:
             pass
 
     def depense_journaliere(self):
-        """Somme des totaux réels des ordres AUTO du jour, en centimes.
+        """Somme des totaux réels de tous les ordres du jour, en centimes.
 
-        Renvoie None (blocage prudent) si une ligne auto du jour a un montant
+        Comprend les achats automatiques et ceux lancés par clic (bouton AUTOBUY
+        du CRM). Les simulations sont enregistrées séparément.
+        Renvoie None (blocage prudent) si une ligne du jour a un montant
         inconnu (ligne antérieure à la migration) : on n'extrapole jamais."""
         import time as _t
 
@@ -797,26 +845,17 @@ class Achat:
             self._migrer_orders(db)
             jour = _t.strftime("%Y-%m-%d", _t.localtime())
             debut = _t.mktime(_t.strptime(jour, "%Y-%m-%d"))
-            inconnus = db.execute(
-                "SELECT COUNT(*) FROM orders WHERE ts>=? AND (auto=1 OR auto IS NULL) "
-                "AND total_centimes IS NULL",
+            inconnus, total = db.execute(
+                "SELECT COUNT(*) - COUNT(total_centimes), COALESCE(SUM(total_centimes),0) "
+                "FROM orders WHERE ts>=?",
                 (debut,),
-            ).fetchone()[0]
+            ).fetchone()
             if inconnus:
                 return None
-            auto_existe = db.execute(
-                "SELECT COUNT(*) FROM orders WHERE ts>=? AND auto=1", (debut,)
-            ).fetchone()[0]
-            if not auto_existe:
-                return 0
-            return db.execute(
-                "SELECT COALESCE(SUM(total_centimes),0) FROM orders "
-                "WHERE ts>=? AND auto=1",
-                (debut,),
-            ).fetchone()[0]
+            return total
 
     def budget_autocop_disponible(self):
-        """Limite QUOTIDIENNE restante : budget pilote − dépense auto du jour.
+        """Limite QUOTIDIENNE restante : budget pilote − dépense réelle du jour.
 
         (Le plafond PAR COMMANDE reste config.plafond_euros, appliqué dans
         valid()/checkout(). Ce sont deux bornes distinctes et cumulatives.)
@@ -1167,6 +1206,15 @@ class Achat:
             return False, "Vision prudente : validation manuelle. Aucun paiement auto."
         return True, ""
 
+    def controle_crm(self, x, total=None):
+        try:
+            depense = self.depense_journaliere()
+            montant = x.get("prix") if total is None else total
+            return motif_refus_crm(self.root, x, montant, depense, self.cfg)
+        except Exception:
+            LOG.warning("Contrôle CRM illisible : achat refusé.", exc_info=True)
+            return "Contrôle CRM illisible. Blocage prudent. Aucun paiement."
+
     async def execute(self, x):
         url_annonce = x.get("url") if isinstance(x, dict) else None
         if not url_vinted_achat_valide(url_annonce):
@@ -1182,6 +1230,11 @@ class Achat:
             if not valide or not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto):
                 self._journaliser_checkout(x, "abort", "Annonce expirée, modifiée ou déjà traitée.")
                 return "Annonce expirée, modifiée ou déjà traitée."
+            if x.get("source") == "crm_autobuy":
+                refus_crm = self.controle_crm(x)
+                if refus_crm:
+                    self._journaliser_checkout(x, "abort", refus_crm)
+                    return refus_crm
             from securite_vinted import autoriser_checkout_reel, pause_humaine
 
             garde = autoriser_checkout_reel(self.root, x, self.cfg)
@@ -1333,6 +1386,12 @@ class Achat:
         ident = id_annonce_vinted(x["url"]) or x["url"].rsplit("/", 1)[1].split("-", 1)[0]
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
+        if x.get("source") == "crm_autobuy" and not self.arret_avant_payer and not simulation_active(self.cfg):
+            refus_crm = self.controle_crm(x)
+            if refus_crm:
+                return refus_crm
+            cap_livre = min(cap_livre, plafond_livre_centimes(self.cfg),
+                            x.get("plafond_livre_crm", cap_livre))
         from securite_vinted import detecter_signal_antibot, pause_humaine, signaler_pause_antibot
 
         if hasattr(p, "route"):
@@ -1627,6 +1686,13 @@ class Achat:
             if not self.mode_auto or not regle.get("programmable"):
                 return "Resell V1 : seules les trois règles DDR5 confirmées sont autorisées."
             options["regle_v1"] = regle.get("id")
+        if x.get("source") == "crm_autobuy":
+            refus_crm = self.controle_crm(x, total)
+            if refus_crm:
+                return refus_crm
+            options["cfg_crm"] = self.cfg
+            args = {**args, "max": min(cap_livre, plafond_livre_centimes(self.cfg),
+                                       x.get("plafond_livre_crm", cap_livre))}
         if not await asyncio.to_thread(
             latest, self.root, x, True, total, self.mode_auto, **options
         ) or not self.valid(x, checkout=True):

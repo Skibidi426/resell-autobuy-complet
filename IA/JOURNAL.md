@@ -7,6 +7,7 @@ Format :
 ```
 
 ## Grok Bot
+- 2027-01-01 10:34 (Paris) | Budget du jour : tous les achats reels et reverification des achats CRM | fix/budget-achats-clic | #170 | EN RELECTURE | -
 - 2027-01-01 01:42 (Paris) | Ordres de nuit publiés pour Claude Code (T-A CRM + relecture Codex + messager PC) et feu vert Phase 2 activé | docs/ordres-claude-nuit | — | TERMINÉ | —
 - 2027-01-01 01:29 (Paris) | Grok Bot : tâche watchdog veille LBC attribuée à Codex | docs/tache-codex-watchdog | — | EN COURS | —
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
