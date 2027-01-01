@@ -70,6 +70,7 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
 - 2027-01-01 19:44 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN RELECTURE | Deux délais dépassés avant les nouvelles assertions sous Windows local. Validation confiée à la CI.
 - 2027-01-01 19:24 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN COURS | La bannière CI rend un lien GitHub que le test comptait comme un lien de fiche.
 - 2027-01-01 18:34 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN RELECTURE | Deux tests ciblés verts sous Windows. Compilation du simulateur et tests Swift prévus sur la CI macOS. Aucun service en cours touché.

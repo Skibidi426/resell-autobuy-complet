@@ -2879,7 +2879,10 @@ const eurAxe = v => Math.abs(v) >= 10000 ? compact.format(v) + ' €' : eur0.for
 const VERDICT = { pepite: ['Pépite', 'ok'], interessant: ['Intéressant', 'accent'], a_verifier: ['À vérifier', 'warn'], eviter: ['À éviter', 'bad'] };
 document.querySelectorAll('#cr-horizon button').forEach(b => b.onclick = () => {
   CR.horizon = Number(b.dataset.j);
-  document.querySelectorAll('#cr-horizon button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#cr-horizon button').forEach(x => {
+    x.classList.toggle('on', x === b);
+    x.setAttribute('aria-pressed', String(x === b));
+  });
   loadView(true);
 });
 let crTimer = 0;
@@ -2902,7 +2905,16 @@ async function loadCroissance() {
   const [sim, op, radar, ob] = await settle([api('api/croissance/simulation?' + q), api('api/opportunites/classement?limite=15'), radarFrais ? api('api/marche/tendances') : Promise.resolve(null), api('api/objectifs/progression')], 'croissance');
   renderObjectifs(ob);
   await chargerCapital().catch(e => { S.erreur.croissance = S.erreur.croissance || e; renderCapital(null); });
-  if (sim) renderCroissance(sim);
+  if (sim) {
+    renderCroissance(sim);
+  } else {
+    delete S.redraw.croissance;
+    $('cr-calib').textContent = '';
+    $('cr-status').textContent = 'Projection indisponible. Réessaie dans un instant.';
+    $('cr-status').hidden = false;
+    for (const id of ['cr-kpis', 'cr-chart', 'cr-legend']) $(id).hidden = true;
+    $('cr-jalons').parentElement.hidden = true;
+  }
   if (op) renderOpportunites(op);
   if (radar) { RADAR.at = Date.now(); renderRadar(radar); }
 }
@@ -2914,8 +2926,10 @@ function renderCroissance(sim) {
   $('cr-rotation').placeholder = cal ? nf.format(sim.rotation_jours) : '';
   $('cr-flips').placeholder = String(sim.flips_simultanes_max);
   const manque = sim.ventes_min_projection - sim.nb_ventes_reelles, dispo = sim.projection_disponible;
-  $('cr-calib').textContent = sim.hypothese ? 'hypothèse saisie, pas une prévision' : cal ? 'au rythme de tes ' + cal.nb_ventes + ' ventes réelles' : '';
-  for (const id of ['cr-kpis', 'cr-legend']) $(id).hidden = !dispo;
+  $('cr-calib').textContent = sim.hypothese ? 'Simulation fondée sur tes hypothèses' : cal ? 'Au rythme de tes ' + cal.nb_ventes + ' ventes réelles' : '';
+  $('cr-status').textContent = dispo ? '' : 'Ventes enregistrées : ' + sim.nb_ventes_reelles + ' sur ' + sim.ventes_min_projection + '. Il en manque ' + manque + '. Renseigne la marge et la rotation pour simuler sans historique.';
+  $('cr-status').hidden = dispo;
+  for (const id of ['cr-kpis', 'cr-chart', 'cr-legend']) $(id).hidden = !dispo;
   $('cr-jalons').parentElement.hidden = !dispo;
   const j2 = sim.jours_pour_doubler;
   $('cr-kpis').replaceChildren(
@@ -2924,7 +2938,7 @@ function renderCroissance(sim) {
     tile('Multiplicateur', '×' + nf.format(sim.multiplicateur || 0), 'prudent ×' + nf.format((sc.prudent || {}).multiplicateur || 0) + ' · agressif ×' + nf.format((sc.agressif || {}).multiplicateur || 0)),
     tile('Capital doublé', j2 !== null && j2 !== undefined ? 'J' + j2 : '—', j2 !== null && j2 !== undefined ? 'scénario réaliste' : 'pas sur cet horizon'),
     tile('Profit mensuel', eurE(sim.profit_mensuel_estime_eur), 'estimation lissée sur 30 j'),
-    tile('Flips', num(sim.flips_cumules), 'ticket ' + eurE(sim.ticket_moyen_eur) + ' · ' + sim.flips_simultanes_max + ' en parallèle')
+    tile('Reventes', num(sim.flips_cumules), 'ticket ' + eurE(sim.ticket_moyen_eur) + ' · ' + sim.flips_simultanes_max + ' en parallèle')
   );
   $('cr-legend').replaceChildren(h('span', {}, h('i', { class: 'l1' }), 'Réaliste'), h('span', {}, h('i', { class: 'lband' }), 'Prudent – agressif'), h('span', {}, h('i', { class: 'lref' }), 'Capital de départ'));
   const xs = re.map(p => p.jour), val = (c, i) => c[i] ? c[i].capital_eur : null;
@@ -2940,11 +2954,12 @@ function renderCroissance(sim) {
       { label: 'Prudent', value: eurE(val(pr, i)) },
       { label: 'Agressif', value: eurE(val(ag, i)) },
       { label: 'Profit cumulé', value: signeE(re[i].profit_cumule_eur) },
-      { label: 'Flips', value: num(re[i].flips_cumules) }
+      { label: 'Reventes', value: num(re[i].flips_cumules) }
     ],
-    empty: dispo ? 'Projection indisponible.' : sim.nb_ventes_reelles + ' vente(s) réelle(s) sur ' + sim.ventes_min_projection + '. Encore ' + manque + ' pour une projection fiable. Pour tester une idée, remplis Marge et Rotation.'
+    empty: 'Projection indisponible.'
   });
-  if (S.view === 'croissance') S.redraw.croissance();
+  if (!dispo) delete S.redraw.croissance;
+  if (dispo && S.view === 'croissance') S.redraw.croissance();
   const hz = sim.horizon_jours;
   const jalons = [7, 14, 30, 60, 90, 180, 270].filter(d => d < hz && d >= hz / 8).slice(-3).concat([hz]);
   const ligne = (c, d) => { const p = c.find(x => x.jour === d); return p ? p.capital_eur : null; };
