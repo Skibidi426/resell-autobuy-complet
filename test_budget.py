@@ -2,7 +2,7 @@ r"""Tests budget/migration/orders sur base TEMPORAIRE (aucune base existante tou
 
 V1  Migration additive idempotente : anciennes lignes préservées
 V2 (depense) ligne auto sans total => None (blocage prudent)
-V3  dépense = somme des totaux auto du jour uniquement
+V3  dépense = somme des totaux de tous les achats réels du jour
 V4  budget_autocop_disponible : min(budget − dépense, plafond)
 V5  checkout : refus si total > restant (mock totalstable) — logique bornée testée via executer_autocop
 V6  ordre auto enregistré avec total réel + auto=1
@@ -58,7 +58,7 @@ class Tests(Base):
         self.assertIsNone(eng.depense_journaliere())
         self.assertIsNone(eng.budget_autocop_disponible())
 
-    def test_V3_somme_auto_du_jour(self):
+    def test_V3_somme_achats_reels_du_jour(self):
         eng = self.moteur()
         t = __import__("time").time()
         with A.database(self.root) as db:
@@ -68,7 +68,7 @@ class Tests(Base):
             db.execute("INSERT INTO orders(url,version,ts,total_centimes,auto) VALUES('a',1,?,?,1)", (t, 2000))
             db.execute("INSERT INTO orders(url,version,ts,total_centimes,auto) VALUES('b',1,?,?,1)", (t, 1000))
             db.execute("INSERT INTO orders(url,version,ts,total_centimes,auto) VALUES('c',1,?,?,0)", (t, 5000))
-        self.assertEqual(eng.depense_journaliere(), 3000)
+        self.assertEqual(eng.depense_journaliere(), 8000)
 
     def test_V4_budget_restant(self):
         eng = self.moteur()

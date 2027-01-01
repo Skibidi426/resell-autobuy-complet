@@ -754,6 +754,18 @@ def database(root):
         yield db
 
 
+def fresh(root, after):
+    """Dernière version des annonces vues depuis 90 s au plus (alertes Discord et bouton du CRM)."""
+    with database(root) as db:
+        data = db.execute(
+            """SELECT id,data,ts FROM events a WHERE ts>=? AND
+          NOT EXISTS(SELECT 1 FROM events b WHERE b.url=a.url AND b.id>a.id)
+          ORDER BY id DESC""",
+            (max(after, time.time() - 90),),
+        ).fetchall()
+    return [dict(json.loads(row), id=i, ts=t) for i, row, t in data]
+
+
 def ingest(root, d, cfg, start=None):
     start = start or time.perf_counter()
     cfg_analyse = dict(cfg or {}, _root=str(root))
