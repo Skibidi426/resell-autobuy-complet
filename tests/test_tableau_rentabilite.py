@@ -213,6 +213,7 @@ def test_mois_comptable_a_l_heure_de_paris(tmp_path, monkeypatch):
             time.tzset()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Edge Windows")
 def test_edge_page_stock(tmp_path, monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
     monkeypatch.setattr(reglages, "FICHIER", tmp_path / "reglages.json")
