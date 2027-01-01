@@ -384,6 +384,9 @@ def motif_refus_crm(root, item, total, depense=None, cfg=None):
             return "Dépense du jour incertaine. Blocage prudent. Aucun paiement."
         budget = P.budget_centimes(etat)
         plafonds = [budget - depense]
+        if P.plafond_illisible(etat):
+            LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+            return P.MOTIF_PLAFOND_ILLISIBLE
         plafond_pilote = P.centimes(etat["plafond_euros"]) if "plafond_euros" in etat else None
         if plafond_pilote is not None:
             plafonds.append(plafond_pilote)
@@ -394,6 +397,7 @@ def motif_refus_crm(root, item, total, depense=None, cfg=None):
         if "plafond_livre_crm" in item:
             plafond_demande = item["plafond_livre_crm"]
             if type(plafond_demande) is not int or plafond_demande <= 0:
+                LOG.warning("Plafond de la demande CRM illisible. Aucun paiement.")
                 return "Plafond de la demande CRM illisible. Aucun paiement."
             plafonds.append(plafond_demande)
         if total > min(plafonds):
@@ -479,8 +483,14 @@ def latest(root, item, reserve=False, total_centimes=None, auto=None, regle_v1=N
             ).fetchone()
             if unknown or spent + total_centimes > P.budget_centimes(state):
                 return False
-            if "plafond_euros" in state and total_centimes > cents(state["plafond_euros"]):
-                return False
+            if "plafond_euros" in state:
+                try:
+                    plafond_reservation = cents(state["plafond_euros"])
+                except (TypeError, ValueError, OverflowError):
+                    LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                    return False
+                if total_centimes > plafond_reservation:
+                    return False
         if reserve and item.get("source") == "crm_autobuy":
             start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
             spent, unknown = db.execute(
@@ -871,6 +881,9 @@ class Achat:
         # Budget QUOTIDIEN indépendant (etat['budget_euros']).
         budget_quotidien = P.budget_centimes(etat)
         # Plafond PAR COMMANDE auto : etat['plafond_euros'] sinon config.
+        if P.plafond_illisible(etat):
+            LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+            return 0
         plafond_cmd = P.centimes(etat["plafond_euros"]) if "plafond_euros" in etat else plafond_livre_centimes(self.cfg)
         if plafond_cmd is None:
             plafond_cmd = plafond_livre_centimes(self.cfg)
@@ -957,6 +970,10 @@ class Achat:
             return motif_niche
         dispo = self.budget_autocop_disponible()
         if dispo is None or dispo <= 0:
+            actuel = P.charger(self.root)
+            if actuel.get("arme") and actuel.get("confirme") and P.plafond_illisible(actuel):
+                LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                return P.MOTIF_PLAFOND_ILLISIBLE
             return None
         # Garde préliminaire sur le prix ARTICLE. Le total livré réel est
         # revalidé dans checkout() contre le budget restant.
@@ -1029,7 +1046,11 @@ class Achat:
             if not (state.get("arme") and state.get("confirme")):
                 return 0
             brut = state.get("plafond_euros", self.cfg.get("plafond_livre_euros", self.cfg["plafond_euros"]))
-            cap = cents(brut)
+            try:
+                cap = cents(brut)
+            except (TypeError, ValueError, OverflowError):
+                LOG.warning(pilote.MOTIF_PLAFOND_ILLISIBLE)
+                return 0
             seuil = seuil_autocop_centimes(self.cfg)
             if seuil > 0:
                 cap = min(cap, seuil)
@@ -1227,6 +1248,12 @@ class Achat:
                 resultat = await asyncio.to_thread(_simuler, self.root, x, self.mode_auto)
                 self._journaliser_checkout(x, "simulation", resultat)
                 return resultat
+            if not valide and self.mode_auto and not simulation_active(self.cfg):
+                import pilote as P
+                if P.plafond_illisible(P.charger(self.root)):
+                    LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                    self._journaliser_checkout(x, "abort", P.MOTIF_PLAFOND_ILLISIBLE)
+                    return P.MOTIF_PLAFOND_ILLISIBLE
             if not valide or not await asyncio.to_thread(latest, self.root, x, auto=self.mode_auto):
                 self._journaliser_checkout(x, "abort", "Annonce expirée, modifiée ou déjà traitée.")
                 return "Annonce expirée, modifiée ou déjà traitée."
@@ -1384,6 +1411,10 @@ class Achat:
             return "Vérifie la fenêtre Edge avant tout achat."
         self.annonce_en_cours = x
         ident = id_annonce_vinted(x["url"]) or x["url"].rsplit("/", 1)[1].split("-", 1)[0]
+        import pilote as P
+        if (self.mode_auto or (x.get("source") == "crm_autobuy" and not self.arret_avant_payer and not simulation_active(self.cfg))) and P.plafond_illisible(P.charger(self.root)):
+            LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+            return P.MOTIF_PLAFOND_ILLISIBLE
         cap_article = self.plafond_article_actuel()
         cap_livre = self.plafond_livre_actuel()
         if x.get("source") == "crm_autobuy" and not self.arret_avant_payer and not simulation_active(self.cfg):
@@ -1556,6 +1587,11 @@ class Achat:
         return await self._checkout_recapitulatif(x, p, ident, f, cap_livre, t_detect, t_nav, mode)
 
     async def _checkout_recapitulatif(self, x, p, ident, f, cap_livre, t_detect, t_nav, mode):
+        if self.mode_auto:
+            import pilote as P
+            if P.plafond_illisible(P.charger(self.root)):
+                LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                return P.MOTIF_PLAFOND_ILLISIBLE
         # Empreinte d'identité : posée APRÈS vérification de la fiche, sur la page de
         # checkout (sessionStorage survit à la navigation dans le même onglet).
         # Best-effort : certains documents refusent sessionStorage ; l'identité reste
@@ -1627,6 +1663,9 @@ class Achat:
             if depense is None:
                 return "Dépense du jour incertaine. Blocage prudent. Aucun paiement."
             budget_quotidien = P.budget_centimes(etat)
+            if P.plafond_illisible(etat):
+                LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                return P.MOTIF_PLAFOND_ILLISIBLE
             # Plafond PAR COMMANDE auto : total LIVRÉ, etat['plafond_euros'] sinon config.
             plafond_cmd = (
                 P.centimes(etat["plafond_euros"])
@@ -1659,6 +1698,11 @@ class Achat:
         from securite_vinted import pause_humaine
 
         await pause_humaine("payer")
+        if self.mode_auto:
+            import pilote as P
+            if P.plafond_illisible(P.charger(self.root)):
+                LOG.warning(P.MOTIF_PLAFOND_ILLISIBLE)
+                return P.MOTIF_PLAFOND_ILLISIBLE
         # Contrôle final strict juste avant Payer : DDR5 auto ≤ 50 € livré.
         if self.mode_auto and (x.get("niche") or "ddr5") == "ddr5":
             if total > 5000 or total > self.plafond_livre_actuel():

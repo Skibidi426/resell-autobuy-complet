@@ -781,12 +781,15 @@ def ingest(root, d, cfg, start=None):
             # Le plafond pilote est un plafond PAR COMMANDE livrée ; le prix
             # article doit déjà tenir dedans, le total réel est revérifié au checkout.
             plafond_auto = state["plafond_euros"]
-            candidate = analyse(
-                d,
-                dict(cfg, plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
-            )
-            if not candidate["motif"]:
-                x["auto_eligible"] = candidate
+            if pilote.plafond_illisible(state):
+                logging.getLogger("searcher").warning(pilote.MOTIF_PLAFOND_ILLISIBLE)
+            else:
+                candidate = analyse(
+                    d,
+                    dict(cfg, plafond_euros=plafond_auto, plafond_livre_euros=plafond_auto),
+                )
+                if not candidate["motif"]:
+                    x["auto_eligible"] = candidate
     try:
         from regles_autocop import enrichir_annonce
 
