@@ -3503,10 +3503,37 @@ function majPause(snap) {
   $('pause-banner').hidden = !snap.pause_urgence;
 }
 async function loadRegles() {
-  const snap = await api('api/autocop/regles');
+  const statut = $('regles-status');
+  if (statut && !S.prete.regles) {
+    statut.hidden = false;
+    statut.textContent = 'Chargement des règles…';
+  }
+  let snap;
+  try {
+    snap = await api('api/autocop/regles');
+  } catch (err) {
+    S.erreur.regles = S.erreur.regles || err;
+    $('presets').replaceChildren();
+    $('regles-liste').replaceChildren(empty('Règles indisponibles. Réessaie dans un instant.'));
+    if (statut) {
+      statut.hidden = false;
+      statut.textContent = 'Règles indisponibles. Réessaie dans un instant.';
+    }
+    return;
+  }
   S.regles = snap; majPause(snap);
+  const presets = snap.presets || [];
+  if (statut) {
+    const actives = (snap.regles || []).filter(r => r.actif).length;
+    statut.hidden = false;
+    statut.textContent = snap.pause_urgence
+      ? 'Pause d’urgence active. ' + actives + ' règle(s) en pause.'
+      : actives + ' règle(s) active(s) sur ' + (snap.regles || []).length + '.';
+  }
   const parId = new Map((snap.regles || []).map(r => [r.id, r]));
-  $('presets').replaceChildren(...(snap.presets || []).map(p => {
+  if (!presets.length) {
+    $('presets').replaceChildren(empty('Aucun preset disponible.'));
+  } else $('presets').replaceChildren(...presets.map(p => {
     const r = parId.get(p.id), on = !!(r && r.actif);
     const t = h('button', { type: 'button', class: 'toggle' + (on ? ' on' : ''), role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': (on ? 'Désactiver ' : 'Activer ') + p.nom });
     t.onclick = async () => { try { await api('api/autocop/presets/' + p.id, { actif: !on }); toast(p.nom + (on ? ' désactivé' : ' activé')); } catch (err) { toast(err.message); } loadView(true); };

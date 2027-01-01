@@ -342,6 +342,19 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_regles_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "regles")
+            page.locator("#regles-status", has_text="règle(s)").wait_for()
+            self.assertTrue(page.locator("#presets .preset, #presets .empty").count() >= 1)
+            page.route("**/api/autocop/regles*", lambda route: route.fulfill(status=500, body="{}"))
+            page.click('button.nav[data-view="cockpit"]')
+            self.vue(page, "regles")
+            page.locator("#regles-status", has_text="Règles indisponibles").wait_for()
+            self.assertIn("Règles indisponibles", page.inner_text("#regles-liste"))
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()
