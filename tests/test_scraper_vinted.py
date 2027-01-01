@@ -1,5 +1,6 @@
 """Scraper Vinted : pagination, doublons, reprise, rythme et blocages. Sans réseau ni navigateur."""
 import json
+import re
 import threading
 import time
 from types import SimpleNamespace as NS
@@ -356,6 +357,8 @@ def test_erreur_reseau_attend_sans_alerter(tmp_path, monkeypatch, boucle):
 def test_deux_fois_plus_lent_apres_un_blocage(tmp_path, monkeypatch, boucle):
     Site(monkeypatch, [annonce(1)])
     monkeypatch.setattr(vs, "intervalle_effectif", lambda cfg: 20)
+    monkeypatch.setattr(V, "PAGES_HEURE_MAX", 10**9)  # sans étalement horaire
+    monkeypatch.setattr(V, "QUOTA_HEURE", (10**9,) * 24)
     boucle.lancer(1)
     etat = V.lire_etat(tmp_path)
     etat["ralenti_ts"] = time.time() + 999
@@ -371,3 +374,121 @@ def test_profil_personnel_refuse(tmp_path, monkeypatch):
     monkeypatch.setattr(vs, "_ouvrir_contexte", lambda: pytest.fail("Edge ouvert"))
     with pytest.raises(RuntimeError):
         V.boucle_sync(tmp_path, CFG)
+
+
+# ---------------------------------------------------------------- Défauts relevés en revue
+
+
+def test_visiteur_anonyme_pas_pris_pour_un_compte():
+    js = vs.SESSION_CONNECTEE
+    motif = re.search(r"&&/(\^.*?\$)/i\.test", js)[1]
+    for libelle in ("S'inscrire | Se connecter", "S’inscrire | Se connecter", "S'inscrire", "Se connecter"):
+        assert re.match(motif, libelle, re.I), libelle
+    assert "header--login-button" in js and "items" not in js
+    assert "inbox" in js and "user-menu" in js  # un vrai compte reste reconnu
+
+
+def test_fiche_vide_ou_sans_prix_relue_puis_abandonnee(tmp_path, monkeypatch):
+    Site(monkeypatch, [annonce(1), annonce(2)])
+    ouvertes, vide = [], {"1": None, "2": dict(titre="RAM", prix="", disponible=True)}
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: ouvertes.append(u[-1]) or vide[u[-1]])
+    assert passe(tmp_path)[0]["reportees"] == 2
+    assert not vs.prix_vu(tmp_path, "1")[0] and not vs.prix_vu(tmp_path, "2")[0]
+    for _ in range(V.ESSAIS_FICHE_MAX + 1):
+        passe(tmp_path)
+    assert ouvertes.count("1") == ouvertes.count("2") == V.ESSAIS_FICHE_MAX
+    assert vs.prix_vu(tmp_path, "1")[0] and vs.prix_vu(tmp_path, "2")[0]
+
+
+def test_annonce_retiree_marquee_vue_tout_de_suite(tmp_path, monkeypatch):
+    page = NS(goto=lambda url, **k: NS(status=404), evaluate=lambda js: "ok", content=lambda: "<html></html>")
+    assert vs.lire_fiche_page(page, "https://www.vinted.fr/items/1") == {"disparue": True}
+    Site(monkeypatch, [annonce(1)])
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: {"disparue": True})
+    assert passe(tmp_path)[0]["ecartees"] == 1 and vs.prix_vu(tmp_path, "1")[0]
+
+
+def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch, boucle):
+    import crm
+
+    notes = []
+    monkeypatch.setattr(crm, "noter_sante", lambda root, composant, **k: notes.append((composant, k.get("statut"))))
+    Site(monkeypatch, [annonce(i) for i in range(1, V.ILLISIBLES_MAX + 1)])
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: None)
+    for _ in range(V.ESSAIS_FICHE_MAX + 1):
+        passe(tmp_path, etat := V.lire_etat(tmp_path))
+        V.ecrire_etat(tmp_path, etat)
+    assert not any(vs.prix_vu(tmp_path, str(i))[0] for i in range(1, V.ILLISIBLES_MAX + 1))
+    boucle.lancer(1)
+    assert ("searcher", "erreur") in notes and ("edge_recherche", None) not in notes
+
+
+def test_quota_horaire_favorise_le_soir():
+    assert len(V.QUOTA_HEURE) == 24 and sum(V.QUOTA_HEURE) <= V.PAGES_JOUR_MAX
+    assert max(V.QUOTA_HEURE) <= V.PAGES_HEURE_MAX
+    assert set(V.QUOTA_HEURE[18:23]) == {max(V.QUOTA_HEURE)} and V.QUOTA_HEURE[3] == min(V.QUOTA_HEURE)
+
+
+def test_passes_etalees_sur_l_heure(tmp_path, monkeypatch):
+    etat, neuf_heures = V.lire_etat(tmp_path), 1_800_000_000  # 9 h à Paris, 90 pages
+    monkeypatch.setattr(V.random, "uniform", lambda a, b: 1.0)
+    assert V.delai_passe(etat, 5, 10, neuf_heures) == 200
+    assert V.delai_passe(etat, 5, 300, neuf_heures) == 300
+    etat["pages_heure"] = 90
+    assert V.volume_atteint(etat, neuf_heures)
+    assert V.delai_passe(etat, 5, 10, neuf_heures) == 10
+
+
+def test_profil_verrouille_playwright_arrete(tmp_path, monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    arrets = []
+
+    def lancer(**k):
+        raise RuntimeError("profil verrouillé")
+
+    pw = NS(chromium=NS(launch_persistent_context=lancer), stop=lambda: arrets.append(1))
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: NS(start=lambda: pw))
+    monkeypatch.setattr(vs, "verifier_isolation_profils", lambda: True)
+    monkeypatch.setattr(vs, "profil_navigateur", lambda: tmp_path / "Edge-Recherche")
+    with pytest.raises(RuntimeError):
+        vs._ouvrir_contexte()
+    assert arrets == [1]
+
+
+def test_annonces_reportees_des_pages_suivantes_pas_perdues(tmp_path, monkeypatch):
+    site = Site(monkeypatch, [annonce(i) for i in range(1, 11)], [annonce(11), annonce(12)])
+    passe(tmp_path)
+    assert V.lire_etat(tmp_path)["reportees"]
+    for _ in range(len(V.recherches(CFG))):
+        etat = V.lire_etat(tmp_path)
+        if not etat["reportees"]:
+            break
+        texte = next(iter(etat["reportees"]))
+        monkeypatch.setattr(V, "choisir", lambda textes, etat, ts=None: texte)
+        passe(tmp_path, etat)
+    assert sorted(site.fiches, key=int) == [str(i) for i in range(1, 13)]
+    assert V.lire_etat(tmp_path)["reportees"] == {}
+
+
+SCRIPT = '<script>var m="/cdn-cgi/challenge-platform/h/g"</script><p>Ta session a été bloquée</p>'
+PRODUIT = '<script type="application/ld+json">{"@type":"Product"}</script>'
+LIEN = '<a class="x" href="https://www.vinted.fr/items/1-ram">RAM</a>'
+
+
+def verifier(contenu, attendu, statut=200, etat="ok"):
+    page = NS(evaluate=lambda js: etat, content=lambda: contenu)
+    vs._verifier_page(page, NS(status=statut), attendu=attendu)
+
+
+def test_page_normale_pas_prise_pour_un_blocage():
+    verifier(LIEN + SCRIPT, vs.RE_LIEN_ANNONCE.search)
+    verifier(PRODUIT + SCRIPT, vs._produit_present)
+
+
+@pytest.mark.parametrize("contenu,statut,etat", [
+    (LIEN + SCRIPT, 403, "ok"), (LIEN, 429, "ok"), (SCRIPT, 200, "ok"), (LIEN + SCRIPT, 503, "ok"),
+    (LIEN, 200, "verification"), ("<title>Just a moment...</title>" + LIEN, 200, "ok"),
+])
+def test_un_vrai_blocage_est_toujours_detecte(contenu, statut, etat):
+    with pytest.raises(vs.BlocageVinted):
+        verifier(contenu, vs.RE_LIEN_ANNONCE.search, statut, etat)
