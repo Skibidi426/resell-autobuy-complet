@@ -758,25 +758,28 @@ function afficherRotation(r) {
   const montant = v => v == null ? '—' : euro(v);
   $('rotation').replaceChildren(...lignes.map(x => h('tr', {},
     [x.niche.toUpperCase(), euro(x.stock), x.ventes, afficher(x.delai, ' j'),
-     afficher(x.roi, ' %'), montant(x.prix), montant(x.marge)].map(v => el('td', v)))));
+     afficher(x.roi, ' %'), montant(x.prix), montant(x.marge)].map((v, i) => h('td', i ? { class: 'num', text: v } : {}, i ? null : badge(v, x.niche === 'iphone' ? 'info' : 'accent'))))));
+  if (!lignes.length) emptyRow($('rotation'), 7, r ? 'Ajoute un deal pour suivre la rotation du stock.' : 'Rotation indisponible pour le moment.');
   $('dormants').textContent = r?.dormants.length ? 'En stock depuis 30 jours ou plus · ' +
     r.dormants.map(x => x.titre + ' (' + x.jours + ' j)').join(' · ') : '';
   const fonds = $('fonds');
   const t = r?.tresorerie;
   fonds.placeholder = t ? euro(t.capital_initial_cts) : 'Indisponible';
   fonds.oninput = () => {
-    const zone = $('liquidites');
-    if (!t) { zone.textContent = 'Rotation indisponible'; return; }
+    const zone = $('liquidites'), kpis = $('fonds-kpis');
+    if (!t) { zone.textContent = 'trésorerie indisponible'; kpis.replaceChildren(); return; }
     const simulation = fonds.value.trim() !== '';
     const capital = simulation ? eurosEnCts(fonds.value) : t.capital_initial_cts;
-    if (!Number.isSafeInteger(capital)) { zone.textContent = 'Capital invalide'; return; }
+    if (!Number.isSafeInteger(capital)) { zone.textContent = 'capital invalide'; kpis.replaceChildren(); return; }
     const disponible = t.cash_disponible_cts + capital - t.capital_initial_cts;
     const budget = simulation ? Math.max(0, disponible - t.reserve_securite_cts) : t.budget_prochain_achat_cts;
-    const origine = simulation ? 'Simulation' : t.source_reglages === 'defaut' ? 'Capital par défaut' : 'Trésorerie';
-    zone.textContent = origine + ' · Immobilisé ' + euro(t.immobilise_total_cts) +
-      ' · En attente de paiement ' + euro(t.cash_en_transit_cts) +
-      ' · Disponible ' + euro(disponible) + ' · Après réserve ' + euro(budget) +
-      (t.nb_vendus_sans_prix ? ' · Ventes sans prix à compléter : ' + t.nb_vendus_sans_prix : '');
+    zone.textContent = (simulation ? 'simulation' : t.source_reglages === 'defaut' ? 'capital par défaut' : 'capital enregistré') +
+      (t.nb_vendus_sans_prix ? ' · ' + num(t.nb_vendus_sans_prix) + ' vente(s) sans prix à compléter' : '');
+    kpis.replaceChildren(
+      tile('Disponible', euro(disponible), 'capital ' + euro(capital) + ' compris', { cls: disponible < 0 ? 'neg' : '' }),
+      tile('Prochain achat', euro(budget), 'après réserve de ' + euro(t.reserve_securite_cts)),
+      tile('Immobilisé', euro(t.immobilise_total_cts), t.nb_vendus_sans_prix ? 'stock et ventes sans prix' : 'stock non vendu'),
+      tile('En attente', euro(t.cash_en_transit_cts), 'ventes pas encore encaissées'));
   };
   fonds.oninput();
 }
@@ -847,7 +850,7 @@ async function loadStock() {
   for (const st of STATUTS) {
     const items = rows.filter(r => r.statut === st);
     const somme = items.reduce((a, r) => a + (r.cout_total_cts || 0), 0);
-    const col = h('div', { class: 'kcol', dataset: { statut: st } },
+    const col = h('div', { class: 'kcol' + (items.length ? '' : ' vide'), dataset: { statut: st } },
       h('div', { class: 'kcol-head' }, h('h3', {}, badge(STATUT_LABEL[st], STATUT_TONE[st]), h('small', { text: String(items.length) })), h('small', { text: euro(somme) })));
     col.addEventListener('dragover', e => { e.preventDefault(); col.classList.add('drop'); });
     col.addEventListener('dragleave', () => col.classList.remove('drop'));
@@ -864,7 +867,7 @@ async function loadStock() {
       const m = x.statut === 'vendu' ? x.marge_realisee_cts : x.marge_latente_cts;
       const card = h('button', { type: 'button', class: 'kcard', draggable: 'true', on: { click: () => ouvrirDeal(x) } },
         h('strong', { text: x.titre }),
-        h('span', { class: 'kmeta' }, h('span', { text: (x.niche || '').toUpperCase() + ' · ' + euro(x.cout_total_cts) }), h('b', { class: tone(m), text: signe(m) })),
+        h('span', { class: 'kmeta' }, h('span', { text: (x.niche || '').toUpperCase() + ' · ' + euro(x.cout_total_cts) }), sansPrixVente(x) ? h('b', { class: 'warn', text: 'prix à saisir' }) : h('b', { class: tone(m), text: x.statut === 'annule' ? '—' : signe(m) })),
         veille.badges(x));
       card.addEventListener('dragstart', e => { dragId = x.id; card.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(x.id)); });
       card.addEventListener('dragend', () => card.classList.remove('dragging'));
@@ -873,7 +876,7 @@ async function loadStock() {
     kb.append(col);
   }
   // Marge par deal (divergent)
-  const marges = rows.filter(r => r.statut !== 'annule').map(r => {
+  const marges = rows.filter(r => r.statut !== 'annule' && !sansPrixVente(r)).map(r => {
     const v = r.statut === 'vendu' ? r.marge_realisee_cts : r.marge_latente_cts;
     return { label: r.titre, value: v, display: signe(v), tip: [{ label: 'Statut', value: STATUT_LABEL[r.statut] || r.statut }, { label: 'Coût total', value: euro(r.cout_total_cts) }, { label: r.statut === 'vendu' ? 'Revente réelle' : 'Revente estimée', value: euro(r.statut === 'vendu' ? r.prix_revente_reel_cts : r.prix_revente_estime_cts) }, { label: 'Marge', value: signe(v) }] };
   }).sort((a, b) => b.value - a.value).slice(0, 14);
@@ -896,7 +899,7 @@ async function loadStock() {
       h('td', { class: 'num', text: euro(x.prix_achat_cts) }),
       h('td', { class: 'num', text: euro(x.cout_total_cts) }),
       h('td', {}, badge(STATUT_LABEL[x.statut] || x.statut, STATUT_TONE[x.statut]), veille.badges(x)),
-      h('td', { class: 'num' }, h('span', { class: tone(m), text: signe(m) }), vendu ? '' : h('small', { class: 'muted', text: ' latente' })),
+      h('td', { class: 'num' }, x.statut === 'annule' ? '—' : sansPrixVente(x) ? h('span', { class: 'warn', text: 'prix à saisir' }) : h('span', { class: tone(m), text: signe(m) }), vendu || x.statut === 'annule' ? '' : h('small', { class: 'muted', text: ' latente' })),
       h('td', { class: 'row-actions' },
         h('button', { type: 'button', class: 'btn ghost sm', title: 'Étiquette avec code-barres', on: { click: () => ouvrirEtiquette(x) } }, icon('receipt'), 'Étiquette'),
         h('button', { type: 'button', class: 'btn ghost sm', title: 'Éditer', on: { click: () => ouvrirDeal(x) } }, icon('edit'), 'Éditer'),
@@ -904,6 +907,8 @@ async function loadStock() {
     );
   }));
 }
+
+const sansPrixVente = x => x.statut === 'vendu' && (x.prix_revente_reel_cts === null || x.prix_revente_reel_cts === undefined);
 
 /* Repricing & colis (/api/stock/repricing) : propositions seulement, rien n'est appliqué. */
 function renderVeilleStock(rp) {
@@ -3134,7 +3139,7 @@ function renderRentabilite(p) {
   const g = p.global || {}, ventes = p.ventes || [], best = (p.classement_niches || [])[0];
   const saisis = ventes.filter(v => v.source_temps === 'saisie_reelle').length;
   $('rh-kpis').replaceChildren(
-    tile('Gain par heure', g.nb_ventes ? eur(g.taux_horaire_net) : '—', 'profit ÷ temps passé', { cls: tone(g.taux_horaire_net) }),
+    tile('Gain par heure', g.nb_ventes ? eur(g.taux_horaire_net) : '—', p.nb_ventes_sans_prix ? num(p.nb_ventes_sans_prix) + ' vente(s) sans prix exclue(s)' : 'profit ÷ temps passé', { cls: tone(g.taux_horaire_net) }),
     tile('Après URSSAF', g.nb_ventes ? eur(g.taux_horaire_net_net) : '—', 'cotisations ' + pct((p.taux_urssaf || 0) * 100) + ' du CA', { cls: tone(g.taux_horaire_net_net) }),
     tile('Temps passé', g.nb_ventes ? duree(g.minutes * 60) : '—', num(saisis) + ' durée(s) saisie(s) sur ' + num(ventes.length)),
     tile('Le plus rentable', best ? NICHES_CAPITAL[best.niche] || best.niche : '—', best ? eur(best.taux_horaire_net_net) + ' par heure' : 'aucune vente')

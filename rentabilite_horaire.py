@@ -221,15 +221,18 @@ def _est_vendue(item):
     return item.get("prix_revente_reel") not in (None, "") or item.get("prix_vente") not in (None, "")
 
 
+_CLES_CA = (
+    ("prix_revente_reel_cts", "prix_vente_cts", "ca_cts"),
+    ("prix_revente_reel", "prix_vente", "ca_eur", "prix_revente"),
+)
+
+
+def _prix_connu(item):
+    return any(item.get(cle) not in (None, "") for cles in _CLES_CA for cle in cles)
+
+
 def ca_cts(item):
-    return max(
-        0,
-        _cts_depuis(
-            item,
-            ("prix_revente_reel_cts", "prix_vente_cts", "ca_cts"),
-            ("prix_revente_reel", "prix_vente", "ca_eur", "prix_revente"),
-        ),
-    )
+    return max(0, _cts_depuis(item, *_CLES_CA))
 
 
 def cout_total_cts(item):
@@ -520,8 +523,12 @@ def calculer_rentabilite(
     types = {nom: _vide_agregat(nom, "type_reparation") for nom in TYPES_REPARATION}
     glob = _vide_agregat("global", "portee")
     details = []
+    sans_prix = 0
     for item in items:
         if not _est_vendue(item):
+            continue
+        if not _prix_connu(item):  # à compléter : ni profit ni temps, comme dans Rentabilité
+            sans_prix += 1
             continue
         minutes, type_rep, source = minutes_lot(item, temps)
         niche = normaliser_niche(item.get("niche") or item.get("categorie"), item.get("titre"))
@@ -586,6 +593,7 @@ def calculer_rentabilite(
         classement_niches=classement,
         niche_plus_rentable=meilleure,
         ventes=details,
+        nb_ventes_sans_prix=sans_prix,
         lecture_seule=True,
     )
 

@@ -299,17 +299,19 @@
     <label class="check"><input type="checkbox" id="s-reparer"> À réparer uniquement (téléphones)</label>
     <label class="field inline"><span>Recherche</span><input id="s-q" type="search" maxlength="80" placeholder="Titre, vendeur ou IMEI…" autocomplete="off"></label>
     <button type="button" class="btn ghost sm" data-go="reparation">Onglet Réparation</button>
-    <span class="muted hint">Glisse une carte d'une colonne à l'autre pour changer son statut.</span>
+    <span class="muted hint">Glisse une carte vers une autre colonne, ou ouvre-la, pour changer son statut.</span>
   </div>
   <div class="kpis" id="pnl"></div>
-  <div class="card">
-    <div class="card-head"><h2>Rotation et argus · tout le stock</h2>
+  <div class="card flush">
+    <div class="card-head pad"><div class="card-title"><h2>Rotation et argus</h2><span class="muted" id="liquidites">tout le stock</span></div>
       <label class="field inline"><span>Simuler un capital initial (€)</span><input id="fonds" inputmode="decimal" placeholder="À renseigner"></label>
     </div>
-    <p id="liquidites"></p>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Niche</th><th>Immobilisé</th><th>Ventes</th><th>Délai moyen</th><th>ROI/jour</th><th>Prix médian</th><th>Marge médiane</th></tr></thead><tbody id="rotation"></tbody></table></div>
-    <p class="muted">Depuis l’entrée au CRM. ROI moyen par vente datée, sur un jour minimum. Marges après achat, frais Vinted et réparation, hors fiscalité. Le disponible reprend la trésorerie après cotisations configurées et exclut les paiements en attente. Laisse le champ vide pour utiliser le capital enregistré. La simulation ne modifie aucun réglage.</p>
-    <p class="warn" id="dormants"></p>
+    <div class="kpis flat" id="fonds-kpis"></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Niche</th><th class="num">Immobilisé</th><th class="num">Ventes</th><th class="num">Délai moyen</th><th class="num">ROI/jour</th><th class="num">Prix médian</th><th class="num">Marge médiane</th></tr></thead><tbody id="rotation"></tbody></table></div>
+    <div class="rotation-pied">
+      <p class="warn" id="dormants"></p>
+      <details><summary>Comment c'est calculé</summary><p class="muted">Délais comptés depuis l’entrée au CRM. ROI moyen par vente datée, sur un jour minimum. Marges après achat, frais Vinted et réparation, hors fiscalité. Le disponible reprend la trésorerie après cotisations et exclut les paiements en attente. Un champ vide utilise le capital enregistré ; la simulation ne modifie aucun réglage.</p></details>
+    </div>
   </div>
   <div class="veille-stock" id="stock-veille" hidden>
     <div class="card" id="colis-card" hidden><div class="card-head"><div class="card-title"><svg class="ico warn-ico"><use href="#i-alert"/></svg><h2>Colis en retard</h2><span class="muted" id="colis-sub"></span></div><span class="badge warn" id="colis-count"></span></div><div id="colis"></div></div>
