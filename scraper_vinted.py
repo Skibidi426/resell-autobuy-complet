@@ -120,12 +120,27 @@ def url_recherche(cfg, texte, page=1):
     return f"{vs.VINTED}/catalog?" + urlencode(params)
 
 
-def hors_cible(titre):
+def hors_cible(titre, cfg=None):
     """Accessoire, iPhone hors 11 à 15 ou modèle ignoré, reconnu au titre : inutile d'ouvrir la fiche."""
-    titre = str(titre or "")
+    # « Apple 13 » se lit comme « iPhone 13 », pour les modèles écartés ci-dessous.
+    titre = re.sub(r"\bapple\s*(?=1[1-6]\b)", "iPhone ", str(titre or ""), flags=re.I)
     if modele_iphone(titre) in MODELES_IGNORES:
         return True
-    return vs.catalogue_junk(titre) or bool(RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre))
+    if RE_AUTRE_IPHONE.search(titre) and not RE_MODELE.search(titre):
+        return True
+    # La liste des rebuts RAM (« hs », « ddr4 »…) ne juge pas un téléphone.
+    if re.search(r"\bi\s*phone\b|\bt[ée]l[ée]phone\b|\bsmartphone\b", titre, re.I):
+        from analyse_claude import pas_un_telephone
+
+        return pas_un_telephone(titre)
+    if re.search(r"\b(?:lr|r)dimm\b", titre, re.I):  # mémoire de serveur
+        return True
+    titre = re.sub(r"\bnon[ -]?ecc\b", " ", titre, flags=re.I)
+    if re.search(r"ddr[ -]?5", titre, re.I):
+        titre = re.sub(r"ddr[ -]?[34]", " ", titre, flags=re.I)  # « upgrade de DDR4 »
+    elif cfg is not None and "ddr4" in niches_actives(cfg):
+        titre = re.sub(r"ddr[ -]?4", " ", titre, flags=re.I)
+    return vs.catalogue_junk(titre)
 
 
 # ---------------------------------------------------------------- État sur disque
@@ -268,7 +283,7 @@ def _deposer(root, annonce, fiche, prix):
     return True
 
 
-def traiter(root, page, annonces, etat, arret=None):
+def traiter(root, page, annonces, etat, arret=None, cfg=None):
     """Ouvre les fiches nouvelles ou en baisse. Renvoie None si la passe est interrompue."""
     bilan = dict(catalogue=len(annonces), connus=0, depots=0, ecartees=0, reportees=0)
     ouvertes = 0
@@ -279,7 +294,7 @@ def traiter(root, page, annonces, etat, arret=None):
             bilan["connus"] += 1
             continue
         prix = _centimes(x.get("prix"))
-        if hors_cible(x.get("titre")):
+        if hors_cible(x.get("titre"), cfg):
             vs.marquer_vu(root, x["id"], prix)
             bilan["ecartees"] += 1
             continue
@@ -311,7 +326,7 @@ def une_passe(root, cfg, page, etat, arret=None):
     deja_visitee = texte in etat["vues"]
     etat["vues"][texte] = time.time()  # même en échec : une recherche en panne ne bloque pas les autres
     annonces = lire_recherche(root, cfg, page, texte, etat, arret, deja_visitee)
-    bilan = traiter(root, page, annonces, etat, arret)
+    bilan = traiter(root, page, annonces, etat, arret, cfg)
     etat["erreurs"] = 0
     etat["vides"] = 0 if annonces else etat["vides"] + 1
     if etat["ralenti_ts"] < time.time():

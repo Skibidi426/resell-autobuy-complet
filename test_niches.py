@@ -1,6 +1,8 @@
 """Niches DDR5 / iPhone 11–15 : parseur, rejets durs, marge de réparation."""
 import unittest
 
+import pytest
+
 from niches import (
     analyse_iphone,
     cout_pieces,
@@ -110,6 +112,34 @@ class Niches(unittest.TestCase):
         x = analyse(IPHONE, cfg(niches_actives=["ddr5", "iphone"]))
         self.assertEqual(x.get("niche"), "iphone")
         self.assertEqual(x["motif"], "")
+
+
+def _motif_iphone(phrase):
+    annonce = dict(IPHONE, description="Écran fissuré, Face ID fonctionne, batterie 90 %, " + phrase + ".")
+    return analyse(annonce, cfg(niches_actives=["ddr5", "iphone"]))["motif"]
+
+
+@pytest.mark.parametrize("phrase", [
+    "iCloud retiré", "compte iCloud retiré", "iCloud déconnecté", "iCloud supprimé", "pas de compte iCloud",
+    "sans iCloud", "non bloqué iCloud", "iCloud libre", "iCloud désactivé", "déconnecté d'iCloud",
+    "libre de tout compte iCloud", "iCloud ok", "aucun blocage iCloud", "iCloud non bloqué",
+    "pas oxydé", "jamais tombé dans l'eau", "non simlocké", "pas bloqué opérateur",
+])
+def test_vendeur_honnete_accepte(phrase):
+    assert _motif_iphone(phrase) == ""
+
+
+@pytest.mark.parametrize("phrase", [
+    "iCloud bloqué", "bloqué iCloud", "verrouillé iCloud", "compte iCloud oublié", "iCloud non retiré",
+    "iCloud pas retiré", "impossible de retirer iCloud", "iCloud à retirer", "iCloud de l'ancien propriétaire",
+    "iCloud", "iCloud retiré mais compte iCloud oublié", "iCloud libre. Bloqué iCloud",
+    "iCloud retiré. Voir iCloud", "iCloud sera retiré après l'achat", "pas encore déconnecté d'iCloud",
+    "je vais retirer iCloud", "iCloud retiré ?", "iCloud peut être retiré", "iCloud retiré sauf localiser",
+    "oxydé", "tombé dans l'eau", "ne marche pas oxydé",
+    "simlocké", "bloqué opérateur",
+])
+def test_blocage_toujours_refuse(phrase):
+    assert _motif_iphone(phrase) != ""
 
 
 if __name__ == "__main__":

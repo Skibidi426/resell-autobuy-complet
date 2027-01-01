@@ -115,6 +115,32 @@ def test_tri_au_titre(titre, ecarte):
     assert V.hors_cible(titre) is ecarte
 
 
+@pytest.mark.parametrize("titre", [
+    "Barrette RAM DDR5 16Go non ECC", "DDR5 16go non-ecc SODIMM", "RAM DDR5 16go upgrade de DDR4",
+    "Apple 13 128go écran HS", "i phone 13 hs", "Telephone Apple écran HS",
+])
+def test_tri_au_titre_garde_les_bonnes_annonces(titre):
+    assert V.hors_cible(titre) is False
+    assert V.hors_cible(titre, CFG) is False
+
+
+def test_tri_au_titre_ddr4_selon_la_niche_active():
+    titre = "16Go DDR4 SODIMM"
+    assert V.hors_cible(titre, dict(CFG, niches_actives=["ddr4"])) is False
+    assert V.hors_cible(titre, CFG) is True
+
+
+@pytest.mark.parametrize("titre", [
+    "Coque iPhone 13", "Coque téléphone Apple", "Vitre de protection iPhone 13", "Chargeur iPhone",
+    "iPhone X", "iPhone 16", "iPhone SE écran HS", "iPhone 12 mini", "Apple 12 mini",
+    "Barrette DDR5 16Go ECC", "DDR5 16Go RDIMM", "DDR4 16Go ECC", "DDR3 8Go", "DDR5 16Go HS",
+    "DDR4 16Go RDIMM serveur",
+])
+def test_tri_au_titre_ecarte_toujours(titre):
+    assert V.hors_cible(titre, CFG) is True
+    assert V.hors_cible(titre, dict(CFG, niches_actives=["ddr4", "ddr5", "iphone"])) is True
+
+
 def test_recherches_larges_plus_souvent_puis_la_plus_ancienne():
     textes = V.recherches(CFG)
     etat = dict(vues={t: 1000 + i for i, t in enumerate(textes)})

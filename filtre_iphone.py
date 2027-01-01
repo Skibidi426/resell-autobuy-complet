@@ -360,7 +360,10 @@ def red_flags(texte):
                     bloque = True
                     break
             if bloque:
-                flags.append("icloud")
+                from analyse_claude import icloud_sain
+
+                if not icloud_sain(texte):  # « compte iCloud retiré » : vendeur honnête
+                    flags.append("icloud")
             continue
         if _matches_non_nies(t, motif):
             flags.append(nom)
