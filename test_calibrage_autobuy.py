@@ -274,3 +274,16 @@ def test_autocop_refuse_si_calibrage_strict_devenu_illisible(tmp_path):
     res = asyncio.run(eng.executer_autocop(x, etat=etat, panneaux=Panneaux()))
     assert res is None
     assert tentatives == []
+
+
+@pytest.mark.parametrize("prix", [float("nan"), "nan", float("inf"), float("-inf")])
+def test_prix_annonce_non_fini_refuse(prix):
+    ddr5 = _ddr5(20, doute_description=True, blocage_autocop=True)
+    ddr5["prix"] = prix
+    assert C.evaluer_ddr5(ddr5, cfg())["ok"] is False
+    C.lever_doute_fiche_technique(ddr5)
+    assert ddr5["blocage_autocop"] is True
+    desc = "Ich verkaufe ein gut erhaltenes iPhone 13 mit 128 GB Speicher. Der Batterie Ladezustand ist bei 75 %."
+    iphone = _iphone(120, "iPhone 13 128Gb", desc)
+    iphone["prix"] = prix
+    assert C.evaluer_iphone(iphone, cfg())["ok"] is False

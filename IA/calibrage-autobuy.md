@@ -94,6 +94,9 @@ réparables.
 
 - `calibrage_autobuy.json` : table de référence (modifiable sans toucher au code).
 - `calibrage_autobuy.py` : calcul du prix max et évaluation d'une annonce.
+- Fichier de calibrage absent : valeurs par défaut calibrées. Fichier présent mais
+  illisible ou invalide (prix ou seuil non fini, négatif, non numérique) : achat
+  automatique refusé. Un prix d'annonce non fini est également refusé.
 - `achat.py` (`executer_autocop`) : refuse l'achat automatique si le prix dépasse
   le prix max calibré, ou si le calibrage est indisponible (fail-closed).
 - `searcher.py` : une fiche technique DDR5 claire (capacité + fréquence écrites),

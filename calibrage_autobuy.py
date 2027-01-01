@@ -152,11 +152,11 @@ def charger(root=None):
     if root is None:
         return _valider_calibrage(data)
     chemin = Path(root) / FICHIER
-    if not chemin.exists():
+    if not chemin.exists() and not chemin.is_symlink():
         return _valider_calibrage(data)
     try:
         texte = chemin.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise CalibrageInvalide("calibrage illisible") from exc
     try:
         lu = json.loads(texte)
@@ -319,6 +319,9 @@ def evaluer_iphone(item, cfg=None):
     if prix_max is None:
         res["raison"] = "modele ou defaut non calibre"
         return res
+    if not math.isfinite(prix):
+        res["raison"] = "prix annonce non fini"
+        return res
     if prix < float(cfg.get("prix_plancher_iphone_euros", 15.0)):
         res["raison"] = "prix trop bas pour un telephone"
         return res
@@ -362,6 +365,9 @@ def evaluer_ddr5(item, cfg=None):
         res["raison"] = "capacite DDR5 hors calibrage"
         return res
     ligne = cfg["ddr5"][str(go)]
+    if not math.isfinite(prix):
+        res["raison"] = "prix annonce non fini"
+        return res
     if prix < float(ligne.get("prix_plancher_euros", 10.0)):
         res["raison"] = "prix trop bas : annonce suspecte"
         return res
