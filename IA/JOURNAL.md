@@ -14,7 +14,7 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Grok Bot 2
-- 2027-01-01 22:02 (Paris) | Remettre les anciennes lignes du chef sous ## Grok Bot | cursor/journal-grok-bot-2-4995 | à ouvrir | EN RELECTURE | -
+- 2027-01-01 22:02 (Paris) | Remettre les anciennes lignes du chef sous ## Grok Bot | cursor/journal-grok-bot-2-4995 | #210 | EN RELECTURE | -
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
