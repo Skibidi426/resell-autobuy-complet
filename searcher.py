@@ -1025,14 +1025,16 @@ def noter_battement(root, live, pause_signalee):
     try:
         import crm
 
-        crm.noter_sante(
+        ecrit = crm.noter_sante(
             root,
             "searcher",
             statut="pause" if en_pause else "ok",
             detail=str(live.get("source_annonces", "dossier")),
         )
     except Exception:
-        pass
+        return False
+    if not ecrit:
+        return False
     return en_pause
 
 
@@ -1041,6 +1043,7 @@ def run(root, cfg):
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     live = cfg
     dernier_battement = 0.0
+    dernier_watchdog = 0.0
     pause_signalee = False
     while not (root / "STOP").exists():
         try:
@@ -1064,13 +1067,15 @@ def run(root, cfg):
             if entree_pause or reprise or (not en_pause and maintenant - dernier_battement >= 5.0):
                 pause_signalee = noter_battement(root, live, pause_signalee and en_pause)
                 dernier_battement = maintenant
+            # Le watchdog reste relancé toutes les 5 s, y compris pendant une pause.
+            if maintenant - dernier_watchdog >= 5.0:
                 try:
                     from watchdog_resell import demarrer
 
                     demarrer(root, live)
                 except Exception:
                     pass
-                dernier_battement = maintenant
+                dernier_watchdog = maintenant
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
         time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)
