@@ -350,6 +350,25 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
         modifie = True
         return entree
 
+    def memoriser_ids_fichier(nom, ids_traites):
+        nonlocal modifie
+        precedent = fichiers_etat.get(nom)
+        precedent = precedent if isinstance(precedent, dict) else {}
+        ids = []
+        anciens = precedent.get("ids_traites") if isinstance(precedent.get("ids_traites"), list) else []
+        for ident in list(anciens) + list(ids_traites or []):
+            valeur = str(ident).strip()
+            if valeur and valeur not in ids:
+                ids.append(valeur)
+        if not ids:
+            return
+        fichiers_etat[nom] = {
+            "tentatives": int(precedent.get("tentatives") or 0),
+            "prochain_essai_ts": 0.0,
+            "ids_traites": ids,
+        }
+        modifie = True
+
     def archiver(fichier, cible, raison=None):
         try:
             _archiver_fichier(fichier, cible, raison)
@@ -449,6 +468,9 @@ def importer_dossier_chatgpt(root, cfg, dossier=None, *, reessayer_io=False,
             raison = journaliser(
                 f"Import temporairement impossible ({type(exc).__name__}: {str(exc)[:120]})", True
             )
+            ids = getattr(exc, "ids_traites", [])
+            if ids:
+                memoriser_ids_fichier(fichier.name, ids)
             _enregistrer_echec_etat(root, etat, maintenant, raison, True)
             if reessayer_io:
                 raise

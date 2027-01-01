@@ -300,6 +300,52 @@ def test_lot_partiellement_importe_rejoue_seulement_les_manquantes(tmp_path, mon
     assert "lot.json" not in passerelle.lire_etat_import(tmp_path)["fichiers"]
 
 
+def test_watchdog_lot_partiel_sqlite_conserve_ids_avant_relance(tmp_path, monkeypatch):
+    inbox = _inbox(tmp_path)
+    fichier = inbox / "lot.json"
+    url2 = URL[:-1] + "7"
+    lot = {"annonces": [
+        {"url": URL, "id": "2900000456", "title": "iPhone 13 128 Go écran cassé",
+         "price_cents": 8000, "description": "Écran fissuré, batterie 88 %.", "city": "Lyon"},
+        {"url": url2, "id": "2900000457", "title": "iPhone 14 128 Go écran cassé",
+         "price_cents": 12000, "description": "Écran fissuré, batterie 91 %.", "city": "Lille"},
+    ]}
+    fichier.write_text(json.dumps(lot), encoding="utf-8")
+    vrai_traiter = import_lbc.traiter_annonce
+
+    def traiter(root, cfg, ev):
+        if ev["url"] == url2:
+            raise sqlite3.OperationalError("database is locked")
+        return vrai_traiter(root, cfg, ev)
+
+    monkeypatch.setattr(import_lbc, "traiter_annonce", traiter)
+    t0 = 5900.0
+    with pytest.raises(sqlite3.OperationalError) as excinfo:
+        passerelle.importer_dossier_chatgpt(
+            tmp_path, CFG_BASE, reessayer_io=True, maintenant=t0
+        )
+    assert getattr(excinfo.value, "ids_traites", []) == ["2900000456"]
+    assert fichier.is_file() and _evenements(tmp_path) == 1
+    etat = passerelle.lire_etat_import(tmp_path)
+    entree = etat["fichiers"]["lot.json"]
+    assert entree["ids_traites"] == ["2900000456"]
+    assert entree["prochain_essai_ts"] == 0.0
+    assert etat["echecs_consecutifs"] == 1
+
+    # Le watchdog relance immédiatement : seule la seconde annonce est importée.
+    monkeypatch.setattr(import_lbc, "traiter_annonce", vrai_traiter)
+    res = passerelle.importer_dossier_chatgpt(
+        tmp_path, CFG_BASE, reessayer_io=True, maintenant=t0 + 1.0
+    )
+    assert len(res[0][1]["details"]) == 1
+    assert res[0][1]["details"][0]["id"] == "2900000457"
+    assert res[0][1]["details"][0]["resultat"] == "nouvelle"
+    assert (inbox / "traites" / "lot.json").is_file()
+    assert _evenements(tmp_path) == 2
+    assert _urls_evenements(tmp_path) == [URL, url2]
+    assert "lot.json" not in passerelle.lire_etat_import(tmp_path)["fichiers"]
+
+
 def test_archivage_traites_en_echec_conserve_les_ids_deja_importes(tmp_path, monkeypatch):
     inbox = _inbox(tmp_path)
     fichier = inbox / "export.json"

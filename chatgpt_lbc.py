@@ -283,6 +283,13 @@ def importer_depuis_texte(root, cfg, texte: str, *, reessayer_io=False,
             resultat = import_lbc.traiter_annonce(root, cfg, ev)
         except (ValueError, sqlite3.Error, OSError) as exc:
             if reessayer_io and isinstance(exc, (sqlite3.Error, OSError)):
+                try:
+                    exc.ids_traites = [
+                        str(detail.get("id")) for detail in bilan["details"]
+                        if detail.get("id") is not None
+                    ]
+                except (AttributeError, TypeError):
+                    pass
                 raise
             erreur = {"id": ev["id"], "raison": str(exc)}
             if isinstance(exc, (sqlite3.Error, OSError)) and not isinstance(exc, sqlite3.IntegrityError):
