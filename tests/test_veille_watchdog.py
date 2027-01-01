@@ -285,7 +285,7 @@ def test_mode_explicite_dans_le_watchdog_detache(tmp_path, monkeypatch, simulati
     appels = []
     monkeypatch.setattr(wd.os, "environ", {"RESELL_REEL_V1": "1", "RESELL_SIMULATION_V1": "1"})
     monkeypatch.setattr(wd, "configurer_journal", lambda path: None)
-    monkeypatch.setattr(wd.subprocess, "Popen", lambda args, **kw: appels.append(args))
+    monkeypatch.setattr(wd.subprocess, "Popen", lambda args, **kw: appels.append((args, kw)))
 
     def config():
         env_simulation = wd.os.environ.get("RESELL_SIMULATION_V1") == "1"
@@ -299,8 +299,17 @@ def test_mode_explicite_dans_le_watchdog_detache(tmp_path, monkeypatch, simulati
     monkeypatch.setattr(wd, "superviser", lambda root, cfg, local: appels.append((root, cfg, local)))
 
     wd.lancer(tmp_path, simulation=simulation, local=simulation)
-    args = appels.pop()
+    args, options = appels.pop()
     assert ("--simulation" if simulation else "--reel") in args
+    assert ("--local" in args) is simulation
+    assert options["stdin"] == subprocess.DEVNULL
+    if wd.os.name == "nt":
+        assert options["creationflags"] == (
+            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
+        assert options["start_new_session"] is False
+    else:
+        assert options["start_new_session"] is True
     script = next(i for i, arg in enumerate(args) if arg.endswith("veille_watchdog.py"))
     monkeypatch.setattr(sys, "argv", args[script:])
     wd.main()
@@ -359,3 +368,38 @@ def test_fichier_arret_libere_le_verrou_sans_alerte(tmp_path, monkeypatch):
     assert wd.statut(tmp_path)["redemarrages"] == 0
     with wd.instance(tmp_path / ".veille-watchdog.lock") as acquired:
         assert acquired
+
+
+def test_retour_au_delai_initial_apres_un_cycle_sain(tmp_path, monkeypatch):
+    seconde = 0
+
+    def tube_ferme():
+        raise BrokenPipeError
+
+    def suivre_heartbeat():
+        nonlocal seconde
+        if seconde >= 120:
+            raise BrokenPipeError
+        seconde += 30
+        return True
+
+    panne = FauxTube(tube_ferme)
+    retabli = FauxTube(suivre_heartbeat)
+    retabli.recv = time.time
+    tubes = iter([(panne, FauxTube(None)), (retabli, FauxTube(None))])
+    delais = []
+
+    def pause(arret, attente):
+        delais.append(attente)
+        if len(delais) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(wd.time, "monotonic", lambda: seconde)
+    monkeypatch.setattr(wd.mp, "Pipe", lambda **kw: next(tubes))
+    monkeypatch.setattr(wd.mp, "Process", FauxWorker)
+    monkeypatch.setattr(wd, "attendre_reprise", pause)
+    with pytest.raises(KeyboardInterrupt):
+        wd.superviser(tmp_path, {}, local=True)
+
+    assert delais == [wd.PERIOD, wd.PERIOD]
+    assert wd.statut(tmp_path)["redemarrages"] == 2

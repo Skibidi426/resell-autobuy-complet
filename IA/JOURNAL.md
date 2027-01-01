@@ -25,6 +25,7 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 04:37 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | Fenêtre de stabilité réinitialisée après chaque cycle sain. 14 tests ciblés verts sous Windows. Rebase en attente de #158.
 - 2027-01-01 04:26 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | Alerte de rétablissement après échec Discord et arrêt par veille.stop. 13 tests ciblés verts sous Windows. Rebase en attente de #158. Aucun service de production touché.
 - 2027-01-01 04:08 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN RELECTURE | 164 tests pytest réussis sous Windows. Mode explicite vérifié, reprise par fichier réservée à #158, aucune intervention sur les services de production.
 - 2027-01-01 03:58 (Paris) | Suivi watchdog #153 | fix/veille-suivi-153 | #157 | EN COURS | Chevauchement résolu : la reprise par fichier est dans #158. Mode explicite du sous-processus et démarrage après réservation Discord. Tests relancés.

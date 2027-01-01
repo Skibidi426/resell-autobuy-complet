@@ -206,6 +206,7 @@ def superviser(root, cfg, local=False):
                             alerte_envoyee = notifier(retablie=True)
                             prochaine_alerte_reprise = last + REPRISE_ALERTE_S
                         if last - healthy_since >= TIMEOUT:
+                            healthy_since = last
                             delay = PERIOD
                             if local or alerte_envoyee:
                                 incident, alerte_envoyee = False, False
