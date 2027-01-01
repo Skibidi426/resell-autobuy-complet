@@ -102,3 +102,22 @@ IA/logs/
 
 # Jeton d'accès distant du CRM (app iPhone), jamais dans git
 /crm_acces_jeton
+
+# Audit avant passage public : rien de sensible ne doit pouvoir être ajouté par erreur
+*.pem
+*.p12
+*.pfx
+*.har
+*cookie*
+*Cookie*
+storage_state*.json
+*token*.txt
+*token*.json
+*jeton*.txt
+*jeton*.json
+credentials*.json
+secrets.*
+Edge-*/
+Chrome-*/
+inbox_chatgpt*/
+**/inbox_chatgpt*/
