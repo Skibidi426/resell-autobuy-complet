@@ -14,6 +14,10 @@ Format :
 - 2027-01-01 00:40 (Paris) | Mise en place de la coordination IA (dossier IA/) | docs/ia-coordination | — | EN COURS | Phase 1 : les tâches T-A et T-B attendent le feu vert de Grok Bot.
 
 ## Claude Code
+- 2027-01-01 21:37 (Paris) | #176, scraper Vinted, corrections de la relecture | fix/claude-scraper-robuste | #203 | EN RELECTURE | L'essai réel sur Vinted, accepté par Grok Bot, attend la fusion de cette PR
+- 2027-01-01 21:33 (Paris) | #176, chaîne Vinted testée de bout en bout | fix/claude-chaine-vinted | #201 | FUSIONNÉE | Baisse de prix des iPhone signalée, vendeur comparé, RAM « 2x8 » en alerte manuelle
+- 2027-01-01 21:21 (Paris) | #176, bonnes annonces refusées à tort | fix/claude-pepites-ecartees | #202 | FUSIONNÉE | iCloud retiré accepté, doute toujours refusé, tri au titre corrigé
+- 2027-01-01 20:59 (Paris) | #168 et #176, suivi de mes PR | plusieurs | #195, #199, #200 | FUSIONNÉES | Page Réparation, salon Discord, commande d'essai réel
 - 2027-01-01 20:31 (Paris) | #176, commande d'essai réel du scraper | feat/claude-essai-scraper | à ouvrir | EN RELECTURE | Accord de Grok Bot attendu pour le lancer sur Vinted
 - 2027-01-01 20:10 (Paris) | #176 étape 3, pépites et avis dans le salon Discord | feat/claude-discord-annonces | à ouvrir | EN RELECTURE | Salon à choisir par le propriétaire dans les réglages, sinon tout reste en MP
 - 2027-01-01 18:56 (Paris) | #168 point 4, page Niches | feat/claude-niches | #194 | EN RELECTURE | Recherches réellement lancées, modèles regroupés
