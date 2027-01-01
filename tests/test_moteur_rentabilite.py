@@ -87,3 +87,46 @@ def test_profit_minimum_defaut_40_et_port_5():
     r12 = evaluer({"titre": "iPhone 12 128 Go", "description": "Fonctionne parfaitement, batterie 90%", "prix": 219}, cfg=d, prix_euros=219)
     assert r12["statut"] == "rejet"
     assert r12["prix_max"] is None
+
+
+def _ecran_casse(modele, prix):
+    return evaluer({"titre": f"{modele} ecran casse", "description": "Ecran casse, le reste fonctionne, batterie 90 %",
+                    "prix": prix}, cfg=defauts(), prix_euros=prix)
+
+
+def test_iphone_15_ecran_casse_evalue():
+    r = _ecran_casse("iPhone 15 128 Go", 150)
+    assert r["statut"] == "confirmee" and r["pepite"] is True
+    assert r["profit"] == round(350 - 150 - 41.12 - r["frais"], 2)
+    assert _ecran_casse("iPhone 15 128 Go", 300)["statut"] == "rejet"
+
+
+def test_iphone_11_et_12_mini_juges_sur_la_marge():
+    for modele in ("iPhone 11 64 Go", "iPhone 11 Pro Max 64 Go", "iPhone 12 mini 128 Go"):
+        r = _ecran_casse(modele, 40)
+        assert r["profit"] is not None, modele
+        assert r["statut"] == "rejet" and "sous le minimum" in r["motifs"][0], r["motifs"]
+
+
+def test_prix_iphone_11_identiques_au_calibrage():
+    import calibrage_autobuy
+    import couts_reparation
+    from moteur_rentabilite import REFERENCE
+
+    for modele in ("iPhone 11", "iPhone 11 Pro", "iPhone 11 Pro Max"):
+        pieces = couts_reparation.COUTS_PIECES[modele]
+        assert REFERENCE[modele] == (calibrage_autobuy.revente_iphone(modele), pieces["ecran"], pieces["batterie"])
+
+
+def test_ancienne_liste_de_modeles_elargie_une_fois(tmp_path):
+    import json
+    from moteur_rentabilite import ANCIENS_MODELES_SUIVIS, FICHIER
+
+    fichier = tmp_path / FICHIER
+    fichier.write_text(json.dumps({"modeles_suivis": ANCIENS_MODELES_SUIVIS}), encoding="utf-8")
+    assert "iPhone 15" in charger(tmp_path)["modeles_suivis"]
+    # Un choix du propriétaire, avant ou après l'élargissement, reste intact.
+    sauver(tmp_path, {"modeles_suivis": ANCIENS_MODELES_SUIVIS})
+    assert charger(tmp_path)["modeles_suivis"] == ANCIENS_MODELES_SUIVIS
+    fichier.write_text(json.dumps({"modeles_suivis": ["iPhone 13"]}), encoding="utf-8")
+    assert charger(tmp_path)["modeles_suivis"] == ["iPhone 13"]

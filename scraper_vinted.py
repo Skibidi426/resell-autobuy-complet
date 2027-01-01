@@ -381,6 +381,7 @@ def boucle_sync(root, cfg, arret=None):
     vs.verifier_isolation_profils()
     nav = Navigateur()
     etat = lire_etat(root)
+    pause_signalee = None
     try:
         while not vs._doit_arreter(root, arret):
             try:
@@ -394,10 +395,13 @@ def boucle_sync(root, cfg, arret=None):
                 if raison != "erreur":
                     nav.fermer()
                     detail = etat["motif"] if raison == "bloque" else "Volume de pages atteint, reprise automatique"
-                    _signaler(root, cfg, ("edge_recherche", dict(
-                        statut="bloque" if raison == "bloque" else "pause", detail=detail)))
+                    if pause_signalee != (raison, detail):  # une écriture par pause, pas une par minute
+                        pause_signalee = (raison, detail)
+                        _signaler(root, cfg, ("edge_recherche", dict(
+                            statut="bloque" if raison == "bloque" else "pause", detail=detail)))
                 vs._pause(root, min(attente, 60), arret)
                 continue
+            pause_signalee = None
             try:
                 bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret)
                 if bilan is None:

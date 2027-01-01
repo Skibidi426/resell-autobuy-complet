@@ -15,6 +15,10 @@ HISTORIQUE = "rentabilite_historique.jsonl"
 
 # revente, ecran OLED, batterie. None = cout inconnu, jamais invente.
 REFERENCE = {
+    # iPhone 11 : revente rapide de calibrage_autobuy, pièces de couts_reparation.
+    "iPhone 11": (100, 45.0, 25.0),
+    "iPhone 11 Pro": (130, 78.0, 30.0),
+    "iPhone 11 Pro Max": (150, 92.0, 32.0),
     "iPhone 12 Mini": (120, 64.39, 19.76),
     "iPhone 12": (155, None, 20.05),
     "iPhone 12 Pro": (160, None, 20.05),
@@ -32,9 +36,9 @@ REFERENCE = {
     "iPhone 15 Pro": (450, 79.99, 29.86),
     "iPhone 15 Pro Max": (520, 59.72, 31.02),
 }
-CAPACITE_REF = {"iPhone 15 Pro Max": 256}
+CAPACITE_REF = {"iPhone 11": 64, "iPhone 11 Pro": 64, "iPhone 11 Pro Max": 64, "iPhone 15 Pro Max": 256}
 
-MODELES_SUIVIS = [
+ANCIENS_MODELES_SUIVIS = [
     "iPhone 12",
     "iPhone 12 Mini",
     "iPhone 12 Pro",
@@ -48,6 +52,7 @@ MODELES_SUIVIS = [
     "iPhone 14 Pro",
     "iPhone 14 Pro Max",
 ]
+MODELES_SUIVIS = list(REFERENCE)
 
 RECHERCHES_IPHONE_DEFAUT = [
     {"requete": "iphone 12 écran cassé", "prix_max": 200, "prix_min": 40},
@@ -95,6 +100,7 @@ def defauts():
         "revente": revente,
         "pieces": pieces,
         "modeles_suivis": list(MODELES_SUIVIS),
+        "perimetre": "11-15",
         "recherches_iphone": [dict(r) for r in RECHERCHES_IPHONE_DEFAUT],
         "profit_min": 60.0,
         "seuil_pepite": 90.0,
@@ -137,6 +143,9 @@ def charger(root):
                 base[k].update(v) if k == "revente" else _fusion_pieces(base[k], v)
             else:
                 base[k] = v
+        # Ancienne liste par défaut, enregistrée avant l'ajout des iPhone 11 et 15.
+        if "perimetre" not in data and set(data.get("modeles_suivis") or []) == set(ANCIENS_MODELES_SUIVIS):
+            base["modeles_suivis"] = list(MODELES_SUIVIS)
     return base
 
 
@@ -317,15 +326,11 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         return res
     if not modele:
         texte_brut = f"{titre} {description}"
-        m_hors = _re_mod.search(r"\bi\s?phone\s*(?:1[0156789]|[4-9]|x[rs]?|se)\b", texte_brut, _re_mod.I)
+        m_hors = _re_mod.search(r"\bi\s?phone\s*(?:1[06789]|[4-9]|x[rs]?|se)\b", texte_brut, _re_mod.I)
         if m_hors:
             res["statut"] = "rejet"
             res["motifs"] = [f"hors perimetre ({m_hors.group(0).strip()})"]
             return res
-    if modele == "iPhone 12 Mini":
-        res["statut"] = "rejet"
-        res["motifs"] = ["iPhone 12 Mini jamais rentable en écran cassé"]
-        return res
 
     revue = list(c["revue_manuelle"])
     pannes_vues = list(c["pannes"])

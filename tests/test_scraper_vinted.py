@@ -294,6 +294,16 @@ def test_pauses_de_plus_en_plus_longues_jusqu_a_4_heures(tmp_path, monkeypatch, 
     assert etat["ralenti_ts"] == etat["reprise_ts"] + V.RALENTI_S
 
 
+def test_pause_signalee_une_seule_fois(tmp_path, monkeypatch, boucle):
+    import crm
+
+    notes = []
+    monkeypatch.setattr(crm, "noter_sante", lambda root, composant, **k: notes.append((composant, k.get("statut"))))
+    monkeypatch.setattr(V, "volume_atteint", lambda etat, ts=None: True)
+    boucle.lancer(5)
+    assert notes == [("edge_recherche", "pause")]
+
+
 def test_compte_connecte_arrete_la_recherche(tmp_path, monkeypatch, boucle):
     site = Site(monkeypatch, [annonce(1)])
     monkeypatch.setattr(vs, "session_recherche_connectee", lambda page: True)
