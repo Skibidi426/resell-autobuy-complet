@@ -270,6 +270,13 @@ async def notify(channel, engine, x):
     )
     if view is not None:
         view.message_id = msg.id
+    try:
+        import avis_claude
+
+        await asyncio.to_thread(avis_claude.proposer, engine.root, dict(x),
+                                canal_id=getattr(channel, "id", None), message_id=getattr(msg, "id", None))
+    except Exception as exc:
+        LOG.warning("Annonce non proposée à la relecture (%s)", type(exc).__name__)
     LOG.info(
         "Version %s, import → ping %.1f ms", x["id"], (time.time() - x["ts"]) * 1000
     )
@@ -333,6 +340,7 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
     dernier_relire = 0.0
     dernier_ipc = 0.0
     dernier_sante = 0.0
+    dernier_avis = 0.0
     while not (engine.root / "STOP").exists():
         t = time.perf_counter()
         if t - dernier_relire >= 0.25:
@@ -341,6 +349,14 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         if (engine.root / "PAUSE").exists():
             await asyncio.sleep(0.2)
             continue
+        if t - dernier_avis >= 10:
+            dernier_avis = t
+            try:
+                import avis_claude
+
+                await avis_claude.envoyer(client, engine.root, channel)
+            except Exception as exc:
+                LOG.warning("Avis de Claude indisponibles (%s)", type(exc).__name__)
         if autobuy_queue is not None:
             while True:
                 try:

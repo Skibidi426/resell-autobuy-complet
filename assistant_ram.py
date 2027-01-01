@@ -124,6 +124,12 @@ def history(root, before=0, cfg=None):
             enrichir_annonce(root, row)
     except Exception:
         pass
+    try:
+        import avis_claude
+
+        avis_claude.attacher(root, out)
+    except Exception:
+        logging.warning("Avis de Claude illisibles")
     # enrichir_annonce recalcule decision_regle : jamais « autobuy » hors Vinted.
     for row in out:
         verrouiller_leboncoin(row)

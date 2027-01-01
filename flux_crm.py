@@ -456,6 +456,12 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
             break
 
     tresorerie = _tresorerie_flux(root, annonces)
+    try:  # à part des fiches : l'avis arrive après l'annonce, la carte est déjà affichée
+        import avis_claude
+
+        avis = avis_claude.recents(root)
+    except Exception:
+        avis = {}
     return {
         "ok": True,
         "dernier_id": dernier_id,
@@ -464,6 +470,7 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
         "source_annonces": str(cfg.get("source_annonces") or "dossier"),
         "annonces": annonces,
         "tresorerie": tresorerie,
+        "avis_claude": avis,
     }
 
 
