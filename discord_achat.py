@@ -2,7 +2,6 @@
 
 import asyncio
 from acces_discord import connexion
-import json
 import logging
 import multiprocessing as mp
 import time
