@@ -2,6 +2,8 @@
 .SYNOPSIS
     Superviseur nocturne des IA locales (Claude Code, Codex, OpenCode) pour Resell-Autobuy.
 .DESCRIPTION
+    Mode releve : avant chaque lancement, verifie qu'aucune session de l'IA ne tourne deja
+    (sinon reverifie toutes les 2 min) et reprend l'IA arretee sur sa branche en cours.
     Lance une boucle autonome par IA dans son propre git worktree, journalise dans IA\logs\,
     verifie TOUT FINI dans IA/JOURNAL.md (origin/master), gere les limites d'usage (pause 20 min)
     et ouvre une fenetre Windows Terminal "Superviseur IA" en direct.
@@ -256,6 +258,137 @@ function Invoke-SelfTest {
     Write-Output "SELFTEST_OK"
 }
 
+function Get-SessionsIa([string]$IaName) {
+    # Mode releve : detecte toute session deja ouverte de cette IA (interactive ou non).
+    # En cas de doute, on considere que l'IA tourne (option sans doublon).
+    $found = New-Object System.Collections.Generic.List[string]
+    try {
+        $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        $found.Add("enumeration des processus impossible : " + $_.Exception.Message)
+        return ,$found
+    }
+    foreach ($p in $procs) {
+        if ($p.ProcessId -eq $PID) { continue }
+        $name = [string]$p.Name
+        $path = [string]$p.ExecutablePath
+        $cmd  = [string]$p.CommandLine
+        if ($IaName -eq "claude") {
+            if ($name -ne "claude.exe") { continue }
+            # Application de bureau Claude (Electron) : fenetre principale et processus --type=...
+            # Le moteur Claude Code qu'elle heberge est un autre claude.exe (dossier claude-code) et compte comme session.
+            $isDesktop = $false
+            if ($path -match '(?i)WindowsApps.Claude_[^\\]+.app.claude\.exe$') { $isDesktop = $true }
+            elseif (-not $path -and $cmd -match '(?i)WindowsApps.Claude_[^\\]+.app.claude\.exe') { $isDesktop = $true }
+            if ($isDesktop) { continue }
+            $desc = if ($path) { $path } elseif ($cmd) { "ligne de commande lue" } else { "chemin illisible, compte comme session" }
+            $found.Add(("PID={0} ({1})" -f $p.ProcessId, $desc))
+        } elseif ($IaName -eq "codex") {
+            # L'app Codex garde ses processus codex.exe (app-server / exec-server) tant qu'elle est ouverte :
+            # impossible de distinguer une session inactive, donc tout codex.exe compte comme session (sans doublon).
+            if ($name -ne "codex.exe") { continue }
+            $kind = if ($cmd -match 'app-server') { "app-server" } elseif ($cmd -match 'exec-server') { "exec-server" } elseif ($cmd -match '\bexec\b') { "exec" } else { "codex" }
+            $found.Add(("PID={0} ({1})" -f $p.ProcessId, $kind))
+        } elseif ($IaName -eq "opencode") {
+            if ($name -notmatch '^opencode') { continue }
+            if ($cmd -match '(?i)\brun\b') {
+                $found.Add(("PID={0} (run)" -f $p.ProcessId))
+            }
+        }
+    }
+    return ,$found
+}
+
+function Get-BrancheJournal([string]$GitExe, [string]$IaName) {
+    # Branche en cours de l'IA : ligne la plus recente de sa section dans IA/JOURNAL.md dont la branche existe.
+    $titre = switch ($IaName) {
+        "claude"   { '(?m)^## Claude Code\s*$' }
+        "codex"    { '(?m)^## Codex\s*$' }
+        "opencode" { '(?m)^## OpenCode' }
+        default    { $null }
+    }
+    if (-not $titre) { return $null }
+    $sources = New-Object System.Collections.Generic.List[string]
+    try {
+        $sources.Add(((& $GitExe -C $RepoPath show origin/master:IA/JOURNAL.md 2>$null) -join "`n"))
+    } catch {}
+    # Journaux plus recents ecrits sur les branches des IA (worktrees locaux)
+    try {
+        $wtLines = & $GitExe -C $RepoPath worktree list --porcelain 2>$null
+        foreach ($l in $wtLines) {
+            if ($l -like 'worktree *') {
+                $jp = Join-Path ($l.Substring(9).Trim()) "IA\JOURNAL.md"
+                if (Test-Path $jp) {
+                    try { $sources.Add([IO.File]::ReadAllText($jp, [Text.Encoding]::UTF8)) } catch {}
+                }
+            }
+        }
+    } catch {}
+    $candidats = New-Object System.Collections.Generic.List[object]
+    foreach ($j in $sources) {
+        if ([string]::IsNullOrEmpty($j)) { continue }
+        $m = [regex]::Match($j, $titre)
+        if (-not $m.Success) { continue }
+        $rest = $j.Substring($m.Index + $m.Length)
+        $next = [regex]::Match($rest, '(?m)^## ')
+        if ($next.Success) { $rest = $rest.Substring(0, $next.Index) }
+        foreach ($line in ($rest -split "\r?\n")) {
+            if ($line -notmatch '^\s*-\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})') { continue }
+            $stamp = $Matches[1]
+            $cols = $line -split '\|'
+            if ($cols.Count -lt 3) { continue }
+            $br = $cols[2].Trim().Trim([char]0x60).Trim()
+            if ($br -notmatch '^[A-Za-z0-9._\-/]+$' -or $br -eq 'master') { continue }
+            $candidats.Add([PSCustomObject]@{ Stamp = $stamp; Branch = $br })
+        }
+    }
+    foreach ($c in ($candidats | Sort-Object Stamp -Descending)) {
+        & $GitExe -C $RepoPath rev-parse --verify --quiet ("refs/heads/" + $c.Branch) 2>$null | Out-Null
+        $local = ($LASTEXITCODE -eq 0)
+        & $GitExe -C $RepoPath rev-parse --verify --quiet ("refs/remotes/origin/" + $c.Branch) 2>$null | Out-Null
+        $remote = ($LASTEXITCODE -eq 0)
+        if ($local -or $remote) {
+            return [PSCustomObject]@{ Branch = $c.Branch; Local = $local; Remote = $remote }
+        }
+    }
+    return $null
+}
+
+function Set-BrancheWorktree([string]$GitExe, [string]$WtPath, [string]$IaName) {
+    $info = Get-BrancheJournal $GitExe $IaName
+    if (-not $info) {
+        Write-Log $IaName "Aucune branche en cours trouvee dans IA/JOURNAL.md : le worktree reste sur son etat actuel."
+        return
+    }
+    $br = $info.Branch
+    $current = (& $GitExe -C $WtPath rev-parse --abbrev-ref HEAD 2>$null)
+    if ($current -eq $br) {
+        Write-Log $IaName "Worktree deja sur la branche en cours $br."
+        return
+    }
+    $dirty = (& $GitExe -C $WtPath status --porcelain 2>$null)
+    if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
+        Write-Log $IaName "Worktree modifie localement : pas de changement de branche vers $br (travail conserve)."
+        return
+    }
+    if ($info.Local) {
+        $out = & $GitExe -C $WtPath checkout $br 2>&1
+    } else {
+        $out = & $GitExe -C $WtPath checkout -b $br --track ("origin/" + $br) 2>&1
+    }
+    if ($LASTEXITCODE -eq 0) {
+        Write-Log $IaName "Worktree place sur la branche en cours $br (lue dans IA/JOURNAL.md)."
+    } else {
+        $d = & $GitExe -C $WtPath checkout --detach $br 2>&1
+        if ($LASTEXITCODE -ne 0) { $d = & $GitExe -C $WtPath checkout --detach ("origin/" + $br) 2>&1 }
+        if ($LASTEXITCODE -eq 0) {
+            Write-Log $IaName "Branche $br deja utilisee par un autre worktree : checkout detache sur $br."
+        } else {
+            Write-Log $IaName ("Impossible de passer sur " + $br + " : " + (($out | ForEach-Object { "$_" }) -join " "))
+        }
+    }
+}
+
 function Invoke-Worker([string]$IaName) {
     $git = Resolve-GitExe
     if (-not $git) {
@@ -263,7 +396,7 @@ function Invoke-Worker([string]$IaName) {
         exit 1
     }
 
-    $prompt = "Relis IA/INSTRUCTIONS.md, IA/$IaName.md et IA/JOURNAL.md (git pull d'abord). Continue ta tache en cours ou prends la suivante. Une branche et une PR par tache, tests locaux colles en commentaire de PR, journal a jour. Ne dis pas fini tant que tout n'est pas fusionne."
+    $prompt = "Relis TRES attentivement IA/INSTRUCTIONS.md, IA/$IaName.md et IA/JOURNAL.md sur origin/master (git fetch origin). Applique les nouvelles consignes, reprends ta tache la ou ton journal s'est arrete, et mets a jour IA/JOURNAL.md."
     Write-Log $IaName "Worker demarre (PID=$PID)."
 
     while ($true) {
@@ -271,6 +404,15 @@ function Invoke-Worker([string]$IaName) {
             Write-Log $IaName "TOUT FINI detecte dans IA/JOURNAL.md (origin/master). Arret propre du worker."
             break
         }
+        # Mode releve : ne jamais lancer de worker headless si une session de cette IA tourne deja.
+        $sessions = Get-SessionsIa $IaName
+        if ($sessions.Count -gt 0) {
+            Write-Log $IaName ("Mode releve : session " + $IaName + " deja en cours [" + ($sessions -join "; ") + "]. Aucun lancement, nouvelle verification dans 2 min.")
+            Start-Sleep -Seconds 120
+            continue
+        }
+        Write-Log $IaName "Mode releve : aucune session $IaName en cours. Reprise autorisee."
+
 
         # Cas special OpenCode : sonde une fois par heure tant que le credit DeepSeek est epuise
         if ($IaName -eq "opencode") {
@@ -316,6 +458,7 @@ function Invoke-Worker([string]$IaName) {
         }
 
         $wtPath = Ensure-Worktree $git $IaName
+        Set-BrancheWorktree $git $wtPath $IaName
         $tailLines = New-Object System.Collections.Generic.List[string]
         $exitCode = 1
 
