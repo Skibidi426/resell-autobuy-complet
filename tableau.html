@@ -344,12 +344,13 @@
 <!-- ============ RENTABILITÉ ============ -->
 <section class="view" id="view-marges" data-title="Rentabilité" hidden>
   <div class="toolbar">
-    <div class="segmented" id="mg-periode" role="group" aria-label="Période">
+    <div class="segmented" id="mg-periode" role="group" aria-label="Période de rentabilité">
       <button type="button" data-periode="mois" class="on" aria-pressed="true">Mois</button><button type="button" data-periode="trimestre" aria-pressed="false">Trimestre</button><button type="button" data-periode="annee" aria-pressed="false">Année</button><button type="button" data-periode="tout" aria-pressed="false">Tout</button>
     </div>
     <label class="field inline"><span>Niche</span><select id="mg-niche"><option value="tous">Toutes</option><option value="iphone">iPhone</option><option value="ddr5">DDR5</option><option value="ddr4">DDR4</option></select></label>
     <span class="muted" id="mg-mention"></span>
   </div>
+  <p class="gauge-note" id="mg-status" role="status">Chargement de la rentabilité…</p>
   <div class="kpis" id="mg-kpis"></div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Où part l'argent des ventes</h2></div></div><div id="mg-partage"></div></div>

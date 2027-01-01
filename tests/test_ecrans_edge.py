@@ -342,6 +342,18 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_rentabilite_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "marges")
+            page.locator("#mg-ventes tbody tr").first.wait_for()
+            self.assertTrue(page.locator("#mg-status").is_hidden())
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            page.select_option("#mg-niche", "iphone")
+            page.locator("#mg-status", has_text="Rentabilité indisponible").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()

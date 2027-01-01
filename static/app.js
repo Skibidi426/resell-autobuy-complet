@@ -1089,8 +1089,28 @@ const joursTxt = v => v === null || v === undefined ? '—' : nf.format(v) + ' j
 const MG_PERIODES = { mois: 'ce mois-ci', trimestre: 'ce trimestre', annee: 'cette année', tout: 'au total' };
 const mgQuery = () => 'periode=' + MG.periode + '&niche=' + $('mg-niche').value;
 async function loadMarges() {
-  const q = mgQuery(), r = await api('api/rentabilite/tableau?' + q);
-  if (q === mgQuery()) renderMarges(r);  // filtre changé pendant l'attente : loadView relit
+  const statut = $('mg-status');
+  if (statut && !S.prete.marges) {
+    statut.hidden = false;
+    statut.textContent = 'Chargement de la rentabilité…';
+  }
+  const q = mgQuery();
+  try {
+    const r = await api('api/rentabilite/tableau?' + q);
+    if (q === mgQuery()) renderMarges(r);  // filtre changé pendant l'attente : loadView relit
+  } catch (err) {
+    if (q !== mgQuery()) return;
+    S.erreur.marges = S.erreur.marges || err;
+    $('mg-kpis').replaceChildren();
+    $('mg-partage').replaceChildren(empty('Rentabilité indisponible. Réessaie dans un instant.'));
+    $('mg-rep').replaceChildren();
+    $('mg-stock').replaceChildren();
+    $('mg-ventes').querySelector('tbody').replaceChildren();
+    if (statut) {
+      statut.hidden = false;
+      statut.textContent = 'Rentabilité indisponible. Réessaie dans un instant.';
+    }
+  }
 }
 async function ouvrirDealParId(id) {
   try {
@@ -1102,6 +1122,8 @@ const lienDeal = x => h('button', { type: 'button', class: 'lien-deal', title: x
 function renderMarges(r) {
   const t = r.total, rep = r.reparations, st = r.stock, quand = MG_PERIODES[MG.periode];
   const vide = 'Aucune vente ' + quand + '. Passe un article en « Vendu » avec son prix réel pour le voir ici.';
+  const statut = $('mg-status');
+  if (statut) { statut.hidden = true; statut.textContent = ''; }
   $('mg-mention').textContent = r.mention;
   $('mg-kpis').replaceChildren(
     tile('Bénéfice net', t.nb ? signe(t.net_cts) : '—', t.nb ? 'en moyenne ' + signe(t.net_moyen_cts) + ' par vente' : 'aucune vente ' + quand, { cls: tone(t.net_cts) }),
