@@ -221,6 +221,36 @@ _REFUS_IPHONE = tuple((nom, re.compile(motif)) for nom, motif in (
                                   r"|^(?:je )?(?:vends? |vend |lot de |lot |\\d+ |une? )*(?:l'|un |une |le |la |uniquement |seulement |juste )*(?:boite|emballage|coque|etui|housse|chargeur|cable|chassis|chasi+s?|carcasse|carte mere|nappe|vitre|verre trempe|(?:ecran|batterie|camera|dalle)(?= (?:\w+ ){0,3}pour (?:un |mon )?(?:iphone|apple)))\b(?! (?:et|offert|fourni|inclus))"
                                   r"|^(?:je )?vends? (?:l'|un |une |le |la |uniquement |seulement |juste )*(?:ecran|batterie|camera|dalle|piece|boite|coque|etui|housse|chargeur|cable)\b"),
 ))
+# « Carte mère OK » dans un téléphone complet parle de son état, pas d'une carte vendue seule.
+_ETAT_SAIN = (r"(?: (?:est|reste))?(?: (?:100 ?%|totalement|enti[eè]rement|parfaitement|tout [aà] fait))?"
+              r" (?:ok|nickel|impeccable|saine|fonctionnelle|fonctionne(?: (?:tr[eè]s bien|bien|parfaitement))?"
+              r"|(?:en )?(?:tr[eè]s )?(?:bon|parfait) [eé]tat(?: de (?:marche|fonctionnement))?)")
+_CARTE_SAINE = re.compile(r"(?:(?:et|mais|la|sa) )*carte mere" + _ETAT_SAIN)
+_CARTE_SAINE_BRUTE = re.compile(r"\bcarte m[eè]re" + _ETAT_SAIN + r"(?!\w)", re.I)
+# Le reste du téléphone doit être cité, sans rien qui annonce une vente à la pièce.
+_AUTRE_PARTIE = re.compile(r"\b(?:ecran|vitre|batterie|face ?id|camera|dos|boutons?)\b")
+_VENTE_PIECE = re.compile(
+    r"\b(?:seule?s?|seulement|uniquement|only|juste (?:la|elle)|nue|a part|separement|demontee?|retiree?|recuperee?|extraite?|provient|provenant|le reste (?:est |a ete )?vendu"
+    r"|sans (?:l'? ?)?(?:ecran|telephone|iphone|appareil|chassis|batterie)|(?:vends?|vente)(?: \w+){0,2} carte)\b"
+)
+
+
+def _carte_saine(morceau, titre, texte):
+    return bool(_CARTE_SAINE.fullmatch(morceau.strip(" :-*")) and "carte mere" not in normaliser(titre)
+                and _AUTRE_PARTIE.search(texte) and not _VENTE_PIECE.search(texte))
+
+
+def sans_carte_saine(titre, passage, texte=None):
+    """Retire « carte mère OK » pour les filtres qui la liraient comme une panne.
+
+    Rien n'est retiré si une seule mention de la carte mère n'est pas clairement saine."""
+    texte = _nettoyer(f"{titre}\n{passage}") if texte is None else texte
+    cartes = [m for m, _ in _morceaux(texte) if "carte mere" in m]
+    if cartes and all(_carte_saine(m, titre, texte) for m in cartes):
+        return _CARTE_SAINE_BRUTE.sub(" ", passage)
+    return passage
+
+
 _REFUS_RAM = tuple((nom, re.compile(motif)) for nom, motif in (
     ("ce n'est pas de la vraie RAM", r"\bfactice\b|\bfausse? (?:ram|barrette|memoire)|\bdummy\b|\bdecorati\w*|\b(?:autocollants?|stickers?|boite|emballage|dissipateurs?|radiateurs?|coque) (?:seule?s?|vides?|uniquement)\b|\brgb uniquement\b"),
     ("ce n'est pas de la vraie RAM", r"\b(?:boites?|emballages?|blisters?) (?:seule?s?|vides?)\b|^(?:lot de )?(?:stickers?|autocollants?)\b|\bprovenance inconnue\b"),
@@ -435,6 +465,8 @@ def _lire(titre, description, niche, filet=True):
             if motif.search(morceau):
                 noter(refus, nom, morceau, inconnu)
         for nom, motif in propres:
+            if nom == "ce n'est pas le téléphone" and _carte_saine(morceau, titre, texte):
+                continue
             if _premier(motif, morceau):
                 noter(refus, nom, morceau)
         if _premier(_RX_MAUVAIS, morceau):
@@ -464,7 +496,7 @@ def _lire(titre, description, niche, filet=True):
         gros = _gros_filtre()
         if gros is not None:
             d = gros.diagnostiquer(
-                _NEUTRE_BRUT.sub(" ", brut),
+                sans_carte_saine(titre, _NEUTRE_BRUT.sub(" ", brut), texte),
                 seuil_batterie=SEUIL_BATTERIE,
                 filet=bool(filet),
             )
