@@ -12,7 +12,6 @@ import sys
 import time
 import tempfile
 import urllib.request
-from journal_arret import noter_arret
 
 URL = "http://127.0.0.1:47832"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -164,6 +163,9 @@ def attendre(root, process):
 def arreter(root, process):
     if process.poll() is not None:
         return
+    # Ici et pas en tête : l'installateur lance ce fichier sans les autres modules.
+    from journal_arret import noter_arret
+
     if proprietaire(root, process):
         try:
             request = urllib.request.Request(URL + "/stop", b"{}", {
