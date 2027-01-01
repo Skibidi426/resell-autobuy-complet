@@ -1,5 +1,5 @@
 from classification_annonce import classifier
-from moteur_rentabilite import evaluer, defauts, sauver, charger, deja_notifiee, marquer_notifiee
+from moteur_rentabilite import MODELES_SUIVIS, evaluer, defauts, sauver, charger, deja_notifiee, marquer_notifiee
 
 
 def test_variantes_non_confondues():
@@ -101,11 +101,38 @@ def test_iphone_15_ecran_casse_evalue():
     assert _ecran_casse("iPhone 15 128 Go", 300)["statut"] == "rejet"
 
 
-def test_iphone_11_et_12_mini_juges_sur_la_marge():
-    for modele in ("iPhone 11 64 Go", "iPhone 11 Pro Max 64 Go", "iPhone 12 mini 128 Go"):
-        r = _ecran_casse(modele, 40)
-        assert r["profit"] is not None, modele
-        assert r["statut"] == "rejet" and "sous le minimum" in r["motifs"][0], r["motifs"]
+def test_iphone_11_marge_du_calibrage_et_12_mini_marge_generale():
+    r = _ecran_casse("iPhone 11 64 Go", 20)
+    assert (r["statut"], r["profit"], r["prix_max"]) == ("confirmee", 30, 20)
+    trop_cher = _ecran_casse("iPhone 11 64 Go", 21)
+    assert trop_cher["statut"] == "rejet" and "minimum 30 €" in trop_cher["motifs"][0]
+    # Même marge de 30 € : insuffisante pour un 12 mini.
+    prix = 120 - 64.39 - 5 - 30
+    mini = _ecran_casse("iPhone 12 mini 128 Go", prix)
+    assert mini["profit"] == 30 and mini["statut"] == "rejet" and "minimum 60 €" in mini["motifs"][0]
+
+
+def test_marge_du_proprietaire_plus_haute_respectee():
+    cfg = dict(defauts(), profit_min=80)
+    annonce = {"titre": "iPhone 11 64 Go ecran casse", "description": "Ecran casse, batterie 90 %", "prix": 20}
+    assert evaluer(annonce, cfg=cfg, prix_euros=20)["statut"] == "rejet"
+
+
+def test_iphone_jamais_achete_automatiquement():
+    import pilote
+    from score_vendeur import autorise_achat_auto
+
+    vendeur = {"vendeur": "lea", "avis_vendeur": 150, "note_vendeur": 4.9}
+    ram = dict(vendeur, titre="Barrette DDR5 16 Go", description="Testee, fonctionne", niche="ddr5", prix=3000)
+    assert autorise_achat_auto(ram)
+    regle = {"coeur": "", "max_centimes": 10**9}
+    assert pilote.correspond(ram, regle, 10**9)
+    for modele in MODELES_SUIVIS:
+        titre = modele + " ecran casse"
+        for niche in ("iphone", "ddr5", ""):
+            x = dict(vendeur, titre=titre, description="Ecran casse, batterie 90 %", niche=niche, prix=3000)
+            assert not autorise_achat_auto(x), (modele, niche)
+            assert not pilote.correspond(x, regle, 10**9), (modele, niche)
 
 
 def test_prix_iphone_11_identiques_au_calibrage():

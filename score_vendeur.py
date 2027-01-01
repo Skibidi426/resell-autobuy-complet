@@ -325,7 +325,15 @@ def attacher_evaluation(item, source=None):
 
 
 def autorise_achat_auto(annonce):
-    """False si le compte est suspect, inconnu, ou si le scoring échoue."""
+    """False si le compte est suspect, inconnu, ou si le scoring échoue.
+
+    Toujours False pour un iPhone : achat manuel uniquement, seule la DDR5 s'achète en auto.
+    """
+    if isinstance(annonce, dict) and (
+        str(annonce.get("niche") or "").strip().lower() == "iphone"
+        or "iphone" in _norm(_texte_annonce(annonce)).replace(" ", "")
+    ):
+        return False
     if isinstance(annonce, dict) and (
         annonce.get("doute_description") or annonce.get("motif")
     ):

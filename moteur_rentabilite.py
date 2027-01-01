@@ -282,6 +282,19 @@ def _adapter_classification(c):
     c["pieces_non_originales"] = bool(c.get("pieces_non_originales"))
     return c
 
+def profit_minimum(modele, cfg, root=None):
+    """Marge du calibrage pour les iPhone 11, sauf si le propriétaire exige plus que le réglage d'origine."""
+    general = float(cfg["profit_min"])
+    if not str(modele or "").startswith("iPhone 11") or general > defauts()["profit_min"]:
+        return general
+    import calibrage_autobuy
+
+    try:
+        return min(general, calibrage_autobuy.marge_cible(modele, calibrage_autobuy.charger(root)))
+    except calibrage_autobuy.CalibrageInvalide:
+        return general
+
+
 def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     cfg = cfg or (charger(root) if root is not None else defauts())
     titre = str(annonce.get("titre") or "")
@@ -398,7 +411,8 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     profit = round(revente - prix - reparations - frais - reserve - charges, 2)
     investissement = prix + reparations + frais
     roi = round(100.0 * profit / investissement, 1) if investissement > 0 else None
-    prix_max = math.floor(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - float(cfg["profit_min"]))
+    minimum = profit_minimum(modele, cfg, root)
+    prix_max = math.floor(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - minimum)
     res.update(frais=frais, charges=charges, profit=profit, roi=roi, prix_max=prix_max, investissement=round(investissement, 2))
 
     if modele in ("iPhone 12", "iPhone 12 Pro", "iPhone 13 Mini"):
@@ -407,9 +421,9 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     if revue:
         res["statut"] = "revue"
         res["motifs"] = revue
-    elif profit < float(cfg["profit_min"]):
+    elif profit < minimum:
         res["statut"] = "rejet"
-        res["motifs"] = [f"profit {profit:.2f} € sous le minimum {float(cfg['profit_min']):.0f} €"]
+        res["motifs"] = [f"profit {profit:.2f} € sous le minimum {minimum:.0f} €"]
     elif cfg.get("roi_min") is not None and (roi is None or roi < float(cfg["roi_min"])):
         res["statut"] = "rejet"
         res["motifs"] = ["ROI sous le minimum"]

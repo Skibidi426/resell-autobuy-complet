@@ -103,7 +103,10 @@ def bornes(cfg, texte):
             table = calibrage_autobuy.charger(cfg.get("_root"))
         except calibrage_autobuy.CalibrageInvalide:
             table = None
-        maxi = calibrage_autobuy.prix_max_iphone(modele_iphone(texte), cfg=table) or plafond
+        modele = modele_iphone(texte)
+        maxi = calibrage_autobuy.prix_max_iphone(modele, cfg=table) or plafond
+        if str(modele).startswith("iPhone 11"):  # rentable seulement à très bas prix
+            mini = float((table or calibrage_autobuy.DEFAUTS_JSON)["prix_plancher_iphone_euros"])
     return (mini if mini <= maxi else 0.0), maxi
 
 

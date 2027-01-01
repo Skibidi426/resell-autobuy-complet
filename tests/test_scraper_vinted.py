@@ -89,6 +89,11 @@ def test_ram_ddr5_jamais_au_dessus_de_50_euros():
             assert maxi == 50
 
 
+def test_iphone_11_cherche_des_le_prix_plancher():
+    assert V.bornes(CFG, "iphone 11 écran cassé") == (15, 62)
+    assert V.bornes(CFG, "iphone 15 écran cassé")[0] == 40
+
+
 def test_url_de_recherche():
     q = parse_qs(urlsplit(V.url_recherche(CFG, "ddr5 16go", 2)).query)
     assert q == dict(search_text=["ddr5 16go"], order=["newest_first"], price_to=["50.00"], page=["2"])
