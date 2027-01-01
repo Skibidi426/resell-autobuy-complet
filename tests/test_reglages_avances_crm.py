@@ -58,6 +58,18 @@ def test_budget_applique_au_pilote_et_desarme(crm_isole):
     assert toml.read_text(encoding="utf-8") == TOML
 
 
+@pytest.mark.parametrize("demande", (None, False, True))
+def test_budget_et_pilote_dans_le_meme_envoi(crm_isole, demande):
+    """Changer le budget désarme. Seul un « Pilote armé » explicite, confirmé à l'écran, réarme."""
+    root, cfg, _ = crm_isole
+    pilote.sauvegarder(root, {"arme": True, "confirme": True, "budget_euros": 30.0, "regles": []})
+    envoi = {"budget_jour": 42.5} if demande is None else {"budget_jour": 42.5, "pilote_arme": demande}
+    r = flux_crm.enregistrer_reglages_crm(root, cfg, envoi)
+    etat = pilote.charger(root)
+    assert etat["budget_euros"] == 42.5
+    assert (r["pilote_arme"], etat["arme"], etat["confirme"]) == ((True,) * 3 if demande else (False,) * 3)
+
+
 def test_ecran_n_envoie_que_les_champs_modifies(crm_isole, monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
     from assistant_ram import Handler, Serveur
