@@ -4437,7 +4437,7 @@ function creerCarteFlux(a, estNouveau) {
       ? h('span', { class: 'badge ok', text: 'Finançable cash libre (budget ' + formaterCentimes(cash.budget_prochain_achat_cts) + ')' })
       : h('span', { class: 'badge warn', text: 'Dépasse ton cash libre (manque ' + formaterCentimes(cash.manque_cts || 0) + ')' }));
   }
-  if (a.niche === 'iphone' && a.est_pepite_reparation) {
+  if (a.niche === 'iphone' && a.est_pepite_reparation && !a.achat_manuel) {
     badgesTop.append(h('span', { class: 'badge ok', text: 'Pépite réparation' }));
   }
   if (metrics.childNodes.length) body.append(metrics);
@@ -4446,7 +4446,7 @@ function creerCarteFlux(a, estNouveau) {
   remplirAvisFlux(avis, a);
   body.append(avis);
 
-  const diagReparation = a.niche === 'iphone' ? ligneDiagnosticReparation(a) : null;
+  const diagReparation = a.niche === 'iphone' && !a.achat_manuel ? ligneDiagnosticReparation(a) : null;
   if (diagReparation) {
     body.append(diagReparation);
   } else if (Array.isArray(a.defauts) && a.defauts.length) {
@@ -4494,7 +4494,7 @@ function creerCarteFlux(a, estNouveau) {
       }
     };
     // Le moteur refuse une annonce écartée : pas de bouton d'achat, le lien reste.
-    if (!a.raison_rejet && !a.exclu_reparation) actions.append(btnBuy);
+    if (!a.raison_rejet && !a.exclu_reparation && !a.achat_manuel) actions.append(btnBuy);
 
     const ext = h('a', { class: 'btn ghost sm', text: 'Vinted', title: 'Ouvrir sur Vinted' });
     ext.href = lienVinted;

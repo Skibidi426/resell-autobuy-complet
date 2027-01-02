@@ -15,6 +15,7 @@ from pathlib import Path
 import discord
 
 import avis_claude
+from alerte_fonctionne import LIBELLE, est_fonctionne
 from plateformes import est_url_vinted
 
 LOG = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ def carte(x, rent=None):
     a_verifier = x.get("capacite_a_verifier")
     if a_verifier:
         verdict = f"Capacité à vérifier : « {_texte_ia(a_verifier, 20)} » écrit sans « Go »"
+    elif est_fonctionne(rent):
+        verdict = LIBELLE + (" · prix suspect" if rent.get("suspect") else "")
     elif x.get("est_pepite_reparation"):
         verdict = "PÉPITE réparation"
     elif rent.get("pepite"):
@@ -55,7 +58,7 @@ def carte(x, rent=None):
     else:
         verdict = _texte_ia(x.get("score_affaire"), 100) or "Bonne affaire"
     e = _embed("AUTOBUY_ALERTE", _texte_ia(x.get("titre"), 250) or "Annonce Vinted", niche=x.get("niche") or "ddr5",
-               url=x["url"], footer_extra="Achat manuel · aucun paiement par le bot" if a_verifier
+               url=x["url"], footer_extra="Achat manuel · aucun paiement par le bot" if a_verifier or est_fonctionne(rent)
                else "Le bouton AUTOBUY reste dans ton MP")
     baisse = f" (baisse de {x['baisse_pct']:.0f} %)" if x.get("baisse_pct") else ""
     e.add_field(name="Prix", value=avis_claude._euros(x["prix"] / 100) + baisse, inline=True)
