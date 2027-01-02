@@ -20,6 +20,7 @@ import pilote
 import reglages
 import salon_reglages as sr
 import salons_pilote
+import scraper_vinted
 import searcher
 import vinted_searcher as vs
 from discord_achat import attendre_tableau, fermer_tableau, notify
@@ -347,8 +348,14 @@ class ProducteurVinted(Base):
     def test_attente_apres_refus_conservee(self):
         """Pause puis Reprendre relançait aussitôt une lecture malgré le refus de Vinted."""
         arret = threading.Event()
-        with patch.dict(vs._BLOCAGE, fin=time.time() + 60), patch.object(vs, "_ouvrir_contexte") as ouvrir:
-            t = threading.Thread(target=vs.boucle_sync, args=(self.root, {}, arret))
+        (self.root / scraper_vinted.FICHIER_ETAT).write_text(
+            json.dumps(dict(reprise_ts=time.time() + 60)), encoding="utf-8")
+        vinted = dict(searcher.config(), source_annonces="vinted")
+        with (
+            patch.object(vs, "_ouvrir_contexte") as ouvrir,
+            patch.object(scraper_vinted, "config", lambda: vinted),
+        ):
+            t = threading.Thread(target=scraper_vinted.boucle_sync, args=(self.root, vinted, arret))
             t.start()
             time.sleep(0.2)
             arret.set()
