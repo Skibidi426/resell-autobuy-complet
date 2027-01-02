@@ -958,7 +958,7 @@ async function loadBilan() {
     tile('Vitesse de détection', ms(b.vitesse_moyenne_detection_ms || null), 'en moyenne'),
     tile('Bloquées', num(bl.total), 'anti-piège ' + num(bl.anti_piege) + ' · vendeur ' + num(bl.score_vendeur)),
     tile('Achats', num(ac.total), 'réels ' + num(ac.reels) + ' · simulés ' + num(ac.simules)),
-    tile('Règles d’achat auto', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : 'actives')
+    tile('Règles d’achat auto', num(rg.actives) + ' / ' + num(rg.total), rg.pause_urgence ? 'pause d’urgence active' : rg.autocop === false ? 'prêtes · autocop coupé' : 'actives')
   );
   const tb = $('bilan-top').querySelector('tbody');
   const top = b.meilleures_affaires || [];
@@ -1768,12 +1768,23 @@ function queryReparation() {
   if ($('rp-hist').checked) q.set('historique', '1');
   return q.toString();
 }
+/** Une table encore vide dit pourquoi ; une table déjà remplie garde ses lignes. */
+function attenteReparation(texte) {
+  for (const [id, colonnes] of [['rp-table', 10], ['rp-donneurs', 5]]) {
+    const tb = $(id) && $(id).querySelector('tbody');
+    if (tb && !tb.querySelector('tr:not(.attente)')) {
+      emptyRow(tb, colonnes, texte);
+      tb.firstElementChild.classList.add('attente');
+    }
+  }
+}
 async function loadReparation() {
+  if (!$('rp-table').querySelector('tbody tr')) attenteReparation('Analyse des annonces en cours…');
   // L'atelier s'affiche dès qu'il est lu, sans attendre l'analyse des annonces.
   const [data] = await settle([
     api('api/reparations/opportunites?' + queryReparation()), api(urlAtelier()).then(renderAtelier), chargerPanier(), chargerColis(), chargerPrevuReel()
   ], 'reparation');
-  if (!data) return;
+  if (!data) { attenteReparation('Le CRM met trop de temps à répondre. Nouvel essai automatique.'); return; }
   renderReparation(data);
   if (!RP.pret) preparerSimulateur(data);
   simulerReparation();
@@ -5578,8 +5589,11 @@ function rendrePepites() {
 }
 
 async function chargerPepites() {
-  if (!$('pepites-liste') || PEPITES.chargement) return;
+  if (!$('pepites-liste')) return;
+  // Un clic pendant le chargement n'est pas perdu : il repart dès la réponse.
+  if (PEPITES.chargement) { PEPITES.encore = true; return; }
   PEPITES.chargement = true;
+  PEPITES.encore = false;
   try {
     const q = 'api/radar/pepites?filtre=' + encodeURIComponent(PEPITES.filtre) + '&cash_only=' + (PEPITES.cashOnly ? '1' : '0') + '&limite=10'
       + (PEPITES.tri ? '&tri=' + encodeURIComponent(PEPITES.tri) : '');
@@ -5590,6 +5604,7 @@ async function chargerPepites() {
     PEPITES.chargement = false;
   }
   rendrePepites();
+  if (PEPITES.encore) chargerPepites();
 }
 
 function initPepites() {
@@ -5607,6 +5622,7 @@ function initPepites() {
   if (cash) cash.addEventListener('change', () => { PEPITES.cashOnly = cash.checked; chargerPepites(); });
   const refreshBtn = $('pepites-refresh');
   if (refreshBtn) refreshBtn.addEventListener('click', () => chargerPepites());
+  rendrePepites();
   chargerPepites();
   setInterval(() => { if (!document.hidden) chargerPepites(); }, 30000);
 }
