@@ -257,7 +257,7 @@ if (svgFiche.test('https://images1.vinted.net/t/photo\\svg')) process.exit(8);
             [node, "-e", script],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 

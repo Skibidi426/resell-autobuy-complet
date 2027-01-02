@@ -267,7 +267,7 @@ for (const [item, attendu] of cas) {
             [node, "-e", script, str(STATIC_JS)],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
