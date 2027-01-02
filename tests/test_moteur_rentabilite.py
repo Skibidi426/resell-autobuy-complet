@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 import calibrage_autobuy
@@ -68,8 +70,9 @@ def test_changement_prix_recalcule(tmp_path):
     annonce = {"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}
     avant = evaluer(annonce, root=tmp_path, prix_euros=80)
     assert avant["profit"] == 13
-    sauver(tmp_path, {"revente": {"iPhone 13|128": 150}})
-    apres = evaluer(annonce, root=tmp_path, prix_euros=80)
+    cfg = charger(tmp_path)
+    cfg["revente"]["iPhone 13|128"] = 150
+    apres = evaluer(annonce, cfg=cfg, prix_euros=80)
     assert apres["profit"] == -37
     assert apres["statut"] == "rejet"
 
@@ -88,7 +91,7 @@ def test_profit_minimum_defaut_40_et_port_5():
     assert d["seuil_batterie_pct"] == 85
     assert d["fraction_prix_suspect"] == 0.60
     r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}, cfg=d, prix_euros=80)
-    assert r["prix_max"] == 200 - 72 - 30 - 5 - 40
+    assert r["prix_max"] == calibrage_autobuy.prix_max_iphone("iPhone 13", ("ecran_casse", "batterie_faible"), 128) == 40
     assert r["pepite"] is False
     r12 = evaluer({"titre": "iPhone 12 128 Go", "description": "Fonctionne parfaitement, batterie 90%", "prix": 219}, cfg=d, prix_euros=219)
     assert r12["statut"] == "rejet"
@@ -163,13 +166,49 @@ def test_plafonds_demandes_par_grok_bot():
         assert _ecran_casse(modele, maxi)["statut"] == "confirmee" and _ecran_casse(modele, maxi + 1)["statut"] == "rejet", modele
 
 
-def test_reglage_du_crm_jamais_plus_large_que_le_calibrage(tmp_path):
-    annonce = {"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse, le reste fonctionne, batterie 90 %"}
-    sauver(tmp_path, {"revente": {"iPhone 13|128": 400}, "pieces": {"iPhone 13": {"ecran": 10}}})
-    assert evaluer(annonce, root=tmp_path, prix_euros=100)["prix_max"] == 80
-    assert evaluer(annonce, root=tmp_path, prix_euros=100)["statut"] == "rejet"
-    sauver(tmp_path, {"revente": {"iPhone 13|128": 180}, "pieces": {"iPhone 13": {"ecran": 72}}})
-    assert evaluer(annonce, root=tmp_path, prix_euros=50)["prix_max"] == 180 - 72 - 5 - 40
+ANNONCE_13 = {"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse, le reste fonctionne, batterie 90 %"}
+
+
+def test_grille_passee_a_la_main_jamais_plus_large_que_le_calibrage():
+    cfg = defauts()
+    cfg["revente"]["iPhone 13|128"], cfg["pieces"]["iPhone 13"]["ecran"] = 400, 10
+    r = evaluer(ANNONCE_13, cfg=cfg, prix_euros=100)
+    assert (r["statut"], r["prix_max"]) == ("rejet", 80)
+
+
+def test_ancien_rentabilite_json_ne_ramene_pas_les_anciens_prix(tmp_path):
+    """Fichier écrit avant la calibration unique : toute l'ancienne table y est recopiée."""
+    ancien = {"revente": {"iPhone 12|128": 155, "iPhone 12 Pro|128": 160, "iPhone 13|256": 999, "iPhone 16|128": 500},
+              "pieces": {"iPhone 12": {"ecran": None, "batterie": 20.05}, "iPhone 12 Pro": {"ecran": None}, "iPhone 13 Mini": {"ecran": None},
+                         "iPhone 13": {"ecran": 34.40, "batterie": 21.38, "camera": 15}},
+              "frais_port": 6.0}
+    (tmp_path / "rentabilite.json").write_text(json.dumps(ancien), encoding="utf-8")
+
+    def verifier(cfg):
+        reference = defauts()
+        for modele in MODELES_SUIVIS:
+            assert {k: v for k, v in cfg["revente"].items() if k.split("|")[0] == modele} == {
+                k: v for k, v in reference["revente"].items() if k.split("|")[0] == modele}
+            assert all(cfg["pieces"][modele][p] == reference["pieces"][modele][p] for p in ("ecran", "batterie"))
+        assert cfg["pieces"]["iPhone 13"]["camera"] == 15 and cfg["revente"]["iPhone 16|128"] == 500 and cfg["frais_port"] == 6.0
+
+    verifier(charger(tmp_path))
+    for titre in ("iPhone 12 128 Go", "iPhone 12 Pro 128 Go", "iPhone 13 mini 128 Go"):
+        r = evaluer({"titre": titre + " ecran casse", "description": "Ecran casse, le reste fonctionne, batterie 90 %"}, root=tmp_path, prix_euros=30)
+        assert r["statut"] == "confirmee" and "cout de reparation inconnu" not in r["motifs"], titre
+
+    # Une sauvegarde du CRM ne fige plus ces prix, même si elle les envoie.
+    verifier(sauver(tmp_path, {"frais_port": 6.0, "revente": {"iPhone 13|128": 400}, "pieces": {"iPhone 13": {"ecran": 1}}}))
+    ecrit = json.loads((tmp_path / "rentabilite.json").read_text(encoding="utf-8"))
+    assert ecrit["revente"] == {"iPhone 16|128": 500} and "ecran" not in ecrit["pieces"]["iPhone 13"]
+    verifier(charger(tmp_path))
+
+
+def test_batterie_inconnue_comptee_dans_le_plafond():
+    cfg = dict(defauts(), profit_min=0)
+    sans_batterie = dict(ANNONCE_13, description="Ecran casse, le reste fonctionne")
+    assert evaluer(sans_batterie, cfg=cfg, prix_euros=60)["statut"] == "rejet"
+    assert evaluer(sans_batterie, cfg=cfg, prix_euros=40)["statut"] == "confirmee"
 
 
 def test_calibrage_illisible_aucun_prix_invente(tmp_path):

@@ -129,6 +129,14 @@ def _chemin(root):
     return Path(root) / FICHIER
 
 
+def _hors_calibrage(section, valeurs):
+    """Retire d'un réglage enregistré ou reçu les prix que seul le calibrage fixe : revente, écran et batterie."""
+    if section == "revente":
+        return {cle: v for cle, v in valeurs.items() if str(cle).split("|")[0] not in MODELES_SUIVIS}
+    return {m: {p: v for p, v in (pieces or {}).items() if m not in MODELES_SUIVIS or p not in ("ecran", "batterie")}
+            for m, pieces in valeurs.items()}
+
+
 def charger(root):
     base = defauts(root)
     chemin = _chemin(root)
@@ -136,6 +144,7 @@ def charger(root):
         data = json.loads(chemin.read_text(encoding="utf-8"))
         for k, v in data.items():
             if k in ("revente", "pieces") and isinstance(v, dict):
+                v = _hors_calibrage(k, v)
                 base[k].update(v) if k == "revente" else _fusion_pieces(base[k], v)
             else:
                 base[k] = v
@@ -147,6 +156,7 @@ def charger(root):
         r for r in base["recherches_iphone"] or []
         if not (isinstance(r, dict) and RETIRE.lower() in str(r.get("requete") or "").lower())
     ]
+    base["modeles_calibres"] = list(MODELES_SUIVIS)  # prix affichés dans le CRM, mais pas modifiables
     return base
 
 
@@ -159,9 +169,10 @@ def sauver(root, data, auteur="crm"):
     actuel = charger(root)
     nouveau = json.loads(json.dumps(actuel))
     for k, v in (data or {}).items():
-        if k not in actuel:
+        if k not in actuel or k == "modeles_calibres":
             continue
         if k in ("revente", "pieces") and isinstance(v, dict):
+            v = _hors_calibrage(k, v)
             if k == "revente":
                 nouveau[k].update(v)
             else:
@@ -170,7 +181,9 @@ def sauver(root, data, auteur="crm"):
             nouveau[k] = v
     _valider(nouveau)
     root = Path(root)
-    _chemin(root).write_text(json.dumps(nouveau, ensure_ascii=False, indent=2), encoding="utf-8")
+    fichier = {k: _hors_calibrage(k, v) if k in ("revente", "pieces") else v
+               for k, v in nouveau.items() if k != "modeles_calibres"}
+    _chemin(root).write_text(json.dumps(fichier, ensure_ascii=False, indent=2), encoding="utf-8")
     changements = []
     for section in ("revente",):
         for cle, val in nouveau[section].items():
@@ -374,7 +387,7 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     stockage = c["stockage_go"] or CAPACITE_REF.get(modele, 128)
     cle = f"{modele}|{stockage}"
     revente = (cfg.get("revente") or {}).get(cle)
-    if revente is None and c["stockage_go"] is not None:
+    if cle not in (cfg.get("revente") or {}) and c["stockage_go"] is not None:
         revente = calibrage.revente_iphone(modele, stockage, cal)
     if revente is None:
         # Capacite de reference seulement si la capacite n'est pas annoncee.
@@ -400,11 +413,11 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         pct_n = float(pct) if pct is not None else None
     except (TypeError, ValueError):
         pct_n = None
-    connues = {"ecran": "ecran_casse", "batterie": "batterie_faible"}
-    plafond = calibrage.prix_max_iphone(modele, [connues[p] for p in c["pannes"] if p in connues], stockage, cal)
     # Batterie inconnue ou sous 85 % : coût batterie ajouté. >= 85 % : pas de remplacement.
     if (pct_n is None or pct_n < seuil_batt) and "batterie" not in c["pannes"]:
         c["pannes"] = list(c["pannes"]) + ["batterie"]
+    connues = {"ecran": "ecran_casse", "batterie": "batterie_faible"}
+    plafond = calibrage.prix_max_iphone(modele, [connues[p] for p in c["pannes"] if p in connues], stockage, cal)
     for panne in c["pannes"]:
         piece = PANNE_PIECE.get(panne, panne)
         cout = cout_piece_unitaire(cfg, modele, piece)

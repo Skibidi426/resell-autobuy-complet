@@ -264,8 +264,8 @@ def test_prompt_reel_et_grille_personnalisee(tmp_path):
     assert base["modeles_couverts"] == moteur.defauts()["modeles_suivis"]
     assert base["marge_min_eur"] == 40
     for extrait in ("Leboncoin", "40 €", "manuel", "price_cents", "```json", "annonces",
-                    "iPhone 13 128 Go | 200.0 | 72.0 | 30.0 | 80 | 53",
-                    "iPhone 12 128 Go | 145.0 | 64.0 | 28.0 | 33 | 8"):
+                    "iPhone 13 128 Go | 200.0 | 72.0 | 30.0 | 80 | 40",
+                    "iPhone 12 128 Go | 145.0 | 64.0 | 28.0 | 33 | —"):
         assert extrait in base["prompt"]
 
     moteur.sauver(tmp_path, {"modeles_suivis": ["iPhone 13"], "profit_min": 70,
@@ -274,7 +274,7 @@ def test_prompt_reel_et_grille_personnalisee(tmp_path):
                              "frais_protection_pct": 10, "seuil_batterie_pct": 90})
     perso = lbc.generer_prompt_veille_chatgpt({"_root": tmp_path})
     assert perso["modeles_couverts"] == ["iPhone 13"] and perso["marge_min_eur"] == 70
-    assert "iPhone 13 128 Go | 230 | 40.0 | 22.0 | 80 | 80" in perso["prompt"]
+    assert "iPhone 13 128 Go | 200.0 | 72.0 | 30.0 | 48 | 20" in perso["prompt"]
     assert "90 %" in perso["prompt"] and "iPhone 14" not in perso["prompt"]
 
 
