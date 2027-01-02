@@ -1465,12 +1465,23 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .rc-details { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
 .rc-details summary { cursor: pointer; color: var(--text-2); }
 #rc-table th .btn { white-space: nowrap; font-weight: inherit; }
-.rc-mobile-prix { display: none; }
+.rc-mobile-prix, .rc-mobile-detail { display: none; }
 @media (max-width: 760px) {
   .rc-mobile-prix { display: block; margin-top: 5px; color: var(--text-2); }
+  .rc-mobile-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
   #rc-form .toolbar { align-items: flex-end; }
   #rc-form .field.grow { flex: 1 1 100%; }
   #rc-form .field { flex: 1 1 calc(50% - 5px); }
   #rc-form :is(input:not([type=hidden], [type=checkbox]), select) { width: 100%; min-width: 0; }
-  .rc-article, .rc-details { min-width: 150px; }
+  .rc-article, .rc-details { min-width: 0; max-width: none; }
+  .rc-puce { min-height: 40px; }
+  /* Les prix restent sous le titre : le tableau ne défile plus de côté. */
+  #rc-table { width: 100%; min-width: 0; }
+  #rc-table th:nth-child(n+4), #rc-table td:nth-child(n+4) { display: none; }
+  #rc-table td .btn { white-space: normal; }
+  #view-cockpit .btn.sm, #view-recherche .btn, #view-revente .actions .btn, #view-mesannonces .btn { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  #rc-table th:nth-child(3), #rc-table td:nth-child(3) { display: none; }
+  .rc-mobile-prix { line-height: 1.45; }
 }

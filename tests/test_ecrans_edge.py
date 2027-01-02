@@ -72,7 +72,7 @@ class Ecrans(unittest.TestCase):
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
-    def ouvrir(self, scenario):
+    def ouvrir(self, scenario, viewport=None):
         """Joue ``scenario(page)`` ; échoue sur toute erreur JavaScript ou alerte."""
         from playwright.sync_api import sync_playwright
 
@@ -80,7 +80,7 @@ class Ecrans(unittest.TestCase):
         with sync_playwright() as pw:
             nav = pw.chromium.launch(channel="msedge", headless=True)
             try:
-                page = nav.new_page(viewport=dict(width=1360, height=900))
+                page = nav.new_page(viewport=viewport or dict(width=1360, height=900))
                 page.set_default_timeout(15000)
                 page.on("pageerror", lambda e: erreurs.append(str(e)))
                 page.on("dialog", lambda d: (erreurs.append("alerte " + d.message), d.dismiss()))
@@ -367,6 +367,66 @@ class Ecrans(unittest.TestCase):
             page.locator("#ma-rapports li").wait_for()
 
         self.ouvrir(scenario)
+
+    def test_edge_telephone_390_recherche_studio_annonces_cockpit(self):
+        import mes_annonces
+
+        t = time.time()
+        mes_annonces.ranger(self.root, [
+            dict(article="7001", titre="iPhone 14 Pro 128 Go écran à changer", prix_cts=42000, vues=120, favoris=9, depuis=t - 20 * JOUR, url="")], t)
+        mes_annonces.preparer(self.root, t)
+
+        def largeur(page):
+            return page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+        def scenario(page):
+            for nom in ("cockpit", "recherche", "revente", "mesannonces"):
+                self.vue(page, nom)
+                self.assertLessEqual(largeur(page), 1, nom)
+            self.vue(page, "cockpit")
+            page.locator("#pepites-filtres").wait_for()
+            self.assertTrue(page.locator("#pepites-refresh").is_visible())
+            self.vue(page, "recherche")
+            page.locator("#rc-puces").wait_for()
+            self.assertTrue(page.locator("#rc-modele").is_visible())
+            self.assertTrue(page.locator("#rc-stockage").is_visible())
+            page.fill("#rc-q", "écran cassé")
+            page.click("#rc-form button[type=submit]")
+            ligne = page.locator("#rc-table tbody tr", has_text="écran cassé")
+            ligne.wait_for()
+            wrap = page.locator("#rc-table").locator("xpath=..")
+            self.assertLessEqual(wrap.evaluate("e => e.scrollWidth - e.clientWidth"), 1)
+            detail = ligne.locator(".rc-mobile-detail")
+            self.assertTrue(detail.is_visible())
+            self.assertIn("cassé", detail.inner_text().lower())
+            self.assertTrue(detail.locator(".badge").first.is_visible())
+            self.assertTrue(page.locator("#rc-tri").is_visible())
+            page.fill("#rc-q", "iPhone")
+            page.select_option("#rc-tri", "achat_asc")
+            page.locator("#rc-table tbody tr").first.wait_for()
+            croissant = page.locator("#rc-table tbody tr .rc-mobile-prix").all_inner_texts()
+            page.select_option("#rc-tri", "achat_desc")
+            page.wait_for_function(
+                "avant => JSON.stringify([...document.querySelectorAll('#rc-table tbody tr .rc-mobile-prix')].map(e => e.textContent)) !== JSON.stringify(avant)",
+                arg=croissant,
+            )
+            decroissant = page.locator("#rc-table tbody tr .rc-mobile-prix").all_inner_texts()
+            self.assertNotEqual(croissant, decroissant)
+            self.assertLessEqual(largeur(page), 1)
+            self.vue(page, "revente")
+            page.locator("#sc-envoyer").scroll_into_view_if_needed()
+            box = page.locator("#sc-envoyer").bounding_box()
+            self.assertIsNotNone(box)
+            self.assertLessEqual(box["x"] + box["width"], 390)
+            self.assertGreaterEqual(box["height"], 40)
+            self.vue(page, "mesannonces")
+            carte = page.locator("#ma-liste article", has_text="iPhone 14 Pro")
+            carte.wait_for()
+            cadre = carte.bounding_box()
+            self.assertLessEqual(cadre["x"] + cadre["width"], 390)
+            self.assertLessEqual(largeur(page), 1)
+
+        self.ouvrir(scenario, viewport=dict(width=390, height=844))
 
 
 if __name__ == "__main__":
