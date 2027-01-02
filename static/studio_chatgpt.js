@@ -52,19 +52,41 @@
 
   const LIBELLES = { nouveau: 'photos à envoyer', en_file: 'en attente de ChatGPT', en_cours: 'ChatGPT travaille…', pret: 'à relire', erreur: 'erreur', brouillon: 'brouillon local créé' };
 
+  async function imageDemande(id, nom) {
+    const x = await appel(BASE + '/demandes/' + id + '/image/' + nom);
+    const img = document.createElement('img');
+    img.src = x.apercu;
+    img.alt = nom === 'couverture' ? 'Photo de couverture ChatGPT' : 'Photo d\'origine ' + nom;
+    img.className = nom === 'couverture' ? 'sc-vignette sc-couv' : 'sc-vignette';
+    return img;
+  }
+
   async function vignettes(d) {
+    const comparaison = $('sc-comparaison');
+    const couv = $('sc-couverture-vue');
     const box = $('sc-photos');
+    couv.replaceChildren();
     box.replaceChildren();
-    const noms = (d.couverture ? ['couverture'] : []).concat(d.photos || []);
-    for (const nom of noms) {
-      try {
-        const x = await appel(BASE + '/demandes/' + d.id + '/image/' + nom);
-        const img = document.createElement('img');
-        img.src = x.apercu;
-        img.alt = nom === 'couverture' ? 'Photo de couverture ChatGPT' : 'Photo ' + nom;
-        img.className = nom === 'couverture' ? 'sc-vignette sc-couv' : 'sc-vignette';
-        box.append(img);
-      } catch (e) { /* photo supprimée */ }
+    const photos = d.photos || [];
+    comparaison.hidden = !(d.couverture || photos.length);
+    if (d.couverture) {
+      try { couv.append(await imageDemande(d.id, 'couverture')); }
+      catch (e) { couv.textContent = 'Couverture absente.'; }
+    } else {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'Pas encore de couverture.';
+      couv.append(p);
+    }
+    if (!photos.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'Aucune photo d\'origine.';
+      box.append(p);
+    }
+    for (const nom of photos) {
+      try { box.append(await imageDemande(d.id, nom)); }
+      catch (e) { /* photo supprimée */ }
     }
   }
 
@@ -88,6 +110,13 @@
     }
     $('sc-brouillon').disabled = !(d.etat === 'pret' || d.etat === 'brouillon');
     $('sc-brouillon-lien').textContent = d.brouillon_id ? 'Brouillon local ' + d.brouillon_id + ' (rien n\'est publié).' : '';
+    const peutValider = d.etat === 'brouillon' && !!d.brouillon_id && !d.relu;
+    $('sc-valider').disabled = !peutValider;
+    const relecture = $('sc-relecture');
+    relecture.classList.toggle('sc-ok', !!d.relu);
+    if (d.relu) relecture.textContent = 'Relu par toi. Le brouillon reste local, rien n\'est publié.';
+    else if (d.etat === 'brouillon') relecture.textContent = 'Compare la couverture et les photos, puis valide la relecture.';
+    else relecture.textContent = '';
     vignettes(d);
     clearTimeout(minuteur);
     if (d.etat === 'en_file' || d.etat === 'en_cours') minuteur = setTimeout(rafraichir, 5000);
@@ -108,11 +137,24 @@
       for (const d of x.demandes) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'btn ghost sm';
+        b.className = 'btn ghost sm sc-item';
+        const vignette = document.createElement('span');
+        vignette.className = 'sc-sans-photo';
+        vignette.setAttribute('aria-hidden', 'true');
+        const texte = document.createElement('span');
         const c = d.contexte || {};
-        b.textContent = (c.modele || 'Article') + ' · ' + (LIBELLES[d.etat] || d.etat) + ((d.resultat && d.resultat.prix) ? ' · ' + String(d.resultat.prix).replace('.', ',') + ' €' : '');
+        const etat = d.relu ? 'relu' : (LIBELLES[d.etat] || d.etat);
+        texte.textContent = (c.modele || 'Article') + ' · ' + etat + ((d.resultat && d.resultat.prix) ? ' · ' + String(d.resultat.prix).replace('.', ',') + ' €' : '');
+        b.append(vignette, texte);
         b.addEventListener('click', () => { $('sc-titre').value = ''; $('sc-desc').value = ''; montrer(d); });
         box.append(b);
+        const nom = d.couverture ? 'couverture' : ((d.photos && d.photos[0]) || '');
+        if (nom) {
+          imageDemande(d.id, nom).then(img => {
+            img.alt = '';
+            vignette.replaceWith(img);
+          }).catch(() => {});
+        }
       }
     } catch (e) { statut(e.message, true); }
   }
@@ -183,6 +225,17 @@
       const x = await appel(BASE + '/demandes/' + courante.id + '/brouillon', {});
       montrer(x.demande);
       statut('Brouillon local créé. Rien n\'est publié sur Vinted.');
+      liste();
+    } catch (e) { statut(e.message, true); }
+  });
+
+  $('sc-valider').addEventListener('click', async () => {
+    if (!courante) return;
+    try {
+      await appel(BASE + '/demandes/' + courante.id + '/resultat', { titre: $('sc-titre').value, description: $('sc-desc').value, prix: $('sc-prix').value });
+      const x = await appel(BASE + '/demandes/' + courante.id + '/valider', {});
+      montrer(x.demande);
+      statut('Relecture validée. Le brouillon reste local.');
       liste();
     } catch (e) { statut(e.message, true); }
   });

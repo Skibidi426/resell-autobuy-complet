@@ -261,6 +261,29 @@ class Brouillon(Base):
         self.assertEqual(len(garde["photos"]), 3)  # couverture + 2 photos
         self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "brouillon")
 
+    def test_relecture_locale_puis_invalidation(self):
+        ident = self.pret()
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_relecture(self.root, ident)
+        with patch("brouillon_vinted.lancer", side_effect=AssertionError("Vinted ne doit pas être ouvert")):
+            out = SC.creer_brouillon_local(self.root, ident)
+        bid = out["brouillon"]["id"]
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+        relu = SC.valider_relecture(self.root, ident)
+        self.assertTrue(relu["relu"])
+        self.assertFalse(relu["publication_auto"])
+        garde = lire_json(self.root / "brouillons_vinted" / bid / "annonce.json")
+        self.assertTrue(garde["relu_proprietaire"])
+        self.assertFalse(garde["publie"])
+        self.assertFalse(garde["publication_auto"])
+        SC.enregistrer_resultat(self.root, ident, {"prix": "140"})
+        apres = SC.lire_demande(self.root, ident)
+        self.assertFalse(apres["relu"])
+        garde = lire_json(self.root / "brouillons_vinted" / bid / "annonce.json")
+        self.assertFalse(garde["relu_proprietaire"])
+        self.assertEqual(garde["prix_conseille"], 140.0)
+        self.assertFalse(garde["publie"])
+
     def test_brouillon_refuse_sans_prix(self):
         ident = self.demande()
         SC.enregistrer_resultat(self.root, ident, {"titre": "a", "description": "b"})
@@ -328,6 +351,11 @@ class RoutesCRM(Base):
         code, out = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/brouillon")
         self.assertEqual(code, 201)
         self.assertFalse(out["vinted"]["autorise"])
+        code, relu = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/valider")
+        self.assertEqual(code, 200)
+        self.assertTrue(relu["demande"]["relu"])
+        self.assertFalse(relu["publication_auto"])
+        self.assertFalse(relu["vinted"]["autorise"])
         code, liste = self.appel("GET", "/api/revente/studio-chatgpt/demandes")
         self.assertEqual(len(liste["demandes"]), 1)
         code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{d['id']}")
@@ -446,9 +474,14 @@ class RoutesCRM(Base):
         racine = Path(__file__).resolve().parent.parent
         page = (racine / "tableau.html").read_text(encoding="utf-8")
         self.assertIn('id="sc-carte"', page)
+        self.assertIn('id="sc-comparaison"', page)
+        self.assertIn('id="sc-valider"', page)
         self.assertIn("/static/studio_chatgpt.js", page)
         js = (racine / "static" / "studio_chatgpt.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js)
+        self.assertIn("/valider", js)
+        css = (racine / "static" / "stripe.css").read_text(encoding="utf-8")
+        self.assertIn(".sc-comparaison { grid-template-columns: 1fr; }", css)
 
 
 if __name__ == "__main__":
