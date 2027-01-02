@@ -1492,6 +1492,7 @@ async function loadRevente() {
     if (garde) sel.value = garde;
   }
   if (brouillons) renderBrouillons(brouillons);
+  else $('rv-drafts-status').textContent = 'Chargement des brouillons impossible.';
   if (ia) {
     const g = ia.chatgpt_gratuit || {};
     const etats = { desactive: 'désactivé', connexion_requise: 'connexion requise', pret: 'prêt', limite: 'limite atteinte', captcha: 'vérification requise', occupe: 'fenêtre ouverte', indisponible: 'indisponible' };
@@ -1534,7 +1535,9 @@ if ($('chatgpt-gratuit-connexion')) {
 }
 function renderBrouillons(list) {
   const box = $('brouillons');
-  if (!list.length) { box.replaceChildren(empty('Aucun brouillon pour l’instant.')); return; }
+  $('rv-drafts-status').textContent = list.length
+    ? num(list.length) + (list.length === 1 ? ' brouillon' : ' brouillons')
+    : 'Aucun brouillon enregistré.';
   box.replaceChildren(...list.map(b => {
     const edgeBtn = h('button', {
       type: 'button',
@@ -1593,6 +1596,8 @@ async function genererRevente(sauver) {
   const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
   const x = await api('api/revente/generer', payload, 'POST', 120000);
   $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
+  $('rv-copy-titre').disabled = !$('rv-out-titre').value;
+  $('rv-copy-desc').disabled = !$('rv-out-desc').value;
   let photos = 0; const refus = [];
   if (sauver) for (const f of ($('rv-photo').files || [])) {
     $('rv-meta').textContent = 'Mise au propre de ' + f.name + '…';
