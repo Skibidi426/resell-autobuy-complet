@@ -261,6 +261,81 @@ class Brouillon(Base):
         self.assertEqual(len(garde["photos"]), 3)  # couverture + 2 photos
         self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "brouillon")
 
+    def test_relecture_locale_puis_invalidation(self):
+        ident = self.pret()
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_relecture(self.root, ident, "absent")
+        with patch("brouillon_vinted.lancer", side_effect=AssertionError("Vinted ne doit pas être ouvert")):
+            out = SC.creer_brouillon_local(self.root, ident)
+        bid = out["brouillon"]["id"]
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+        relu = SC.valider_relecture(self.root, ident, bid)
+        self.assertTrue(relu["relu"])
+        self.assertFalse(relu["publication_auto"])
+        garde = lire_json(self.root / "brouillons_vinted" / bid / "annonce.json")
+        self.assertTrue(garde["relu_proprietaire"])
+        self.assertFalse(garde["publie"])
+        self.assertFalse(garde["publication_auto"])
+        SC.enregistrer_resultat(self.root, ident, {"prix": "140"})
+        apres = SC.lire_demande(self.root, ident)
+        self.assertFalse(apres["relu"])
+        garde = lire_json(self.root / "brouillons_vinted" / bid / "annonce.json")
+        self.assertFalse(garde["relu_proprietaire"])
+        self.assertEqual(garde["prix_conseille"], 140.0)
+        self.assertFalse(garde["publie"])
+
+    def test_validation_refusee_si_brouillon_absent_ou_change(self):
+        ident = self.pret()
+        out = SC.creer_brouillon_local(self.root, ident)
+        bid = out["brouillon"]["id"]
+        (self.root / "brouillons_vinted" / bid / "annonce.json").unlink()
+        with self.assertRaises(SC.StudioErreur) as absent:
+            SC.valider_relecture(self.root, ident, bid)
+        self.assertIn("introuvable", str(absent.exception))
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+
+        ident = self.pret()
+        premier = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        second = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        self.assertNotEqual(premier, second)
+        with self.assertRaises(SC.StudioErreur) as change:
+            SC.valider_relecture(self.root, ident, premier)
+        self.assertIn("changé", str(change.exception))
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+        self.assertTrue(SC.valider_relecture(self.root, ident, second)["relu"])
+
+    def test_couverture_modifiee_exige_un_nouveau_brouillon(self):
+        ident = self.pret()
+        SC.ajouter_couverture(self.root, ident, _b64(_jpeg((300, 400), (10, 20, 30))))
+        bid = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        SC.valider_relecture(self.root, ident, bid)
+        SC.ajouter_couverture(self.root, ident, _b64(_jpeg((300, 400), (200, 180, 40))))
+        fiche = SC.lire_demande(self.root, ident)
+        self.assertTrue(fiche["brouillon_perime"])
+        self.assertFalse(fiche["relu"])
+        with self.assertRaises(SC.StudioErreur) as perime:
+            SC.valider_relecture(self.root, ident, bid)
+        self.assertIn("photos", str(perime.exception).lower())
+        nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        self.assertNotEqual(nouveau, bid)
+        self.assertFalse(SC.lire_demande(self.root, ident)["brouillon_perime"])
+        self.assertTrue(SC.valider_relecture(self.root, ident, nouveau)["relu"])
+
+    def test_photo_ajoutee_exige_un_nouveau_brouillon(self):
+        ident = self.pret()
+        bid = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        SC.valider_relecture(self.root, ident, bid)
+        SC.ajouter_photo(self.root, ident, _b64(_jpeg((320, 400), (80, 40, 20))))
+        fiche = SC.lire_demande(self.root, ident)
+        self.assertTrue(fiche["brouillon_perime"])
+        self.assertFalse(fiche["relu"])
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_relecture(self.root, ident, bid)
+        nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        garde = lire_json(self.root / "brouillons_vinted" / nouveau / "annonce.json")
+        self.assertEqual(len(garde["photos"]), 3)  # 2 photos d'origine + la photo ajoutée
+        self.assertTrue(SC.valider_relecture(self.root, ident, nouveau)["relu"])
+
     def test_brouillon_refuse_sans_prix(self):
         ident = self.demande()
         SC.enregistrer_resultat(self.root, ident, {"titre": "a", "description": "b"})
@@ -328,6 +403,11 @@ class RoutesCRM(Base):
         code, out = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/brouillon")
         self.assertEqual(code, 201)
         self.assertFalse(out["vinted"]["autorise"])
+        code, relu = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/valider", {"brouillon_id": out["brouillon"]["id"]})
+        self.assertEqual(code, 200)
+        self.assertTrue(relu["demande"]["relu"])
+        self.assertFalse(relu["publication_auto"])
+        self.assertFalse(relu["vinted"]["autorise"])
         code, liste = self.appel("GET", "/api/revente/studio-chatgpt/demandes")
         self.assertEqual(len(liste["demandes"]), 1)
         code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{d['id']}")
@@ -446,9 +526,15 @@ class RoutesCRM(Base):
         racine = Path(__file__).resolve().parent.parent
         page = (racine / "tableau.html").read_text(encoding="utf-8")
         self.assertIn('id="sc-carte"', page)
+        self.assertIn('id="sc-comparaison"', page)
+        self.assertIn('id="sc-valider"', page)
         self.assertIn("/static/studio_chatgpt.js", page)
         js = (racine / "static" / "studio_chatgpt.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js)
+        self.assertIn("/valider", js)
+        self.assertIn("brouillon_id", js)
+        css = (racine / "static" / "stripe.css").read_text(encoding="utf-8")
+        self.assertIn(".sc-comparaison { grid-template-columns: 1fr; }", css)
 
 
 if __name__ == "__main__":

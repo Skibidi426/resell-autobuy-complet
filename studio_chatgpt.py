@@ -146,8 +146,25 @@ def _publique(data):
     vue["publication_auto"] = False
     vue["photos"] = [Path(str(p)).stem for p in data.get("photos") or []]
     vue["couverture"] = bool(data.get("couverture"))
+    vue["relu"] = bool(data.get("relu"))
+    vue["relu_le"] = data.get("relu_le") if vue["relu"] else None
+    vue["brouillon_perime"] = bool(data.get("brouillon_perime"))
     vue.pop("reponse_brute", None)
     return vue
+
+
+def _invalider_relecture(fiche):
+    """Une correction après relecture oblige à relire le brouillon."""
+    fiche["relu"] = False
+    fiche["relu_le"] = None
+
+
+def _perimer_brouillon(fiche, message):
+    """Les photos copiées dans le brouillon ne suivent pas la fiche : il faut le recréer."""
+    _invalider_relecture(fiche)
+    if fiche.get("brouillon_id"):
+        fiche["brouillon_perime"] = True
+        _noter(fiche, fiche.get("etat") or "pret", message)
 
 
 # ---------------------------------------------------------------- demandes
@@ -231,6 +248,8 @@ def ajouter_photo(root, ident, photo):
         photos.append(nom)
         fiche["photos"] = photos
         fiche["message"] = f"{len(photos)} photo(s). La première sert de base à la couverture."
+        if fiche.get("brouillon_id"):
+            _perimer_brouillon(fiche, "Photos modifiées. Recrée le brouillon local avant de valider.")
         return _publique(_sauver(root, fiche))
 
 
@@ -765,8 +784,14 @@ def enregistrer_resultat(root, ident, data):
         fiche["resultat"] = resultat
         if fiche["etat"] in ("nouveau", "erreur"):
             fiche["etat"] = "pret"
-        _noter(fiche, fiche["etat"], "Modifications enregistrées.")
-        return _publique(_sauver(root, fiche))
+        _invalider_relecture(fiche)
+        message = "Modifications enregistrées."
+        if fiche.get("brouillon_id") and not fiche.get("relu"):
+            message = "Modifications enregistrées. Relis le brouillon, puis valide."
+        _noter(fiche, fiche["etat"], message)
+        sauve = _sauver(root, fiche)
+        _ecrire_relecture_brouillon(root, sauve)
+        return _publique(sauve)
 
 
 def ajouter_couverture(root, ident, photo):
@@ -779,7 +804,9 @@ def ajouter_couverture(root, ident, photo):
         fiche["couverture"] = "couverture.jpg"
         if fiche.get("resultat"):
             fiche["resultat"]["couverture"] = True
-        return _publique(_sauver(root, fiche))
+        _perimer_brouillon(fiche, "Couverture modifiée. Recrée le brouillon local avant de valider.")
+        sauve = _sauver(root, fiche)
+        return _publique(sauve)
 
 
 def creer_brouillon_local(root, ident):
@@ -827,6 +854,9 @@ def creer_brouillon_local(root, ident):
         except Exception:
             pass
         fiche["brouillon_id"] = brouillon["id"]
+        fiche["brouillon_perime"] = False
+        fiche["relu"] = False
+        fiche["relu_le"] = None
         _noter(fiche, "brouillon", "Brouillon local créé. Rien n'a été publié : tu valides toi-même.")
         _sauver(root, fiche)
         return dict(
@@ -834,6 +864,69 @@ def creer_brouillon_local(root, ident):
             brouillon=dict(id=brouillon["id"], titre=res["titre"], prix_conseille=res["prix"]),
             publication_auto=False,
         )
+
+
+def _ecrire_relecture_brouillon(root, fiche):
+    """Recopie l'état de relecture dans le brouillon local. Aucune publication."""
+    bid = fiche.get("brouillon_id")
+    if not bid:
+        return
+    import studio_revente
+
+    chemin = studio_revente.dossier_brouillon(root, bid) / "annonce.json"
+    if not chemin.is_file():
+        return
+    garde = lire_json(chemin)
+    if not isinstance(garde, dict):
+        return
+    res = fiche.get("resultat") or {}
+    if res.get("titre"):
+        garde["titre"] = res["titre"]
+    if res.get("description"):
+        garde["description"] = res["description"]
+    if res.get("prix"):
+        garde["prix_conseille"] = res["prix"]
+    garde["relu_proprietaire"] = bool(fiche.get("relu"))
+    garde["relu_le"] = fiche.get("relu_le") if fiche.get("relu") else None
+    garde["publication_auto"] = False
+    garde["publie"] = False
+    ecrire_json(chemin, garde)
+
+
+def _annonce_brouillon(root, bid):
+    import studio_revente
+
+    chemin = studio_revente.dossier_brouillon(root, bid) / "annonce.json"
+    if not chemin.is_file():
+        return None
+    try:
+        garde = lire_json(chemin)
+    except (OSError, ValueError, TypeError):
+        return None
+    return garde if isinstance(garde, dict) else None
+
+
+def valider_relecture(root, ident, brouillon_id=None):
+    """Marque le brouillon local comme relu par le propriétaire. État local seulement."""
+    with _verrou:
+        fiche = _fiche(root, ident)
+        if fiche.get("etat") != "brouillon" or not fiche.get("brouillon_id"):
+            raise StudioErreur("Crée d'abord le brouillon local, puis valide la relecture.")
+        if fiche.get("brouillon_perime"):
+            raise StudioErreur("Les photos du brouillon ont changé : recrée-le avant de valider.")
+        if str(brouillon_id or "") != str(fiche.get("brouillon_id")):
+            raise StudioErreur("Le brouillon a changé, recharge la page")
+        if _annonce_brouillon(root, fiche["brouillon_id"]) is None:
+            raise StudioErreur("Brouillon local introuvable : recrée-le avant de valider.")
+        res = fiche.get("resultat") or {}
+        if not res.get("titre") or not res.get("description") or not res.get("prix"):
+            raise StudioErreur("Titre, description et prix sont requis avant de valider.")
+        fiche["relu"] = True
+        fiche["relu_le"] = _horloge()
+        _noter(fiche, "brouillon", "Brouillon relu. Rien n'est publié.")
+        sauve = _sauver(root, fiche)
+        _ecrire_relecture_brouillon(root, sauve)
+        return _publique(sauve)
 
 
 def etat_report_vinted(root, cfg=None):
@@ -893,7 +986,7 @@ def route_post(chemin, data, root, cfg=None):
         return creer_demande(root, data), 201
     if reste == "/photo":
         return ajouter_photo(root, data.get("demande"), data.get("photo")), 200
-    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon)", reste)
+    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon|valider)", reste)
     if not m:
         return {}, 404
     ident, action = m.groups()
@@ -903,6 +996,9 @@ def route_post(chemin, data, root, cfg=None):
         return enregistrer_resultat(root, ident, data), 200
     if action == "couverture":
         return ajouter_couverture(root, ident, data.get("photo")), 200
+    if action == "valider":
+        sortie = valider_relecture(root, ident, data.get("brouillon_id"))
+        return dict(demande=sortie, vinted=etat_report_vinted(root, cfg), publication_auto=False), 200
     sortie = creer_brouillon_local(root, ident)
     sortie["vinted"] = etat_report_vinted(root, cfg)
     return sortie, 201
