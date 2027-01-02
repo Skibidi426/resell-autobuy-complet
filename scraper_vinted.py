@@ -47,6 +47,7 @@ PRIX_MIN_MARCHE = 40.0       # en dessous, surtout des coques et des arnaques
 # Rythme baissé après le blocage Vinted du 01/01/2027 : ne pas remonter sans accord de Grok Bot.
 PAGES_HEURE_MAX = 60
 PAGES_JOUR_MAX = 600
+HISTORIQUE_H = 48            # heures gardées pour le suivi
 ESSAIS_FICHE_MAX = 3
 ILLISIBLES_MAX = 8           # fiches vides d'affilée : on n'en abandonne plus aucune
 NUIT = (23, 0, 1, 2, 3, 4, 5, 6)  # aucune page de 23 h à 7 h, heure de Paris
@@ -211,7 +212,7 @@ def lire_etat(root):
     etat = {k: _nombre(brut.get(k)) for k in ("blocages", "reprise_ts", "ralenti_ts", "erreurs", "essai_ts", "vides", "illisibles",
                                               "pages_heure", "pages_jour")}
     etat.update({k: str(brut.get(k) or "") for k in ("heure", "jour", "motif")})
-    for cle in ("vues", "fiches_ratees", "reportees"):
+    for cle in ("vues", "fiches_ratees", "reportees", "pages_par_heure"):
         valeurs = brut.get(cle)
         etat[cle] = {str(k): _nombre(v) for k, v in valeurs.items()} if isinstance(valeurs, dict) else {}
     return etat
@@ -254,6 +255,8 @@ def compter_page(root, etat):
     _tourner_compteurs(etat, time.time())
     etat["pages_heure"] += 1
     etat["pages_jour"] += 1
+    par_heure = dict(etat.get("pages_par_heure") or {}, **{etat["heure"]: etat["pages_heure"]})
+    etat["pages_par_heure"] = dict(sorted(par_heure.items())[-HISTORIQUE_H:])  # lu par suivi_relance.py
     ecrire_etat(root, etat)
 
 
