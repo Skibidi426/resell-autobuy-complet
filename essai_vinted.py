@@ -122,7 +122,8 @@ def essayer(root, passes=2, page=None):
             if numero:
                 vs._pause(root, vs.intervalle_effectif(cfg))
             avant = dict(etat["vues"])
-            bilan = V.une_passe(root, cfg, page, etat)
+            larges = V.frequentes(V.recherches(cfg))  # d'abord une recherche large par niche
+            bilan = V.une_passe(root, cfg, page, etat, texte=larges[numero] if numero < len(larges) else None)
             if bilan is None:  # passe interrompue
                 break
             texte = next(t for t, ts in etat["vues"].items() if avant.get(t) != ts)

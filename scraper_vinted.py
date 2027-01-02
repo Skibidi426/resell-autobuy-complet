@@ -27,6 +27,8 @@ from urllib.parse import urlencode
 import acces_vinted
 import calibrage_autobuy
 import vinted_searcher as vs
+from alerte_fonctionne import PLAFOND_LIVRE
+from couts_reparation import FRAIS_PORT
 from fichiers import ecrire_json, lire_json
 from fiscalite_resell import FUSEAU
 from niches import AUTRE_TELEPHONE, MODELES_IGNORES, MODELES_IPHONE, RE_MODELE, modele_iphone, niches_actives, requetes_niche
@@ -37,6 +39,11 @@ FICHIER_ETAT = "scraper_vinted_etat.json"
 PRIX_MAX_DDR5 = 50.0
 PAGES_MAX = 3                # pages de catalogue par recherche
 FICHES_MAX = 8               # fiches ouvertes par passe ; le reste attend le passage suivant
+# Recherches d'iPhone qui marchent (« iphone 14 » tout court) : peu de pages, pour laisser la place aux écrans cassés.
+PAGES_MAX_MARCHE = 1
+FICHES_MAX_MARCHE = 4
+POIDS_MARCHE = (0.5, 0.25)   # revues deux fois moins souvent, quatre fois moins pour les modèles les moins rentables
+PRIX_MIN_MARCHE = 40.0       # en dessous, surtout des coques et des arnaques
 # Rythme baissé après le blocage Vinted du 01/01/2027 : ne pas remonter sans accord de Grok Bot.
 PAGES_HEURE_MAX = 60
 PAGES_JOUR_MAX = 600
@@ -61,12 +68,41 @@ class SessionConnectee(vs.BlocageVinted):
 # ---------------------------------------------------------------- Recherches
 
 
+def qui_marche(texte):
+    """« iphone 14 » sans panne : cherche les téléphones qui fonctionnent, vendus sous le prix."""
+    return texte.lower() in {m.lower() for m in MODELES_IPHONE}
+
+
+def _table(cfg):
+    try:
+        return calibrage_autobuy.charger(cfg.get("_root"))
+    except calibrage_autobuy.CalibrageInvalide:
+        return None
+
+
+def _prix_max_marche(modele, table):
+    """Revente − frais d'achat − marge du calibrage, et jamais plus que le plafond port compris."""
+    return min(calibrage_autobuy.prix_max_iphone(modele, cfg=table) or 0.0, math.floor(PLAFOND_LIVRE - FRAIS_PORT))
+
+
+def _recherches_marche(cfg):
+    """Un modèle par recherche, le plus rentable d'abord. En dernier, ceux dont le plafond
+    ne laisse passer que des prix suspects (moins de 60 % de la revente)."""
+    table, rangs = _table(cfg), []
+    for m in MODELES_IPHONE:
+        maxi, revente = _prix_max_marche(m, table), calibrage_autobuy.revente_iphone(m, cfg=table) or 0.0
+        if m not in MODELES_IGNORES and maxi > PRIX_MIN_MARCHE:
+            rangs.append((maxi < 0.6 * revente, maxi - revente, m.lower()))
+    return [texte for *_, texte in sorted(rangs)]
+
+
 def recherches(cfg):
-    """Requêtes des réglages, complétées pour couvrir chaque iPhone de 11 à 15."""
+    """Requêtes des réglages, complétées pour couvrir chaque iPhone de 11 à 15 : écran cassé, puis qui marche."""
     textes = list(vs.requetes_catalogue(cfg))
     if "iphone" in niches_actives(cfg):
         connues = {t.lower() for t in textes}
         textes += [q for q in (f"{m} écran cassé".lower() for m in MODELES_IPHONE) if q not in connues]
+        textes += [q for q in _recherches_marche(cfg) if q not in connues]
     return [t for t in textes if modele_iphone(t) not in MODELES_IGNORES]
 
 
@@ -104,11 +140,10 @@ def bornes(cfg, texte):
     if "iphone" not in texte.lower():
         return 0.0, plafond if "ddr4" in texte.lower() else min(PRIX_MAX_DDR5, plafond)
     mini, maxi = vs._bornes_recherche_iphone(cfg, texte)
+    if maxi <= 0 and qui_marche(texte):
+        return PRIX_MIN_MARCHE, _prix_max_marche(modele_iphone(texte), _table(cfg)) or plafond
     if maxi <= 0:
-        try:
-            table = calibrage_autobuy.charger(cfg.get("_root"))
-        except calibrage_autobuy.CalibrageInvalide:
-            table = None
+        table = _table(cfg)
         modele = modele_iphone(texte)
         maxi = calibrage_autobuy.prix_max_iphone(modele, cfg=table) or plafond
         if str(modele).startswith("iPhone 11"):  # rentable seulement à très bas prix
@@ -232,11 +267,20 @@ def attente_due(etat, ts=None):
 
 
 def choisir(textes, etat, ts=None):
-    """Une recherche large si elle date de plus de 3 minutes, sinon la plus anciennement vue."""
+    """Une passe sur deux, une recherche large si elle date de plus de 3 minutes. Sinon celle qui attend
+    depuis le plus longtemps, les iPhone qui marchent comptant moins que les écrans cassés et la RAM."""
     ts = time.time() if ts is None else ts
-    anciennete = lambda t: etat["vues"].get(t, 0)
-    dues = [t for t in frequentes(textes) if ts - anciennete(t) >= REVISITE_FREQUENTE_S]
-    return min(dues or textes, key=anciennete)
+    vue = lambda t: etat["vues"].get(t, 0)
+    larges = frequentes(textes)
+    dues = [t for t in larges if ts - vue(t) >= REVISITE_FREQUENTE_S]
+    derniere = max(textes, key=vue)
+    # Sans cette alternance, les deux larges prennent toutes les passes : à 25 pages par heure, elles sont toujours dues.
+    if dues and not (derniere in larges and vue(derniere)):
+        return min(dues, key=vue)
+    marche = [t for t in textes if qui_marche(t)]
+    poids = {t: POIDS_MARCHE[i >= len(marche) / 2] for i, t in enumerate(marche)}
+    reste = [t for t in textes if t not in larges] or textes
+    return max(reste, key=lambda t: (ts - vue(t)) * poids.get(t, 1.0))
 
 
 # ---------------------------------------------------------------- Une passe
@@ -250,7 +294,7 @@ def lire_recherche(root, cfg, page, texte, etat, arret=None, deja_visitee=True):
     """(annonces sans doublon, de la plus récente à la plus ancienne ; pagination coupée ?)."""
     annonces, coupee = {}, False
     suite = texte in etat["reportees"]  # des annonces attendent peut-être en page 2 ou 3
-    for numero in range(1, PAGES_MAX + 1):
+    for numero in range(1, (PAGES_MAX_MARCHE if qui_marche(texte) else PAGES_MAX) + 1):
         if numero > 1 and (volume_atteint(etat) or not _souffler(root, arret)):
             coupee = True
             break
@@ -329,7 +373,7 @@ def _deposer(root, annonce, fiche, prix):
     return True
 
 
-def traiter(root, page, annonces, etat, arret=None, cfg=None):
+def traiter(root, page, annonces, etat, arret=None, cfg=None, fiches_max=FICHES_MAX):
     """Ouvre les fiches nouvelles ou en baisse. Renvoie None si la passe est interrompue."""
     bilan = dict(catalogue=len(annonces), connus=0, depots=0, ecartees=0, reportees=0)
     ouvertes = 0
@@ -344,7 +388,7 @@ def traiter(root, page, annonces, etat, arret=None, cfg=None):
             vs.marquer_vu(root, x["id"], prix)
             bilan["ecartees"] += 1
             continue
-        if ouvertes >= FICHES_MAX or volume_atteint(etat):
+        if ouvertes >= fiches_max or volume_atteint(etat):
             bilan["reportees"] += 1  # pas marquée vue : reprise au passage suivant
             continue
         if not _souffler(root, arret):
@@ -363,18 +407,18 @@ def traiter(root, page, annonces, etat, arret=None, cfg=None):
     return bilan
 
 
-def une_passe(root, cfg, page, etat, arret=None):
-    """Lit une recherche et dépose ses nouveautés."""
+def une_passe(root, cfg, page, etat, arret=None, texte=None):
+    """Lit une recherche (``texte``, ou la prochaine à voir) et dépose ses nouveautés."""
     cfg = dict(cfg, _root=str(root))
     textes = recherches(cfg)
     etat["vues"] = {t: ts for t, ts in etat["vues"].items() if t in textes}
-    texte = choisir(textes, etat)
+    texte = texte if texte in textes else choisir(textes, etat)
     deja_visitee = texte in etat["vues"]
     etat["vues"][texte] = time.time()  # même en échec : une recherche en panne ne bloque pas les autres
     etat["reportees"] = {t: v for t, v in etat["reportees"].items() if t in textes}
     annonces, coupee = lire_recherche(root, cfg, page, texte, etat, arret, deja_visitee)
     etat["reportees"][texte] = 1  # reste posé si la passe est interrompue
-    bilan = traiter(root, page, annonces, etat, arret, cfg)
+    bilan = traiter(root, page, annonces, etat, arret, cfg, FICHES_MAX_MARCHE if qui_marche(texte) else FICHES_MAX)
     if bilan is not None and not bilan["reportees"] and not coupee:
         del etat["reportees"][texte]
     etat["erreurs"] = 0
