@@ -895,20 +895,32 @@ ETATS_VINTED = (
     r"Neuf avec étiquette|Neuf sans étiquette|Très bon état|Bon état|Satisfaisant"
     r"|(?:Pas|Non) (?:entièrement|totalement|complètement) fonctionnel"
 )
-RE_ETAT_MARQUE = re.compile(
-    r'<[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>.{0,600}?'
-    r">\s*(" + ETATS_VINTED + r")\s*<", re.S)
+RE_BALISE_ETAT = re.compile(
+    r'<(?!(?:meta|input|img|link)\b)([a-z][\w-]*)\b[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>',
+    re.I)
+RE_ETAT_SEUL = re.compile(r"(?:^|>)\s*(" + ETATS_VINTED + r")\s*(?=<|$)")
 # Seule la fiche principale écrit le mot « État » devant la valeur, pas les annonces recommandées.
 RE_ETAT_LIBELLE = re.compile(r">\s*État\s*:?\s*(?:<[^>]*>\s*){1,8}(" + ETATS_VINTED + r")\s*<")
+
+
+def _contenu_balise(page, ouvrante):
+    """Texte entre la balise ouvrante et sa vraie fermeture, ou "" si elle n'est jamais fermée."""
+    profondeur = 1
+    for m in re.compile(rf"<(/?){re.escape(ouvrante[1])}\b[^>]*>", re.I).finditer(page, ouvrante.end()):
+        profondeur += -1 if m[1] else 1
+        if not profondeur:
+            return page[ouvrante.end():m.start()]
+    return ""
 
 
 def extraire_etat_html(page_html):
     """État choisi par le vendeur dans Vinted, ou "" en cas de doute."""
     page = page_html or ""
-    m = RE_ETAT_MARQUE.search(page)
-    if m:
-        return m.group(1)
-    etats = set(RE_ETAT_LIBELLE.findall(page))
+    marquees = list(RE_BALISE_ETAT.finditer(page))
+    if marquees:  # seul le contenu de la balise marquée compte, même s'il est vide
+        etats = {e for m in marquees for e in RE_ETAT_SEUL.findall(_contenu_balise(page, m))}
+    else:
+        etats = set(RE_ETAT_LIBELLE.findall(page))
     return etats.pop() if len(etats) == 1 else ""
 
 
