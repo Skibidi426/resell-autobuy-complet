@@ -18,6 +18,12 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 05:56 (Paris) | #176, répétition de la reprise et test export/import (#228) sur copies privées : OK | aucune | aucune | TERMINÉ | aucun
+- 2027-01-02 05:51 (Paris) | #176, recherches d'iPhone qui marchent et rotation des recherches | `feat/claude-recherches-iphone-marche` | #268 | FUSIONNÉE | aucun
+- 2027-01-02 05:46 (Paris) | #176, CRM trop lent avec la niche iPhone, trouvé en répétant la reprise | `fix/claude-etat-rapide` | #267 | FUSIONNÉE | aucun
+- 2027-01-02 05:15 (Paris) | #204, retrait de `vinted_searcher.produire_une_fois` | `chore/claude-produire-une-fois` | #265 | FUSIONNÉE | aucun
+- 2027-01-02 04:59 (Paris) | alerte « Fonctionne », remarque de revue de #242 (#176) | `fix/claude-alerte-fonctionne-suites` | #257 | FUSIONNÉE | aucun
+- 2027-01-02 04:59 (Paris) | #176, lecture des annonces étrangères | `fix/claude-lecture-etrangers` | #245 | FUSIONNÉE | aucun
 - 2027-01-02 04:53 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | FUSIONNÉE | activation : réponse du propriétaire
 - 2027-01-02 04:53 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | FUSIONNÉE | aucun
 - 2027-01-02 04:53 (Paris) | #204, retrait de `vinted_searcher.produire_une_fois` | `chore/claude-produire-une-fois` | à ouvrir | prêt et testé en local | attend la fusion de #258
