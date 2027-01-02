@@ -155,8 +155,8 @@ def valider(mises_a_jour):
             out[cle] = mises_a_jour[cle]
     if "mes_annonces_heures" in mises_a_jour:  # passages sur ses propres annonces, jamais la nuit
         heures = mises_a_jour["mes_annonces_heures"]
-        if (not isinstance(heures, (list, tuple)) or not 1 <= len(heures) <= 3 or len(set(heures)) != len(heures)
-                or any(type(h) is not int or not 7 <= h <= 22 for h in heures)):
+        if (not isinstance(heures, (list, tuple)) or not 1 <= len(heures) <= 3
+                or any(type(h) is not int or not 7 <= h <= 22 for h in heures) or len(set(heures)) != len(heures)):
             raise ValueError("mes_annonces_heures : une à trois heures différentes, entre 7 et 22")
         out["mes_annonces_heures"] = sorted(heures)
     if "source_annonces" in mises_a_jour:

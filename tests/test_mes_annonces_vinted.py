@@ -56,7 +56,7 @@ def profil(*objets, total=None):
 
 
 def test_lire_les_annonces_en_vente():
-    annonces, lus, total = M.lire_profil(profil(objet(), objet(2, is_closed=True), objet(3, is_hidden=True), objet(4, is_reserved=True),
+    annonces, lus, total = M.lire_profil(profil(objet(), objet(2, None, is_closed=True), objet(3, is_hidden=True), objet(4, is_reserved=True),
                                                 objet(5, photos=[], view_count=None)), MIDI)
     assert [a["article"] for a in annonces] == ["7001", "5"] and (len(lus), total) == (5, 5)
     a = annonces[0]
@@ -97,7 +97,7 @@ def test_heures_validees(tmp_path):
     f = tmp_path / "reglages.json"
     reglages.enregistrer(dict(mes_annonces_heures=[18, 8]), fichier=f, cfg=searcher.config())
     assert json.loads(f.read_text(encoding="utf-8"))["mes_annonces_heures"] == [8, 18]
-    for faux in ([], [6], [23], [8, 8], [8, 12, 16, 20], ["8"], [True], "8", 8):
+    for faux in ([], [6], [23], [8, 8], [8, 12, 16, 20], ["8"], [True], [[8]], "8", 8):
         with pytest.raises(ValueError):
             reglages.enregistrer(dict(mes_annonces_heures=faux), fichier=f, cfg=searcher.config())
 
@@ -126,6 +126,18 @@ def test_un_passage_par_creneau_puis_rapport(tmp_path):
     assert passer(m, lu) == 1 and passer(m, lu) == 0
     (r,) = mes_annonces.rapports(tmp_path)
     assert r["annonces"][0]["article"] == "7001" and M._etat(tmp_path, MIDI)["membre"] == "42"
+
+
+def test_pause_pendant_l_attente(tmp_path, monkeypatch):
+    def arret(root):
+        raise V.Refus("Le bot est en pause.")
+
+    m = moteur(tmp_path)
+    M._ecrire(tmp_path, dict(M._etat(tmp_path, MIDI), membre="42", echecs=1))
+    monkeypatch.setattr(M, "_encore_permis", arret)
+    assert passer(m, AssertionError("jamais lu")) == 0
+    e = M._etat(tmp_path, MIDI)
+    assert (e["echecs"], e["membre"]) == (1, "42")
 
 
 def test_tout_est_vendu(tmp_path):

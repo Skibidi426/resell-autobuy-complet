@@ -35,6 +35,10 @@ ECHECS_MAX = 2
 _TACHE = {}
 
 
+class Suspendu(Exception):
+    """Le bot ou Vinted s'est mis en pause pendant que le passage attendait son tour."""
+
+
 # ---------------------------------------------------------------- Cadence
 
 
@@ -90,10 +94,12 @@ def lire_profil(donnees, maintenant=None):
         raise Illisible("annonces")
     ts, annonces = time.time() if maintenant is None else maintenant, []
     for x in liste:
-        if not isinstance(x, dict) or not _ident(x.get("id")) or not str(x.get("title") or "").strip() or not _cts(x.get("price")):
+        if not isinstance(x, dict) or not _ident(x.get("id")):
             raise Illisible("annonce")
         if any(x.get(c) for c in ("is_closed", "is_hidden", "is_draft", "is_reserved")):
-            continue
+            continue  # vendue ou retirée : elle peut ne plus avoir de prix
+        if not str(x.get("title") or "").strip() or not _cts(x.get("price")):
+            raise Illisible("annonce")
         photos = x.get("photos") if isinstance(x.get("photos"), list) else []
         dates = [p["high_resolution"]["timestamp"] for p in photos if isinstance(p, dict) and isinstance(p.get("high_resolution"), dict)
                  and type(p["high_resolution"].get("timestamp")) is int and 1_400_000_000 < p["high_resolution"]["timestamp"] <= ts]
@@ -177,7 +183,10 @@ async def passe(moteur, ouvrir=None, maintenant=None):
     try:
         _ecrire(root, e)  # avant d'ouvrir : un passage raté compte aussi
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
-            await asyncio.to_thread(_encore_permis, root)
+            try:
+                await asyncio.to_thread(_encore_permis, root)
+            except Refus as exc:
+                raise Suspendu from exc
             e["membre"], annonces, complet = await lire_annonces(page, _ident(e.get("membre")))
         e["echecs"] = 0
         gardees = await asyncio.to_thread(mes_annonces.ranger, root, annonces, ts)
@@ -187,6 +196,8 @@ async def passe(moteur, ouvrir=None, maintenant=None):
             LOG.warning("Profil Vinted lu en partie : %s annonces", gardees)
     except Blocage as exc:
         await asyncio.to_thread(_bloquer, root, str(exc), "Lecture de tes annonces arrêtée")
+    except Suspendu:
+        pass  # le bot s'est arrêté pendant l'attente : ce n'est pas un échec de lecture
     except Exception as exc:
         LOG.warning("Annonces Vinted non lues (%s)", type(exc).__name__)
         e["echecs"] += 1
