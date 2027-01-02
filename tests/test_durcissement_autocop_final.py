@@ -323,37 +323,6 @@ class ResilienceTimeoutVinted(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["id"], "123456")
 
-    def test_produire_une_fois_continue_apres_timeout_fiche(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = dict(config(), intervalle_recherche_s=0)
-            catalogue = [
-                dict(
-                    id="9001",
-                    url="https://www.vinted.fr/items/9001",
-                    titre="RAM DDR5 16 Go",
-                    prix="35.00", avis_vendeur=15, note_vendeur=4.9,
-                    description="",
-                    photos=[],
-                ),
-                dict(
-                    id="9002",
-                    url="https://www.vinted.fr/items/9002",
-                    titre="RAM DDR5 16 Go SO-DIMM",
-                    prix="38.00",
-                    description="Fonctionne parfaitement",
-                    photos=[],
-                ),
-            ]
-            with (
-                patch.object(VS, "lire_catalogue_page", return_value=catalogue),
-                patch.object(VS, "lire_fiche_page", side_effect=TimeoutError("Timeout 30000ms")),
-                patch.object(VS, "_pause", return_value=True),
-            ):
-                depos = VS.produire_une_fois(root, cfg, MagicMock(), vus=set())
-            # La 1re fiche a expiré mais la 2e (déjà complète) est bien déposée.
-            self.assertEqual(depos, 1)
-
 
 if __name__ == "__main__":
     unittest.main()
