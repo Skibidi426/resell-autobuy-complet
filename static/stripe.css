@@ -1436,3 +1436,18 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .sc-liste { display: flex; flex-wrap: wrap; gap: 6px; }
 #sc-statut.sc-erreur { color: #b42318; }
 @media (max-width: 640px) { #sc-carte .form-grid { grid-template-columns: 1fr; } #sc-carte .actions .btn { flex: 1 1 auto; } }
+
+/* Recherche transversale */
+.rc-article { min-width: 180px; max-width: 320px; overflow-wrap: anywhere; }
+.rc-details { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
+.rc-details summary { cursor: pointer; color: var(--text-2); }
+#rc-table th .btn { white-space: nowrap; font-weight: inherit; }
+.rc-mobile-prix { display: none; }
+@media (max-width: 760px) {
+  .rc-mobile-prix { display: block; margin-top: 5px; color: var(--text-2); }
+  #rc-form .toolbar { align-items: flex-end; }
+  #rc-form .field.grow { flex: 1 1 100%; }
+  #rc-form .field { flex: 1 1 calc(50% - 5px); }
+  #rc-form :is(input:not([type=hidden]), select) { width: 100%; min-width: 0; }
+  .rc-article, .rc-details { min-width: 150px; }
+}

@@ -62,6 +62,7 @@
   <nav class="nav-groups">
     <p class="nav-label">Pilotage</p>
     <button type="button" class="nav actif" data-view="cockpit" data-key="1"><svg class="ico"><use href="#i-cockpit"/></svg><span>Cockpit live</span><em class="nav-count" id="nav-live"></em></button>
+    <button type="button" class="nav" data-view="recherche"><svg class="ico"><use href="#i-search"/></svg><span>Recherche</span></button>
     <button type="button" class="nav" data-view="journal" data-key="2"><svg class="ico"><use href="#i-journal"/></svg><span>Journal des décisions</span></button>
     <button type="button" class="nav" data-view="bilan" data-key="3"><svg class="ico"><use href="#i-moon"/></svg><span>Bilan nocturne</span></button>
     <p class="nav-label">Commerce</p>
@@ -259,6 +260,41 @@
         <div class="card-head"><div class="card-title"><h2>Meilleures affaires · 12 h</h2></div><button type="button" class="btn ghost sm" data-go="bilan">Bilan</button></div>
         <div id="top-deals"></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RECHERCHE ============ -->
+<section class="view" id="view-recherche" data-title="Recherche" hidden>
+  <form id="rc-form" class="card" role="search" aria-label="Rechercher dans le CRM">
+    <div class="toolbar">
+      <label class="field grow"><span>Mots-clés</span><input type="search" id="rc-q" name="q" maxlength="500" placeholder="iPhone 13 + écran cassé + batterie à changer" autocomplete="off" aria-describedby="rc-aide"></label>
+      <label class="field"><span>Catégorie</span><select id="rc-source" name="source"><option value="">Tout le CRM</option><option value="stock">Stock (tout l’inventaire)</option><option value="atelier">Atelier et réparations</option><option value="annonce">Annonces</option><option value="pepites">Pépites</option><option value="brouillon">Brouillons de revente</option></select></label>
+    </div>
+    <p class="muted small" id="rc-aide" style="margin:8px 0 14px">Chaque article trouvé contient tous les mots-clés. Sépare-les par des espaces ou des +, et mets une expression exacte entre guillemets.</p>
+    <div class="toolbar" style="align-items:flex-end">
+      <label class="field"><span>Filtrer sur</span><select id="rc-sur" name="sur"><option value="achat">Prix d’achat / d’annonce</option><option value="vente">Prix de vente</option><option value="marge">Marge</option></select></label>
+      <label class="field"><span>Minimum (€)</span><input type="number" step="0.01" min="0" id="rc-min" name="min" inputmode="decimal" placeholder="Aucun"></label>
+      <label class="field"><span>Maximum (€)</span><input type="number" step="0.01" min="0" id="rc-max" name="max" inputmode="decimal" placeholder="Aucun"></label>
+      <label class="field"><span>Trier par</span><select id="rc-tri" name="tri"><option value="recent">Plus récents</option><option value="achat_asc">Achat : croissant</option><option value="achat_desc">Achat : décroissant</option><option value="vente_asc">Vente : croissant</option><option value="vente_desc">Vente : décroissant</option><option value="marge_asc">Marge : croissant</option><option value="marge_desc">Marge : décroissant</option></select></label>
+      <button type="submit" class="btn primary"><svg class="ico"><use href="#i-search"/></svg>Rechercher</button>
+      <button type="reset" class="btn ghost">Réinitialiser</button>
+    </div>
+  </form>
+  <div class="card flush">
+    <div class="card-head pad"><div class="card-title"><h2>Résultats</h2><span class="muted" id="rc-status" role="status" aria-live="polite"></span></div></div>
+    <p class="muted small pad" id="rc-warning" hidden></p>
+    <div class="table-wrap"><table class="table" id="rc-table">
+      <thead><tr><th scope="col">Article</th><th scope="col">Catégorie</th><th scope="col">État et détails</th><th scope="col">Statut</th>
+        <th scope="col" class="num" id="rc-h-achat" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="achat">Achat / annonce</button></th>
+        <th scope="col" class="num" id="rc-h-vente" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="vente">Vente</button></th>
+        <th scope="col" class="num" id="rc-h-marge" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="marge">Marge</button></th>
+      </tr></thead><tbody></tbody>
+    </table></div>
+    <div class="toolbar pad" style="justify-content:flex-end">
+      <button type="button" class="btn ghost sm" id="rc-prev" disabled>Précédent</button>
+      <span class="muted small" id="rc-page"></span>
+      <button type="button" class="btn ghost sm" id="rc-next" disabled>Suivant</button>
     </div>
   </div>
 </section>
