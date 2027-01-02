@@ -342,6 +342,32 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_mes_annonces(self):
+        import mes_annonces
+
+        t = time.time()
+
+        def releve(prix, ts):
+            mes_annonces.ranger(self.root, [
+                dict(article="7001", titre="iPhone 14 Pro", prix_cts=prix, vues=120, favoris=9, depuis=t - 20 * JOUR, url=""),
+                dict(article="7002", titre="iPhone 12 " + PIEGE, prix_cts=19000, vues=None, favoris=None, depuis=None, url="")], ts)
+            mes_annonces.preparer(self.root, ts)
+
+        def scenario(page):
+            self.vue(page, "mesannonces")
+            page.locator("#ma-liste", has_text="désactivé").wait_for()
+            releve(42000, t - JOUR)
+            releve(42000, t)
+            self.vue(page, "cockpit")
+            self.vue(page, "mesannonces")
+            carte = page.locator("#ma-liste article", has_text="iPhone 14 Pro")
+            carte.get_by_text("À valider dans Discord").wait_for()
+            self.assertIn("20 jours", carte.inner_text())
+            self.assertIn(PIEGE, page.inner_text("#ma-liste"))  # affiché comme du texte
+            page.locator("#ma-rapports li").wait_for()
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()

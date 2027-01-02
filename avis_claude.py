@@ -312,6 +312,14 @@ async def envoyer(client, root, canal_defaut=None):
             if x["message_id"] and getattr(canal, "id", None) == x["canal_id"]:
                 options["reference"] = discord.MessageReference(
                     message_id=x["message_id"], channel_id=x["canal_id"], fail_if_not_exists=False)
+            try:
+                import offre_vinted
+
+                bouton = offre_vinted.vue(root, x)
+                if bouton is not None:
+                    options["view"] = bouton
+            except Exception as exc:  # l'avis part quand même
+                LOG.warning("Bouton d'offre absent (%s)", type(exc).__name__)
             await canal.send(**options)
         except Exception as exc:
             LOG.warning("Avis de Claude non envoyé (%s)", type(exc).__name__)

@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from alerte_fonctionne import a_signaler
 from antispam_discord import AntiSpam
 
 BAISSE_LEGERE = Decimal("0.95")
@@ -132,7 +133,7 @@ def notifier_si_confirmee(root, resultat, annonce, *, antispam=None):
     sur ce chemin et utiliser vider_resume sur la même instance côté bot.
     ``resultat["republication"]`` dit pourquoi une annonce déjà connue n'est pas rappelée.
     """
-    if resultat.get("statut") != "confirmee":
+    if not a_signaler(resultat):
         return None
     cles = tuple(_cles(resultat, annonce))
     if not cles:
@@ -165,7 +166,7 @@ def memoriser(root, resultat, annonce):
     Une baisse de prix est annoncée à part. Sans cette trace, la même annonce
     republiée au nouveau prix repasserait pour une bonne affaire jamais vue.
     """
-    if not isinstance(resultat, dict) or resultat.get("statut") != "confirmee":
+    if not a_signaler(resultat):
         return
     cles = tuple(_cles(resultat, annonce))
     if not cles:

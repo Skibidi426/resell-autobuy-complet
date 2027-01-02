@@ -66,10 +66,12 @@ def reglages(root):
 
 
 def retenue(x):
-    """L'annonce serait signalée : aucun motif de refus, et rentabilité confirmée pour un iPhone."""
+    """L'annonce serait signalée : aucun motif de refus, et affaire à signaler pour un iPhone."""
+    from alerte_fonctionne import a_signaler
+
     if x.get("motif") or x.get("disponible") is not True:
         return False
-    return x.get("niche") != "iphone" or (x.get("rentabilite") or {}).get("statut") == "confirmee"
+    return x.get("niche") != "iphone" or a_signaler(x.get("rentabilite"))
 
 
 def _raison(x):

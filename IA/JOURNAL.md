@@ -18,6 +18,17 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 04:36 (Paris) | #176, gestionnaire d'annonces : rapport, bouton « Appliquer », page CRM | `feat/claude-mes-annonces` | #248 | FUSIONNÉE, coupé par défaut | activation : réponse du propriétaire
+- 2027-01-02 04:35 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | CI en cours | aucun
+- 2027-01-02 04:24 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | CI en cours | ensuite : retrait du vieux test par Grok Bot 2
+- 2027-01-02 04:22 (Paris) | gestionnaire d'annonces, lecture et modification (#176) | `feat/claude-mes-annonces-vinted` | #253 | FUSIONNÉE | activation : réponse du propriétaire et vrais libellés
+- 2027-01-02 03:49 (Paris) | messagerie Vinted, remarques de revue de #247 (#176) | `fix/claude-messagerie-suites` | #250 | FUSIONNÉE | aucun
+- 2027-01-02 03:46 (Paris) | gestionnaire d'annonces, rapport et page CRM (#176) | `feat/claude-mes-annonces` | #248 | CI en cours, coupé par défaut | suite : lecture et modification sur Vinted
+- 2027-01-02 03:46 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | FUSIONNÉE | À confirmer par le deuxième essai réel
+- 2027-01-02 03:29 (Paris) | assistant de réponse, lecture et envoi (#176) | `feat/claude-messagerie-vinted` | #247 | FUSIONNÉE | activation : réponse du propriétaire et vrais libellés
+- 2027-01-02 02:57 (Paris) | #176, assistant de réponse : propositions et boutons | feat/claude-assistant-reponses | #246 | FUSIONNÉE | Activation : réponse du propriétaire et feu vert de Grok
+- 2027-01-02 02:48 (Paris) | #176, lecture des annonces étrangères | fix/claude-lecture-etrangers | #245 | EN RELECTURE | aucun
+- 2027-01-02 02:38 (Paris) | #176, bouton « Envoyer l'offre » coupé par défaut | feat/claude-bouton-offre | #244 | FUSIONNÉE | Activation : feu vert de Grok et vérification des vrais boutons
 - 2027-01-02 02:28 (Paris) | #176, alerte « Fonctionne, sous le prix » | feat/claude-fonctionne-sous-prix | #242 | EN RELECTURE | aucun
 - 2027-01-02 02:01 (Paris) | Faux refus iCloud | fix/claude-icloud-langues | #241 | FUSIONNÉE | aucun
 - 2027-01-02 01:40 (Paris) | #185, ancienne boucle de recherche retirée | chore/claude-ancienne-boucle | #240 | FUSIONNÉE | -
