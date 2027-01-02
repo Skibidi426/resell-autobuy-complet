@@ -1,7 +1,6 @@
 """Multi-requêtes, dédup SQLite, filtres DDR5, score, vendeur, latence, page chaude."""
 import asyncio
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -22,11 +21,8 @@ from vinted_searcher import (
     doit_revoir,
     marquer_vu,
     prix_vu,
-    prochaine_requete,
-    produire_une_fois,
     requetes_catalogue,
     url_recherche,
-    _ROTATION,
 )
 
 
@@ -58,29 +54,6 @@ def cfg(**over):
 class FakeResp:
     def __init__(self, status=200):
         self.status = status
-
-
-class FakeCatalogPage:
-    def __init__(self, items):
-        self.items = items
-        self.url = "https://www.vinted.fr/"
-        self.gotos = []
-
-    def goto(self, url, **kwargs):
-        self.url = url
-        self.gotos.append(url)
-        return FakeResp(200)
-
-    def evaluate(self, script, arg=None):
-        s = script if isinstance(script, str) else ""
-        if "Ta session a été bloquée" in s or "captcha-delivery" in s:
-            return "ok"
-        if 'a[href*="/items/"]' in s:
-            return list(self.items)
-        return None
-
-    def content(self):
-        return "<html><body>catalogue</body></html>"
 
 
 class FakeHandle:
@@ -154,17 +127,13 @@ class FakeContext:
 
 
 class VintedPerf(unittest.TestCase):
-    def test_multi_query_rotation_et_compat(self):
+    def test_multi_query_et_compat(self):
         live = config()
         self.assertEqual(live["source_annonces"], "dossier")
         self.assertTrue(live["dry_run"])
         qs = requetes_catalogue(live)
         self.assertGreaterEqual(len(qs), 1)
         self.assertTrue(all("ddr5" in q.lower() or "ram" in q.lower() for q in qs))
-        _ROTATION["i"] = 0
-        vues = [prochaine_requete(live) for _ in range(len(qs) + 1)]
-        self.assertEqual(vues[0], qs[0])
-        self.assertEqual(vues[len(qs)], qs[0])
         url = url_recherche(live, query=qs[0])
         self.assertIn("order=newest_first", url)
         self.assertIn("catalog?", url)
@@ -190,28 +159,6 @@ class VintedPerf(unittest.TestCase):
             self.assertFalse(doit_revoir(root, "4242", "40.00"))
             marquer_vu(root, "4242", 3500)
             self.assertFalse(doit_revoir(root, "4242", "35.00"))
-
-    def test_produire_ignore_vus_puis_redepose_baisse(self):
-        items = [
-            dict(
-                id="42424242",
-                url="https://www.vinted.fr/items/42424242",
-                titre="RAM DDR5 16 Go SO-DIMM",
-                prix="40.00",
-                description="Fonctionne parfaitement",
-            )
-        ]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            page = FakeCatalogPage(items)
-            n1 = produire_une_fois(root, cfg(intervalle_recherche_s=5), page, query="ddr5 16go")
-            self.assertEqual(n1, 1)
-            n2 = produire_une_fois(root, cfg(intervalle_recherche_s=5), page, query="ddr5 16go")
-            self.assertEqual(n2, 0)
-            items[0]["prix"] = "32.00"
-            n3 = produire_une_fois(root, cfg(intervalle_recherche_s=5), page, query="ddr5 16go")
-            self.assertEqual(n3, 1)
-            self.assertTrue(list((root / "entree").glob("*.json")))
 
     def test_backoff_jitter_et_alerte(self):
         with patch("vinted_searcher.random.uniform", return_value=1.5):

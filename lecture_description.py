@@ -101,7 +101,7 @@ _COUPE = re.compile(rf"[.!?;,\n()\[\]]+|(?<= )[-–—•/|]+(?= )|\b(?P<sauf>{_
 _MOTS_NEG = _ou(
     "pas", "aucune?s?", "sans", "jamais", "ni", "zero", "0", "non", "nulle?", "rien",
     "no", "not", "never", "without", "none", "nessun[oa]?", "mai", "senza", "niente", "sin", "ningun[oa]?", "nunca", "geen", "nooit", "zonder", "niet",
-    "kein(?:e|en|er|erlei)?", "nie", "ohne", "nicht", "nenhuma?", "sem", "nao",
+    "kein(?:e|en|er|erlei)?", "nie", "ohne", "nicht", "nenhuma?", "sem", "nao", "frei von", "vrij van",
 )
 _NEG = re.compile(r"\b" + _MOTS_NEG + r"\b")
 # Seule réponse admise après le mot : « rayures : aucune ». « Défaut pas gênant » reste un défaut.
@@ -114,6 +114,8 @@ _LIEN = re.compile(r"^(?:\s|'|" + _MOTS_NEG + r"\b|" + _ou(
     "meme", "vraiment", "particulier\\w*", "apparente?s?", "majeure?s?", "mineure?s?", "important\\w*", "present\\w*", "quelconque", "autres?", "reel\\w*", "technique\\w*",
     "the", "any", "a", "of", "on", "been", "or", "major", "other", "di", "il", "lo", "alcun\\w*", "stat[oa]", "o", "e", "el", "ha", "sido", "und", "oder", "en", "van", "von", "der", "die", "das", "einen?",
     "ecran", "batterie", "camera", "dos", "vitre", "face", "id", "reseau", "wifi", "bluetooth", "charge", "son", "micro", "boutons?", "chassis", "coque", "fonctionnement", "utilisation", "barrettes?", "ram", "memoire",
+    # « keinerlei Mängel oder Beschädigungen », « geen barsten of diepe beschadigingen ».
+    "mangeln?", "macken", "kratzern?", "gebrauchsspuren", "gebruikssporen", "barsten", "krassen", "sonstigen?", "gro(?:ss|ß)en?", "tiefen?", "diepe", "grote", "sichtbaren?", "zichtbare",
 ) + r"\b)*$")
 
 
@@ -173,7 +175,7 @@ _MAUVAIS = _ou(
     "deteriora\\w*", "lesion\\w*", "graves?(?! precedent)", "sinistre", "hic", "imparfait\\w*", "mauvais\\w*", "pourri\\w*", "degrad\\w*", "defaillance", "perce(?:e|es)?",
     # italien, espagnol, portugais, néerlandais, allemand, anglais
     "rott[oaie]", "guast[oaie]", "difett\\w*", "danneggiat\\w*", "crepat\\w*", "cadut\\w*", "problem[aei]s?", "rot[oa]s?", "averiad\\w*", "danad\\w*", "defectuos\\w*", "agrietad\\w*",
-    "golpes?", "partid[oa]s?", "quebrad\\w*", "avariad\\w*", "defekt\\w*", "gesprungen", "gebrochen", "beschadigt", "risse", "sprung", "gebarsten", "kapot", "stuk", "barst\\w*",
+    "golpes?", "partid[oa]s?", "quebrad\\w*", "avariad\\w*", "defekt\\w*", "gesprungen", "gebrochen", "beschadig\\w*", "breuk\\w*", "valt (?:\\w+ )?uit", "risse", "sprung", "gebarsten", "kapot", "stuk", "barst\\w*",
     "broken", "cracked", "cracks?", "damaged?", "faulty", "defective", "dead", "issues?", "smashed", "shattered",
     "schaden", "schade", "riss", "mangel", "\\w*fehler\\w*", "wackelkontakt", "barst", "krapoet", "barulho", "ruido", "rumore", "danos?", "avarias?", "defeitos?", "problemas?", "guasti", "guasto", "graffiato",
     "flicker\\w*", "glitch\\w*", "unresponsive", "stuck", "loose", "worn", "lento", "lenta",
@@ -282,13 +284,15 @@ _DOUTE = tuple((nom, re.compile(motif)) for nom, motif in (
     ("réserve du vendeur", r"\b(?:juste|seule?|seulement|uniquement|unique|simplement(?= (?:un|une|le|la|l'))|petit (?:hic|bemol|detail|truc)|nb|a savoir|a noter|attention|precision|il faut|faut|doit etre|quand meme|quasi\w*|presque|environ|"
                            r"solo|unic[oa]|lo unico|only|just|nur|alleen|enkel|apenas|unica|leider|purtroppo|sfortunatamente|desgraciadamente|lamentablemente|infelizmente|unfortunately|helaas)\b"),
 ))
+# « (voir photos) » tout seul : à regarder, mais pas un doute si le vendeur dit que tout fonctionne.
+_VOIR_PHOTOS = re.compile(r"(?:voir|regarde[zr]|cf) (?:les |bien |toutes )*(?:photos?|images?)")
 _MICRO_RAYURES = re.compile(r"\b(?:micro|legeres?|petites?|fines?|quelques|infimes?|tres)[ -]?(?:legeres? |petites? |micro[ -]?)?(?:rayures?|traces?|marques?)\b")
 # Preuve que ça marche. « Bon état » seul parle de l'aspect : ce n'est pas une preuve.
 _PREUVES = re.compile(
     r"\b(?:fonctionn(?:e|el|elle|els|elles|ent|ant|ait|aient)|fonctionnement|marche(?:nt)?|teste(?:e|es)?|operationnel\w*|stables?|parfait etat|etat parfait|jamais (?:utilise\w*|servi\w*|ouvert\w*)|sous (?:blister|garantie|scelle)|reconditionne\w*|"
     r"(?:aucune?|sans(?: aucune?)?|pas de|pas d'|zero|jamais eu de) (?:probleme|defaut|panne|erreur)|rien a signaler|(?:boutons?|camera|face id|micro|vibreur|wifi|son|reseau) (?:est |sont )?ok|ras|tout (?:est )?ok|"
     r"funzionant\w*|funziona\w*|perfett[oe] (?:stato|condizioni)|perfette condizioni|condizioni perfette|mai usat\w*|nessun (?:difetto|problema)|funciona\w*|funcional\w*|perfecto estado|perfectas condiciones|perfeito estado|nunca usad\w*|"
-    r"werkt|werken|werkend|funktionier\w*|funktionsfahig\w*|voll funktions\w*|einwandfrei\w*|works?|working|perfect condition|never used|no issues|memtest (?:ok|passe\w*))\b")
+    r"(?:doet|doen) het (?:nog )?(?:steeds )?(?:prima|goed|perfect|uitstekend)|werkt|werken|werkend|funktionier\w*|funktionsfahig\w*|voll funktions\w*|einwandfrei\w*|works?|working|perfect condition|never used|no issues|memtest (?:ok|passe\w*))\b")
 _ENUM_NOMS = _ou("rayures?", "chocs?", "coups?", "impacts?", "traces?", "marques?", "fissure", "defaut", "probleme", "panne", "casse", "bosses?", "eclats?", "graffi", "kratzer", "krassen", "schade", "mangel", "scratch\\w*", "defeitos?", "difett\\w*")
 # « Aucune rayure, fissure ou défaut » : toute la liste est niée, si elle finit la phrase.
 _RX_ENUM_NOMS = re.compile(r"\b" + _ENUM_NOMS + r"\b")
@@ -302,13 +306,15 @@ _SAIN = re.compile(
     r"\b(?:ok|nickel|impec\w*|parfait\w*|perfet\w*|perfect\w*|perfeit\w*|neu(?:f|ve|fs|ves)|nuov\w*|nuev\w*|new|neue?r?|nieuw\w*|bon(?:ne|s|nes)?|buon\w*|buen\w*|gut\w*|goed\w*|good|great|excellent\w*|fonctionn\w*|marche\w*|"
     r"funzion\w*|funcion\w*|funktion\w*|werk\w*|works?|working|einwandfrei\w*|operationnel\w*|intacte?s?|propres?|clean|super|top|genial\w*|magnifique\w*|sublime\w*|merveille|(?:d')?origine|original\w*|proteg\w*|protection|trempe|film|offert\w*|inclus\w*|fourni\w*|"
     r"livre\w*|sous garantie|sante|capacite|health|salute|salud|capaciteit|\d+ ?(?:mah|mpx?|megapixels?|pouces?|hz|k|w)|oled|retina|teste\w*|debloque\w*|tient (?:bien|toute|tres bien|la journee)|"
-    r"jamais (?:ete )?(?:change|repare|ouvert|demonte|remplace|touche|casse|tombe)\w*|(?:change|remplace)e?s? (?:chez|par) apple)\b|\d ?%")
+    r"jamais (?:ete )?(?:change|repare|ouvert|demonte|remplace|touche|casse|tombe)\w*|(?:change|remplace)e?s? (?:chez|par) apple)\b|\d ?%"
+    r"|(?<!non )(?<!no )(?<!poco )(?<!mal )\b(?:operativ[oaie]|integr[oaie]|cuidad[oa]s?|unbeschadigt|onbeschadigd|intakt)\b")
 _COURANTS = frozenset("""
     a ai as au aux avec ce ces cet cette ca c ci d dans de des du elle elles en est et eu entre fait il ils j je l la le les leur leurs lui ma mais me mes moi mon n ne nos notre nous on ont ou par pas pour qu que qui s sa se ses si son sont
     sous sur t ta te tes toi ton tu un une vos votre vous y tout tous toute toutes tres bien plus aussi donc car comme encore meme sinon avant apres iphone telephone phone apple smartphone appareil modele portable mobile pro max mini vends vend
     vendu vendre bonjour hello salut noir noire blanc blanche bleu bleue rouge vert verte rose or gris grise violet mauve minuit etoile stellaire midnight starlight sideral graphite couleur coloris taille version etat ancien annee
     go gb to tb fonction fonctions option options avant arriere cote cotes haut bas gauche droite double triple grand angle ultra selfie principal principale photo photos video videos mode nuit portrait cinematique hd full
     the and is are with of my it its this il lo i gli con di e per mio el los las y con mi der die das und mit von mein ist het een met en van mijn o os as com do da meu no na
+    including includes incluso inclusa inclusi incluido incluida incluidos incluyendo inklusive
     boite cable chargeur coque facture adaptateur ecouteurs housse etui notice emballage carton accessoires recharge magsafe lightning usb type compris ddr5 ddr ram memoire barrette barrettes kit dimm sodimm mhz mt cl ghz xmp expo rgb led
 """.split())
 
@@ -493,6 +499,8 @@ def _lire(titre, description, niche, filet=True):
                 preuves.append(m.group(0))
 
     if niche == "iphone":
+        from analyse_claude import icloud_sain
+
         gros = _gros_filtre()
         if gros is not None:
             d = gros.diagnostiquer(
@@ -509,11 +517,17 @@ def _lire(titre, description, niche, filet=True):
             if gros.annonce_achat(str(titre or ""), str(description or "")) or gros.pas_un_telephone(str(titre or ""), str(description or "")):
                 noter(refus, "ce n'est pas un téléphone à vendre", str(titre or ""))
             for note in d.notes:
+                if "parle d'iCloud sans dire" in note and icloud_sain(brut):
+                    continue  # « vrij van iCloud », « libero da iCloud » : dit clairement, dans une autre langue
                 cite = re.search(r"« (.+) »", note)
                 if cite and not _inquiete(cite.group(1)):
                     continue
                 if note.startswith(("À lire", "⚠", "L'annonce parle d'un dommage")):
                     noter(doutes, "à lire", note)
+    if niche == "iphone" and preuves and not refus:
+        renvois = [d for d in doutes if d[0] == "à lire" and _VOIR_PHOTOS.fullmatch(d[1].strip())]
+        doutes = [d for d in doutes if d not in renvois]
+        a_lire += [extrait for _, extrait in renvois]
     a_lire = list(dict.fromkeys(a_lire))
     if niche != "iphone":
         for passage in a_lire:

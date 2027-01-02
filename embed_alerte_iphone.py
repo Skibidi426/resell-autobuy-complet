@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 
 VERT = 0x2ECC71
+BLEU = 0x3498DB  # téléphone qui marche, à ne pas confondre avec une affaire à réparer
 PIED = "Vérifie avant d'acheter : Localiser désactivé · Face ID · IMEI. Marge = estimation."
 
 PANNES = {
@@ -125,12 +126,15 @@ def construire(x, root=None, verdict=None, quand=None):
         except Exception:
             seuil = 70.0
         pepite = profit >= seuil
+    from alerte_fonctionne import est_fonctionne
+
+    fonctionne = est_fonctionne(rent)
     grade = (verdict or {}).get("grade") if isinstance(verdict, dict) and not (verdict or {}).get("erreur") else None
     if grade in ("pépite", "pépite 100%"):
         pepite = True
 
     nom = f"{modele}{f' {int(stockage)} Go' if stockage else ''}"
-    tete = "🔥 PÉPITE" if pepite else "💸 BONNE AFFAIRE"
+    tete = "✅ FONCTIONNE, SOUS LE PRIX" if fonctionne else "🔥 PÉPITE" if pepite else "💸 BONNE AFFAIRE"
     marque = "Leboncoin " if plateforme == "leboncoin" else ""
     titre = f"{tete} {marque}{nom}" + (f" · {euros(prix)}" if prix is not None else "")
 
@@ -148,6 +152,8 @@ def construire(x, root=None, verdict=None, quand=None):
         lignes.append("🟣 **Vinted**")
     elif source_chatgpt:
         lignes.append("🤖 **ChatGPT × Leboncoin · Manuel**")
+    if fonctionne:
+        lignes.append("📱 **Rien à réparer d'après le vendeur · Achat manuel uniquement**")
     if url.startswith("http"):
         lignes.append(f"🔗 {url}")
     if prix is not None:
@@ -162,7 +168,7 @@ def construire(x, root=None, verdict=None, quand=None):
         if prix is not None:
             calcul.append(f"achat {euros(prix)}")
         if frais is not None:
-            calcul.append(f"port {euros(frais)}")
+            calcul.append(f"{'port et protection' if fonctionne else 'port'} {euros(frais)}")
         pieces = [p for p in (rent.get("detail_pieces") or []) if isinstance(p, dict)]
         if pieces:
             detail = " + ".join(
@@ -219,6 +225,11 @@ def construire(x, root=None, verdict=None, quand=None):
             "value": f"~{euros(profit)}",
             "inline": True,
         })
+    from avis_claude import etiquettes
+
+    ligne = etiquettes(x)
+    if ligne:
+        champs.append({"name": "🏷️ Étiquettes", "value": ligne, "inline": False})
     if grade:
         just = str((verdict or {}).get("justification") or "").strip()
         champs.append({"name": "🤖 Verdict IA (Grok)", "value": (f"**{grade}**" + (f"\n{just}" if just else ""))[:1024], "inline": False})
@@ -252,7 +263,7 @@ def construire(x, root=None, verdict=None, quand=None):
         "title": titre[:256],
         "url": url if url.startswith("http") else None,
         "description": "\n".join(lignes)[:4000],
-        "color": VERT,
+        "color": BLEU if fonctionne else VERT,
         "fields": champs,
         "image": _photo(x),
         "footer": f"{pied} • {quand.strftime('%d/%m/%Y %H:%M')}",

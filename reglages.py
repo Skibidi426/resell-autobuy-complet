@@ -29,6 +29,10 @@ CLES = (
     "source_annonces",
     "niches_actives",
     "max_autocops_par_jour",
+    "offre_vinted_active",
+    "reponses_vinted_active",
+    "mes_annonces_active",
+    "mes_annonces_heures",
 )
 MONTANTS = ("plafond_euros", "plafond_livre_euros", "budget_jour")
 FORMATS = {"any", "dimm", "sodimm"}
@@ -143,6 +147,18 @@ def valider(mises_a_jour):
         if type(v) is not bool:
             raise ValueError("dry_run doit être vrai ou faux")
         out["dry_run"] = v
+    # Bouton « Envoyer l'offre », assistant de réponse et gestionnaire d'annonces Vinted. Absent = coupé.
+    for cle in ("offre_vinted_active", "reponses_vinted_active", "mes_annonces_active"):
+        if cle in mises_a_jour:
+            if type(mises_a_jour[cle]) is not bool:
+                raise ValueError(f"{cle} doit être vrai ou faux")
+            out[cle] = mises_a_jour[cle]
+    if "mes_annonces_heures" in mises_a_jour:  # passages sur ses propres annonces, jamais la nuit
+        heures = mises_a_jour["mes_annonces_heures"]
+        if (not isinstance(heures, (list, tuple)) or not 1 <= len(heures) <= 3
+                or any(type(h) is not int or not 7 <= h <= 22 for h in heures) or len(set(heures)) != len(heures)):
+            raise ValueError("mes_annonces_heures : une à trois heures différentes, entre 7 et 22")
+        out["mes_annonces_heures"] = sorted(heures)
     if "source_annonces" in mises_a_jour:
         src = str(mises_a_jour["source_annonces"]).strip().lower()
         if src not in SOURCES:

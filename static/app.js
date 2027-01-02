@@ -168,6 +168,182 @@ function toast(msg, duree) {
 }
 
 /* =====================================================================
+   Recherche transversale
+   ===================================================================== */
+let rcPage = 1, rcPages = 1, rcSeq = 0, rcTimer = null;
+
+function rcPrix(cts, precision, signePrix) {
+  if (cts === null || cts === undefined) return h('span', { class: 'muted', text: '—' });
+  return h('div', {},
+    h('span', { class: signePrix ? tone(cts) : '', text: signePrix ? signe(cts) : euro(cts) }),
+    precision ? h('div', { class: 'muted small', text: precision }) : null);
+}
+
+function rcLigne(f) {
+  const article = h('div', { class: 'rc-article' },
+    f.url
+      ? h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', text: f.titre })
+      : h('b', { text: f.titre }),
+    h('div', { class: 'muted small', text: [f.modele && !f.titre.includes(f.modele) ? f.modele : '', f.plateforme].filter(Boolean).join(' · ') }),
+    h('div', { class: 'rc-mobile-prix small', text: [
+      ['Achat', f.prix_achat_cts], ['Vente', f.prix_vente_cts], ['Marge', f.marge_cts]
+    ].map(([nom, v]) => nom + ' : ' + (v === null || v === undefined ? '—' : euro(v))).join(' · ') }),
+    h('div', { class: 'rc-mobile-detail' },
+      rcEtiquettes(f),
+      f.etat ? h('div', { class: 'muted small', text: 'État : ' + f.etat }) : null,
+      f.statut ? badge(f.statut, 'neutral') : null));
+  const details = f.details || '';
+  const etat = h('div', { class: 'rc-details' },
+    rcEtiquettes(f),
+    f.etat ? h('div', { text: 'État : ' + f.etat }) : null,
+    details.length > 180
+      ? h('details', {}, h('summary', { text: details.slice(0, 180) + '…' }), h('p', { text: details }))
+      : (details ? h('div', { class: 'muted', text: details }) : null));
+  if (!f.etat && !details) etat.append(h('span', { class: 'muted', text: '—' }));
+  return h('tr', {},
+    h('td', {}, article),
+    h('td', {}, h('button', { type: 'button', class: 'btn ghost sm', text: f.pepite ? 'Annonce · pépite' : f.source_libelle, on: { click: () => go(f.vue) } })),
+    h('td', {}, etat),
+    h('td', {}, f.statut ? badge(f.statut, 'neutral') : '—'),
+    h('td', { class: 'num' }, rcPrix(f.prix_achat_cts)),
+    h('td', { class: 'num' }, rcPrix(f.prix_vente_cts, f.type_vente)),
+    h('td', { class: 'num' }, rcPrix(f.marge_cts, f.type_marge, true)));
+}
+
+const RC_TONS = { casse: 'bad', abime: 'bad', hs: 'bad', verrouille: 'bad', a_changer: 'warn', raye: 'warn', bloque: 'warn', non_origine: 'warn', parfait: 'ok', ok: 'ok' };
+
+function rcEtiquettes(f) {
+  const liste = (f.etiquettes || []).filter(e => e.etiquette !== 'modele');
+  if (!liste.length) return null;
+  return h('div', { class: 'rc-etiquettes' }, liste.map(e => h('span', {
+    class: 'badge ' + (e.etiquette === 'pour_pieces' ? 'bad' : RC_TONS[e.valeur] || 'neutral'),
+    title: e.extrait ? '« ' + e.extrait + ' »' : '', text: e.libelle })));
+}
+
+/** Construit les puces une fois, puis met à jour les nombres et garde les choix faits. */
+function rcChoix(choix) {
+  for (const sel of document.querySelectorAll('[data-rc-etiquette]')) {
+    const garde = sel.value;
+    const options = choix.filter(c => c.etiquette === sel.dataset.rcEtiquette)
+      .map(c => h('option', { value: c.valeur, text: c.libelle + ' (' + c.nombre + ')' }));
+    if (garde && !options.some(o => o.value === garde)) options.push(h('option', { value: garde, text: garde }));
+    sel.replaceChildren(h('option', { value: '', text: 'Tous' }), ...options);
+    sel.value = garde;
+  }
+  for (const c of choix) {
+    if (c.etiquette === 'modele' || c.etiquette === 'stockage') continue;
+    const cle = c.etiquette + ':' + c.valeur;
+    let puce = $('rc-puces').querySelector('[data-cle="' + cle + '"]');
+    if (!puce) {
+      puce = h('label', { class: 'rc-puce', dataset: { cle } }, h('input', { type: 'checkbox', value: cle }), h('span', { text: c.libelle }), h('span', { class: 'muted small' }));
+      $('rc-puces').append(puce);
+    }
+    puce.lastElementChild.textContent = String(c.nombre);
+  }
+}
+
+function rcEtiquettesChoisies() {
+  const puces = [...$('rc-puces').querySelectorAll('input:checked')].map(i => i.value);
+  const listes = [...document.querySelectorAll('[data-rc-etiquette]')].filter(s => s.value).map(s => s.dataset.rcEtiquette + ':' + s.value);
+  return [...puces, ...listes].join(',');
+}
+
+function rcEntetes() {
+  const tri = $('rc-tri').value;
+  for (const c of ['achat', 'vente', 'marge']) {
+    const asc = tri === c + '_asc', desc = tri === c + '_desc';
+    $('rc-h-' + c).setAttribute('aria-sort', asc ? 'ascending' : desc ? 'descending' : 'none');
+    const b = document.querySelector('[data-rc-tri="' + c + '"]');
+    const nom = { achat: 'Achat / annonce', vente: 'Vente', marge: 'Marge' }[c];
+    b.textContent = nom + (asc ? ' ↑' : desc ? ' ↓' : '');
+  }
+}
+
+async function loadRecherche() {
+  clearTimeout(rcTimer);
+  const seq = ++rcSeq;
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData($('rc-form'))) if (String(v).trim() !== '') params.set(k, String(v).trim());
+  const etiquettes = rcEtiquettesChoisies();
+  if (etiquettes) params.set('etiquettes', etiquettes);
+  params.set('page', String(rcPage));
+  const tbody = $('rc-table').querySelector('tbody');
+  const status = $('rc-status');
+  rcEntetes();
+  status.textContent = 'Recherche…';
+  const patience = setTimeout(() => { if (seq === rcSeq) status.textContent = 'Première lecture du CRM, quelques secondes…'; }, 3000);
+  $('rc-prev').disabled = true;
+  $('rc-next').disabled = true;
+  $('rc-table').setAttribute('aria-busy', 'true');
+  try {
+    // La première lecture de toutes les bases est longue sur un PC chargé ; les suivantes sont immédiates.
+    const r = await api('api/recherche?' + params.toString(), undefined, undefined, 90000);
+    if (seq !== rcSeq) return;
+    rcPage = r.page; rcPages = r.pages;
+    rcChoix(r.choix_etiquettes || []);
+    if (r.resultats.length) tbody.replaceChildren(...r.resultats.map(rcLigne));
+    else emptyRow(tbody, 7, 'Aucun article ne correspond à cette recherche. Retire un mot-clé ou une étiquette, ou élargis les filtres de prix.');
+    status.textContent = r.total + (r.total > 1 ? ' résultats' : ' résultat') + (r.etiquettes_en_cours ? ' · lecture des étiquettes en cours' : '');
+    if (r.etiquettes_en_cours) rcTimer = setTimeout(() => { if (!$('view-recherche').hidden) loadRecherche(); }, 15000);
+    $('rc-warning').hidden = !r.avertissements.length;
+    $('rc-warning').textContent = r.avertissements.join(' ');
+    $('rc-page').textContent = 'Page ' + rcPage + ' / ' + rcPages;
+    $('rc-prev').disabled = rcPage <= 1;
+    $('rc-next').disabled = rcPage >= rcPages;
+  } catch (e) {
+    if (seq !== rcSeq) return;
+    emptyRow(tbody, 7, 'Recherche impossible : ' + raisonEchec(e));
+    status.textContent = 'Erreur';
+    $('rc-page').textContent = '';
+    $('rc-warning').hidden = true;
+  } finally {
+    clearTimeout(patience);
+    if (seq === rcSeq) $('rc-table').removeAttribute('aria-busy');
+  }
+}
+
+function rcChanger(delai) {
+  rcPage = 1;
+  clearTimeout(rcTimer);
+  // Invalide toute réponse correspondant aux filtres précédents.
+  rcSeq++;
+  $('rc-table').removeAttribute('aria-busy');
+  $('rc-prev').disabled = true;
+  $('rc-next').disabled = true;
+  if (delai) rcTimer = setTimeout(loadRecherche, delai);
+  else loadRecherche();
+}
+
+$('rc-form').addEventListener('submit', e => { e.preventDefault(); rcChanger(0); });
+$('rc-form').addEventListener('input', e => {
+  if (e.target.matches('input')) rcChanger(300);
+});
+$('rc-form').addEventListener('change', e => {
+  if (!e.target.matches('select')) return;
+  if (e.target.id === 'rc-sur') {
+    for (const id of ['rc-min', 'rc-max']) {
+      if (e.target.value === 'marge') $(id).removeAttribute('min');
+      else $(id).setAttribute('min', '0');
+    }
+  }
+  rcChanger(0);
+});
+$('rc-form').addEventListener('reset', () => {
+  setTimeout(() => {
+    $('rc-min').setAttribute('min', '0');
+    $('rc-max').setAttribute('min', '0');
+    rcChanger(0);
+  }, 0);
+});
+$('rc-prev').addEventListener('click', () => { if (rcPage > 1) { rcPage--; loadRecherche(); } });
+$('rc-next').addEventListener('click', () => { if (rcPage < rcPages) { rcPage++; loadRecherche(); } });
+document.querySelectorAll('[data-rc-tri]').forEach(b => b.addEventListener('click', () => {
+  const c = b.dataset.rcTri;
+  $('rc-tri').value = $('rc-tri').value === c + '_asc' ? c + '_desc' : c + '_asc';
+  rcChanger(0);
+}));
+
+/* =====================================================================
    Navigation
    ===================================================================== */
 const navs = () => document.querySelectorAll('button.nav[data-view]');
@@ -195,7 +371,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos, mesannonces: loadMesAnnonces, recherche: loadRecherche
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
@@ -701,26 +877,45 @@ function renderSecuriteSysteme(sec) {
    Journal des décisions (/api/crm/flux)
    ===================================================================== */
 const DECISION_TONE = { deal: 'ok', autobuy: 'accent', achete: 'ok', alerte: 'warn', rejete: 'neutral', rejet: 'neutral' };
-async function loadJournal() {
+const DECISION_LABEL = { deal: 'Bonne affaire', autobuy: 'Achat assisté', achete: 'Achetée', alerte: 'Alerte', rejete: 'Écartée', rejet: 'Écartée' };
+const decisionJournal = code => DECISION_LABEL[code] || code || 'Non renseignée';
+function filtresJournal() {
   const q = new URLSearchParams();
   if ($('f-niche').value) q.set('niche', $('f-niche').value);
   if ($('f-decision').value) q.set('decision', $('f-decision').value);
-  if ($('f-q').value) q.set('q', $('f-q').value);
-  let rows = await api('api/crm/flux' + (q.toString() ? '?' + q : ''));
-  if ($('f-reparer') && $('f-reparer').checked) rows = rows.filter(estTelephoneAReparer);
-  const counts = {};
-  rows.forEach(r => { counts[r.decision || '—'] = (counts[r.decision || '—'] || 0) + 1; });
-  const choisie = $('f-decision').value;
-  const filtrer = k => { const opt = [...$('f-decision').options].some(o => o.value === k); if (!opt) return; $('f-decision').value = choisie === k ? '' : k; loadView(true); };
-  $('flux-chips').replaceChildren(h('span', { class: 'chip' }, h('b', { text: String(rows.length) }), 'événements'),
-    ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('button', { type: 'button', class: 'chip' + (choisie === k ? ' on' : ''), title: 'Filtrer sur « ' + k + ' »', on: { click: () => filtrer(k) } }, h('b', { text: String(v) }), k)));
+  if ($('f-q').value.trim()) q.set('q', $('f-q').value.trim());
+  return { query: q.toString(), reparer: $('f-reparer').checked, decision: $('f-decision').value };
+}
+async function loadJournal() {
+  const { query, reparer, decision } = filtresJournal();
+  $('f-reset').hidden = !(query || reparer);
+  let rows = await api('api/crm/flux' + (query ? '?' + query : ''));
+  if (reparer) rows = rows.filter(estTelephoneAReparer);
+  const counts = new Map(), select = $('f-decision');
+  for (const row of rows) {
+    const code = row.decision || '';
+    counts.set(code, (counts.get(code) || 0) + 1);
+  }
+  const resultats = $('flux-resultats');
+  resultats.hidden = false;
+  resultats.textContent = num(rows.length) + ' événement' + (rows.length === 1 ? '' : 's');
+  $('flux-chips').replaceChildren(...[...counts].sort((a, b) => b[1] - a[1]).map(([code, count]) => {
+    const label = decisionJournal(code);
+    if (!code || ![...select.options].some(o => o.value === code)) {
+      return h('span', { class: 'chip' }, h('b', { text: num(count) }), label);
+    }
+    return h('button', { type: 'button', class: 'chip' + (decision === code ? ' on' : ''),
+      title: 'Filtrer sur « ' + label + ' »', 'aria-pressed': String(decision === code),
+      on: { click: () => { select.value = select.value === code ? '' : code; loadView(true); } }
+    }, h('b', { text: num(count) }), label);
+  }));
   const tb = $('flux').querySelector('tbody');
-  if (!rows.length) return emptyRow(tb, 10, q.toString() || ($('f-reparer') && $('f-reparer').checked) ? 'Aucun événement pour ces filtres.' : 'Aucun événement pour l’instant : le journal se remplit avec la veille.');
+  if (!rows.length) return emptyRow(tb, 10, query || reparer ? 'Aucun événement ne correspond aux filtres.' : 'Les décisions apparaîtront ici au fil de la veille.');
   tb.replaceChildren(...rows.map(x => h('tr', {},
     h('td', { class: 'dim', text: x.ts ? heure(x.ts) : '—', title: x.ts ? new Date(x.ts * 1000).toLocaleString('fr-FR') : '' }),
     h('td', { class: 'title', title: x.titre || '' }, x.titre || '', ' ', boutonOuvrir(x.url)),
     h('td', {}, badge((x.niche || '').toUpperCase(), x.niche === 'iphone' ? 'info' : 'accent')),
-    h('td', {}, badge(x.decision || '—', DECISION_TONE[x.decision] || 'neutral')),
+    h('td', {}, badge(decisionJournal(x.decision), DECISION_TONE[x.decision] || 'neutral')),
     h('td', { class: 'wrap', text: x.raison || '' }),
     h('td', { class: 'num', text: euro(x.prix_cts) }),
     h('td', { class: 'num', text: x.euro_par_go ? nf.format(x.euro_par_go) : '—' }),
@@ -730,6 +925,11 @@ async function loadJournal() {
   )));
 }
 $('f-go').onclick = () => loadView(true);
+$('f-reset').onclick = () => {
+  $('f-niche').value = $('f-decision').value = $('f-q').value = '';
+  $('f-reparer').checked = false;
+  loadView(true);
+};
 $('f-q').addEventListener('keydown', e => { if (e.key === 'Enter') loadView(true); });
 $('f-niche').onchange = $('f-decision').onchange = () => loadView(true);
 if ($('f-reparer')) $('f-reparer').onchange = () => loadView(true);
@@ -1317,6 +1517,7 @@ async function loadRevente() {
     if (garde) sel.value = garde;
   }
   if (brouillons) renderBrouillons(brouillons);
+  else $('rv-drafts-status').textContent = 'Chargement des brouillons impossible.';
   if (ia) {
     const g = ia.chatgpt_gratuit || {};
     const etats = { desactive: 'désactivé', connexion_requise: 'connexion requise', pret: 'prêt', limite: 'limite atteinte', captcha: 'vérification requise', occupe: 'fenêtre ouverte', indisponible: 'indisponible' };
@@ -1359,7 +1560,9 @@ if ($('chatgpt-gratuit-connexion')) {
 }
 function renderBrouillons(list) {
   const box = $('brouillons');
-  if (!list.length) { box.replaceChildren(empty('Aucun brouillon pour l’instant.')); return; }
+  $('rv-drafts-status').textContent = list.length
+    ? num(list.length) + (list.length === 1 ? ' brouillon' : ' brouillons')
+    : 'Aucun brouillon enregistré.';
   box.replaceChildren(...list.map(b => {
     const edgeBtn = h('button', {
       type: 'button',
@@ -1418,6 +1621,8 @@ async function genererRevente(sauver) {
   const payload = { inventaire_id: $('rv-deal').value || undefined, titre: $('rv-titre').value, niche: $('rv-niche').value, etat: $('rv-etat') ? $('rv-etat').value : '', notes: $('rv-notes').value, sauver: !!sauver, ratio: $('rv-ratio').value, badge: $('rv-badge').checked };
   const x = await api('api/revente/generer', payload, 'POST', 120000);
   $('rv-out-titre').value = x.titre || ''; $('rv-out-desc').value = x.description || '';
+  $('rv-copy-titre').disabled = !$('rv-out-titre').value;
+  $('rv-copy-desc').disabled = !$('rv-out-desc').value;
   let photos = 0; const refus = [];
   if (sauver) for (const f of ($('rv-photo').files || [])) {
     $('rv-meta').textContent = 'Mise au propre de ' + f.name + '…';
@@ -4336,7 +4541,7 @@ function creerCarteFlux(a, estNouveau) {
       ? h('span', { class: 'badge ok', text: 'Finançable cash libre (budget ' + formaterCentimes(cash.budget_prochain_achat_cts) + ')' })
       : h('span', { class: 'badge warn', text: 'Dépasse ton cash libre (manque ' + formaterCentimes(cash.manque_cts || 0) + ')' }));
   }
-  if (a.niche === 'iphone' && a.est_pepite_reparation) {
+  if (a.niche === 'iphone' && a.est_pepite_reparation && !a.achat_manuel) {
     badgesTop.append(h('span', { class: 'badge ok', text: 'Pépite réparation' }));
   }
   if (metrics.childNodes.length) body.append(metrics);
@@ -4345,7 +4550,7 @@ function creerCarteFlux(a, estNouveau) {
   remplirAvisFlux(avis, a);
   body.append(avis);
 
-  const diagReparation = a.niche === 'iphone' ? ligneDiagnosticReparation(a) : null;
+  const diagReparation = a.niche === 'iphone' && !a.achat_manuel ? ligneDiagnosticReparation(a) : null;
   if (diagReparation) {
     body.append(diagReparation);
   } else if (Array.isArray(a.defauts) && a.defauts.length) {
@@ -4393,7 +4598,7 @@ function creerCarteFlux(a, estNouveau) {
       }
     };
     // Le moteur refuse une annonce écartée : pas de bouton d'achat, le lien reste.
-    if (!a.raison_rejet && !a.exclu_reparation) actions.append(btnBuy);
+    if (!a.raison_rejet && !a.exclu_reparation && !a.achat_manuel) actions.append(btnBuy);
 
     const ext = h('a', { class: 'btn ghost sm', text: 'Vinted', title: 'Ouvrir sur Vinted' });
     ext.href = lienVinted;
@@ -5034,6 +5239,57 @@ async function loadNegos() {
     return;
   }
   liste.replaceChildren(...negos.map(negosCarte));
+}
+
+/* ---- Mes annonces en vente : rapports du gestionnaire (lecture seule) ---- */
+const MA_ETATS = {
+  attend: ['À valider dans Discord', 'accent'], envoi: ['En cours', 'accent'], fait: ['Appliqué', 'ok'], simule: ['Simulé', 'neutral'],
+  incertain: ['À vérifier sur Vinted', 'warn'], refuse: ['Rien n’a changé', 'warn'], perime: ['Périmé', 'neutral']
+};
+
+function maChangement(a) {
+  return a.genre === 'prix' ? 'Prix : ' + euro(a.avant) + ' → ' + euro(a.apres) : 'Titre : « ' + a.apres + ' »';
+}
+
+function maCarte(x, actions) {
+  const infos = [
+    ['Prix', euro(x.prix_cts)], ['En vente depuis', num(x.jours) + ' j'],
+    x.vues === null ? null : ['Vues', num(x.vues)], x.favoris === null ? null : ['Favoris', num(x.favoris)],
+    x.offres ? ['Offres reçues', num(x.offres) + ' (max ' + euro(x.meilleure_offre_cts) + ')'] : null,
+    x.similaires_cts ? ['Prix médian des similaires', euro(x.similaires_cts) + ' (' + num(x.similaires_n) + ' annonces)'] : null,
+    ['Ton minimum', x.minimum_cts === null ? 'inconnu' : euro(x.minimum_cts)]
+  ].filter(Boolean).map(([nom, v]) => h('div', {}, h('dt', { text: nom }), h('dd', { text: v })));
+  const lignes = actions.map(a => h('li', {}, h('span', { text: maChangement(a) + ' · ' + a.raison + ' ' }), badge(...(MA_ETATS[a.etat] || [a.etat, 'neutral']))))
+    .concat((x.conseils || []).map(c => h('li', { text: c })));
+  return h('article', { class: 'card negos-carte' }, h('div', { class: 'negos-tete' }, h('b', { text: x.titre })), h('dl', { class: 'negos-prix' }, infos),
+    lignes.length ? h('ul', { class: 'ma-conseils' }, lignes) : h('p', { class: 'muted small', text: 'Rien à changer.' }));
+}
+
+async function loadMesAnnonces() {
+  const liste = $('ma-liste');
+  if (!liste) return;
+  const r = await api('api/mes-annonces');
+  const [dernier, ...anciens] = Array.isArray(r.rapports) ? r.rapports : [];
+  $('ma-historique').hidden = !anciens.length;
+  $('ma-kpis').hidden = !dernier;
+  if (!dernier) {
+    liste.replaceChildren(h('div', { class: 'card' }, empty(r.active ? 'Pas encore de rapport. Le premier arrive au prochain passage.' : 'Le gestionnaire d’annonces est désactivé.')));
+    return;
+  }
+  const fiches = dernier.annonces, actions = dernier.actions;
+  $('ma-kpis').replaceChildren(
+    tile('En vente', num(fiches.length), 'rapport du ' + maDate(dernier.ts)),
+    tile('Prix affichés', euro(fiches.reduce((t, x) => t + x.prix_cts, 0)), 'au total'),
+    tile('À valider', num(actions.filter(a => a.etat === 'attend').length), 'dans Discord'));
+  if (fiches.length) liste.replaceChildren(...fiches.map(x => maCarte(x, actions.filter(a => a.article === x.article))));
+  else liste.replaceChildren(h('div', { class: 'card' }, empty('Plus aucune annonce en vente au dernier passage.')));
+  $('ma-rapports').replaceChildren(h('ul', { class: 'ma-conseils' }, anciens.map(p => h('li', {
+    text: maDate(p.ts) + ' : ' + num(p.annonces.length) + ' en vente, ' + num(p.actions.filter(a => a.etat === 'fait').length) + ' appliqué(s) sur ' + num(p.actions.length) + ' conseillé(s)'
+  }))));
+}
+
+function maDate(ts) {
+  return new Date(ts * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 initAlertesFlux();
 initFluxEtReglages();
