@@ -1465,9 +1465,10 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .rc-details { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
 .rc-details summary { cursor: pointer; color: var(--text-2); }
 #rc-table th .btn { white-space: nowrap; font-weight: inherit; }
-.rc-mobile-prix { display: none; }
+.rc-mobile-prix, .rc-mobile-detail { display: none; }
 @media (max-width: 760px) {
   .rc-mobile-prix { display: block; margin-top: 5px; color: var(--text-2); }
+  .rc-mobile-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
   #rc-form .toolbar { align-items: flex-end; }
   #rc-form .field.grow { flex: 1 1 100%; }
   #rc-form .field { flex: 1 1 calc(50% - 5px); }

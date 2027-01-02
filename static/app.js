@@ -187,7 +187,11 @@ function rcLigne(f) {
     h('div', { class: 'muted small', text: [f.modele && !f.titre.includes(f.modele) ? f.modele : '', f.plateforme].filter(Boolean).join(' · ') }),
     h('div', { class: 'rc-mobile-prix small', text: [
       ['Achat', f.prix_achat_cts], ['Vente', f.prix_vente_cts], ['Marge', f.marge_cts]
-    ].map(([nom, v]) => nom + ' : ' + (v === null || v === undefined ? '—' : euro(v))).join(' · ') }));
+    ].map(([nom, v]) => nom + ' : ' + (v === null || v === undefined ? '—' : euro(v))).join(' · ') }),
+    h('div', { class: 'rc-mobile-detail' },
+      rcEtiquettes(f),
+      f.etat ? h('div', { class: 'muted small', text: 'État : ' + f.etat }) : null,
+      f.statut ? badge(f.statut, 'neutral') : null));
   const details = f.details || '';
   const etat = h('div', { class: 'rc-details' },
     rcEtiquettes(f),
