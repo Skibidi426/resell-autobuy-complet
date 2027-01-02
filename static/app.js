@@ -651,7 +651,7 @@ async function auditReparations() {
 
 function cockpitBlocVide(id) {
   const box = $(id);
-  return !box || !box.childElementCount;
+  return !box || !box.childElementCount || !!box.querySelector('.skeleton');
 }
 
 async function loadCockpit() {

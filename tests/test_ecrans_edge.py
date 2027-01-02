@@ -367,6 +367,16 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_cockpit_premier_echec_affiche_indisponible(self):
+        def scenario(page):
+            page.route("**/api/crm/overview", lambda route: route.fulfill(status=500, body="{}"))
+            page.reload()
+            page.locator("#cockpit-status", has_text="Cockpit indisponible").wait_for()
+            self.assertIn("Budget indisponible", page.locator("#budget").inner_text())
+            self.assertEqual(page.locator("#kpis .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
     def test_edge_mes_annonces(self):
         import mes_annonces
 
