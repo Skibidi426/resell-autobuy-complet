@@ -46,7 +46,7 @@ VALEURS = {
     "pieces": {"non_origine": "Pièces non d'origine"},
     "boite": {"oui": "Complet avec boîte"},
     "pour_pieces": {"oui": "Pour pièces"},
-    "fonctionne": {"oui": "Fonctionne, sous le prix"},
+    "fonctionne": {"oui": "Fonctionne, sous le prix", "a_demander": "Sous le prix, état à demander"},
 }
 LIBRES = ("modele", "stockage")  # valeur en texte : « iPhone 13 Pro », « 128 Go »
 ORDRE = (*LIBRES, *VALEURS)
@@ -231,6 +231,8 @@ def lire(annonce):
     rent = x.get("rentabilite")
     if isinstance(rent, dict) and rent.get("alerte") == "fonctionne":
         noter("fonctionne", "oui", 0.9, "annoncé en état de marche, marge du calibrage atteinte")
+    elif isinstance(rent, dict) and rent.get("alerte") == "etat_a_demander":
+        noter("fonctionne", "a_demander", 0.6, "annoncé en bon état, sans dire qu'il fonctionne")
 
     for source in (x.get("modele"), titre, description[:400]):
         modele = detecter_modele(str(source or ""))

@@ -4804,6 +4804,7 @@ function lireReglagesCrm() {
     max_autocops_par_jour: Number($('reg-max-autocops').value),
     format_ram: $('reg-format-ram').value,
     niches_actives: ['iphone', 'ddr4', 'ddr5'].filter(n => $('reg-niche-' + n).checked),
+    alerte_etat_a_demander: $('reg-alerte-etat').checked,
     autocop: $('reg-autocop').checked,
     pause: $('reg-pause').checked,
   };
@@ -4834,6 +4835,7 @@ async function chargerReglagesCrm(recu) {
     $('reg-niche-iphone').checked = niches.includes('iphone');
     $('reg-niche-ddr4').checked = niches.includes('ddr4');
     $('reg-niche-ddr5').checked = niches.includes('ddr5');
+    $('reg-alerte-etat').checked = r.alerte_etat_a_demander !== false;
     $('reg-autocop').checked = !!r.autocop;
     $('reg-pause').checked = !!r.pause;
     reglagesConnus = lireReglagesCrm();
