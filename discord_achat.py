@@ -459,6 +459,9 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         allowed_mentions=discord.AllowedMentions.none(),
     )
     engine.client_discord = client  # pour la copie au salon des annonces
+    import offre_vinted
+
+    offre_vinted.brancher(client, engine)
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     while not (engine.root / "STOP").exists():
