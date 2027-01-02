@@ -609,7 +609,7 @@ def pas_un_telephone(titre: str, texte: str = "") -> bool:
 
 
 ICLOUD_OK = _c(r"i\s?cloud(?:(?!\b(?:pas|non|jamais|impossible)\b)[^.,;!\n]){0,20}?(d[ée]connect|supprim|retir|enlev|libre|d[ée]bloqu|\bok\b|rimoss|scollegat|elimina|quitad|removid|abgemeldet|entfernt|gel[öo]scht|verwijderd|removed|signed out|clean|propre)",
-               r"\b(?:non|pas|aucun|sans|senza|sin|ohne|kein|keine|no|not|geen|libre de|free of) (?:de )?(?:bloqu[ée]e?|blocage|blocco|bloqueo|sperre|slot|lock(?:ed)?|libre)? ?(?:sur |par |con |di |de |d')?i\s?cloud",
+               r"\b(?:non|pas|aucun|sans|senza|sin|ohne|kein|keine|no|not|geen|libre de|free of) (?:de )?(?:bloqu[ée]e?|blocage|blocco|bloqueo|sperre|slot|lock(?:ed)?)? ?(?:sur |par |con |di |de |d')?i\s?cloud",
                r"(sans|pas de|pas|aucun|kein|geen|no|nessun|sin|sem|senza)\s+(compte\s+)?i\s?cloud",
                r"localiser[^.,;!\n]{0,20}?d[ée]sactiv")
 
@@ -621,6 +621,20 @@ ICLOUD_SAIN = ICLOUD_OK + _c(
     r"i\s?cloud (?:non|pas|jamais) (?:bloqu|verrouill)[ée]",
     rf"\b{RETIRE_FAIT} (?:de |d[' ] ?|du )?(?:l[' ] ?|mon |son )?(?:compte )?i\s?cloud",
     r"\blibre de tout compte i\s?cloud")
+# Mêmes annonces honnêtes dans les autres langues de Vinted : « libero da iCloud », « vrij van iCloud », « iCloud free »
+_COMPTE = r"(?:account|compte|conto|cuenta|conta|konto)"
+ICLOUD_LIBRE = _c(
+    rf"\b(?:liber[oa] da|libre de|livre de|vrij van|free (?:of|from)|frei von|priv[oa] di) (?:{_COMPTE} )?i\s?cloud\b(?! ?(?:storage|speicher))",
+    rf"\b(?:senza|sin|sem|ohne|zonder|without) {_COMPTE} i\s?cloud\b",
+    r"i\s?cloud[- ](?:free|liber[oa]|libre|livre|frei|vrij)\b(?! ?(?:storage|space|speicher|trial))",
+    rf"\b(?:signed|logged) out (?:of|from) (?:the |my )?i\s?cloud\b",
+    rf"\b(?:scollegat|disconness)[oa] (?:da|dal|dall[' ]) ?(?:{_COMPTE} )?i\s?cloud\b",
+    r"\b(?:aus|von)(?: der| meiner)? i\s?cloud (?:\([^)\n]{0,30}\) ?)?(?:abgemeldet|entfernt|gel[öo]scht)")
+ICLOUD_NIE = re.compile(r"\b(?:pas|non|not|no|nicht|n[ãa]o|niet|never|jamais|nunca|mai|isn't|noch)(?: \w+)? $")
+# Promesse ou condition : ce n'est pas encore fait
+ICLOUD_FUTUR = re.compile(r"\b(?:will|would|verr[àa]|sar[àa]|wird|werde[nt]?|ser[áa]|wordt|zal)\b")
+ICLOUD_PROMIS = re.compile(r"\b(?:can|could|if|once|when|before|after|until|prima|dopo|quando|se(?! (?:entrega|vende|env[ií]a))|kann|wenn|nach|vor|sobald|"
+                           r"cuando|antes|despu[ée]s|depois|puede|pode|kan|als|voor de|na)\b")
 # « sera retiré », « après l'achat », « pas encore déconnecté d'iCloud » : ce n'est pas fait
 ICLOUD_DOUTE = re.compile(r"\b(?:sera|serai|seront|apr[èe]s|avant de|d[èe]s|quand|lorsque|si|bient[ôo]t|impossible|"
                           r"pas s[ûu]re?|sais pas|demande[rz]?|peut|peux|pourra|devrait|possible|normalement|sauf|bypass\w*|contourn\w*)\b", re.I)
@@ -632,7 +646,7 @@ def icloud_sain(texte: str) -> bool:
     if telephone_bloque(t):
         return False
     couverts = []
-    for motif in ICLOUD_SAIN:
+    for motif in ICLOUD_SAIN + ICLOUD_LIBRE:
         for m in motif.finditer(t):
             debut = max((f.end() for f in re.finditer(r"[.,;!?\n]", t[:m.start()])), default=0)
             fin = re.search(r"[.,;!?\n]|$", t[m.end():])
@@ -640,6 +654,12 @@ def icloud_sain(texte: str) -> bool:
             if ICLOUD_DOUTE.search(phrase) or fin.group(0) == "?" or re.match(r"er|ir\b", t[m.end():]):
                 continue
             if re.match(RETIRE_FAIT, m.group(0)) and re.search(r"\b(?:pas|non|jamais)\b", t[debut:m.start()]):
+                continue
+            # « not iCloud free » : la négation porte sur « free », pas sur iCloud
+            libre_nie = re.match(r"(?:non|pas|not|no|nicht|niet)\b", m.group(0)) and re.match(r"[- ](?:free|liber[oa]|libre|livre|frei|vrij)\b", t[m.end():])
+            if libre_nie or ICLOUD_NIE.search(t[debut:m.start()]) or ICLOUD_FUTUR.search(phrase):
+                continue
+            if motif in ICLOUD_LIBRE and ICLOUD_PROMIS.search(phrase):
                 continue
             couverts.append(m.span())
     return all(any(a <= m.start() and m.end() <= b for a, b in couverts) for m in re.finditer(r"i\s?cloud", t))
@@ -784,7 +804,7 @@ def diagnostiquer(texte: str, seuil_batterie: int = 82, filet: bool = True) -> D
         if _cherche(motifs, t, negation_dans_match=False):
             d.arnaques.append(libelle)
 
-    if _cherche(ICLOUD_OK, t, negation_dans_match=False) and not d.bloque:
+    if (_cherche(ICLOUD_OK, t, negation_dans_match=False) or re.search(r"i\s?cloud", t) and icloud_sain(t)) and not d.bloque:
         d.notes.append("Le vendeur dit qu'iCloud est déconnecté (demande quand même la preuve)")
     elif not d.bloque and re.search(COMPTE, t):  # tournure inconnue : ne pas laisser croire que tout va bien
         d.notes.append("⚠️ L'annonce parle d'iCloud sans dire clairement qu'il est retiré : demande la preuve")

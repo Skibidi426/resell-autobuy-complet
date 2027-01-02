@@ -493,6 +493,8 @@ def _lire(titre, description, niche, filet=True):
                 preuves.append(m.group(0))
 
     if niche == "iphone":
+        from analyse_claude import icloud_sain
+
         gros = _gros_filtre()
         if gros is not None:
             d = gros.diagnostiquer(
@@ -509,6 +511,8 @@ def _lire(titre, description, niche, filet=True):
             if gros.annonce_achat(str(titre or ""), str(description or "")) or gros.pas_un_telephone(str(titre or ""), str(description or "")):
                 noter(refus, "ce n'est pas un téléphone à vendre", str(titre or ""))
             for note in d.notes:
+                if "parle d'iCloud sans dire" in note and icloud_sain(brut):
+                    continue  # « vrij van iCloud », « libero da iCloud » : dit clairement, dans une autre langue
                 cite = re.search(r"« (.+) »", note)
                 if cite and not _inquiete(cite.group(1)):
                     continue
