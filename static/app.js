@@ -1102,7 +1102,7 @@ async function loadMarges() {
     if (q !== mgQuery()) return;
     S.erreur.marges = S.erreur.marges || err;
     $('mg-kpis').replaceChildren();
-    $('mg-partage').replaceChildren(empty('Rentabilité indisponible. Réessaie dans un instant.'));
+    $('mg-partage').replaceChildren(empty('La rentabilité n\'a pas pu être lue. Réessaie dans un instant.'));
     $('mg-rep').replaceChildren();
     $('mg-rep-sub').textContent = '';
     delete S.redraw.marges_mois;
@@ -1116,7 +1116,7 @@ async function loadMarges() {
     $('mg-mention').textContent = '';
     if (statut) {
       statut.hidden = false;
-      statut.textContent = 'Rentabilité indisponible. Réessaie dans un instant.';
+      statut.textContent = 'La rentabilité n\'a pas pu être lue. Réessaie dans un instant.';
     }
   }
 }

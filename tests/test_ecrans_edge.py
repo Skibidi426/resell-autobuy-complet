@@ -349,7 +349,7 @@ class Ecrans(unittest.TestCase):
             self.assertTrue(page.locator("#mg-status").is_hidden())
             page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
             page.select_option("#mg-niche", "iphone")
-            page.locator("#mg-status", has_text="Rentabilité indisponible").wait_for()
+            page.locator("#mg-status", has_text="n'a pas pu être lue").wait_for()
             self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
             self.assertEqual(page.locator("#mg-mois").inner_text().strip(), "")
             self.assertFalse(page.locator("#mg-niches-carte").is_visible())
