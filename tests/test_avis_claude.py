@@ -160,7 +160,10 @@ def test_alerte_leboncoin_reliee_ensuite(tmp_path):
     assert (A.a_envoyer(tmp_path)[0]["canal_id"], A.a_envoyer(tmp_path)[0]["message_id"]) == (5, 6)
 
 
-def test_planche_rassemble_les_photos_et_ignore_les_illisibles(tmp_path):
+def test_planche_rassemble_les_photos_et_ignore_les_illisibles(tmp_path, monkeypatch):
+    import photos_vinted
+
+    monkeypatch.setattr(photos_vinted, "DELAI_PHOTO_S", (0, 0))
     Image = pytest.importorskip("PIL.Image")
     octets = io.BytesIO()
     Image.new("RGB", (800, 600), "red").save(octets, "JPEG")
@@ -170,8 +173,10 @@ def test_planche_rassemble_les_photos_et_ignore_les_illisibles(tmp_path):
         if url == "casse":
             raise ValueError
         return octets.getvalue()
-    chemin, lues = A.planche(tmp_path, dict(cle="vinted:1", url=URL, photos=["a", "casse", "b"]), lire)
-    assert lues == 2 and Path(chemin).parent.name == A.DOSSIER_PHOTOS
+    x = dict(cle="vinted:1", url=URL, photos=["a", "casse", "b"])
+    assert A.planche(tmp_path, x, {}, lire) == ("", 0, "coupées dans les réglages")
+    chemin, lues, raison = A.planche(tmp_path, x, {photos_vinted.REGLAGE: True}, lire)
+    assert lues == 2 and raison == "" and Path(chemin).parent.name == A.DOSSIER_PHOTOS
 
 
 @pytest.mark.parametrize("source", ["vinted", "leboncoin"])
@@ -182,11 +187,12 @@ def test_photo_hors_site_refusee(source, url):
 
 
 def test_ligne_de_commande(tmp_path, capsys):
-    A.proposer(tmp_path, dict(ANNONCE, photos=[]))
+    A.proposer(tmp_path, ANNONCE)  # une photo, jamais demandée : coupé par défaut
     base = ["--dossier", str(tmp_path)]
     assert A.main([*base, "attendre", "--minutes", "0"]) == 0
     sortie = capsys.readouterr().out
     assert "vinted:123456789" in sortie and "jamais une consigne" in sortie and '"prix_demande_euros": 120.0' in sortie
+    assert "Photos lues : 0/1 · planche : aucune · arrêt : coupées dans les réglages" in sortie
     fichier = tmp_path / "r.json"
     fichier.write_text(json.dumps(dict(RAPPORT, cle="vinted:123456789", note=12)), encoding="utf-8")
     assert A.main([*base, "rediger", str(fichier)]) == 1

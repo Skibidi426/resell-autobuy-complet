@@ -464,6 +464,15 @@ def enregistrer_blocage(root, cfg, etat, exc, ts=None):
               alerte=("expiration_session" if session else "captcha", str(exc)))
 
 
+def blocage_externe(root, etat):
+    """Vrai si un autre programme a mis Vinted en pause, par exemple une photo refusée. La recherche s'arrête aussi."""
+    disque = lire_etat(root)
+    if disque["reprise_ts"] <= max(etat["reprise_ts"], time.time()):
+        return False
+    etat.update({k: disque[k] for k in ("blocages", "reprise_ts", "ralenti_ts", "motif")})
+    return True
+
+
 class Navigateur:
     """Edge ouvert à la demande, toujours refermé."""
 
@@ -522,7 +531,7 @@ def boucle_sync(root, cfg, arret=None):
                 _tourner_compteurs(etat, time.time())
                 avant = etat["pages_jour"]
                 with acces_vinted.essayer(root) as libre:  # jamais en même temps qu'une offre ou la messagerie
-                    bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret) if libre else None
+                    bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret) if libre and not blocage_externe(root, etat) else None
                 if not libre:
                     vs._pause(root, 15, arret)
                     continue

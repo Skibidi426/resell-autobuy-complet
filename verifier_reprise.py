@@ -21,6 +21,8 @@ HISTORIQUE = ("crm.sqlite", "ram.sqlite")
 QUOTA_HEURE = re.compile(r"PAGES_HEURE_MAX\s*=\s*60\b")
 QUOTA_JOUR = re.compile(r"PAGES_JOUR_MAX\s*=\s*600\b")
 QUOTA_NUIT = re.compile(r"NUIT\s*=\s*\(\s*23\s*,\s*0\s*,\s*1\s*,\s*2\s*,\s*3\s*,\s*4\s*,\s*5\s*,\s*6\s*\)")
+QUOTA_PHOTOS = tuple(re.compile(rf"^{nom}\s*=\s*{n}\b", re.M) for nom, n in (
+    ("PHOTOS_ANNONCE_MAX", 4), ("PHOTOS_HEURE_MAX", 40), ("PHOTOS_JOUR_MAX", 200)))
 
 
 def _ligne(ok, nom, detail):
@@ -53,6 +55,20 @@ def _verifier_quotas(root):
         "quotas",
         "60/h, 600/jour, pause de nuit 23 h–7 h" if ok else "attendus 60/h, 600/jour et pause de nuit",
     )
+
+
+def _verifier_photos(root, cfg):
+    """Photos pour l'avis de Claude : coupées à la relance, et budget à part de la recherche."""
+    local = Path(root) / "photos_vinted.py"
+    try:
+        source = (local if local.exists() else ROOT / "photos_vinted.py").read_text(encoding="utf-8")
+    except OSError:
+        return _ligne(False, "photos", "photos_vinted.py illisible")
+    if not all(q.search(source) for q in QUOTA_PHOTOS):
+        return _ligne(False, "photos", "attendues 4 par annonce, 40/h et 200/jour")
+    if cfg.get("avis_photos_active") is True:
+        return _ligne(False, "photos", "activées, à couper pendant les 24 premières heures")
+    return _ligne(True, "photos", "coupées ; budget 4 par annonce, 40/h, 200/jour")
 
 
 def _verifier_historique(root):
@@ -124,6 +140,7 @@ def verifier(root):
     ))
 
     resultats.append(_verifier_quotas(root))
+    resultats.append(_verifier_photos(root, cfg))
 
     resultats.append(_verifier_historique(root))
     resultats.append(_verifier_stop(root))
