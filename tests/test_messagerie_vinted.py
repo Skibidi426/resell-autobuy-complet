@@ -319,8 +319,9 @@ OFFRE = dict(zone="", boutons='<button onclick="partir()">Accepter</button><butt
 CONTRE = dict(OFFRE, fenetre='<input id="p"><button onclick="partir()">Proposer</button>', envoi="$('d').hidden=true; dire('Tu as fait une offre de '+$('p').value+' €')")
 
 
-def repondre(edge, html, fil, proposition, cle=None, offre_cts=None, statut=200):
-    x = dict(cle=cle or f"501:{fil['conversation']['messages'][-1]['id']}", conversation="501", offre_cts=offre_cts, proposition=proposition)
+def repondre(edge, html, fil, proposition, cle=None, offre_cts=None, statut=200, affiche_cts=None):
+    x = dict(cle=cle or f"501:{fil['conversation']['messages'][-1]['id']}", conversation="501", offre_cts=offre_cts, proposition=proposition,
+             affiche_cts=affiche_cts or M._cts(fil["conversation"]["transaction"].get("item_price")))
     partis = []
     r, clics, _ = edge(lambda p: M.repondre(p, x, lambda: partis.append(1), 2500),
                        {f"{M.BOITE}/501": (statut, html), API + "conversations/501": (200, fil)})
@@ -331,6 +332,18 @@ def test_edge_envoie_le_texte_une_fois(edge):
     fil = conversation(message(1, TEXTE, auteur=11), message(2, "Dispo ?"))  # même texte déjà envoyé avant : il ne compte pas
     assert repondre(edge, page_fil(), fil, dict(action="texte", texte=TEXTE)) == (True, 1, 1)
     assert repondre(edge, page_fil(envoi=""), fil, dict(action="texte", texte=TEXTE)) == (False, 1, 1)
+
+
+def test_edge_prix_affiche_change(edge):
+    r, clics, partis = repondre(edge, page_fil(), conversation(message(2, "Dispo ?")), dict(action="texte", texte=TEXTE), affiche_cts=12345)
+    assert "a changé" in str(r) and (clics, partis) == (0, 0)
+
+
+def test_edge_mauvaise_adresse(edge):
+    """Le numéro 5019 commence par 501 : ce n'est pas la même conversation."""
+    html = page_fil() + "<script>history.replaceState(0,'','/inbox/5019')</script>"
+    r, clics, partis = repondre(edge, html, conversation(message(2, "Dispo ?")), dict(action="texte", texte=TEXTE))
+    assert "n'est pas cette conversation" in str(r) and (clics, partis) == (0, 0)
 
 
 def test_edge_accepte_ou_contre_offre(edge):
@@ -366,12 +379,13 @@ def test_edge_captcha_apres_l_envoi(edge):
 # ---------------------------------------------------------------- Du clic à l'envoi
 
 
-def cliquer(m, resultat, avant=True):
+def cliquer(m, resultat, avant=True, attente=lambda: None):
     V._EXPEDITEUR.clear()
     M.brancher()
 
     @asynccontextmanager
     async def ouvrir(moteur_recu):
+        attente()
         yield "page"
 
     async def faux(page, x, avant_envoi):
@@ -416,6 +430,26 @@ def test_captcha_a_l_envoi_met_en_pause(tmp_path):
     with V.closing(V._base(tmp_path)) as db, db:
         db.execute("UPDATE recus SET etat='attend'")  # le nouveau MP est affiché
     assert "mis en pause" in cliquer(m, True)
+
+
+@pytest.mark.parametrize("arret,mot", [
+    (lambda root: (root / "PAUSE").write_text("x"), "pause ou arrêté"),
+    (lambda root: offre_vinted._bloquer(root, "captcha"), "pause"),
+])
+def test_arret_pendant_l_attente(tmp_path, arret, mot):
+    """Le bot s'arrête pendant que la réponse attend son tour : rien ne part."""
+    pret(tmp_path)
+    texte = cliquer(moteur(tmp_path, **REEL), AssertionError("jamais appelé"), attente=lambda: arret(tmp_path))
+    assert mot in texte and M._etat(tmp_path, time.time())["envois"] == 0
+
+
+def test_ecriture_impossible_ne_casse_rien(tmp_path, monkeypatch):
+    def plein(*a):
+        raise OSError("disque plein")
+
+    m = moteur(tmp_path)
+    monkeypatch.setattr(M, "_ecrire", plein)
+    assert passer(m, []) == 0
 
 
 def test_dry_run_n_envoie_jamais(tmp_path):

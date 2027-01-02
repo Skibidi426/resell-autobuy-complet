@@ -47,6 +47,8 @@ alertes_vinted.jsonl
 avis_photos/
 scraper_vinted_etat.json
 scraper_vinted_etat.json.tmp
+messagerie_vinted.json
+messagerie_vinted.json.tmp
 
 # Journaux et traces
 *.log
