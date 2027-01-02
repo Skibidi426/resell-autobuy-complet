@@ -781,6 +781,11 @@ def _routes_get(handler, chemin):
 
         handler.reply(rechercher(racine, handler._qs()))
         return True
+    if chemin == "/api/mes-annonces":
+        import mes_annonces
+
+        handler.reply(dict(active=mes_annonces.active(handler.server.cfg), rapports=mes_annonces.rapports(racine)))
+        return True
     if chemin == "/api/mobile/statut":
         from acces_distant import payload_statut_mobile
         from assistant_ram import etat_parent

@@ -125,11 +125,9 @@ def lier(root, article, deal_id):
         db.execute("INSERT OR REPLACE INTO liens VALUES(?,?)", (str(article), int(deal_id)))
 
 
-def minimum(root, article, titre):
-    """(minimum en centimes, '') ou (None, raison). Un article mal identifié ne donne jamais de minimum."""
-    import atelier_crm
+def article_du_crm(root, article, titre):
+    """(article du stock, '') ou (None, raison). En cas de doute, aucun article."""
     import crm
-    from negociation_auto import charger_regles
 
     with closing(_base(root)) as db:
         lien = db.execute("SELECT deal_id FROM liens WHERE article=?", (str(article),)).fetchone()
@@ -141,7 +139,18 @@ def minimum(root, article, titre):
         trouves = [d for d in stock if _normal(titre) in _titres(root, d)]
     if len(trouves) != 1:
         return None, ("plusieurs articles du CRM portent ce titre" if trouves else "article introuvable dans le CRM")
-    deal = trouves[0]
+    return trouves[0], ""
+
+
+def minimum(root, article, titre):
+    """(minimum en centimes, '') ou (None, raison). Un article mal identifié ne donne jamais de minimum."""
+    import atelier_crm
+    import crm
+    from negociation_auto import charger_regles
+
+    deal, raison = article_du_crm(root, article, titre)
+    if deal is None:
+        return None, raison
     if not deal["prix_achat_cts"] or deal["prix_achat_cts"] < 0:
         return None, "prix d'achat manquant dans le CRM"
     with crm.database(root) as db:
