@@ -4,6 +4,7 @@ Partage par les chercheurs Vinted et Leboncoin (via niches.analyse_iphone),
 le CRM et Discord. Reference de prix editable, historique des changements.
 """
 import json
+import logging
 import math
 import time
 from pathlib import Path
@@ -354,6 +355,13 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     if "ecran" not in pannes_vues:
         res["statut"] = "rejet"
         res["motifs"] = ["pas un écran cassé"]
+        import alerte_fonctionne
+
+        # Téléphone qui marche, sous le prix : alerte à part. Le statut reste « rejet », donc jamais d'achat auto.
+        try:
+            alerte_fonctionne.juger(annonce, res, cfg, root)
+        except Exception as exc:  # cette alerte en plus ne doit jamais empêcher de juger l'annonce
+            logging.getLogger(__name__).warning("Alerte « Fonctionne » non calculée (%s)", type(exc).__name__)
         return res
     autres = [p for p in pannes_vues if p not in ("ecran", "batterie")]
     if autres:
@@ -567,7 +575,8 @@ def annoter_affichage(rows, root=None):
         copie["rentabilite"] = rent
         copie["statut_rentabilite"] = rent.get("statut")
         if rent.get("statut") != "confirmee" and not str(copie.get("motif") or "").strip():
-            prefixe = "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : "
+            prefixe = ("" if rent.get("alerte") else
+                       "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ")
             copie["motif"] = prefixe + "; ".join(rent.get("motifs") or [])
         sortie.append(copie)
     return sortie

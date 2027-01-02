@@ -43,7 +43,8 @@ def _effacer_patiemment(dossier):
     while True:
         try:
             return _effacer(dossier)
-        except PermissionError:
+        except OSError:
+            # Windows : WinError 145 (dossier non vide) n'est pas un PermissionError.
             if time.monotonic() > fin:
                 raise
             time.sleep(0.1)

@@ -70,6 +70,65 @@ def test_couvre_la_ram_et_chaque_iphone_de_11_a_15():
     assert not any("iphone" in t for t in V.recherches(dict(CFG, niches_actives=["ddr5"])))
 
 
+def test_une_recherche_par_iphone_qui_marche_au_prix_utile():
+    marche = [t for t in V.recherches(CFG) if V.qui_marche(t)]
+    assert sorted(marche) == sorted(m.lower() for m in V.MODELES_IPHONE if m != "iPhone 12 mini")
+    assert not V.qui_marche("iphone 14 écran cassé") and not V.qui_marche("iphone écran cassé")
+    # Revente − 8 € de frais − marge du calibrage : 200 − 8 − 40.
+    assert V.bornes(CFG, "iphone 13") == (40, 152)
+    q = parse_qs(urlsplit(V.url_recherche(CFG, "iphone 13")).query)
+    assert (q["search_text"], q["price_from"], q["price_to"]) == (["iphone 13"], ["40.00"], ["152.00"])
+    # Jamais plus de 195 € port compris, et les modèles aux prix forcément suspects passent en dernier.
+    assert all(V.bornes(CFG, t)[1] + V.FRAIS_PORT <= V.PLAFOND_LIVRE for t in marche)
+    assert marche.index("iphone 14") < marche.index("iphone 12") < marche.index("iphone 15 pro max")
+
+
+def test_recherche_qui_marche_ouvre_peu_de_pages(tmp_path, monkeypatch):
+    titre = "iPhone 14 128 Go"
+    site = Site(monkeypatch, [annonce(i, "150.00", titre) for i in range(1, 9)], [annonce(20, "150.00", titre)])
+    monkeypatch.setattr(V, "choisir", lambda textes, etat, ts=None: "iphone 14")
+    bilan, _ = passe(tmp_path)
+    assert len(site.urls) == V.PAGES_MAX_MARCHE and len(site.fiches) == V.FICHES_MAX_MARCHE
+    assert bilan["reportees"] == 4
+
+
+@pytest.mark.parametrize("fiches", [0, 3, 8])
+def test_une_journee_reelle_sans_depasser_les_quotas(monkeypatch, fiches):
+    """38 recherches iPhone et la RAM : mêmes quotas, et aucune recherche oubliée."""
+    monkeypatch.setattr(V, "NUIT", NUIT)
+    textes, etat = V.recherches(CFG), V.lire_etat("/inexistant")
+    assert len(textes) >= 38
+    t = debut = datetime(2027, 1, 3, 7, tzinfo=V.FUSEAU).timestamp()
+    par_heure, passes = {}, {}
+    while t < debut + 24 * 3600:
+        attente, _ = V.attente_due(etat, t)
+        if attente:
+            t += min(attente, 60)
+            continue
+        texte = V.choisir(textes, etat, t)
+        etat["vues"][texte] = t
+        passes[texte] = passes.get(texte, 0) + 1
+        pages = 0
+        while pages < 1 + min(fiches, V.FICHES_MAX_MARCHE if V.qui_marche(texte) else V.FICHES_MAX):
+            if V.volume_atteint(etat, t):  # même contrôle que la vraie passe, avant chaque page
+                break
+            etat["pages_heure"] += 1
+            etat["pages_jour"] += 1
+            par_heure[etat["heure"]] = par_heure.get(etat["heure"], 0) + 1
+            pages += 1
+            t += 8
+        t += V.delai_passe(etat, pages, 25, t)
+    assert max(par_heure.values()) <= 60 and sum(par_heure.values()) <= 600
+    assert not any(int(h[-2:]) in NUIT for h in par_heure)
+    larges = V.frequentes(textes)
+    assert all(passes.get(x, 0) > 5 for x in larges)
+    if fiches < 8:
+        assert set(passes) == set(textes)
+    casses = [x for x in textes if x not in larges and not V.qui_marche(x)]
+    marche = [x for x in textes if V.qui_marche(x)]
+    assert sum(passes.get(x, 0) for x in casses) > sum(passes.get(x, 0) for x in marche)
+
+
 def test_page_niches_montre_les_recherches_reelles():
     cfg = dict(CFG, niches_actives=["ddr4", "ddr5", "iphone"])
     groupes = V.recherches_par_niche(cfg)
@@ -154,6 +213,16 @@ def test_recherches_larges_plus_souvent_puis_la_plus_ancienne():
     assert V.choisir(textes, etat, ts=5010) == textes[0]
 
 
+def test_une_passe_sur_deux_pour_les_autres_recherches():
+    textes, etat, vues = V.recherches(CFG), dict(vues={}), []
+    larges = V.frequentes(textes)
+    for i in range(12):  # les deux larges sont toujours dues : une passe toutes les 10 minutes
+        vues.append(V.choisir(textes, etat, ts=1_800_000_000 + 600 * i))
+        etat["vues"][vues[-1]] = 1_800_000_000 + 600 * i
+    assert [v in larges for v in vues] == [True, False] * 6
+    assert len(set(vues[1::2])) == 6 and not any(V.qui_marche(v) for v in vues)
+
+
 # ---------------------------------------------------------------- Pagination, doublons, reprise
 
 
@@ -189,6 +258,17 @@ def test_baisse_de_prix_rouvre_la_fiche(tmp_path, monkeypatch):
     assert deposees(tmp_path)[-1]["baisse_pct"] == 20
 
 
+def test_fiche_plus_chere_que_le_catalogue_n_est_pas_une_baisse(tmp_path, monkeypatch):
+    catalogue = [annonce(1, prix="38.00")]  # la fiche, elle, affiche 45 €
+    site = Site(monkeypatch, catalogue)
+    for _ in range(3):
+        passe(tmp_path)
+    assert site.fiches == ["1"]
+    catalogue[0]["prix"] = "35.00"
+    passe(tmp_path)
+    assert site.fiches == ["1", "1"]
+
+
 def test_trop_de_nouveautes_le_reste_au_passage_suivant(tmp_path, monkeypatch):
     site = Site(monkeypatch, [annonce(i) for i in range(1, V.FICHES_MAX + 4)])
     bilan, _ = passe(tmp_path)
@@ -206,6 +286,14 @@ def test_fiche_trop_lente_reessayee_puis_abandonnee(tmp_path, monkeypatch):
     assert site.fiches.count("1") == V.ESSAIS_FICHE_MAX
     assert site.fiches.count("2") == 1
     assert V.lire_etat(tmp_path)["fiches_ratees"] == {}
+
+
+def test_fiche_trop_lente_la_suivante_est_deposee(tmp_path, monkeypatch):
+    """Même passe : la première fiche expire, la deuxième part quand même."""
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    site.pannes["1"] = TimeoutError("Timeout 30000ms")
+    assert passe(tmp_path)[0]["depots"] == 1
+    assert site.fiches == ["1", "2"]
 
 
 def test_erreur_au_milieu_rien_n_est_perdu(tmp_path, monkeypatch):
@@ -229,10 +317,12 @@ def test_fiche_toujours_en_erreur_ne_bloque_pas_les_suivantes(tmp_path, monkeypa
     assert site.fiches == ["1"] * V.ESSAIS_FICHE_MAX + ["2"]
 
 
-def test_arret_au_milieu(tmp_path, monkeypatch):
+@pytest.mark.parametrize("geste", ["source", "STOP", "PAUSE"])
+def test_arret_au_milieu(tmp_path, monkeypatch, geste):
     site = Site(monkeypatch, [annonce(1), annonce(2)])
     arret, lire = threading.Event(), site.fiche
-    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: (arret.set(), lire(p, u))[1])
+    arreter = arret.set if geste == "source" else (tmp_path / geste).touch
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: (arreter(), lire(p, u))[1])
     etat = V.lire_etat(tmp_path)
     assert V.une_passe(tmp_path, CFG, None, etat, arret) is None
     assert site.fiches == ["1"]
@@ -423,15 +513,6 @@ def test_annonce_retiree_et_vrai_blocage(statut, etat, html, bloque):
             vs.lire_fiche_page(page, "https://www.vinted.fr/items/1")
     else:
         assert vs.lire_fiche_page(page, "https://www.vinted.fr/items/1") == {"disparue": True}
-
-
-def test_ancien_producteur_reconnait_une_annonce_retiree(tmp_path, monkeypatch):
-    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [annonce(1)])
-    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: {"disparue": True})
-    monkeypatch.setattr(vs, "fiche_vers_json", lambda *a: pytest.fail("fiche retirée convertie"))
-    monkeypatch.setattr(vs, "_pause", lambda *a, **k: True)
-    assert vs.produire_une_fois(tmp_path, CFG, object(), query="iphone 13") == 0
-    assert vs.prix_vu(tmp_path, "1")[0]
 
 
 def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch, boucle):

@@ -66,10 +66,12 @@ def reglages(root):
 
 
 def retenue(x):
-    """L'annonce serait signalée : aucun motif de refus, et rentabilité confirmée pour un iPhone."""
+    """L'annonce serait signalée : aucun motif de refus, et affaire à signaler pour un iPhone."""
+    from alerte_fonctionne import a_signaler
+
     if x.get("motif") or x.get("disponible") is not True:
         return False
-    return x.get("niche") != "iphone" or (x.get("rentabilite") or {}).get("statut") == "confirmee"
+    return x.get("niche") != "iphone" or a_signaler(x.get("rentabilite"))
 
 
 def _raison(x):
@@ -120,7 +122,8 @@ def essayer(root, passes=2, page=None):
             if numero:
                 vs._pause(root, vs.intervalle_effectif(cfg))
             avant = dict(etat["vues"])
-            bilan = V.une_passe(root, cfg, page, etat)
+            larges = V.frequentes(V.recherches(cfg))  # d'abord une recherche large par niche
+            bilan = V.une_passe(root, cfg, page, etat, texte=larges[numero] if numero < len(larges) else None)
             if bilan is None:  # passe interrompue
                 break
             texte = next(t for t, ts in etat["vues"].items() if avant.get(t) != ts)

@@ -165,65 +165,95 @@ async def _obstacle(page):
 async def executer(root, ident, *, profil=PROFIL, headless=False, preparer=None, attente=ATTENTE_S, pas=1.0):
     from playwright.async_api import async_playwright
 
+    import acces_vinted
+
     root = Path(root)
+    # Relu au démarrage : une modification entre le clic et l'ouverture ne doit pas partir.
     brouillon = lire_brouillon(root, ident)
     dossier = dossier_brouillon(root, ident)
     if profil_occupe(profil):
         return noter(root, ident, "erreur", "L'Edge du projet est déjà ouvert. Ferme-le puis réessaie.")
     Path(profil).mkdir(parents=True, exist_ok=True)
     async with async_playwright() as pw:
+        ctx = None
         try:
-            ctx = await pw.chromium.launch_persistent_context(
-                str(profil), channel="msedge", headless=headless, locale="fr-FR", viewport=None,
-                args=["--no-first-run", "--no-default-browser-check", "--start-maximized"],
-            )
-        except Exception:
-            return noter(root, ident, "erreur", "Edge ne s'est pas ouvert. Ferme l'Edge du projet puis réessaie.")
-        ferme = asyncio.Event()
-        ctx.on("close", lambda *_: ferme.set())
-        try:
-            if preparer:
-                await preparer(ctx)
-            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-            try:
-                await page.goto(URL, wait_until="domcontentloaded", timeout=30000)
-            except Exception:
-                if not ferme.is_set():
-                    return noter(root, ident, "erreur", "Vinted ne répond pas. Réessaie plus tard.")
-            fin, dit = time.monotonic() + attente, None
-            formulaire = None
-            while formulaire is None and not ferme.is_set() and time.monotonic() < fin:
-                for p in ctx.pages:
-                    try:
-                        if _formulaire(p.url) and await _champ(p, "titre"):
-                            formulaire = p
-                            break
-                    except Exception:
-                        continue  # page en train de changer
-                if formulaire is None:
-                    await asyncio.sleep(pas)
-                    message = await _obstacle(ctx.pages[-1]) if ctx.pages and not ferme.is_set() else dit
-                    if message and message != dit:
-                        dit = message
-                        noter(root, ident, "attente", message)
-            if formulaire is None:
-                if ferme.is_set():
-                    return noter(root, ident, "ferme", "Fenêtre Edge fermée avant le remplissage.")
-                return noter(root, ident, "erreur", "Formulaire de vente introuvable. Copie le texte à la main.")
-            remplis, a_la_main = await remplir(formulaire, brouillon, dossier)
-            noter(
-                root, ident, "pret",
-                "Formulaire préparé dans Edge. Relis tout, puis clique toi-même sur « Enregistrer le brouillon ». " + FERMER,
-                remplis=remplis, a_la_main=a_la_main,
-            )
+            with acces_vinted.essayer(root) as libre:
+                if not libre:
+                    return noter(root, ident, "erreur", "Un autre accès Vinted est en cours. Réessaie dans un instant.")
+                ctx, ferme, pret = await _preparer_sous_verrou(
+                    pw, root, ident, brouillon, dossier, profil, headless, preparer, attente, pas
+                )
+            if not pret:
+                # noter() renvoie l'état, comme avant : les appelants attendent « erreur » ou « ferme ».
+                fiche = lire_json(dossier / "edge.json") if (dossier / "edge.json").is_file() else {}
+                return fiche.get("etat") if isinstance(fiche, dict) else None
+            # Le verrou est rendu : la recherche peut reprendre pendant la relecture.
             await ferme.wait()
             return noter(root, ident, "ferme", "Fenêtre Edge fermée. Rien n'a été publié par le bot.")
         finally:
-            if not ferme.is_set():
+            if ctx is not None:
                 try:
                     await ctx.close()
                 except Exception:
                     pass
+
+
+async def _preparer_sous_verrou(pw, root, ident, brouillon, dossier, profil, headless, preparer, attente, pas):
+    try:
+        ctx = await pw.chromium.launch_persistent_context(
+            str(profil), channel="msedge", headless=headless, locale="fr-FR", viewport=None,
+            args=["--no-first-run", "--no-default-browser-check", "--start-maximized"],
+        )
+    except Exception:
+        noter(root, ident, "erreur", "Edge ne s'est pas ouvert. Ferme l'Edge du projet puis réessaie.")
+        return None, None, False
+    ferme = asyncio.Event()
+    ctx.on("close", lambda *_: ferme.set())
+    try:
+        if preparer:
+            await preparer(ctx)
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        try:
+            await page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+        except Exception:
+            if not ferme.is_set():
+                noter(root, ident, "erreur", "Vinted ne répond pas. Réessaie plus tard.")
+                return ctx, ferme, False
+        fin, dit = time.monotonic() + attente, None
+        formulaire = None
+        while formulaire is None and not ferme.is_set() and time.monotonic() < fin:
+            for p in ctx.pages:
+                try:
+                    if _formulaire(p.url) and await _champ(p, "titre"):
+                        formulaire = p
+                        break
+                except Exception:
+                    continue  # page en train de changer
+            if formulaire is None:
+                await asyncio.sleep(pas)
+                message = await _obstacle(ctx.pages[-1]) if ctx.pages and not ferme.is_set() else dit
+                if message and message != dit:
+                    dit = message
+                    noter(root, ident, "attente", message)
+        if formulaire is None:
+            if ferme.is_set():
+                noter(root, ident, "ferme", "Fenêtre Edge fermée avant le remplissage.")
+            else:
+                noter(root, ident, "erreur", "Formulaire de vente introuvable. Copie le texte à la main.")
+            return ctx, ferme, False
+        remplis, a_la_main = await remplir(formulaire, brouillon, dossier)
+        noter(
+            root, ident, "pret",
+            "Formulaire préparé dans Edge. Relis tout, puis clique toi-même sur « Enregistrer le brouillon ». " + FERMER,
+            remplis=remplis, a_la_main=a_la_main,
+        )
+        return ctx, ferme, True
+    except Exception:
+        try:
+            await ctx.close()
+        except Exception:
+            pass
+        raise
 
 
 def main(argv=None):

@@ -1,0 +1,40 @@
+"""Phrases vues dans les annonces Vinted étrangères : ni fausse panne, ni vraie panne oubliée."""
+import pytest
+
+from lecture_description import lire
+
+TITRE = "iPhone 13 128 Go"
+
+
+@pytest.mark.parametrize("texte", [
+    "Fotocamere perfettamente funzionanti, Face ID operativo. Vetro integro.",
+    "Telefono perfettamente funzionante. Schermo integro, senza crepe. Retro integro.",
+    "Everything works perfectly, including Face ID, cameras, and buttons.",
+    "Pantalla y trasera muy cuidadas, sin golpes. Funciona perfectamente.",
+    "Doet het prima! Heeft wat gebruikssporen.", "Doet het nog goed, geen beschadigingen.",
+    "Das Handy funktioniert technisch einwandfrei und weist keine Macken oder sonstigen Beschädigungen auf.",
+    "Funktioniert einwandfrei. Sonst keinerlei Mängel oder Beschädigungen. Display ist unbeschädigt.",
+    "Funktioniert. Das Display selbst ist frei von Kratzern oder Beschädigungen.",
+    "Werkt perfect, er zijn absoluut geen barsten of diepe beschadigingen.",
+    "Tout fonctionne. Quelques traces d'utilisation sur la coque (voir photos).",
+])
+def test_telephone_sain_reconnu(texte):
+    r = lire(TITRE, texte)
+    assert (r["verdict"], r["defauts"]) == ("ok", []) and r["preuves"]
+
+
+@pytest.mark.parametrize("texte", [
+    "Everything works, Face ID not working.", "Face ID non operativo, per il resto funziona.",
+    "Funziona, schermo non integro.", "Funciona, pantalla poco cuidada con golpes.",
+    "Doet het niet meer.", "Doet het prima, scherm gebarsten.", "Doet het prima! Heeft wat beschadigingen zoals u op de foto's kunt zien.",
+    "Doet het prima, kleine breuk aan de achterzijde.", "Doet het goed maar soms valt hij uit.",
+    "Funktioniert, eine sichtbare Beschädigung an der unteren Kante.", "Keine Kratzer, aber Display beschädigt. Funktioniert.",
+    "Tout fonctionne, écran fissuré (voir photos).", "Tout fonctionne, quelques soucis, voir photos.",
+    "Bon état, voir photos.",
+])
+def test_vrai_defaut_ou_silence_garde(texte):
+    assert lire(TITRE, texte)["verdict"] != "ok"
+
+
+def test_voir_photos_reste_signale():
+    assert "voir photos" in lire(TITRE, "Tout fonctionne parfaitement, voir photos.")["a_lire"]

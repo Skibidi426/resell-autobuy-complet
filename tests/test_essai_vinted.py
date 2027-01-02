@@ -55,7 +55,7 @@ def test_bilan_des_deux_niches(tmp_path, site):
 def test_blocage_arrete_tout(tmp_path, site, monkeypatch):
     passes = []
     vraie = V.une_passe
-    monkeypatch.setattr(V, "une_passe", lambda *a: passes.append(1) or vraie(*a))
+    monkeypatch.setattr(V, "une_passe", lambda *a, **k: passes.append(1) or vraie(*a, **k))
     site.panne = vs.BlocageVinted("verification")
     code, bilan = E.essayer(tmp_path, passes=5, page=object())
     assert code == 1 and "ARRÊT" in bilan and len(passes) == 1
@@ -73,7 +73,7 @@ def test_aucun_achat_possible_meme_si_les_reglages_le_permettent(tmp_path, monke
 def test_nombre_de_recherches_limite(tmp_path, site, monkeypatch, demande, faites):
     passes = []
     vraie = V.une_passe
-    monkeypatch.setattr(V, "une_passe", lambda *a: passes.append(1) or vraie(*a))
+    monkeypatch.setattr(V, "une_passe", lambda *a, **k: passes.append(1) or vraie(*a, **k))
     E.essayer(tmp_path, passes=demande, page=object())
     assert len(passes) == faites
 
