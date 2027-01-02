@@ -209,13 +209,26 @@ def test_rapport_envoye_une_fois(tmp_path):
     assert envoyer(tmp_path).envois == []
 
 
-def test_panne_discord_puis_abandon(tmp_path):
+def test_panne_discord_le_rapport_part_plus_tard(tmp_path):
     moteur(tmp_path)
     rapport(tmp_path)
-    for _ in range(M.ESSAIS_MAX):
-        assert M.rapports(tmp_path)[0]["etat"] == "pret"
+    for _ in range(5):
         envoyer(tmp_path, Canal(panne=True))
-    assert M.rapports(tmp_path)[0]["etat"] == "non_envoye"
+        assert envoyer(tmp_path).envois == [] and M.rapports(tmp_path)[0]["etat"] == "pret"  # pas de rafale
+        with M.closing(M._base(tmp_path)) as db, db:
+            db.execute("UPDATE rapports SET maj_at=maj_at-3601")
+    assert len(envoyer(tmp_path).envois) == 1
+
+
+def test_douze_annonces_bien_remplies_tiennent_dans_discord(tmp_path, monkeypatch):
+    """Au-delà de 6000 caractères, Discord refuse toute la carte."""
+    moteur(tmp_path)
+    vrai = M.analyser
+    monkeypatch.setattr(M, "analyser", lambda *a: dict(vrai(*a), conseils=["Un conseil assez long pour remplir la carte du rapport."] * 9))
+    rapport(tmp_path, *[annonce(article=str(n), titre=f"iPhone 13 128 Go numéro {n}") for n in range(1, 13)])
+    (envoi,) = envoyer(tmp_path).envois
+    carte = envoi["embed"]
+    assert len(carte) <= 6000 and f"{12 - (len(carte.fields) - 1)} autre" in carte.fields[-1].value
 
 
 def test_beaucoup_d_annonces_tient_dans_discord(tmp_path):
@@ -268,6 +281,38 @@ def test_modification_reelle_une_seule_fois(tmp_path, retour, etat, mot):
     cliquer(m)
     assert len(appels) == 1 and M.rapports(tmp_path)[0]["actions"][0]["etat"] == etat
     assert len(lister_negociations(tmp_path)) == 1
+
+
+def test_edge_occupe_le_bouton_resservira(tmp_path):
+    """Cliquer vite sur deux boutons ne doit pas perdre le second jusqu'au prochain rapport."""
+    async def occupe(m, a):
+        raise M.PlusTard("Edge est déjà occupé. Reclique dans une minute.")
+
+    async def libre(m, a):
+        return True
+
+    m = moteur(tmp_path, **REEL)
+    stock(tmp_path)
+    rapport(tmp_path)
+    M._EXPEDITEUR["appliquer"] = occupe
+    assert "Reclique" in cliquer(m) and M.rapports(tmp_path)[0]["actions"][0]["etat"] == "attend"
+    M._EXPEDITEUR["appliquer"] = libre
+    assert "C'est fait" in cliquer(m)
+    M._passer(tmp_path, 1, "fait", "envoi")
+    M.preparer(tmp_path, T + 10)  # un nouveau rapport pendant l'attente : l'ancien bouton ne revient pas
+    M._rendre(tmp_path, 1)
+    assert "périmé" in cliquer(m)
+
+
+def test_arret_pendant_la_modification(tmp_path):
+    m = moteur(tmp_path, **REEL)
+    stock(tmp_path)
+    rapport(tmp_path)
+    M._passer(tmp_path, 1, "attend", "envoi")
+    M.preparer(tmp_path, time.time() + 1)
+    assert "en cours" in cliquer(m)
+    M.preparer(tmp_path, time.time() + M.ENVOI_MAX_S + 1)
+    assert "peut-être déjà faite" in cliquer(m) and "s'est arrêté" in M.rapports(tmp_path)[-1]["actions"][0]["resultat"]
 
 
 def test_refus_avant_tout_changement(tmp_path, monkeypatch):

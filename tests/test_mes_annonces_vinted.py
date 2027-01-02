@@ -147,6 +147,13 @@ def test_tout_est_vendu(tmp_path):
     assert [len(r["annonces"]) for r in mes_annonces.rapports(tmp_path)] == [0, 1]
 
 
+def test_lecture_partielle_ne_dit_pas_tout_vendu(tmp_path):
+    m = moteur(tmp_path)
+    passer(m, ("42", M.lire_profil(profil(objet()), MIDI)[0], True))
+    assert passer(m, ("42", [], False), MIDI + 86400) == 0
+    assert len(mes_annonces.rapports(tmp_path)) == 1 and len(mes_annonces.en_vente(tmp_path)) == 1
+
+
 def test_un_achat_passe_avant(tmp_path):
     m = moteur(tmp_path)
     m.pending = "achat"
@@ -243,6 +250,15 @@ def test_edge_lit_tout_le_profil(edge):
     assert len(annonces) == 3 and vues == [M.SITE + "/member/42"]  # numéro déjà connu : une seule page
 
 
+def test_edge_defilement_trop_tot(edge, monkeypatch):
+    """PC lent : la page n'écoute le défilement qu'une seconde après avoir reçu ses annonces."""
+    monkeypatch.setattr(M, "REDESCENDRE_S", 0.3)
+    lente = PROFIL.replace("p++; libre=true", "p++; setTimeout(()=>{libre=true},1000)")
+    pages = {f"{API}?page={n}": (200, profil(objet(7000 + n), total=3)) for n in (1, 2, 3)}
+    (_, annonces, complet), _, _ = edge(lambda p: M.lire_annonces(p, "42", 6000), {M.SITE + "/member/42": (200, lente), **pages})
+    assert complet and len(annonces) == 3
+
+
 def test_edge_trois_pages_au_plus(edge):
     pages = {f"{API}?page={n}": (200, profil(objet(7000 + n), total=99)) for n in range(1, 9)}
     (_, annonces, complet), _, _ = edge(lambda p: M.lire_annonces(p, "42", 4000), {M.SITE + "/member/42": (200, PROFIL), **pages})
@@ -302,9 +318,10 @@ def test_edge_captcha(edge):
 # ---------------------------------------------------------------- Du clic à la modification
 
 
-def cliquer(m, resultat, avant=True):
+def cliquer(m, resultat, avant=True, attente=lambda: None):
     @asynccontextmanager
     async def ouvrir(moteur_recu):
+        attente()
         yield "page"
 
     async def faux(page, x, avant_envoi):
@@ -343,6 +360,26 @@ def test_resultat_de_la_modification(tmp_path, resultat, avant, etat, mot):
     assert offre_vinted.en_pause(tmp_path) == isinstance(resultat, offre_vinted.Blocage)
 
 
+def test_annonce_jamais_ouverte_le_bouton_reste(tmp_path):
+    def occupe():
+        raise offre_vinted.Refus("Un autre programme utilise Vinted.")
+
+    pret(tmp_path)
+    m = moteur(tmp_path, **REEL)
+    assert "autre programme" in cliquer(m, True, attente=occupe)
+    assert "pas connecté" in cliquer(m, mes_annonces.PlusTard("Le compte Vinted n'est pas connecté."), avant=False)
+    assert M._etat(tmp_path, time.time())["modifs"] == 0 and "C'est fait" in cliquer(m, True)
+
+
+def test_sans_compteur_pas_de_clic(tmp_path, monkeypatch):
+    def plein(*a):
+        raise OSError("disque plein")
+
+    pret(tmp_path)
+    monkeypatch.setattr(M, "_ecrire", plein)
+    assert "rien n'a changé" in cliquer(moteur(tmp_path, **REEL), True)
+
+
 def test_dry_run_ne_modifie_jamais(tmp_path):
     pret(tmp_path)
     m = moteur(tmp_path)
@@ -355,3 +392,71 @@ def test_dix_modifications_par_jour(tmp_path):
     pret(tmp_path)
     M._ecrire(tmp_path, dict(M._etat(tmp_path, time.time()), modifs=M.MODIFS_JOUR_MAX))
     assert "maximum" in cliquer(moteur(tmp_path, **REEL), True)
+
+
+# ---------------------------------------------------------------- La chaîne complète
+
+
+class Canal:
+    def __init__(self):
+        self.envois = []
+
+    async def send(self, **k):
+        self.envois.append(k)
+        return NS(id=555)
+
+
+class Clic:
+    """Un clic sur un bouton du rapport."""
+
+    def __init__(self, uid=891):
+        self.user, self.dits, self.guild, self.channel = NS(id=uid), [], None, None
+        self.message = NS(edit=self._rien)
+        self.response = NS(defer=self._rien, send_message=self._dire, is_done=lambda: False)
+        self.followup = NS(send=self._dire)
+
+    async def _rien(self, *a, **k):
+        pass
+
+    async def _dire(self, texte=None, content=None, **k):
+        self.dits.append(texte or content)
+
+
+@pytest.mark.parametrize("prix_page,etat", [("180,00", "fait"), ("175,00", "refuse")], ids=["inchangee", "changee-avant-le-clic"])
+def test_edge_de_la_lecture_au_crm(edge, tmp_path, prix_page, etat):
+    """Lecture du profil, rapport, MP, clic, modification, CRM. Ni Vinted ni Discord : tout est faux sauf le code et Edge."""
+    import crm
+    from negociation_auto import lister_negociations
+    from serveur_crm import routes_get
+
+    crm.ajouter_inventaire(tmp_path, dict(niche="iphone", titre="iPhone 13 128 Go noir", prix_achat_cts=10000, statut="en_vente"))
+    m, canal = moteur(tmp_path, **REEL), Canal()
+    routes = {M.SITE + "/": (200, ACCUEIL % '<a href="/member/42-moi">Profil</a>'), M.SITE + "/member/42": (200, PROFIL),
+              f"{API}?page=1": (200, profil(objet())), f"{M.SITE}/items/7001/edit": (200, edition(prix=prix_page))}
+    clics = [Clic(uid=123), Clic(), Clic(), Clic()]  # un intrus, un double clic, puis un clic en retard
+
+    async def chaine(page):
+        @asynccontextmanager
+        async def ouvrir(moteur_recu):
+            yield page
+
+        mes_annonces._EXPEDITEUR["appliquer"] = lambda moteur_recu, x: M.appliquer(moteur_recu, x, ouvrir)
+        assert await M.passe(m, ouvrir, MIDI) == 1
+        with mes_annonces.closing(mes_annonces._base(tmp_path)) as db, db:
+            db.execute("UPDATE rapports SET maj_at=0")  # le passage a eu lieu à une date de test
+        assert await mes_annonces.envoyer_mp(NS(), tmp_path, canal) == 1
+        assert f"{M.SITE}/items/7001/edit" not in page.url and M._etat(tmp_path, time.time())["modifs"] == 0  # rien sans clic
+        (appliquer,) = canal.envois[0]["view"].children
+        await appliquer.callback(clics[0])
+        await asyncio.gather(appliquer.callback(clics[1]), appliquer.callback(clics[2]))
+        await appliquer.callback(clics[3])
+
+    r, n, _ = edge(chaine, routes)
+    assert r is None, r
+    fait = int(etat == "fait")
+    assert n == fait and M._etat(tmp_path, time.time())["modifs"] == fait
+    assert "propriétaire" in clics[0].dits[0] and sum("C'est fait" in c.dits[0] for c in clics) == fait
+    assert sum(x["envoye"] for x in lister_negociations(tmp_path)) == fait
+    vues = []
+    assert routes_get(NS(server=NS(root=tmp_path, cfg=m.cfg), reply=vues.append), "/api/mes-annonces")
+    assert vues[0]["active"] is True and [x["etat"] for x in vues[0]["rapports"][0]["actions"]] == [etat]

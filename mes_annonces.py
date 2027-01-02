@@ -34,13 +34,18 @@ REMONTER_J = 21
 VUES_FAIBLES_J = 3.0      # vues par jour sous lesquelles le titre attire peu
 ACTIONS_MAX = 10
 TITRE_MAX = 80
-ESSAIS_MAX = 3
+ENVOI_MAX_S = 15 * 60     # au-delà, le programme s'est arrêté pendant la modification
+CARTE_MAX = 5600          # Discord refuse une carte de plus de 6000 caractères
 GENRES = ("prix", "titre")  # modifications qui ont un bouton
 _BOT = {}         # moteur en service, posé par brancher()
 _EXPEDITEUR = {}  # fonction qui modifie vraiment l'annonce ; vide tant qu'elle n'est pas branchée
 # Défaut lu dans une annonce comparable : son prix ne dit rien du prix d'un téléphone sain.
 _SAINES = {("ecran", "parfait"), ("ecran", "raye"), ("batterie", "ok"), ("batterie", "inconnue"), ("chassis", "parfait"),
            ("chassis", "raye"), ("boite", "oui")}
+
+
+class PlusTard(Refus):
+    """Rien n'a changé et l'annonce n'a pas été touchée : le même bouton peut resservir."""
 
 
 def active(cfg):
@@ -230,6 +235,8 @@ def preparer(root, maintenant=None):
         x["actions"] = x["actions"][:places]
         places -= len(x["actions"])
     with closing(_base(root)) as db, db:
+        db.execute("UPDATE actions SET etat='incertain', resultat=?, maj_at=? WHERE etat='envoi' AND maj_at<?",
+                   ("Le programme s'est arrêté pendant la modification. Vérifie ton annonce sur Vinted.", ts, ts - ENVOI_MAX_S))
         db.execute("UPDATE actions SET etat='perime', maj_at=? WHERE etat='attend'", (ts,))
         db.execute("UPDATE rapports SET etat='perime', maj_at=? WHERE etat='pret'", (ts,))
         ident = db.execute("INSERT INTO rapports(ts,contenu,etat,maj_at) VALUES(?,?,?,?)",
@@ -245,7 +252,7 @@ def rapports(root, limite=10):
     if not (Path(root) / FICHIER).exists():
         return []
     with closing(_base(root)) as db:
-        liste = [dict(r) for r in db.execute("SELECT id, ts, contenu, etat FROM rapports ORDER BY id DESC LIMIT ?", (max(1, min(int(limite), 50)),))]
+        liste = [dict(r) for r in db.execute("SELECT id, ts, contenu, etat, essais, maj_at FROM rapports ORDER BY id DESC LIMIT ?", (max(1, min(int(limite), 50)),))]
         for r in liste:
             r["annonces"] = json.loads(r.pop("contenu"))
             r["actions"] = [dict(x) for x in db.execute("SELECT * FROM actions WHERE rapport=? ORDER BY id", (r["id"],))]
@@ -265,6 +272,7 @@ def embed(r):
     fiches = r["annonces"]
     carte = _embed("REJET_INFO", "Tes annonces en vente", f"{len(fiches)} en ligne. À vendre en priorité : "
                    + ", ".join(f"**{_texte_ia(x['titre'], 60)}**" for x in fiches[:3]), footer_extra="Rien ne change sans ton clic sur Appliquer")
+    montrees = 0
     for x in fiches[:12]:
         chiffres = [_euros(x["prix_cts"]), f"{x['jours']} j"]
         chiffres += [f"{x[c]} {c}" for c in ("vues", "favoris") if x[c] is not None]
@@ -275,9 +283,14 @@ def embed(r):
             lignes.append(f"Similaires : {_euros(x['similaires_cts'])} ({x['similaires_n']} annonces)")
         lignes += [f"→ {_texte_ia(_change(dict(c, avant=str(c['avant']), apres=str(c['apres']))), 120)} : {c['raison']}" for c in x["actions"]]
         lignes += [f"→ {c}" for c in x["conseils"]]
-        carte.add_field(name=_texte_ia(x["titre"], 100) or "Annonce", value="\n".join(lignes)[:1000], inline=False)
-    if len(fiches) > 12:
-        carte.add_field(name="Et aussi", value=f"{len(fiches) - 12} autres annonces, dans le CRM.", inline=False)
+        nom, texte = _texte_ia(x["titre"], 100) or "Annonce", "\n".join(lignes)[:1000]
+        if len(carte) + len(nom) + len(texte) > CARTE_MAX:
+            break
+        carte.add_field(name=nom, value=texte, inline=False)
+        montrees += 1
+    reste = len(fiches) - montrees
+    if reste:
+        carte.add_field(name="Et aussi", value=f"{reste} autre{'s' if reste > 1 else ''} annonce{'s' if reste > 1 else ''}, dans le CRM.", inline=False)
     return carte
 
 
@@ -298,7 +311,7 @@ async def envoyer_mp(client, root, canal):
     cfg = getattr(moteur, "cfg", None)
     if not active(cfg) or canal is None or Path(moteur.root) != Path(root):
         return 0
-    prets = [r for r in await asyncio.to_thread(rapports, root, 1) if r["etat"] == "pret"]
+    prets = [r for r in await asyncio.to_thread(rapports, root, 1) if r["etat"] == "pret" and r["maj_at"] <= time.time() - min(300 * r["essais"], 3600)]
     for r in prets:
         options = dict(embed=embed(r), allowed_mentions=discord.AllowedMentions.none())
         boutons = vue(r["actions"], _simulation(cfg))
@@ -311,8 +324,8 @@ async def envoyer_mp(client, root, canal):
             sql, args = "UPDATE rapports SET message_id=?, maj_at=? WHERE id=?", (message, time.time(), r["id"])
         except Exception as exc:
             LOG.warning("Rapport des annonces non envoyé (%s)", type(exc).__name__)
-            sql, args = ("UPDATE rapports SET essais=essais+1, maj_at=?, etat=CASE WHEN essais+1>=? THEN 'non_envoye' ELSE 'pret' END WHERE id=?",
-                         (time.time(), ESSAIS_MAX, r["id"]))
+            # On réessaie, de plus en plus rarement, jusqu'au prochain rapport.
+            sql, args = "UPDATE rapports SET essais=essais+1, maj_at=?, etat='pret' WHERE id=? AND etat='envoye'", (time.time(), r["id"])
         with closing(_base(root)) as db, db:
             db.execute(sql, args)
     return len(prets)
@@ -334,6 +347,13 @@ def _passer(root, ident, avant, apres, resultat=""):
     with closing(_base(root)) as db, db:
         return db.execute("UPDATE actions SET etat=?, resultat=?, maj_at=? WHERE id=? AND etat=?",
                           (apres, str(resultat)[:300], time.time(), int(ident), avant)).rowcount == 1
+
+
+def _rendre(root, ident):
+    """Remet le bouton en service, sauf si un rapport plus récent l'a remplacé."""
+    with closing(_base(root)) as db, db:
+        db.execute("UPDATE actions SET etat=CASE WHEN rapport=(SELECT MAX(id) FROM rapports) THEN 'attend' ELSE 'perime' END, maj_at=? "
+                   "WHERE id=? AND etat='envoi'", (time.time(), int(ident)))
 
 
 def _controler(root, cfg, ident, simulation_affichee):
@@ -384,6 +404,9 @@ async def appliquer(moteur, ident, simulation_affichee=False):
     try:
         etat = "fait" if await _EXPEDITEUR["appliquer"](moteur, a) else "incertain"
         texte = f"C'est fait : {_change(a)}." if etat == "fait" else "Je ne sais pas si c'est enregistré. Vérifie ton annonce sur Vinted. Je ne recommence pas."
+    except PlusTard as exc:
+        await asyncio.to_thread(_rendre, root, ident)
+        return str(exc)
     except Refus as exc:  # rien n'a changé ; le prochain rapport reproposera, ce bouton ne relance rien
         etat, texte = "refuse", f"{exc} Je te le repropose au prochain rapport si c'est toujours utile."
     except Exception as exc:
