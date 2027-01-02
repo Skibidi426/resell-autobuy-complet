@@ -442,7 +442,18 @@
     <div id="sc-demande" hidden>
       <div class="divider"></div>
       <p id="sc-etat-demande" class="muted" role="status"></p>
-      <div id="sc-photos" class="sc-vignettes"></div>
+      <div class="sc-comparaison" id="sc-photos" hidden>
+        <figure>
+          <figcaption>Couverture</figcaption>
+          <img id="sc-image-couverture" alt="Photo de couverture" hidden>
+          <p id="sc-couverture-info" class="muted" role="status"></p>
+        </figure>
+        <figure>
+          <label class="field"><span>Photo d’origine</span><select id="sc-original"></select></label>
+          <img id="sc-image-originale" alt="Photo d’origine" hidden>
+          <p id="sc-original-info" class="muted" role="status"></p>
+        </figure>
+      </div>
       <div id="sc-resultat" hidden>
         <div class="form-grid">
           <label class="field span-2"><span>Titre</span><input id="sc-titre" maxlength="80"></label>
@@ -456,12 +467,14 @@
           <button type="button" class="btn" id="sc-sauver">Enregistrer mes modifications</button>
           <button type="button" class="btn" id="sc-relancer">Redemander à ChatGPT</button>
           <button type="button" class="btn primary" id="sc-brouillon">Créer le brouillon local</button>
+          <button type="button" class="btn" id="sc-valider" disabled>Valider la relecture</button>
         </div>
-        <p id="sc-brouillon-lien" class="muted"></p>
+        <p id="sc-brouillon-lien" class="muted" role="status"></p>
       </div>
     </div>
     <div class="divider"></div>
     <p class="muted" id="sc-vinted"></p>
+    <h3>Demandes récentes</h3>
     <div id="sc-liste" class="sc-liste"></div>
   </div>
   <div class="grid-studio">

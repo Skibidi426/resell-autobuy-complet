@@ -121,6 +121,11 @@ def _sauver(root, data):
     return data
 
 
+def _invalider_relecture(fiche):
+    fiche["brouillon_a_jour"] = False
+    fiche.pop("brouillon_relu_le", None)
+
+
 def _texte(valeur, maxi):
     texte = str(valeur if valeur is not None else "").replace("\x00", "")
     texte = "".join(c for c in texte if c >= " " or c in "\n\t")
@@ -230,6 +235,7 @@ def ajouter_photo(root, ident, photo):
         (dossier_demande(root, ident) / "photos" / nom).write_bytes(brut)
         photos.append(nom)
         fiche["photos"] = photos
+        _invalider_relecture(fiche)
         fiche["message"] = f"{len(photos)} photo(s). La première sert de base à la couverture."
         return _publique(_sauver(root, fiche))
 
@@ -582,6 +588,7 @@ def mettre_en_file(root, ident):
         if not fiche.get("photos"):
             raise StudioErreur("Ajoute au moins une photo avant de lancer ChatGPT.")
         fiche["essais"] = 0
+        _invalider_relecture(fiche)
         _noter(fiche, "en_file", "En attente de ChatGPT.")
         _sauver(root, fiche)
     demarrer_travailleur(root)
@@ -762,6 +769,9 @@ def enregistrer_resultat(root, ident, data):
             raise StudioErreur("Titre ou description requis")
         resultat["manquants"] = [c for c in ("titre", "description", "prix") if not resultat.get(c)]
         resultat["couverture"] = bool(fiche.get("couverture"))
+        precedent = fiche.get("resultat") or {}
+        if any(resultat.get(c) != precedent.get(c) for c in ("titre", "description", "prix")):
+            _invalider_relecture(fiche)
         fiche["resultat"] = resultat
         if fiche["etat"] in ("nouveau", "erreur"):
             fiche["etat"] = "pret"
@@ -777,6 +787,7 @@ def ajouter_couverture(root, ident, photo):
         fiche = _fiche(root, ident)
         (dossier_demande(root, ident) / "couverture.jpg").write_bytes(brut)
         fiche["couverture"] = "couverture.jpg"
+        _invalider_relecture(fiche)
         if fiche.get("resultat"):
             fiche["resultat"]["couverture"] = True
         return _publique(_sauver(root, fiche))
@@ -827,6 +838,8 @@ def creer_brouillon_local(root, ident):
         except Exception:
             pass
         fiche["brouillon_id"] = brouillon["id"]
+        fiche["brouillon_a_jour"] = True
+        fiche.pop("brouillon_relu_le", None)
         _noter(fiche, "brouillon", "Brouillon local créé. Rien n'a été publié : tu valides toi-même.")
         _sauver(root, fiche)
         return dict(
@@ -834,6 +847,23 @@ def creer_brouillon_local(root, ident):
             brouillon=dict(id=brouillon["id"], titre=res["titre"], prix_conseille=res["prix"]),
             publication_auto=False,
         )
+
+
+def valider_brouillon(root, ident, brouillon_id):
+    """Enregistre la relecture du brouillon local affiché."""
+    import studio_revente
+
+    with _verrou:
+        fiche = _fiche(root, ident)
+        courant = fiche.get("brouillon_id")
+        if not courant or courant != brouillon_id or not fiche.get("brouillon_a_jour"):
+            raise StudioErreur("Crée un brouillon local à jour avant de le valider.")
+        if not (studio_revente.dossier_brouillon(root, courant) / "annonce.json").is_file():
+            raise StudioErreur("Le brouillon local a été supprimé.")
+        if not fiche.get("brouillon_relu_le"):
+            fiche["brouillon_relu_le"] = _horloge()
+            _sauver(root, fiche)
+        return _publique(fiche)
 
 
 def etat_report_vinted(root, cfg=None):
@@ -874,9 +904,18 @@ def route_get(chemin, root, cfg=None):
     m = re.fullmatch(r"/demandes/([^/]+)", reste)
     if m:
         return lire_demande(root, m.group(1)), 200
-    m = re.fullmatch(r"/demandes/([^/]+)/image/([a-z0-9]+)", reste)
+    m = re.fullmatch(r"/demandes/([^/]+)/(image|vignette)/([a-z0-9]+)", reste)
     if m:
-        octets = image(root, m.group(1), m.group(2))
+        ident, format_image, nom = m.groups()
+        octets = image(root, ident, nom)
+        if format_image == "vignette":
+            from PIL import Image
+
+            with Image.open(io.BytesIO(octets)) as photo:
+                photo.thumbnail((144, 144))
+                sortie = io.BytesIO()
+                photo.convert("RGB").save(sortie, format="JPEG", quality=78)
+                octets = sortie.getvalue()
         return dict(
             apercu="data:image/jpeg;base64," + base64.b64encode(octets).decode("ascii"), publication_auto=False
         ), 200
@@ -893,7 +932,7 @@ def route_post(chemin, data, root, cfg=None):
         return creer_demande(root, data), 201
     if reste == "/photo":
         return ajouter_photo(root, data.get("demande"), data.get("photo")), 200
-    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon)", reste)
+    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon|valider)", reste)
     if not m:
         return {}, 404
     ident, action = m.groups()
@@ -903,6 +942,8 @@ def route_post(chemin, data, root, cfg=None):
         return enregistrer_resultat(root, ident, data), 200
     if action == "couverture":
         return ajouter_couverture(root, ident, data.get("photo")), 200
+    if action == "valider":
+        return valider_brouillon(root, ident, data.get("brouillon_id")), 200
     sortie = creer_brouillon_local(root, ident)
     sortie["vinted"] = etat_report_vinted(root, cfg)
     return sortie, 201

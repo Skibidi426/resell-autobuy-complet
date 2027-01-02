@@ -104,6 +104,16 @@ class LectureReponse(unittest.TestCase):
 
 
 class Demandes(Base):
+    def test_vignette_reduite_et_original_intact(self):
+        ident = self.demande()
+        original = SC.image(self.root, ident, "01")
+        resultat, code = SC.route_get(f"{SC.PREFIXE}/demandes/{ident}/vignette/01", self.root)
+        self.assertEqual(code, 200)
+        miniature = base64.b64decode(resultat["apercu"].split(",", 1)[1])
+        with Image.open(io.BytesIO(miniature)) as photo:
+            self.assertLessEqual(max(photo.size), 144)
+        self.assertEqual(SC.image(self.root, ident, "01"), original)
+
     def test_photo_nettoyee_et_limite(self):
         ident = self.demande(photos=1)
         brut = SC.image(self.root, ident, "01")
@@ -266,6 +276,34 @@ class Brouillon(Base):
         SC.enregistrer_resultat(self.root, ident, {"titre": "a", "description": "b"})
         with self.assertRaises(SC.StudioErreur):
             SC.creer_brouillon_local(self.root, ident)
+
+    def test_validation_locale_du_brouillon_courant(self):
+        ident = self.pret()
+        chemin = f"{SC.PREFIXE}/demandes/{ident}/valider"
+        with self.assertRaises(SC.StudioErreur):
+            SC.route_post(chemin, {}, self.root)
+
+        brouillon = SC.creer_brouillon_local(self.root, ident)["brouillon"]
+        with patch("brouillon_vinted.lancer", side_effect=AssertionError("Vinted ne doit pas être ouvert")):
+            valide, code = SC.route_post(chemin, {"brouillon_id": brouillon["id"]}, self.root)
+        self.assertEqual(code, 200)
+        self.assertTrue(valide["brouillon_relu_le"])
+        self.assertFalse(valide["publication_auto"])
+        self.assertEqual(SC.lire_demande(self.root, ident)["brouillon_relu_le"], valide["brouillon_relu_le"])
+        self.assertEqual(SC.valider_brouillon(self.root, ident, brouillon["id"])["brouillon_relu_le"], valide["brouillon_relu_le"])
+
+        SC.enregistrer_resultat(self.root, ident, {"prix": "140"})
+        self.assertNotIn("brouillon_relu_le", SC.lire_demande(self.root, ident))
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_brouillon(self.root, ident, brouillon["id"])
+
+    def test_validation_demande_le_brouillon_affiche(self):
+        ident = self.pret()
+        premier = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_brouillon(self.root, ident, premier)
+        self.assertTrue(SC.valider_brouillon(self.root, ident, nouveau)["brouillon_relu_le"])
 
     def test_report_vinted_ferme_par_defaut(self):
         self.assertFalse(SC.etat_report_vinted(self.root, {"dry_run": True})["autorise"])

@@ -7,6 +7,8 @@
   const BASE = 'api/revente/studio-chatgpt';
   let courante = null;
   let minuteur = 0;
+  let versionPhotos = '';
+  let selection = 0;
 
   async function appel(chemin, data, method, delai) {
     const opt = { signal: AbortSignal.timeout(delai || 15000) };
@@ -52,30 +54,66 @@
 
   const LIBELLES = { nouveau: 'photos à envoyer', en_file: 'en attente de ChatGPT', en_cours: 'ChatGPT travaille…', pret: 'à relire', erreur: 'erreur', brouillon: 'brouillon local créé' };
 
-  async function vignettes(d) {
-    const box = $('sc-photos');
-    box.replaceChildren();
-    const noms = (d.couverture ? ['couverture'] : []).concat(d.photos || []);
-    for (const nom of noms) {
-      try {
-        const x = await appel(BASE + '/demandes/' + d.id + '/image/' + nom);
-        const img = document.createElement('img');
-        img.src = x.apercu;
-        img.alt = nom === 'couverture' ? 'Photo de couverture ChatGPT' : 'Photo ' + nom;
-        img.className = nom === 'couverture' ? 'sc-vignette sc-couv' : 'sc-vignette';
-        box.append(img);
-      } catch (e) { /* photo supprimée */ }
+  async function montrerPhoto(d, nom, img, info, revision, absent) {
+    img.hidden = true;
+    img.removeAttribute('src');
+    info.textContent = nom ? 'Chargement de la photo…' : absent;
+    if (!nom) return;
+    try {
+      const { apercu } = await appel(BASE + '/demandes/' + d.id + '/image/' + nom);
+      if (revision !== selection) return;
+      img.src = apercu;
+      img.hidden = false;
+      info.textContent = '';
+    } catch (e) {
+      if (revision === selection) info.textContent = 'Photo indisponible.';
     }
   }
 
-  function montrer(d) {
+  function comparer(d) {
+    const revision = ++selection;
+    montrerPhoto(d, d.couverture ? 'couverture' : '', $('sc-image-couverture'), $('sc-couverture-info'), revision, 'Aucune couverture.');
+    montrerPhoto(d, $('sc-original').value, $('sc-image-originale'), $('sc-original-info'), revision, 'Aucune photo d’origine.');
+  }
+
+  function photos(d) {
+    const version = JSON.stringify([d.id, d.maj, d.couverture, d.photos]);
+    if (version === versionPhotos) return;
+    versionPhotos = version;
+    const select = $('sc-original');
+    const precedent = select.value;
+    select.replaceChildren(...(d.photos || []).map((nom, i) => new Option('Photo ' + (i + 1), nom)));
+    if ((d.photos || []).includes(precedent)) select.value = precedent;
+    select.disabled = !select.options.length;
+    $('sc-photos').hidden = !(d.couverture || select.options.length);
+    comparer(d);
+  }
+
+  function controlesRelecture() {
+    const d = courante;
+    const res = d?.resultat || {};
+    const prix = res.prix == null ? '' : String(res.prix).replace('.', ',');
+    const modifie = $('sc-titre').value !== (res.titre || '') || $('sc-desc').value !== (res.description || '') || $('sc-prix').value !== prix;
+    $('sc-valider').disabled = !d?.brouillon_a_jour || !!d.brouillon_relu_le || modifie;
+    let message = '';
+    if (d?.brouillon_id) {
+      if (modifie || !d.brouillon_a_jour) message = 'Crée un brouillon à jour pour valider cette version.';
+      else message = d.brouillon_relu_le ? 'Brouillon relu et validé.' : 'Brouillon local à relire.';
+    }
+    $('sc-brouillon-lien').textContent = message;
+  }
+
+  function montrer(d, actualiserChamps = false) {
+    if (courante?.id !== d.id) {
+      for (const id of ['sc-titre', 'sc-desc', 'sc-prix', 'sc-reponse', 'sc-couverture']) $(id).value = '';
+    }
     courante = d;
     $('sc-demande').hidden = false;
     $('sc-etat-demande').textContent = (LIBELLES[d.etat] || d.etat) + ' · ' + (d.message || '');
     const res = d.resultat || null;
     const fini = d.etat === 'pret' || d.etat === 'brouillon' || d.etat === 'erreur';
     $('sc-resultat').hidden = !fini;
-    if (fini && document.activeElement && !$('sc-resultat').contains(document.activeElement)) {
+    if (fini && (actualiserChamps || !$('sc-resultat').contains(document.activeElement))) {
       if (res) {
         $('sc-titre').value = res.titre || '';
         $('sc-desc').value = res.description || '';
@@ -87,15 +125,21 @@
       $('sc-prix').value = res.prix != null ? String(res.prix).replace('.', ',') : '';
     }
     $('sc-brouillon').disabled = !(d.etat === 'pret' || d.etat === 'brouillon');
-    $('sc-brouillon-lien').textContent = d.brouillon_id ? 'Brouillon local ' + d.brouillon_id + ' (rien n\'est publié).' : '';
-    vignettes(d);
+    controlesRelecture();
+    photos(d);
     clearTimeout(minuteur);
     if (d.etat === 'en_file' || d.etat === 'en_cours') minuteur = setTimeout(rafraichir, 5000);
   }
 
   async function rafraichir() {
     if (!courante) return;
-    try { montrer(await appel(BASE + '/demandes/' + courante.id)); } catch (e) { statut(e.message, true); }
+    const id = courante.id;
+    try {
+      const d = await appel(BASE + '/demandes/' + id);
+      if (courante?.id === id) montrer(d);
+    } catch (e) {
+      if (courante?.id === id) statut(e.message, true);
+    }
   }
 
   async function liste() {
@@ -108,9 +152,18 @@
       for (const d of x.demandes) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'btn ghost sm';
+        b.className = 'btn ghost sm sc-demande-vignette';
         const c = d.contexte || {};
-        b.textContent = (c.modele || 'Article') + ' · ' + (LIBELLES[d.etat] || d.etat) + ((d.resultat && d.resultat.prix) ? ' · ' + String(d.resultat.prix).replace('.', ',') + ' €' : '');
+        const libelle = document.createElement('span');
+        libelle.textContent = (c.modele || 'Article') + ' · ' + (d.brouillon_relu_le ? 'validé' : LIBELLES[d.etat] || d.etat);
+        b.append(libelle);
+        const nom = d.couverture ? 'couverture' : d.photos?.[0];
+        if (nom) appel(BASE + '/demandes/' + d.id + '/vignette/' + nom).then(({ apercu }) => {
+          const img = document.createElement('img');
+          img.src = apercu;
+          img.alt = '';
+          b.prepend(img);
+        }).catch(() => {});
         b.addEventListener('click', () => { $('sc-titre').value = ''; $('sc-desc').value = ''; montrer(d); });
         box.append(b);
       }
@@ -161,7 +214,7 @@
     if (!courante) return;
     try {
       const d = await appel(BASE + '/demandes/' + courante.id + '/resultat', { titre: $('sc-titre').value, description: $('sc-desc').value, prix: $('sc-prix').value });
-      montrer(d);
+      montrer(d, true);
       statut('Modifications enregistrées.');
       liste();
     } catch (e) { statut(e.message, true); }
@@ -181,11 +234,25 @@
     try {
       await appel(BASE + '/demandes/' + courante.id + '/resultat', { titre: $('sc-titre').value, description: $('sc-desc').value, prix: $('sc-prix').value });
       const x = await appel(BASE + '/demandes/' + courante.id + '/brouillon', {});
-      montrer(x.demande);
+      montrer(x.demande, true);
       statut('Brouillon local créé. Rien n\'est publié sur Vinted.');
       liste();
     } catch (e) { statut(e.message, true); }
   });
 
+  $('sc-original').addEventListener('change', () => { if (courante) comparer(courante); });
+  for (const id of ['sc-titre', 'sc-desc', 'sc-prix']) $(id).addEventListener('input', controlesRelecture);
+  $('sc-valider').addEventListener('click', async () => {
+    const d = courante;
+    if (!d || $('sc-valider').disabled) return;
+    $('sc-valider').disabled = true;
+    try {
+      const valide = await appel(BASE + '/demandes/' + d.id + '/valider', { brouillon_id: d.brouillon_id });
+      if (courante?.id === d.id) montrer(valide);
+      liste();
+    } catch (e) {
+      if (courante?.id === d.id) statut(e.message, true);
+    } finally { controlesRelecture(); }
+  });
   liste();
 })();

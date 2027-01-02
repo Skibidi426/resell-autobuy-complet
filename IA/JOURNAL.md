@@ -93,6 +93,7 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-02 03:24 (Paris) | Studio ChatGPT : vignettes, comparaison mobile et validation du brouillon local | feat/codex-studio-validation | à ouvrir | EN COURS | 35 tests Python et parcours Edge à 390 px réussis hors ligne, PR vers master après #232
 - 2027-01-01 23:46 (Paris) | Validation isolée Leboncoin #178 : fixture de 8 annonces, import valide archivé, rejet tracé, heartbeat préservé après relance du CRM de test, six suites pytest vertes | docs/codex-validation-veille-lbc | à ouvrir | TERMINÉ | Essai réel en attente du feu vert de Grok Bot
 - 2027-01-01 23:27 (Paris) | CRM Croissance : test Edge aligné sur le message de projection et le graphique masqué | feat/codex-crm-croissance | #220 | EN RELECTURE | CI Edge à vérifier
 - 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
