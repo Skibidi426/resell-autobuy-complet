@@ -193,9 +193,9 @@ async def passe(moteur, ouvrir=None, maintenant=None):
         return 0  # un achat passe avant
     e = _etat(root, ts)
     e.update(passes=e["passes"] + 1, prochaine_ts=ts + random.uniform(*INTERVALLE_S))
-    _ecrire(root, e)  # avant d'ouvrir : une passe ratée compte aussi
     alerte = ""
     try:
+        _ecrire(root, e)  # avant d'ouvrir : une passe ratée compte aussi
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
             recus = await lire_boite(page)
         e["echecs"] = 0
@@ -208,9 +208,12 @@ async def passe(moteur, ouvrir=None, maintenant=None):
         if e["echecs"] == ECHECS_MAX:
             alerte = str(exc) if not isinstance(exc, Illisible) else "La page a changé, je ne devine pas."
     finally:
-        _ecrire(root, e)
-    if alerte:
-        await asyncio.to_thread(alerter_blocage, f"Je n'arrive pas à lire tes messages Vinted. {alerte[:200]} Regarde-les toi-même.", root)
+        try:
+            _ecrire(root, e)
+            if alerte:
+                await asyncio.to_thread(alerter_blocage, f"Je n'arrive pas à lire tes messages Vinted. {alerte[:200]} Regarde-les toi-même.", root)
+        except Exception as exc:
+            LOG.warning("Passage dans la messagerie mal terminé (%s)", type(exc).__name__)
     return 0
 
 
@@ -245,9 +248,9 @@ async def repondre(page, x, avant_envoi, attente_ms=ATTENTE_MS):
         actuel = await _conversation(page, x["conversation"], attente_ms)
     except Illisible:
         raise Refus("La conversation n'est pas lisible : rien n'est parti.") from None
-    if actuel is None or actuel["cle"] != x["cle"] or actuel["offre_cts"] != x["offre_cts"]:
+    if actuel is None or actuel["cle"] != x["cle"] or any(actuel[c] != x[c] for c in ("offre_cts", "affiche_cts")):
         raise Refus("La conversation a changé depuis : rien n'est parti.")
-    if not page.url.startswith(f"{BOITE}/{x['conversation']}"):
+    if re.split(r"[?#]", page.url)[0].rstrip("/") != f"{BOITE}/{x['conversation']}":
         raise Refus("La page ouverte n'est pas cette conversation : rien n'est parti.")
 
     if p["action"] == "texte":
@@ -279,6 +282,16 @@ async def repondre(page, x, avant_envoi, attente_ms=ATTENTE_MS):
     return await _cliquer(page, bouton, confirme, avant_envoi, attente_ms)
 
 
+def _encore_permis(root):
+    """Attendre son tour peut prendre trois minutes : on revérifie que rien ne s'est arrêté entre-temps."""
+    from scraper_vinted import lire_etat
+
+    if (Path(root) / "STOP").exists() or (Path(root) / "PAUSE").exists():
+        raise Refus("Le bot est en pause ou arrêté : rien n'est parti.")
+    if en_pause(root) or lire_etat(root)["reprise_ts"] > time.time():
+        raise Refus("Vinted nous a mis en pause : rien n'est parti.")
+
+
 async def envoyer(moteur, x, ouvrir=None):
     """Appelé par ``reponses_vinted`` après le clic du propriétaire, jamais en ``dry_run``.
 
@@ -303,6 +316,7 @@ async def envoyer(moteur, x, ouvrir=None):
 
     try:
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
+            await asyncio.to_thread(_encore_permis, root)
             return await repondre(page, x, avant_envoi)
     except Exception as exc:
         if isinstance(exc, Blocage):
