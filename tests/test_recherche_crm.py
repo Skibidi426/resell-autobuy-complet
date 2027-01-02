@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import argus_vinted
 import avis_claude
 import crm
+import etiquettes_annonce
 import recherche_crm as R
 import searcher
 from assistant_ram import Handler, Serveur
@@ -220,6 +221,62 @@ class Recherche(Base):
         self.assertIn("api/recherche?", js)
 
 
+class Etiquettes(Base):
+    def setUp(self):
+        super().setUp()
+        for n, (titre, texte) in enumerate((
+            ("iPhone 13 128 Go", "écran cassé, batterie 75%"), ("iPhone 13 Pro 256 Go", "écran cassé, batterie 90%"),
+            ("iPhone 12 64 Go", "écran nickel, batterie 90%"), ("Barrette DDR5 16 Go", "écran cassé"),
+        )):
+            self.annonce(f"https://www.vinted.fr/items/2000{n}", titre, ts=100 - n, description=texte,
+                         niche="iphone" if "iPhone" in titre else "ddr5")
+        etiquettes_annonce.relancer(self.root)
+
+    def test_puces_combinables(self):
+        self.assertEqual(self.titres(etiquettes="ecran:casse"), ["iPhone 13 128 Go", "iPhone 13 Pro 256 Go"])
+        self.assertEqual(self.titres(etiquettes="ecran:casse,batterie:a_changer"), ["iPhone 13 128 Go"])
+        # Deux valeurs d'une même étiquette : l'une ou l'autre.
+        self.assertEqual(len(self.titres(etiquettes="ecran:casse,ecran:parfait")), 3)
+        self.assertEqual(self.titres(etiquettes="modele:iPhone 13 Pro,stockage:256 Go"), ["iPhone 13 Pro 256 Go"])
+        self.assertEqual(self.titres(etiquettes="ecran:casse", q="pro", max="200"), ["iPhone 13 Pro 256 Go"])
+        for mauvaise in ("ecran", "ecran:neuf", "couleur:bleu"):
+            with self.assertRaises(R.ErreurRecherche):
+                self.chercher(etiquettes=mauvaise)
+
+    def test_etiquettes_affichees_et_nombres(self):
+        r = self.chercher(q="iphone 13 128")
+        vues = {e["etiquette"]: e for e in r["resultats"][0]["etiquettes"]}
+        self.assertEqual((vues["batterie"]["libelle"], vues["batterie"]["extrait"]), ("Batterie à changer", "batterie 75%"))
+        nombres = {(c["etiquette"], c["valeur"]): c["nombre"] for c in r["choix_etiquettes"]}
+        self.assertEqual(nombres["ecran", "casse"], 2)
+        self.assertEqual(nombres["modele", "iPhone 12"], 1)
+        self.assertEqual(nombres["face_id", "hs"], 0)
+
+    def test_lecture_gardee_en_memoire_puis_relue(self):
+        lectures, vraie = [], R.charger
+        R._CACHE.clear()
+        self.addCleanup(setattr, R, "charger", vraie)
+        R.charger = lambda root: lectures.append(1) or vraie(root)
+        for _ in range(3):
+            self.assertEqual(R.rechercher(self.root, dict(etiquettes="ecran:casse"), cache_s=20)["total"], 2)
+        self.assertEqual(len(lectures), 1)
+        # De nouvelles étiquettes se voient tout de suite.
+        self.annonce("https://www.vinted.fr/items/20009", "iPhone 11", ts=400, description="écran cassé")
+        etiquettes_annonce.relancer(self.root, tout=False)
+        self.assertEqual(R.rechercher(self.root, dict(etiquettes="ecran:casse"), cache_s=20)["total"], 3)
+        self.assertEqual(len(lectures), 2)
+
+    def test_stock_lu_sans_attendre(self):
+        self.stock("iPhone 14", notes="Face ID HS")
+        self.assertEqual(self.titres(etiquettes="face_id:hs", source="stock"), ["iPhone 14"])
+
+    def test_seules_les_fiches_nouvelles_ou_changees_sont_relues(self):
+        self.assertEqual(etiquettes_annonce.relancer(self.root, tout=False), (0, 0))
+        self.annonce("https://www.vinted.fr/items/20000", "iPhone 13 128 Go", ts=300, description="écran nickel, tout refait, batterie 95%")
+        self.assertEqual(etiquettes_annonce.relancer(self.root, tout=False), (1, 1))
+        self.assertEqual(self.titres(etiquettes="ecran:casse"), ["iPhone 13 Pro 256 Go"])
+
+
 class Http(Base):
     def setUp(self):
         super().setUp()
@@ -237,6 +294,8 @@ class Http(Base):
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=5)
+        with etiquettes_annonce._EN_COURS:  # la lecture en arrière-plan a fini d'écrire
+            pass
 
     def get(self, **q):
         conn = HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
@@ -255,3 +314,11 @@ class Http(Base):
         code, p = self.get(min="200", max="100")
         self.assertEqual(code, 400)
         self.assertIn("minimum", p["error"])
+
+    def test_route_etiquette_en_arriere_plan(self):
+        self.annonce("https://www.vinted.fr/items/30000", "iPhone 13", description="écran cassé")
+        self.assertTrue(self.get()[1]["etiquettes_en_cours"])
+        with etiquettes_annonce._EN_COURS:
+            pass
+        code, p = self.get(etiquettes="ecran:casse")
+        self.assertEqual((code, p["total"], p["etiquettes_en_cours"]), (200, 1, False))

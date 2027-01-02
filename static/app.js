@@ -190,6 +190,7 @@ function rcLigne(f) {
     ].map(([nom, v]) => nom + ' : ' + (v === null || v === undefined ? '—' : euro(v))).join(' · ') }));
   const details = f.details || '';
   const etat = h('div', { class: 'rc-details' },
+    rcEtiquettes(f),
     f.etat ? h('div', { text: 'État : ' + f.etat }) : null,
     details.length > 180
       ? h('details', {}, h('summary', { text: details.slice(0, 180) + '…' }), h('p', { text: details }))
@@ -203,6 +204,44 @@ function rcLigne(f) {
     h('td', { class: 'num' }, rcPrix(f.prix_achat_cts)),
     h('td', { class: 'num' }, rcPrix(f.prix_vente_cts, f.type_vente)),
     h('td', { class: 'num' }, rcPrix(f.marge_cts, f.type_marge, true)));
+}
+
+const RC_TONS = { casse: 'bad', abime: 'bad', hs: 'bad', verrouille: 'bad', a_changer: 'warn', raye: 'warn', bloque: 'warn', non_origine: 'warn', parfait: 'ok', ok: 'ok' };
+
+function rcEtiquettes(f) {
+  const liste = (f.etiquettes || []).filter(e => e.etiquette !== 'modele');
+  if (!liste.length) return null;
+  return h('div', { class: 'rc-etiquettes' }, liste.map(e => h('span', {
+    class: 'badge ' + (e.etiquette === 'pour_pieces' ? 'bad' : RC_TONS[e.valeur] || 'neutral'),
+    title: e.extrait ? '« ' + e.extrait + ' »' : '', text: e.libelle })));
+}
+
+/** Construit les puces une fois, puis met à jour les nombres et garde les choix faits. */
+function rcChoix(choix) {
+  for (const sel of document.querySelectorAll('[data-rc-etiquette]')) {
+    const garde = sel.value;
+    const options = choix.filter(c => c.etiquette === sel.dataset.rcEtiquette)
+      .map(c => h('option', { value: c.valeur, text: c.libelle + ' (' + c.nombre + ')' }));
+    if (garde && !options.some(o => o.value === garde)) options.push(h('option', { value: garde, text: garde }));
+    sel.replaceChildren(h('option', { value: '', text: 'Tous' }), ...options);
+    sel.value = garde;
+  }
+  for (const c of choix) {
+    if (c.etiquette === 'modele' || c.etiquette === 'stockage') continue;
+    const cle = c.etiquette + ':' + c.valeur;
+    let puce = $('rc-puces').querySelector('[data-cle="' + cle + '"]');
+    if (!puce) {
+      puce = h('label', { class: 'rc-puce', dataset: { cle } }, h('input', { type: 'checkbox', value: cle }), h('span', { text: c.libelle }), h('span', { class: 'muted small' }));
+      $('rc-puces').append(puce);
+    }
+    puce.lastElementChild.textContent = String(c.nombre);
+  }
+}
+
+function rcEtiquettesChoisies() {
+  const puces = [...$('rc-puces').querySelectorAll('input:checked')].map(i => i.value);
+  const listes = [...document.querySelectorAll('[data-rc-etiquette]')].filter(s => s.value).map(s => s.dataset.rcEtiquette + ':' + s.value);
+  return [...puces, ...listes].join(',');
 }
 
 function rcEntetes() {
@@ -221,21 +260,27 @@ async function loadRecherche() {
   const seq = ++rcSeq;
   const params = new URLSearchParams();
   for (const [k, v] of new FormData($('rc-form'))) if (String(v).trim() !== '') params.set(k, String(v).trim());
+  const etiquettes = rcEtiquettesChoisies();
+  if (etiquettes) params.set('etiquettes', etiquettes);
   params.set('page', String(rcPage));
   const tbody = $('rc-table').querySelector('tbody');
   const status = $('rc-status');
   rcEntetes();
   status.textContent = 'Recherche…';
+  const patience = setTimeout(() => { if (seq === rcSeq) status.textContent = 'Première lecture du CRM, quelques secondes…'; }, 3000);
   $('rc-prev').disabled = true;
   $('rc-next').disabled = true;
   $('rc-table').setAttribute('aria-busy', 'true');
   try {
-    const r = await api('api/recherche?' + params.toString());
+    // La première lecture de toutes les bases est longue sur un PC chargé ; les suivantes sont immédiates.
+    const r = await api('api/recherche?' + params.toString(), undefined, undefined, 90000);
     if (seq !== rcSeq) return;
     rcPage = r.page; rcPages = r.pages;
+    rcChoix(r.choix_etiquettes || []);
     if (r.resultats.length) tbody.replaceChildren(...r.resultats.map(rcLigne));
-    else emptyRow(tbody, 7, 'Aucun article ne correspond à cette recherche. Retire un mot-clé ou élargis les filtres de prix.');
-    status.textContent = r.total + (r.total > 1 ? ' résultats' : ' résultat');
+    else emptyRow(tbody, 7, 'Aucun article ne correspond à cette recherche. Retire un mot-clé ou une étiquette, ou élargis les filtres de prix.');
+    status.textContent = r.total + (r.total > 1 ? ' résultats' : ' résultat') + (r.etiquettes_en_cours ? ' · lecture des étiquettes en cours' : '');
+    if (r.etiquettes_en_cours) rcTimer = setTimeout(() => { if (!$('view-recherche').hidden) loadRecherche(); }, 15000);
     $('rc-warning').hidden = !r.avertissements.length;
     $('rc-warning').textContent = r.avertissements.join(' ');
     $('rc-page').textContent = 'Page ' + rcPage + ' / ' + rcPages;
@@ -248,6 +293,7 @@ async function loadRecherche() {
     $('rc-page').textContent = '';
     $('rc-warning').hidden = true;
   } finally {
+    clearTimeout(patience);
     if (seq === rcSeq) $('rc-table').removeAttribute('aria-busy');
   }
 }

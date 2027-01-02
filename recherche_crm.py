@@ -9,6 +9,8 @@ import json
 import math
 import re
 import sqlite3
+import threading
+import time
 import unicodedata
 from contextlib import closing
 from datetime import datetime
@@ -17,6 +19,8 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import etiquettes_annonce
+from avis_claude import cle_annonce
 from radar_pepites import url_sure
 
 SOURCES = {
@@ -74,12 +78,16 @@ class ErreurRecherche(ValueError):
     code_http = 400
 
 
+_ACCENTS = re.compile("[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+")
+
+
 @lru_cache(maxsize=8192)
 def _normaliser_cache(texte: str) -> str:
     t = texte.replace("_", " ").replace("’", "'")
     t = t.replace("œ", "oe").replace("Œ", "OE").replace("æ", "ae").replace("Æ", "AE")
-    brut = unicodedata.normalize("NFKD", t)
-    return "".join(c for c in brut if not unicodedata.combining(c)).casefold()
+    if t.isascii():
+        return t.casefold()
+    return _ACCENTS.sub("", unicodedata.normalize("NFKD", t)).casefold()
 
 
 def normaliser(texte) -> str:
@@ -91,7 +99,7 @@ def normaliser(texte) -> str:
 def _texte(v) -> str:
     if v is None or v is False:
         return ""
-    if isinstance(v, str):
+    if type(v) is str:
         return DEFAUTS.get(v, v).strip()
     if isinstance(v, (list, tuple)):
         return ", ".join(t for t in (_texte(x) for x in v) if t)
@@ -231,7 +239,7 @@ def charger(root) -> tuple[list[dict], list[str]]:
     lire_base("crm.sqlite", ("inventaire", "pieces_posees", "qc_points", "flux_annonces"))
     lire_base("ram.sqlite", ("events", "inbox_lbc"))
     lire_base("annonces.db", ("events",))
-    lire_base("avis_claude.sqlite", ("avis",))
+    lire_base("avis_claude.sqlite", ("avis", "etiquettes_annonce"))
     lire_base("simulation/argus_vinted.db", ("annonces",))
 
     def get(nom, table):
@@ -298,7 +306,7 @@ def charger(root) -> tuple[list[dict], list[str]]:
             continue
         base = annonces[cle]
         for k, v in d.items():
-            if v not in (None, "", [], {}) and base.get(k) in (None, "", [], {}):
+            if not base.get(k) and v not in (None, "", [], {}) and base.get(k) in (None, "", [], {}):
                 base[k] = v
 
     sortie = []
@@ -312,12 +320,13 @@ def charger(root) -> tuple[list[dict], list[str]]:
         )
         extra = kw.pop("extra", [])
         f.update(kw)
-        f["_texte"] = normaliser("\n".join(
+        # Le même texte revient souvent plusieurs fois (description, détails…) : une seule suffit.
+        f["_texte"] = normaliser("\n".join(dict.fromkeys(
             _texte(x) for x in (
                 f["titre"], f["modele"], f["plateforme"], f["etat"], f["statut"],
                 f["details"], f["source_libelle"], *extra,
-            ) if x is not None
-        ))
+            ) if x
+        )))
         sortie.append(f)
         return f
 
@@ -360,7 +369,7 @@ def charger(root) -> tuple[list[dict], list[str]]:
             type_vente="estimé" if vente is not None else "",
             type_marge="estimée" if marge is not None else "",
             ts=d["_date"], vue="journal",
-            extra=[*[_texte(d.get(k)) for k in TEXTES_ANNONCE], "pépite" if pepite else ""],
+            extra=[*[d[k] for k in TEXTES_ANNONCE if d.get(k)], "pépite" if pepite else ""],
         )
         f["pepite"] = pepite
 
@@ -498,7 +507,47 @@ def charger(root) -> tuple[list[dict], list[str]]:
                 ts=_ts(d.get("created_at")), vue="revente",
                 extra=[_texte(d.get("niche")), _texte(d.get("categorie")), _texte(d.get("defauts"))],
             )
+    enregistrees: dict[str, list[dict]] = {}
+    for e in get("avis_claude.sqlite", "etiquettes_annonce"):
+        enregistrees.setdefault(e["cle"], []).append(e)
+    for f in sortie:
+        f["_etiquettes"] = enregistrees.get(f["id"]) or enregistrees.get(cle_annonce(f["url"])) or []
+        if not f["_etiquettes"] and f["source"] != "annonce":
+            # Peu nombreux : lus tout de suite. Les annonces sont étiquetées en arrière-plan.
+            f["_etiquettes"] = _etiqueter(f["titre"], f["modele"], f["details"], f["etat"])
     return sortie, avertissements
+
+
+@lru_cache(maxsize=2048)
+def _etiqueter(titre, modele, details, etat):
+    return etiquettes_annonce.lire(dict(titre=titre, modele=modele, description=details, etat=etat))
+
+
+def _etiquettes_voulues(valeur) -> dict[str, set]:
+    """« ecran:casse,batterie:a_changer » → une valeur au choix par étiquette, toutes les étiquettes exigées."""
+    voulues: dict[str, set] = {}
+    for bout in str(valeur or "").split(",")[:40]:
+        nom, _, v = bout.strip().partition(":")
+        if not bout.strip():
+            continue
+        if not v or not (nom in etiquettes_annonce.LIBRES or v in etiquettes_annonce.VALEURS.get(nom, {})):
+            raise ErreurRecherche("Étiquette inconnue.")
+        voulues.setdefault(nom, set()).add(v)
+    return voulues
+
+
+def _choix_etiquettes(fiches) -> list[dict]:
+    """Étiquettes proposées : toutes les valeurs fixes, et seulement les modèles et stockages présents."""
+    presents: dict[tuple, int] = {}
+    for f in fiches:
+        for e in f["_etiquettes"]:
+            k = (e["etiquette"], e["valeur"])
+            presents[k] = presents.get(k, 0) + 1
+    libres = sorted((k for k in presents if k[0] in etiquettes_annonce.LIBRES),
+                    key=lambda k: (k[0], [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", k[1])]))
+    fixes = [(nom, v) for nom, valeurs in etiquettes_annonce.VALEURS.items() for v in valeurs]
+    return [dict(etiquette=nom, valeur=v, nombre=presents.get((nom, v), 0),
+                 libelle=etiquettes_annonce.libelle(dict(etiquette=nom, valeur=v))) for nom, v in [*fixes, *libres]]
 
 
 def _entier(valeur, defaut, nom, maxi=1000000):
@@ -546,7 +595,40 @@ def _correspond(terme: str, texte: str) -> bool:
     return terme in texte
 
 
-def rechercher(root, query=None) -> dict:
+_CACHE: dict[str, tuple] = {}
+_VERROU_CACHE = threading.Lock()
+CACHE_MAX_S = 600
+
+
+def _charger_cache(root, duree_s):
+    """Taper un mot ou cocher des puces ne relit pas toutes les bases à chaque fois.
+
+    Passé ``duree_s``, la dernière lecture sert encore une fois pendant que la suivante se fait à part.
+    """
+    if not duree_s:
+        return charger(root)
+    avis = Path(root) / "avis_claude.sqlite"
+    signature = avis.stat().st_mtime_ns if avis.is_file() else 0  # de nouvelles étiquettes se voient tout de suite
+    cle = str(Path(root).resolve())
+
+    def lire():
+        with _VERROU_CACHE:  # deux recherches en même temps ne lisent qu'une fois
+            garde = _CACHE.get(cle)
+            if not garde or garde[0] != signature or time.monotonic() - garde[1] >= duree_s:
+                donnees = charger(root)
+                garde = _CACHE[cle] = (signature, time.monotonic(), donnees)
+            return garde[2]
+
+    garde = _CACHE.get(cle)
+    age = time.monotonic() - garde[1] if garde else CACHE_MAX_S
+    if garde and garde[0] == signature and age < CACHE_MAX_S:
+        if age >= duree_s and not _VERROU_CACHE.locked():
+            threading.Thread(target=lire, name="recherche", daemon=True).start()
+        return garde[2]
+    return lire()
+
+
+def rechercher(root, query=None, cache_s=0) -> dict:
     query = dict(query or {})
 
     def val(cle, defaut=""):
@@ -567,10 +649,11 @@ def rechercher(root, query=None) -> dict:
     maximum = _filtre_prix(val("max"), "maximum", sur == "marge")
     if minimum is not None and maximum is not None and minimum > maximum:
         raise ErreurRecherche("Le prix minimum dépasse le prix maximum.")
+    voulues = _etiquettes_voulues(val("etiquettes"))
     limite = _entier(query.get("par_page"), 50, "par_page", 200)
     page = _entier(val("page"), 1, "page")
 
-    tous, avertissements = charger(root)
+    tous, avertissements = _charger_cache(root, cache_s)
     resultats = []
     for f in tous:
         if source == "stock":
@@ -586,6 +669,10 @@ def rechercher(root, query=None) -> dict:
             continue
         if not all(_correspond(m, f["_texte"]) for m in mots):
             continue
+        if voulues:
+            siennes = {(e["etiquette"], e["valeur"]) for e in f["_etiquettes"]}
+            if not all(any((nom, v) in siennes for v in valeurs) for nom, valeurs in voulues.items()):
+                continue
         p = f[CHAMPS_PRIX[sur]]
         if minimum is not None or maximum is not None:
             if p is None:
@@ -609,8 +696,11 @@ def rechercher(root, query=None) -> dict:
     pages = max(1, math.ceil(total / limite))
     page = min(page, pages)
     lignes = [
-        {k: v for k, v in f.items() if not k.startswith("_")}
+        dict({k: v for k, v in f.items() if not k.startswith("_")}, etiquettes=[
+            dict(etiquette=e["etiquette"], valeur=e["valeur"], libelle=etiquettes_annonce.libelle(e),
+                 extrait=e.get("extrait") or "", confiance=e.get("confiance"))
+            for e in sorted(f["_etiquettes"], key=lambda e: etiquettes_annonce.ORDRE.index(e["etiquette"]))])
         for f in resultats[(page - 1) * limite:page * limite]
     ]
     return dict(ok=True, resultats=lignes, total=total, page=page, pages=pages,
-                par_page=limite, termes=mots, avertissements=list(dict.fromkeys(avertissements)))
+                par_page=limite, termes=mots, choix_etiquettes=_choix_etiquettes(tous), avertissements=list(dict.fromkeys(avertissements)))

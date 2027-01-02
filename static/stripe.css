@@ -1454,6 +1454,13 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 }
 
 /* Recherche transversale */
+.rc-puces { border: 0; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rc-puces legend { padding: 0; margin-bottom: 6px; color: var(--text-2); font-size: 12.5px; }
+.rc-puce { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 16px; cursor: pointer; }
+.rc-puce:has(input:checked) { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.rc-puce:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+#rc-form .rc-puce input { width: 16px; height: 16px; min-width: 16px; min-height: 0; flex: none; margin: 0; }
+.rc-etiquettes { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .rc-article { min-width: 180px; max-width: 320px; overflow-wrap: anywhere; }
 .rc-details { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
 .rc-details summary { cursor: pointer; color: var(--text-2); }
@@ -1464,6 +1471,6 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
   #rc-form .toolbar { align-items: flex-end; }
   #rc-form .field.grow { flex: 1 1 100%; }
   #rc-form .field { flex: 1 1 calc(50% - 5px); }
-  #rc-form :is(input:not([type=hidden]), select) { width: 100%; min-width: 0; }
+  #rc-form :is(input:not([type=hidden], [type=checkbox]), select) { width: 100%; min-width: 0; }
   .rc-article, .rc-details { min-width: 150px; }
 }

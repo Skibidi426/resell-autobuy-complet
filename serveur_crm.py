@@ -777,9 +777,11 @@ def _routes_get(handler, chemin):
     """Traite un GET Argus / réparation ; renvoie True si la route est prise en charge."""
     racine = handler.server.root
     if chemin == "/api/recherche":
+        from etiquettes_annonce import completer_en_fond
         from recherche_crm import rechercher
 
-        handler.reply(rechercher(racine, handler._qs()))
+        reponse = rechercher(racine, handler._qs(), cache_s=20)
+        handler.reply(dict(reponse, etiquettes_en_cours=completer_en_fond(racine)))
         return True
     if chemin == "/api/mes-annonces":
         import mes_annonces
