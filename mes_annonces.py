@@ -153,7 +153,8 @@ def similaires(vus, titre):
     """(médiane en centimes, nombre) des annonces du même modèle et du même stockage."""
     from filtre_iphone import detecter_modele, detecter_stockage
 
-    liste = vus.get((detecter_modele(titre), detecter_stockage(titre)), [])
+    cle = (detecter_modele(titre), detecter_stockage(titre))
+    liste = vus.get(cle, []) if all(cle) else []  # sans stockage connu, les prix ne se comparent pas
     return (round(statistics.median(liste)), len(liste)) if len(liste) >= SIMILAIRES_MIN else (None, len(liste))
 
 
@@ -180,7 +181,7 @@ def analyser(root, a, vus, maintenant=None):
     stable = max(0.0, ts - (a["prix_change_ts"] or a["premier_ts"])) / JOUR if a["prix_change_ts"] != a["premier_ts"] else age
     mini, motif = minimum(root, a["article"], a["titre"])
     mediane, nombre = similaires(vus, a["titre"])
-    n_offres, meilleure = offres_recues(root, a["article"])
+    n_offres, meilleure = offres_recues(root, a["article"], a["depuis"] or a["premier_ts"])
     x = dict(article=a["article"], titre=a["titre"], url=a["url"], prix_cts=a["prix_cts"], vues=a["vues"], favoris=a["favoris"], jours=int(age),
              offres=n_offres, meilleure_offre_cts=meilleure, minimum_cts=mini, minimum_motif=motif, similaires_cts=mediane, similaires_n=nombre,
              conseils=[], actions=[])
@@ -303,12 +304,14 @@ async def envoyer_mp(client, root, canal):
         boutons = vue(r["actions"], _simulation(cfg))
         if boutons is not None:
             options["view"] = boutons
+        with closing(_base(root)) as db, db:  # noté avant l'envoi : un rapport perdu vaut mieux qu'un rapport en double
+            db.execute("UPDATE rapports SET etat='envoye', maj_at=? WHERE id=?", (time.time(), r["id"]))
         try:
             message = getattr(await canal.send(**options), "id", None)
-            sql, args = "UPDATE rapports SET etat='envoye', message_id=?, maj_at=? WHERE id=?", (message, time.time(), r["id"])
+            sql, args = "UPDATE rapports SET message_id=?, maj_at=? WHERE id=?", (message, time.time(), r["id"])
         except Exception as exc:
             LOG.warning("Rapport des annonces non envoyé (%s)", type(exc).__name__)
-            sql, args = ("UPDATE rapports SET essais=essais+1, maj_at=?, etat=CASE WHEN essais+1>=? THEN 'non_envoye' ELSE etat END WHERE id=?",
+            sql, args = ("UPDATE rapports SET essais=essais+1, maj_at=?, etat=CASE WHEN essais+1>=? THEN 'non_envoye' ELSE 'pret' END WHERE id=?",
                          (time.time(), ESSAIS_MAX, r["id"]))
         with closing(_base(root)) as db, db:
             db.execute(sql, args)

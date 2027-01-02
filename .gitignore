@@ -49,6 +49,8 @@ scraper_vinted_etat.json
 scraper_vinted_etat.json.tmp
 messagerie_vinted.json
 messagerie_vinted.json.tmp
+mes_annonces_vinted.json
+mes_annonces_vinted.json.tmp
 
 # Journaux et traces
 *.log

@@ -248,7 +248,7 @@ async def repondre(page, x, avant_envoi, attente_ms=ATTENTE_MS):
         actuel = await _conversation(page, x["conversation"], attente_ms)
     except Illisible:
         raise Refus("La conversation n'est pas lisible : rien n'est parti.") from None
-    if actuel is None or actuel["cle"] != x["cle"] or any(actuel[c] != x[c] for c in ("offre_cts", "affiche_cts")):
+    if actuel is None or actuel["cle"] != x["cle"] or any(actuel[c] != x.get(c) for c in ("offre_cts", "affiche_cts")):
         raise Refus("La conversation a changé depuis : rien n'est parti.")
     if re.split(r"[?#]", page.url)[0].rstrip("/") != f"{BOITE}/{x['conversation']}":
         raise Refus("La page ouverte n'est pas cette conversation : rien n'est parti.")
