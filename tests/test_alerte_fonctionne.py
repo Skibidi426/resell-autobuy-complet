@@ -32,6 +32,11 @@ def test_alerte_avec_la_marge_du_calibrage():
     assert r["statut"] == "rejet" and r["pepite"] is False and not r["suspect"]
 
 
+def test_reglage_abime_ne_casse_pas_le_moteur():
+    r = juger(170, revente={"iPhone 14|128": "abîmé"})
+    assert r["statut"] == "rejet" and r["motifs"] == ["pas un écran cassé"] and not F.est_fonctionne(r)
+
+
 def test_prix_max_exact_et_plafond_livre():
     limite = juger(170)["prix_max"]
     assert F.est_fonctionne(juger(limite)) and juger(limite)["profit"] >= 40

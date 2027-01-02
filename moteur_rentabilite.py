@@ -4,6 +4,7 @@ Partage par les chercheurs Vinted et Leboncoin (via niches.analyse_iphone),
 le CRM et Discord. Reference de prix editable, historique des changements.
 """
 import json
+import logging
 import math
 import time
 from pathlib import Path
@@ -357,7 +358,10 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
         import alerte_fonctionne
 
         # Téléphone qui marche, sous le prix : alerte à part. Le statut reste « rejet », donc jamais d'achat auto.
-        alerte_fonctionne.juger(annonce, res, cfg, root)
+        try:
+            alerte_fonctionne.juger(annonce, res, cfg, root)
+        except Exception as exc:  # cette alerte en plus ne doit jamais empêcher de juger l'annonce
+            logging.getLogger(__name__).warning("Alerte « Fonctionne » non calculée (%s)", type(exc).__name__)
         return res
     autres = [p for p in pannes_vues if p not in ("ecran", "batterie")]
     if autres:
