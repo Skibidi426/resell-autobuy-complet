@@ -58,6 +58,10 @@ _FAUTES = [(re.compile(a), b) for a, b in (
     (rf"\b({_VERBE}) (?:pa|pas?s)\b", r"\1 pas"), (rf"\b({_VERBE}) (?:pu|plu)\b", r"\1 plus"),
     (r"\bpart(?:out| tout)\b", "partout"), (r"[\u274c\U0001F6AB\u26d4]", " croix rouge "), (r"[\u2705\u2714\u2611\U0001F44D\U0001F44C]", " ok "), (r"[^\S\n]+", " "),
     # « il faut » et « y a » écrits à l'oral, listes à tirets
+    # « Displayschaden », « Glasbruch », « schermschade » : l'allemand et le néerlandais collent la pièce et le dégât.
+    (r"\b(display|bildschirm|glas|scherm|ruckseiten?|rahmen|gehause|akku|batterie|kamera|wasser|water|sturz|hardware)"
+     r"(?=(?:schaden|schade|bruche?|defekt\w*|risse?|breuk)\b)", r"\1 "),
+    (r"\bspider[ -]?app\b", "ecran casse"),
     (r"\bfo (?=le |la |les |que )", "faut "), (r"\blancien", "l'ancien"),
 )]
 
@@ -113,7 +117,7 @@ _LIEN = re.compile(r"^(?:\s|'|" + _MOTS_NEG + r"\b|" + _ou(
     "connue?s?", "gros(?:se|ses)?", "petite?s?", "grande?s?", "moindre", "seule?", "visibles?", "traces?", "signes?", "marques?", "presence", "type", "sorte", "niveau",
     "meme", "vraiment", "particulier\\w*", "apparente?s?", "majeure?s?", "mineure?s?", "important\\w*", "present\\w*", "quelconque", "autres?", "reel\\w*", "technique\\w*",
     "the", "any", "a", "of", "on", "been", "or", "major", "other", "di", "il", "lo", "alcun\\w*", "stat[oa]", "o", "e", "el", "ha", "sido", "und", "oder", "en", "van", "von", "der", "die", "das", "einen?",
-    "ecran", "batterie", "camera", "dos", "vitre", "face", "id", "reseau", "wifi", "bluetooth", "charge", "son", "micro", "boutons?", "chassis", "coque", "fonctionnement", "utilisation", "barrettes?", "ram", "memoire",
+    "ecran", "batterie", "camera", "dos", "vitre", "face", "id", "reseau", "wifi", "bluetooth", "charge", "son", "micro", "boutons?", "chassis", "coque", "fonctionnement", "utilisation", "barrettes?", "ram", "memoire", "display", "bildschirm", "glas", "scherm", "sturz", "wasser", "water",
     # « keinerlei Mängel oder Beschädigungen », « geen barsten of diepe beschadigingen ».
     "mangeln?", "macken", "kratzern?", "gebrauchsspuren", "gebruikssporen", "barsten", "krassen", "sonstigen?", "gro(?:ss|ß)en?", "tiefen?", "diepe", "grote", "sichtbaren?", "zichtbare",
 ) + r"\b)*$")
@@ -177,7 +181,7 @@ _MAUVAIS = _ou(
     "rott[oaie]", "guast[oaie]", "difett\\w*", "danneggiat\\w*", "crepat\\w*", "cadut\\w*", "problem[aei]s?", "rot[oa]s?", "averiad\\w*", "danad\\w*", "defectuos\\w*", "agrietad\\w*",
     "golpes?", "partid[oa]s?", "quebrad\\w*", "avariad\\w*", "defekt\\w*", "gesprungen", "gebrochen", "beschadig\\w*", "breuk\\w*", "valt (?:\\w+ )?uit", "risse", "sprung", "gebarsten", "kapot", "stuk", "barst\\w*",
     "broken", "cracked", "cracks?", "damaged?", "faulty", "defective", "dead", "issues?", "smashed", "shattered",
-    "schaden", "schade", "riss", "mangel", "\\w*fehler\\w*", "wackelkontakt", "barst", "krapoet", "barulho", "ruido", "rumore", "danos?", "avarias?", "defeitos?", "problemas?", "guasti", "guasto", "graffiato",
+    "schaden", "schade", "bruche?", "bent (?:frame|chassis|corner|body|housing)", "(?:frame|chassis|corner|body|housing) (?:is )?bent", "riss", "mangel", "\\w*fehler\\w*", "wackelkontakt", "barst", "krapoet", "barulho", "ruido", "rumore", "danos?", "avarias?", "defeitos?", "problemas?", "guasti", "guasto", "graffiato",
     "flicker\\w*", "glitch\\w*", "unresponsive", "stuck", "loose", "worn", "lento", "lenta",
 )
 # Expressions négatives par elles-mêmes : aucune négation ne les annule.
