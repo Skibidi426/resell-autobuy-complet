@@ -371,7 +371,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs, negos: () => Promise.all([loadNegos(), loadReponses()]), mesannonces: loadMesAnnonces, recherche: loadRecherche
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegosEtReponses, mesannonces: loadMesAnnonces, recherche: loadRecherche
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
@@ -5355,6 +5355,8 @@ function rvCarte(x) {
       h('span', { class: 'muted small', text: maDate(x.cree_at) })),
     h('dl', { class: 'negos-prix' }, lignes));
 }
+
+function loadNegosEtReponses() { return Promise.all([loadNegos(), loadReponses()]); }
 
 async function loadReponses() {
   const bloc = $('rv-bloc');
