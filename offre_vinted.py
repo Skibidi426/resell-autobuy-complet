@@ -138,7 +138,7 @@ def _annonce(root, cle):
 def montant(annonce):
     """Offre conseillée en centimes, ou None si cet avis n'en propose pas une qui ait un sens."""
     r = (annonce or {}).get("avis") or {}
-    if not str((annonce or {}).get("cle") or "").startswith("vinted:") or r.get("avis") != "NÉGOCIER" or not r.get("prix_cible"):
+    if not str((annonce or {}).get("cle") or "").startswith("vinted:") or r.get("avis") != "NÉGOCIER" or type(r.get("prix_cible")) not in (int, float) or not r["prix_cible"]:
         return None
     cts = round(r["prix_cible"] * 100)
     return cts if 0 < cts < annonce["prix"] else None
@@ -211,7 +211,9 @@ async def deposer(page, annonce, cts, avant_envoi, attente_ms=ATTENTE_MS):
     from edge_projet import session_connectee
     from vinted_searcher import lire_fiche_html
 
-    numero = annonce["cle"].split(":")[1]
+    numero = re.escape(annonce["cle"].split(":")[1])
+    if avis_claude.cle_annonce(annonce["url"]) != annonce["cle"]:
+        raise Refus("Le lien de l'annonce n'est pas un lien Vinted : rien n'est parti.")
     reponse = await page.goto(annonce["url"], wait_until="domcontentloaded", timeout=30000)
     await _humain()
     await _verifier(page, reponse)
@@ -327,7 +329,7 @@ async def envoyer(moteur, cle, cts, simulation_affichee=False, ouvrir=None):
         except Refus as exc:
             return str(exc), False
 
-        parti = []
+        parti, bloque = [], False
 
         def avant_envoi():
             noter(root, cle, "incertaine", "clic final")
@@ -342,6 +344,7 @@ async def envoyer(moteur, cle, cts, simulation_affichee=False, ouvrir=None):
         except Exception as exc:
             confirme = False
             if isinstance(exc, Blocage):
+                bloque = True
                 await asyncio.to_thread(_bloquer, root, str(exc))
             texte = str(exc) if isinstance(exc, Refus) else f"Offre interrompue ({type(exc).__name__}) : rien n'est parti."
             if not isinstance(exc, Refus):
@@ -351,7 +354,7 @@ async def envoyer(moteur, cle, cts, simulation_affichee=False, ouvrir=None):
                      "Je ne la renverrai pas.")
         await asyncio.to_thread(noter, root, cle, "envoyee" if confirme else "incertaine" if parti else "annulee", texte)
         await asyncio.to_thread(_journal, root, x, cts, texte, False, confirme)
-        return texte, bool(parti)
+        return texte, bool(parti) or bloque
 
 
 class Bouton(discord.ui.DynamicItem[discord.ui.Button], template=r"offre:(?P<mode>[sr]):(?P<cle>vinted:\d{5,20}):(?P<cts>\d{2,7})"):

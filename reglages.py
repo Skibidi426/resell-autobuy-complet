@@ -30,6 +30,7 @@ CLES = (
     "niches_actives",
     "max_autocops_par_jour",
     "offre_vinted_active",
+    "reponses_vinted_active",
 )
 MONTANTS = ("plafond_euros", "plafond_livre_euros", "budget_jour")
 FORMATS = {"any", "dimm", "sodimm"}
@@ -144,11 +145,12 @@ def valider(mises_a_jour):
         if type(v) is not bool:
             raise ValueError("dry_run doit être vrai ou faux")
         out["dry_run"] = v
-    if "offre_vinted_active" in mises_a_jour:
-        # Bouton « Envoyer l'offre » sous un avis NÉGOCIER. Absent = coupé.
-        if type(mises_a_jour["offre_vinted_active"]) is not bool:
-            raise ValueError("offre_vinted_active doit être vrai ou faux")
-        out["offre_vinted_active"] = mises_a_jour["offre_vinted_active"]
+    # Bouton « Envoyer l'offre » et assistant de réponse Vinted. Absent = coupé.
+    for cle in ("offre_vinted_active", "reponses_vinted_active"):
+        if cle in mises_a_jour:
+            if type(mises_a_jour[cle]) is not bool:
+                raise ValueError(f"{cle} doit être vrai ou faux")
+            out[cle] = mises_a_jour[cle]
     if "source_annonces" in mises_a_jour:
         src = str(mises_a_jour["source_annonces"]).strip().lower()
         if src not in SOURCES:

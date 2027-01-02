@@ -178,7 +178,7 @@ def test_cinq_offres_par_jour(tmp_path):
 def test_captcha_arrete_tout(tmp_path):
     avis(tmp_path)
     m = moteur(tmp_path, **REEL)
-    cliquer(m, O.Blocage("vérification ou blocage demandé par Vinted"))
+    assert cliquer(m, O.Blocage("vérification ou blocage demandé par Vinted"))[1]  # bouton désactivé
     assert reglages.pause_active(tmp_path)
     reglages.reprendre(tmp_path)
     texte, _, appels = cliquer(m)
@@ -337,6 +337,17 @@ def test_edge_refuse_sans_rien_envoyer(edge, html, statut, motif):
     resultat, envois, clics, _ = edge(html, statut)
     assert isinstance(resultat, O.Refus) and not isinstance(resultat, O.Blocage) and motif in str(resultat)
     assert (envois, clics) == (0, 0)
+
+
+def test_lien_hors_vinted_refuse():
+    for url in ("https://www.vinted.fr.exemple.fr/items/5000201-x", "https://www.vinted.fr/items/5000202-x"):
+        with pytest.raises(O.Refus, match="lien"):
+            asyncio.run(O.deposer(None, dict(url=url, cle=CLE, prix=9500), 8000, None))
+
+
+def test_prix_cible_illisible_ignore():
+    x = dict(cle=CLE, prix=9500, avis=dict(avis="NÉGOCIER", prix_cible="80"))
+    assert O.montant(x) is None and O.montant(dict(x, avis=dict(x["avis"], prix_cible=80))) == 8000
 
 
 @pytest.mark.parametrize("html,statut,envois", [
