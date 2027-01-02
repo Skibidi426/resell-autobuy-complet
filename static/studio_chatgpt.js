@@ -7,6 +7,7 @@
   const BASE = 'api/revente/studio-chatgpt';
   let courante = null;
   let minuteur = 0;
+  let reportOuvert = false;
 
   async function appel(chemin, data, method, delai) {
     const opt = { signal: AbortSignal.timeout(delai || 15000) };
@@ -112,6 +113,7 @@
     $('sc-brouillon-lien').textContent = d.brouillon_id ? 'Brouillon local ' + d.brouillon_id + ' (rien n\'est publié).' : '';
     const peutValider = d.etat === 'brouillon' && !!d.brouillon_id && !d.relu && !d.brouillon_perime;
     $('sc-valider').disabled = !peutValider;
+    $('sc-report').disabled = !(d.relu && d.brouillon_id && !d.brouillon_perime && reportOuvert);
     const relecture = $('sc-relecture');
     relecture.classList.toggle('sc-ok', !!d.relu);
     if (d.relu) relecture.textContent = 'Relu par toi. Le brouillon reste local, rien n\'est publié.';
@@ -131,7 +133,9 @@
   async function liste() {
     try {
       const x = await appel(BASE + '/demandes');
+      reportOuvert = !!(x.vinted && x.vinted.autorise);
       $('sc-vinted').textContent = (x.vinted && x.vinted.message) || '';
+      if (courante) $('sc-report').disabled = !(courante.relu && courante.brouillon_id && !courante.brouillon_perime && reportOuvert);
       const box = $('sc-liste');
       box.replaceChildren();
       if (!x.demandes.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Aucune demande pour l\'instant.'; box.append(p); }
@@ -227,6 +231,17 @@
       montrer(x.demande);
       statut('Brouillon local créé. Rien n\'est publié sur Vinted.');
       liste();
+    } catch (e) { statut(e.message, true); }
+  });
+
+  $('sc-report').addEventListener('click', async () => {
+    if (!courante) return;
+    try {
+      const x = await appel(BASE + '/demandes/' + courante.id + '/report', {
+        brouillon_id: courante.brouillon_id,
+        action_explicite: true,
+      });
+      statut((x.edge && x.edge.message) || 'Formulaire préparé. Rien n\'est publié.');
     } catch (e) { statut(e.message, true); }
   });
 

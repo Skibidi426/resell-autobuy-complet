@@ -929,6 +929,33 @@ def valider_relecture(root, ident, brouillon_id=None):
         return _publique(sauve)
 
 
+def reporter_vers_vinted(root, ident, brouillon_id, cfg=None, *, action_explicite=False):
+    """Prépare le formulaire Vinted depuis un brouillon relu. Ne publie rien.
+
+    Reste fermé tant que dry_run est vrai ou que report_vinted est coupé.
+    N'ouvre Edge que sur clic explicite, dans le profil personnel du projet.
+    """
+    if action_explicite is not True:
+        raise StudioErreur("Action explicite requise. Rien n'est ouvert.")
+    etat = etat_report_vinted(root, cfg)
+    if not etat["autorise"]:
+        raise StudioErreur(etat["message"])
+    with _verrou:
+        fiche = _fiche(root, ident)
+        if not fiche.get("relu") or fiche.get("brouillon_perime"):
+            raise StudioErreur("Valide la relecture du brouillon avant de préparer le formulaire.")
+        if str(brouillon_id or "") != str(fiche.get("brouillon_id") or ""):
+            raise StudioErreur("Le brouillon a changé, recharge la page")
+        if _annonce_brouillon(root, fiche["brouillon_id"]) is None:
+            raise StudioErreur("Brouillon local introuvable : recrée-le avant de valider.")
+        bid = fiche["brouillon_id"]
+    import brouillon_vinted
+
+    # Profil Edge personnel du projet, jamais Edge-Recherche. Aucun clic de publication.
+    sortie = brouillon_vinted.lancer(root, bid, action_explicite=True)
+    return dict(edge=sortie, brouillon_id=bid, publication_auto=False, vinted=etat)
+
+
 def etat_report_vinted(root, cfg=None):
     """Le report dans le formulaire Vinted reste fermé tant que le drapeau est coupé ou dry_run actif."""
     actif = False
@@ -986,7 +1013,7 @@ def route_post(chemin, data, root, cfg=None):
         return creer_demande(root, data), 201
     if reste == "/photo":
         return ajouter_photo(root, data.get("demande"), data.get("photo")), 200
-    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon|valider)", reste)
+    m = re.fullmatch(r"/demandes/([^/]+)/(lancer|resultat|couverture|brouillon|valider|report)", reste)
     if not m:
         return {}, 404
     ident, action = m.groups()
@@ -999,6 +1026,11 @@ def route_post(chemin, data, root, cfg=None):
     if action == "valider":
         sortie = valider_relecture(root, ident, data.get("brouillon_id"))
         return dict(demande=sortie, vinted=etat_report_vinted(root, cfg), publication_auto=False), 200
+    if action == "report":
+        sortie = reporter_vers_vinted(
+            root, ident, data.get("brouillon_id"), cfg, action_explicite=data.get("action_explicite") is True
+        )
+        return sortie, 202
     sortie = creer_brouillon_local(root, ident)
     sortie["vinted"] = etat_report_vinted(root, cfg)
     return sortie, 201
