@@ -1320,8 +1320,41 @@ const joursTxt = v => v === null || v === undefined ? '—' : nf.format(v) + ' j
 const MG_PERIODES = { mois: 'ce mois-ci', trimestre: 'ce trimestre', annee: 'cette année', tout: 'au total' };
 const mgQuery = () => 'periode=' + MG.periode + '&niche=' + $('mg-niche').value;
 async function loadMarges() {
-  const q = mgQuery(), r = await api('api/rentabilite/tableau?' + q);
-  if (q === mgQuery()) renderMarges(r);  // filtre changé pendant l'attente : loadView relit
+  const statut = $('mg-status');
+  if (statut && !S.prete.marges) {
+    statut.hidden = false;
+    statut.textContent = 'Chargement de la rentabilité…';
+  }
+  const q = mgQuery();
+  try {
+    const r = await api('api/rentabilite/tableau?' + q);
+    if (q === mgQuery()) {
+      renderMarges(r);  // filtre changé pendant l'attente : loadView relit
+      MG.affiche = q;
+    }
+  } catch (err) {
+    if (q !== mgQuery()) return;
+    if (MG.affiche === q) throw err;
+    S.erreur.marges = S.erreur.marges || err;
+    MG.affiche = null;
+    $('mg-kpis').replaceChildren();
+    $('mg-partage').replaceChildren();
+    $('mg-rep').replaceChildren();
+    $('mg-rep-sub').textContent = '';
+    delete S.redraw.marges_mois;
+    $('mg-mois').replaceChildren();
+    $('mg-stock').replaceChildren();
+    $('mg-stock-sub').textContent = '';
+    $('mg-niches-carte').hidden = true;
+    $('mg-niches').querySelector('tbody').replaceChildren();
+    $('mg-ventes-sub').textContent = '';
+    $('mg-ventes').querySelector('tbody').replaceChildren();
+    $('mg-mention').textContent = '';
+    if (statut) {
+      statut.hidden = false;
+      statut.textContent = 'La rentabilité n\'a pas pu être lue. Réessaie dans un instant.';
+    }
+  }
 }
 async function ouvrirDealParId(id) {
   try {
@@ -1333,6 +1366,8 @@ const lienDeal = x => h('button', { type: 'button', class: 'lien-deal', title: x
 function renderMarges(r) {
   const t = r.total, rep = r.reparations, st = r.stock, quand = MG_PERIODES[MG.periode];
   const vide = 'Aucune vente ' + quand + '. Passe un article en « Vendu » avec son prix réel pour le voir ici.';
+  const statut = $('mg-status');
+  if (statut) { statut.hidden = true; statut.textContent = ''; }
   $('mg-mention').textContent = r.mention;
   $('mg-kpis').replaceChildren(
     tile('Bénéfice net', t.nb ? signe(t.net_cts) : '—', t.nb ? 'en moyenne ' + signe(t.net_moyen_cts) + ' par vente' : 'aucune vente ' + quand, { cls: tone(t.net_cts) }),

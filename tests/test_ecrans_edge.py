@@ -342,6 +342,48 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_rentabilite_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "marges")
+            page.locator("#mg-ventes tbody tr").first.wait_for()
+            self.assertTrue(page.locator("#mg-status").is_hidden())
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            page.select_option("#mg-niche", "iphone")
+            page.locator("#mg-status", has_text="n'a pas pu être lue").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mois").inner_text().strip(), "")
+            self.assertFalse(page.locator("#mg-niches-carte").is_visible())
+            self.assertEqual(page.locator("#mg-stock-sub").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mention").inner_text().strip(), "")
+
+        self.ouvrir(scenario)
+
+    def test_edge_rentabilite_garde_les_chiffres_apres_un_echec(self):
+        def scenario(page):
+            self.vue(page, "marges")
+            page.locator("#mg-ventes tbody tr").first.wait_for()
+            avant = page.locator("#mg-kpis").inner_text()
+            self.assertTrue(avant.strip())
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "cockpit")
+            with page.expect_response(lambda reponse: "api/rentabilite/tableau" in reponse.url and reponse.status == 500):
+                self.vue(page, "marges")
+            page.locator("#view-marges .etat-vue", has_text="Données incomplètes").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text(), avant)
+            self.assertNotIn("n'a pas pu être lue", page.locator("#mg-status").inner_text())
+
+        self.ouvrir(scenario)
+
+    def test_edge_rentabilite_premier_echec_affiche_erreur(self):
+        def scenario(page):
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "marges")
+            page.locator("#mg-status", has_text="n'a pas pu être lue").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-kpis .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
     def test_edge_cockpit_distingue_chargement_et_erreur(self):
         def scenario(page):
             page.locator("#kpis", has_text="bonne(s) affaire(s)").wait_for()
