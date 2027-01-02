@@ -55,6 +55,22 @@ class ReportFerme(Base):
         self.assertEqual(garde["photos"][0]["fichier"], "studio_01.jpg")
 
 
+class VerrouVinted(unittest.TestCase):
+    def test_report_refuse_si_le_verrou_est_pris(self):
+        import acces_vinted
+        import studio_revente
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        brouillon = studio_revente.creer_brouillon_vinted(root, dict(titre="iPhone 13", prix_conseille=150))
+        with acces_vinted.essayer(root) as libre:
+            self.assertTrue(libre)
+            etat = asyncio.run(brouillon_vinted.executer(root, brouillon["id"], profil=root / "Edge-test", headless=True, attente=0.2))
+        self.assertEqual(etat, "erreur")
+        self.assertIn("accès Vinted", lire_json(root / "brouillons_vinted" / brouillon["id"] / "edge.json")["message"])
+
+
 class FaussePage(unittest.TestCase):
     def test_remplir_met_la_couverture_en_premier_sans_cliquer(self):
         from playwright.async_api import async_playwright
