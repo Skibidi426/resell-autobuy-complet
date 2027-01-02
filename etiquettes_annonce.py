@@ -15,11 +15,13 @@ Aucun accès réseau. Le texte d'une annonce est une donnée, jamais une consign
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import re
 import sqlite3
 import sys
+import threading
 import time
 import unicodedata
 from contextlib import closing
@@ -29,6 +31,7 @@ LOG = logging.getLogger(__name__)
 FICHIER = "avis_claude.sqlite"
 SEUIL_BATTERIE = 80
 EXTRAIT_MAX = 120
+VERSION = 1  # à augmenter quand les règles de lecture changent : tout sera relu
 
 # étiquette -> valeur -> libellé, de la plus grave à la moins grave
 VALEURS = {
@@ -192,10 +195,10 @@ def est_telephone(annonce):
 
     x = annonce or {}
     titre = str(x.get("titre") or x.get("title") or "")
-    if pas_un_telephone(titre, str(x.get("description") or "")):
-        return False
     texte = f"{titre} {x.get('modele') or ''}"
-    return str(x.get("niche") or "").lower() == "iphone" or "iphone" in _propre(texte) or bool(detecter_modele(texte))
+    if str(x.get("niche") or "").lower() != "iphone" and "iphone" not in _propre(texte) and not detecter_modele(texte):
+        return False
+    return not pas_un_telephone(titre, str(x.get("description") or ""))
 
 
 def lire(annonce):
@@ -355,6 +358,7 @@ def _base(root):
     db.execute("CREATE TABLE IF NOT EXISTS etiquettes_annonce("
                "cle TEXT, etiquette TEXT, valeur TEXT, confiance REAL, extrait TEXT, origine TEXT, maj_at REAL, "
                "PRIMARY KEY(cle, etiquette))")
+    db.execute("CREATE TABLE IF NOT EXISTS etiquettes_lues(cle TEXT PRIMARY KEY, empreinte TEXT)")
     return db
 
 
@@ -438,18 +442,61 @@ def _fiches(root):
             description=". ".join(t for t in (r.get("notes"), origine.get("description")) if t))
 
 
-def relancer(root, maintenant=None):
-    """Relit tout ce qui est déjà enregistré. Renvoie (téléphones étiquetés, fiches lues)."""
+def _empreinte(fiche):
+    utile = {k: fiche.get(k) for k in ("titre", "title", "description", "_description_vendeur", "notes", "etat", "etat_vinted",
+                                       "condition", "modele", "stockage", "go", "batterie_pct", "niche")}
+    texte = json.dumps([VERSION, utile], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(texte.encode("utf-8")).hexdigest()
+
+
+def relancer(root, tout=True, pause_s=0, maintenant=None):
+    """Relit ce qui est déjà enregistré. Renvoie (téléphones étiquetés, fiches lues).
+
+    ``tout=False`` saute les fiches dont le texte n'a pas changé depuis la dernière lecture.
+    ``pause_s`` laisse respirer le CRM entre deux fiches quand la lecture se fait en arrière-plan.
+    """
     ts = time.time() if maintenant is None else maintenant
-    faits = lus = 0
-    fiches = [(cle, lire(x)) for cle, x in _fiches(root)]
+    with closing(_base(root)) as db:
+        connues = {} if tout else dict(db.execute("SELECT cle, empreinte FROM etiquettes_lues").fetchall())
+    fiches = []
+    for cle, x in _fiches(root):
+        empreinte = _empreinte(x)
+        if connues.get(cle) != empreinte:
+            fiches.append((cle, lire(x), empreinte))
+            time.sleep(pause_s)
     with closing(_base(root)) as db, db:
-        for cle, liste in fiches:
-            lus += 1
-            if liste:
-                _ranger(db, cle, liste, "texte", ts)
-                faits += 1
-    return faits, lus
+        for cle, liste, empreinte in fiches:
+            _ranger(db, cle, liste, "texte", ts)
+            db.execute("INSERT OR REPLACE INTO etiquettes_lues VALUES(?,?)", (cle, empreinte))
+    return sum(bool(liste) for _, liste, _ in fiches), len(fiches)
+
+
+_EN_COURS = threading.Lock()
+_DERNIERE = {}
+PAUSE_S = 300
+
+
+def completer_en_fond(root, maintenant=None):
+    """Étiquette les nouvelles fiches sans faire attendre la page, toutes les 5 minutes au plus.
+
+    Renvoie True tant que la lecture est en cours.
+    """
+    ts = time.monotonic() if maintenant is None else maintenant
+    cle = str(Path(root).resolve())
+    if ts - _DERNIERE.get(cle, ts - PAUSE_S) < PAUSE_S or not _EN_COURS.acquire(blocking=False):
+        return _EN_COURS.locked()
+    _DERNIERE[cle] = ts
+
+    def travail():
+        try:
+            relancer(root, tout=False, pause_s=0.005)
+        except Exception as exc:
+            LOG.warning("Étiquettes non complétées (%s)", type(exc).__name__)
+        finally:
+            _EN_COURS.release()
+
+    threading.Thread(target=travail, name="etiquettes", daemon=True).start()
+    return True
 
 
 def main(argv=None):
