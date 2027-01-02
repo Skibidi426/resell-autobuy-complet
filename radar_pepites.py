@@ -12,12 +12,18 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 
 FILTRES = ("tout", "reparation", "ram")
 LIMITE_DEFAUT = 10
 LIMITE_MAX = 25
 LECTURE_MAX = 600
+# Le Cockpit relit le radar toutes les 30 s, presque toujours sur les mêmes annonces. Celles
+# déjà jugées sans intérêt ne sont pas rejugées tant que l'annonce, le taux et les tarifs
+# fournisseurs n'ont pas bougé. Une pépite, elle, est toujours recalculée.
+_SANS_INTERET: set = set()
+_SANS_INTERET_MAX = 3000
 
 LIBELLES_CATEGORIE = {
     "reparation": "Réparation iPhone",
@@ -85,6 +91,11 @@ def _tables(db) -> set:
     return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
+@lru_cache(maxsize=2 * LECTURE_MAX)
+def _lire_json(brut):
+    return json.loads(brut)
+
+
 def _lire_events(root: Path) -> list[dict]:
     lignes = []
     try:
@@ -101,11 +112,12 @@ def _lire_events(root: Path) -> list[dict]:
         return []
     for ident, brut, ts in rows:
         try:
-            item = json.loads(brut)
+            item = _lire_json(brut)
         except (TypeError, ValueError):
             continue
         if isinstance(item, dict):
             item = dict(item)
+            item["_brut_radar"] = brut
             item["_source_radar"] = "events"
             item["_id_radar"] = ident
             item["_ts_radar"] = ts
@@ -532,6 +544,27 @@ def _cle_tri(tri):
     )
 
 
+def _evaluer(item, couts, taux, root, cfg, contexte):
+    """Pépite calculée, ou None. Une annonce déjà jugée sans intérêt n'est pas rejugée."""
+    cle = (contexte, item.get("_brut_radar") or tuple(
+        str(item.get(k)) for k in ("url", "titre", "niche", "go", "decision", "raison")), item.get("prix_annonce_cts"))
+    if cle in _SANS_INTERET:
+        return None
+    try:
+        if _est_iphone(item):
+            p = _pepite_iphone(item, couts, taux, root, cfg)
+        else:
+            gen = _generation_ram(item)
+            p = _pepite_ram(item, gen, taux, root, cfg) if gen else None
+    except Exception:
+        return None  # panne peut-être passagère : l'annonce sera rejugée
+    if p is None:
+        if len(_SANS_INTERET) >= _SANS_INTERET_MAX:
+            _SANS_INTERET.clear()
+        _SANS_INTERET.add(cle)
+    return p
+
+
 def radar_pepites(root, cfg=None, query=None) -> dict:
     """GET /api/radar/pepites : meilleures pépites actives, lecture seule."""
     from recap_reparation import mention_marge_urssaf
@@ -542,19 +575,13 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
     taux = _taux_urssaf(root, cfg)
     mention = mention_marge_urssaf(taux)
     couts = _couts_fournisseurs(root)
+    contexte = repr((taux, couts))  # les tarifs ont des clés (modèle, pièce)
     pepites = []
     vus = set()
     for item in charger_annonces(root):
         if _indisponible(item):
             continue
-        try:
-            if _est_iphone(item):
-                p = _pepite_iphone(item, couts, taux, root, cfg)
-            else:
-                gen = _generation_ram(item)
-                p = _pepite_ram(item, gen, taux, root, cfg) if gen else None
-        except Exception:
-            p = None
+        p = _evaluer(item, couts, taux, root, cfg, contexte)
         if not p:
             continue
         cle = _cle_dedup(p)

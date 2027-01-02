@@ -12,6 +12,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
 import crm
 import radar_pepites as R
@@ -55,6 +56,40 @@ class Radar(Base):
         self.assertEqual(p["pepites"], [])
         self.assertEqual(p["budget_prochain_achat_cts"], 23000)
         self.assertFalse((self.root / "crm.sqlite").exists() and False)
+
+    def test_une_annonce_sans_interet_n_est_pas_rejugee(self):
+        _jeu(self.root)
+        R._SANS_INTERET.clear()
+        vrai, juges = R._pepite_iphone, []
+        with patch.object(R, "_pepite_iphone", side_effect=lambda item, *a: juges.append(item["titre"]) or vrai(item, *a)):
+            premier = R.radar_pepites(self.root)
+            n = len(juges)
+            second = R.radar_pepites(self.root)
+            self.assertLess(len(juges) - n, n)
+            self.assertNotIn("iPhone 12 bloqué iCloud écran cassé", juges[n:])
+            self.assertEqual(premier, second)
+            # L'annonce change de texte : elle est rejugée, et devient une pépite.
+            _event(self.root, "https://www.vinted.fr/items/3", "iPhone 12 64 Go écran cassé bleu", "écran cassé, iCloud ok", 8000, "iphone")
+            self.assertIn("iPhone 12 64 Go écran cassé bleu", [p["titre"] for p in R.radar_pepites(self.root)["pepites"]])
+
+    def test_une_annonce_trop_chere_est_rejugee_si_le_prix_baisse_ou_le_taux_change(self):
+        url = "https://www.vinted.fr/items/9"
+        _event(self.root, url, "Kit DDR5 32 Go 2x16 Go 5600", "kit DDR5 2x16 Go", 90000, "ddr5", 32)
+        self.assertEqual(R.radar_pepites(self.root)["pepites"], [])
+        with database(self.root) as db:
+            db.execute("DELETE FROM events")
+        _event(self.root, url, "Kit DDR5 32 Go 2x16 Go 5600", "kit DDR5 2x16 Go", 4000, "ddr5", 32)
+        self.assertEqual(len(R.radar_pepites(self.root)["pepites"]), 1)
+        with patch.object(R, "_taux_urssaf", return_value=0.99):
+            self.assertEqual(R.radar_pepites(self.root)["pepites"], [])
+        self.assertEqual(len(R.radar_pepites(self.root)["pepites"]), 1)
+
+    def test_une_panne_passagere_ne_cache_pas_une_pepite(self):
+        _jeu(self.root)
+        R._SANS_INTERET.clear()
+        with patch.object(R, "_pepite_iphone", side_effect=OSError("disque")):
+            self.assertFalse([p for p in R.radar_pepites(self.root)["pepites"] if p["categorie"] == "reparation"])
+        self.assertTrue([p for p in R.radar_pepites(self.root)["pepites"] if p["categorie"] == "reparation"])
 
     def test_agregation_mixte_exclusions_dedup_tri(self):
         _jeu(self.root)
