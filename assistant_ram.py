@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         d = {}
         if self.command != "DELETE":
             size = int(self.headers.get("Content-Length", "0"))
-            limite = 8_000_000 if chemin == "/api/revente/photo" else 65536
+            limite = 12_000_000 if chemin.startswith("/api/revente/studio-chatgpt/") and chemin.endswith("/couverture") else 8_000_000 if chemin in ("/api/revente/photo", "/api/revente/studio-chatgpt/photo") else 65536
             if not 0 < size <= limite:
                 return self.reply({}, 413)
             d = json.loads(self.rfile.read(size))
@@ -670,6 +670,13 @@ class Handler(BaseHTTPRequestHandler):
             from chatgpt_gratuit import statut as statut_chatgpt
 
             return self.reply(statut_chatgpt(s.cfg))
+        if chemin.startswith("/api/revente/studio-chatgpt"):
+            import studio_chatgpt
+
+            traite = studio_chatgpt.route_get(chemin, s.root, s.cfg)
+            if traite is None:
+                return self.reply({}, 404)
+            return self.reply(*traite)
         if chemin == "/api/revente/brouillons":
             import brouillon_vinted
 
@@ -761,6 +768,18 @@ class Handler(BaseHTTPRequestHandler):
         if chemin.startswith("/api/revente/brouillons/") and self.command == "DELETE":
             ident = chemin.rsplit("/", 1)[-1]
             return self.reply(studio_revente.supprimer_brouillon(s.root, ident))
+        if chemin.startswith("/api/revente/studio-chatgpt"):
+            import studio_chatgpt
+
+            if self.command == "DELETE":
+                traite = studio_chatgpt.route_delete(chemin, s.root)
+            elif self.command == "POST":
+                traite = studio_chatgpt.route_post(chemin, data, s.root, s.cfg)
+            else:
+                traite = None
+            if traite is None:
+                return self.reply({}, 404)
+            return self.reply(*traite)
         return self.reply({}, 404)
 
     def do_GET(self):

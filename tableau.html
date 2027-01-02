@@ -81,6 +81,7 @@
     <button type="button" class="nav" data-view="alertes"><svg class="ico"><use href="#i-pulse"/></svg><span>Santé &amp; alertes</span><em class="nav-count bad" id="nav-alertes"></em></button>
     <button type="button" class="nav" data-view="vendeurs"><svg class="ico"><use href="#i-users"/></svg><span>Vendeurs</span></button>
     <button type="button" class="nav" data-view="negos"><svg class="ico"><use href="#i-journal"/></svg><span>Mes Négos</span></button>
+    <button type="button" class="nav" data-view="mesannonces"><svg class="ico"><use href="#i-journal"/></svg><span>Mes annonces</span></button>
   </nav>
   <div class="side-foot">
     <div class="env" id="env"><span class="dot" id="env-dot"></span><span id="env-txt">Connexion…</span></div>
@@ -429,6 +430,45 @@
       <label class="check"><input id="chatgpt-gratuit-actif" type="checkbox"> Utiliser ChatGPT gratuit</label>
       <button type="button" class="btn" id="chatgpt-gratuit-connexion">Ouvrir ChatGPT dans Edge</button>
     </div>
+  </div>
+  <div class="card" id="sc-carte">
+    <div class="card-head"><div class="card-title"><h2>Photos → annonce ChatGPT</h2><span class="muted">depuis ton téléphone, sans clé API</span></div><span class="badge neutral">brouillon local</span></div>
+    <p class="muted">Envoie les photos de l'article. Le bot les transmet à ChatGPT (profil Edge-ChatGPT, connecté une fois à la main) avec le contexte. ChatGPT renvoie le titre, la description, le prix et une photo de couverture dans le style convenu. Tu relis, tu corriges, puis tu crées un brouillon local. Rien n'est publié.</p>
+    <div class="form-grid">
+      <label class="field span-2"><span>Photos de l'article (la première sert de base à la couverture)</span><input id="sc-fichiers" type="file" accept="image/*" multiple></label>
+      <label class="field"><span>Modèle</span><input id="sc-modele" maxlength="120" placeholder="iPhone 13 128 Go"></label>
+      <label class="field"><span>Niche</span><select id="sc-niche"><option value="iphone">iphone</option><option value="ddr5">ddr5</option><option value="">autre</option></select></label>
+      <label class="field"><span>État</span><select id="sc-etat"><option value="">À préciser</option><option>Neuf</option><option>Très bon état</option><option>Bon état</option><option>Satisfaisant</option><option>Pour pièces</option></select></label>
+      <label class="field"><span>Prix d'achat (€)</span><input id="sc-achat" inputmode="decimal" placeholder="120"></label>
+      <label class="field"><span>Coût pièces (€)</span><input id="sc-pieces" inputmode="decimal" placeholder="0"></label>
+      <label class="field"><span>Marge cible (€)</span><input id="sc-marge" inputmode="decimal" placeholder="40"></label>
+      <label class="field span-2"><span>Défauts / notes</span><textarea id="sc-defauts" rows="2" maxlength="1000" placeholder="Écran cassé, batterie à changer"></textarea></label>
+    </div>
+    <div class="actions"><button type="button" class="btn primary" id="sc-envoyer">Envoyer à ChatGPT</button><span id="sc-statut" class="muted" role="status"></span></div>
+    <div id="sc-demande" hidden>
+      <div class="divider"></div>
+      <p id="sc-etat-demande" class="muted" role="status"></p>
+      <div id="sc-photos" class="sc-vignettes"></div>
+      <div id="sc-resultat" hidden>
+        <div class="form-grid">
+          <label class="field span-2"><span>Titre</span><input id="sc-titre" maxlength="80"></label>
+          <label class="field span-2"><span>Description</span><textarea id="sc-desc" rows="8" maxlength="2000"></textarea></label>
+          <label class="field"><span>Prix (€)</span><input id="sc-prix" inputmode="decimal"></label>
+          <label class="field"><span>Couverture (si ChatGPT ne l'a pas jointe)</span><input id="sc-couverture" type="file" accept="image/*"></label>
+          <label class="field span-2"><span>Ou colle ici la réponse de ChatGPT</span><textarea id="sc-reponse" rows="3" maxlength="6000"></textarea></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" id="sc-coller">Lire la réponse collée</button>
+          <button type="button" class="btn" id="sc-sauver">Enregistrer mes modifications</button>
+          <button type="button" class="btn" id="sc-relancer">Redemander à ChatGPT</button>
+          <button type="button" class="btn primary" id="sc-brouillon">Créer le brouillon local</button>
+        </div>
+        <p id="sc-brouillon-lien" class="muted"></p>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <p class="muted" id="sc-vinted"></p>
+    <div id="sc-liste" class="sc-liste"></div>
   </div>
   <div class="grid-studio">
     <div class="card">
@@ -864,6 +904,13 @@
   <div class="kpis" id="negos-kpis"></div>
   <div class="negos-liste" id="negos-liste"></div>
 </section>
+<!-- ============ MES ANNONCES ============ -->
+<section class="view" id="view-mesannonces" data-title="Mes annonces" hidden>
+  <p class="muted">Tes annonces Vinted en vente et les conseils du bot. Rien ne change sans ton clic sur « Appliquer » dans Discord.</p>
+  <div class="kpis" id="ma-kpis"></div>
+  <div class="negos-liste" id="ma-liste"></div>
+  <div class="card" id="ma-historique" hidden><div class="card-head"><div class="card-title"><h2>Rapports précédents</h2></div></div><div id="ma-rapports"></div></div>
+</section>
 <!-- ============ VENDEURS ============ -->
 <section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>
   <div class="kpis" id="vd-kpis"></div>
@@ -1096,5 +1143,5 @@
 <script src="/static/charts.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/leboncoin_veille.js" defer></script>
-<script src="/static/grille_iphone.js"></script><script src="/static/reglages_extra.js"></script><script src="/static/rentabilite.js"></script></body>
+<script src="/static/grille_iphone.js"></script><script src="/static/reglages_extra.js"></script><script src="/static/rentabilite.js"></script><script src="/static/studio_chatgpt.js" defer></script></body>
 </html>

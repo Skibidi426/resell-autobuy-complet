@@ -32,7 +32,6 @@ BACKOFF_MAX_S = 900
 FICHIER_ALERTES = "alertes_vinted.jsonl"
 _ALERTE = {"cb": None, "root": None}
 _ROTATION = {"i": 0}
-_ECHECS = {"n": 0}
 FICHIER_ACCUSES = "alertes_discord.sqlite"
 RE_ID_LIEN = re.compile(r"/items/([1-9][0-9]{0,17})")
 RE_PRIX = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€")
@@ -896,20 +895,32 @@ ETATS_VINTED = (
     r"Neuf avec étiquette|Neuf sans étiquette|Très bon état|Bon état|Satisfaisant"
     r"|(?:Pas|Non) (?:entièrement|totalement|complètement) fonctionnel"
 )
-RE_ETAT_MARQUE = re.compile(
-    r'<[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>.{0,600}?'
-    r">\s*(" + ETATS_VINTED + r")\s*<", re.S)
+RE_BALISE_ETAT = re.compile(
+    r'<(?!(?:meta|input|img|link)\b)([a-z][\w-]*)\b[^>]*(?:itemprop="status"|data-testid="item-attributes-(?:status|condition)[^"]*")[^>]*>',
+    re.I)
+RE_ETAT_SEUL = re.compile(r"(?:^|>)\s*(" + ETATS_VINTED + r")\s*(?=<|$)")
 # Seule la fiche principale écrit le mot « État » devant la valeur, pas les annonces recommandées.
 RE_ETAT_LIBELLE = re.compile(r">\s*État\s*:?\s*(?:<[^>]*>\s*){1,8}(" + ETATS_VINTED + r")\s*<")
+
+
+def _contenu_balise(page, ouvrante):
+    """Texte entre la balise ouvrante et sa vraie fermeture, ou "" si elle n'est jamais fermée."""
+    profondeur = 1
+    for m in re.compile(rf"<(/?){re.escape(ouvrante[1])}\b[^>]*>", re.I).finditer(page, ouvrante.end()):
+        profondeur += -1 if m[1] else 1
+        if not profondeur:
+            return page[ouvrante.end():m.start()]
+    return ""
 
 
 def extraire_etat_html(page_html):
     """État choisi par le vendeur dans Vinted, ou "" en cas de doute."""
     page = page_html or ""
-    m = RE_ETAT_MARQUE.search(page)
-    if m:
-        return m.group(1)
-    etats = set(RE_ETAT_LIBELLE.findall(page))
+    marquees = list(RE_BALISE_ETAT.finditer(page))
+    if marquees:  # seul le contenu de la balise marquée compte, même s'il est vide
+        etats = {e for m in marquees for e in RE_ETAT_SEUL.findall(_contenu_balise(page, m))}
+    else:
+        etats = set(RE_ETAT_LIBELLE.findall(page))
     return etats.pop() if len(etats) == 1 else ""
 
 
@@ -1573,140 +1584,3 @@ def _doit_arreter(root, arret=None):
     if (Path(root) / "STOP").exists() or (Path(root) / "PAUSE").exists():
         return True
     return bool(arret is not None and arret.is_set())
-
-
-_BLOCAGE = {"fin": 0.0}
-
-
-def boucle_sync(root, cfg, arret=None):
-    """Boucle producteur. S'arrête sur STOP, PAUSE ou changement de source."""
-    root = Path(root)
-    _ALERTE["root"] = root
-    verifier_isolation_profils()
-    pw = ctx = page = None
-    # Pause puis reprise n'abrège pas l'attente due après un refus de Vinted.
-    if not _pause(root, _BLOCAGE["fin"] - time.time(), arret):
-        return
-    timeouts_consecutifs = 0
-    try:
-        while not _doit_arreter(root, arret):
-            try:
-                from searcher import config, source_vinted_active
-
-                try:
-                    cfg = config()
-                except (OSError, ValueError):
-                    pass
-                if not source_vinted_active(cfg):
-                    break
-                intervalle = intervalle_effectif(cfg)
-                if page is None:
-                    pw, ctx, page = _ouvrir_contexte()
-                    try:
-                        if session_recherche_connectee(page):
-                            raise RuntimeError(
-                                "Session Vinted détectée sur Edge-Recherche. "
-                                "Ce profil doit rester anonyme."
-                            )
-                    except RuntimeError:
-                        raise
-                    except Exception:
-                        pass
-                bilan = {}
-                produire_une_fois(root, cfg, page, arret=arret, bilan=bilan)
-                _ECHECS["n"] = 0
-                timeouts_consecutifs = 0
-                try:
-                    import crm
-
-                    crm.noter_sante(
-                        root,
-                        "edge_recherche",
-                        statut="ok",
-                        detail=str(profil_navigateur()),
-                        extra=bilan,
-                    )
-                except Exception:
-                    pass
-            except BlocageVinted as exc:
-                _ECHECS["n"] += 1
-                delai = delai_backoff(_ECHECS["n"], base=backoff_base(cfg))
-                _BLOCAGE["fin"] = time.time() + delai
-                log.warning(
-                    "Vinted a demandé une pause (%s). Backoff %.1fs. Aucun contournement.",
-                    exc,
-                    delai,
-                )
-                alerter_blocage(
-                    f"URGENT · Vinted bloqué ({exc}). Pause recherche {delai:.0f}s. "
-                    "Aucun contournement de captcha ni de challenge.",
-                    root=root,
-                )
-                try:
-                    from watchdog_resell import noter_alerte, noter_erreur
-
-                    texte = str(exc).lower()
-                    if "captcha" in texte or "vérif" in texte or "verif" in texte:
-                        noter_alerte(root, cfg, type_="captcha", detail=str(exc))
-                    elif "session" in texte:
-                        noter_alerte(root, cfg, type_="expiration_session", detail=str(exc))
-                    else:
-                        noter_erreur(root, cfg, detail=str(exc))
-                except Exception:
-                    pass
-                try:
-                    import crm
-
-                    crm.noter_sante(
-                        root,
-                        "searcher",
-                        statut="bloque",
-                        detail=str(exc),
-                        erreurs=_ECHECS["n"],
-                    )
-                except Exception:
-                    pass
-                if not _pause(root, delai, arret):
-                    break
-                continue
-            except Exception as exc:
-                if _est_timeout_playwright(exc):
-                    timeouts_consecutifs += 1
-                    log.warning(
-                        "Timeout Vinted (30 s, %d consécutif(s)) : %s",
-                        timeouts_consecutifs,
-                        exc,
-                    )
-                    if timeouts_consecutifs < 2:
-                        intervalle = intervalle_effectif(cfg)
-                        if not _pause(root, intervalle, arret):
-                            break
-                        continue
-                else:
-                    log.exception("Lecture Vinted interrompue")
-                timeouts_consecutifs = 0
-                if ctx is not None:
-                    try:
-                        ctx.close()
-                    except Exception:
-                        pass
-                if pw is not None:
-                    try:
-                        pw.stop()
-                    except Exception:
-                        pass
-                pw = ctx = page = None
-            intervalle = intervalle_effectif(cfg)
-            if not _pause(root, intervalle, arret):
-                break
-    finally:
-        if ctx is not None:
-            try:
-                ctx.close()
-            except Exception:
-                pass
-        if pw is not None:
-            try:
-                pw.stop()
-            except Exception:
-                pass

@@ -354,6 +354,10 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     if "ecran" not in pannes_vues:
         res["statut"] = "rejet"
         res["motifs"] = ["pas un écran cassé"]
+        import alerte_fonctionne
+
+        # Téléphone qui marche, sous le prix : alerte à part. Le statut reste « rejet », donc jamais d'achat auto.
+        alerte_fonctionne.juger(annonce, res, cfg, root)
         return res
     autres = [p for p in pannes_vues if p not in ("ecran", "batterie")]
     if autres:
@@ -567,7 +571,8 @@ def annoter_affichage(rows, root=None):
         copie["rentabilite"] = rent
         copie["statut_rentabilite"] = rent.get("statut")
         if rent.get("statut") != "confirmee" and not str(copie.get("motif") or "").strip():
-            prefixe = "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : "
+            prefixe = ("" if rent.get("alerte") else
+                       "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ")
             copie["motif"] = prefixe + "; ".join(rent.get("motifs") or [])
         sortie.append(copie)
     return sortie

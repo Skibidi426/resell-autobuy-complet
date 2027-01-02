@@ -132,6 +132,7 @@ HARD_IPHONE = re.compile(
 # Ces mots-là se nient : « pas oxydé », « jamais tombé dans l'eau », « non simlocké ».
 HARD_NIABLE = re.compile(
     r"\b(?:bloque (?:chez |sur )?(?:operateur|orange|sfr|bouygues|free)|simlocke|"
+    r"(?<!not )(?<!isn t )(?<!never )locked to (?:3|three|ee|o2|voda\w*|giffgaff|tesco|sky|virgin|t mobile|verizon|network|(?:one|a) network)|"
     r"oxyde|oxidation|tombe dans l.?eau|tombee dans l.?eau)\b",
     re.I,
 )

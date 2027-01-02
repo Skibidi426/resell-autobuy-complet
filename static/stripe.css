@@ -1139,6 +1139,7 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 
 /* Mes Negos (Boucle nuit 4) */
 .negos-liste { display: grid; gap: 12px; }
+.ma-conseils { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .negos-carte { display: flex; flex-direction: column; gap: 12px; }
 .negos-date { margin-left: auto; }
 .negos-prix { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
@@ -1257,6 +1258,7 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .flux-verdict { font-size: 12.5px; padding: 5px 8px; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text-2); overflow-wrap: anywhere; }
 .flux-verdict strong { color: inherit; }
 .flux-verdict-pepite, .flux-verdict-bonne { background: var(--ok-bg); color: var(--ok-tx); }
+.flux-verdict-fonctionne { background: var(--info-bg); color: var(--info-tx); }
 .flux-verdict-suspect { background: var(--warn-bg); color: var(--warn-tx); }
 .flux-verdict-rejet { background: var(--bad-bg); color: var(--bad-tx); }
 .flux-description { white-space: pre-wrap; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); max-height: 9em; overflow: auto; overflow-wrap: anywhere; }
@@ -1428,6 +1430,14 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
   #grille-iphone-table th[scope=row] .btn { display: flex; margin: 0 0 0 -8px; }
   .grille-case input[type=checkbox] { width: 20px; height: 20px; }
 }
+
+/* Studio Revente × ChatGPT */
+.sc-vignettes { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.sc-vignette { width: 72px; height: 90px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border, #e3e8ee); }
+.sc-vignette.sc-couv { outline: 2px solid #635bff; }
+.sc-liste { display: flex; flex-wrap: wrap; gap: 6px; }
+#sc-statut.sc-erreur { color: #b42318; }
+@media (max-width: 640px) { #sc-carte .form-grid { grid-template-columns: 1fr; } #sc-carte .actions .btn { flex: 1 1 auto; } }
 
 /* Recherche transversale */
 .rc-puces { border: 0; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

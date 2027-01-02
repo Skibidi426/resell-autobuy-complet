@@ -648,6 +648,10 @@ def noter_flux(root, item, decision=None, raison=None, detection_ms=None, checko
     if decision is None:
         if motif:
             decision = "rejete"
+        elif isinstance(rent, dict) and rent.get("alerte"):
+            decision = "alerte"
+            if raison is None:
+                raison = "; ".join(rent.get("motifs") or [])
         elif isinstance(rent, dict) and rent.get("statut") == "rejet":
             decision = "rejete"
             if raison is None:
