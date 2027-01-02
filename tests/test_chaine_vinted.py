@@ -30,7 +30,7 @@ def article(ident, titre, prix, description):
     return dict(id=ident, titre=titre, prix=prix, description=f"{description}\n{'Envoi soigné. ' * 45}{FIN}")
 
 
-IPHONE = article("5000001", "iPhone 13 128 Go écran cassé", "90.00",
+IPHONE = article("5000001", "iPhone 13 128 Go écran cassé", "72.00",
                  "Écran fissuré, tout le reste fonctionne. Face ID OK. Batterie 88 %.")
 DDR5 = article("5000002", "Kit RAM DDR5 16 Go (2x8 Go) 5600 MHz", "45.00",
                "Kit de deux barrettes DIMM Corsair Vengeance, testées et fonctionnelles.")
@@ -163,8 +163,8 @@ def test_bonne_affaire_de_la_page_au_crm(tmp_path, monkeypatch, annonce, niche, 
 
 
 @pytest.mark.parametrize("annonce", [
-    article("5000003", IPHONE["titre"], "90.00", "Écran fissuré. iCloud bloqué, compte non déconnecté."),
-    article("5000004", "iPhone 13 écran cassé", "90.00", "Attention, vente de la photo du téléphone uniquement."),
+    article("5000003", IPHONE["titre"], "72.00", "Écran fissuré. iCloud bloqué, compte non déconnecté."),
+    article("5000004", "iPhone 13 écran cassé", "72.00", "Attention, vente de la photo du téléphone uniquement."),
     article("5000005", IPHONE["titre"], "200.00", "Écran fissuré, tout le reste fonctionne."),
     dict(DDR5, id="5000006", prix="70.00"),
 ], ids=["icloud", "photo", "iphone-trop-cher", "ddr5-trop-cher"])
@@ -176,7 +176,7 @@ def test_piege_ou_trop_cher_ni_alerte_ni_avis(tmp_path, monkeypatch, annonce):
     assert not canal.alertes() and A.prendre(tmp_path) is None
 
 
-@pytest.mark.parametrize("annonce,baisse", [(IPHONE, "80.00"), (DDR5, "40.00")], ids=["iphone", "ddr5"])
+@pytest.mark.parametrize("annonce,baisse", [(IPHONE, "64.00"), (DDR5, "40.00")], ids=["iphone", "ddr5"])
 def test_pas_de_seconde_alerte_sauf_baisse_de_prix(tmp_path, monkeypatch, annonce, baisse):
     canal = MP()
     chaine(tmp_path, monkeypatch, annonce, canal)

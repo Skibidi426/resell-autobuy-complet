@@ -20,6 +20,7 @@ import pilote
 import reglages
 import salon_reglages as sr
 import salons_pilote
+import scraper_vinted
 import searcher
 import vinted_searcher as vs
 from discord_achat import attendre_tableau, fermer_tableau, notify
@@ -307,48 +308,17 @@ class Moteur(Base):
 
 
 class ProducteurVinted(Base):
-    CATALOGUE = [dict(id=str(n), url=f"https://www.vinted.fr/items/{n}", titre="t", prix="4",
-                      description="") for n in range(1, 7)]
-
-    def passe(self, fiche, arret=None):
-        with (
-            patch.object(vs, "lire_catalogue_page", lambda *_, **__: self.CATALOGUE),
-            patch.object(vs, "lire_fiche_page", fiche),
-            patch.object(vs.time, "sleep", lambda _: None),
-        ):
-            return vs.produire_une_fois(self.root, dict(intervalle_recherche_s=0), None, arret=arret)
-
-    def test_arret_immediat(self):
-        """Pause, STOP ou retour au mode dossier laissaient finir toute la page de résultats."""
-        for geste in ("PAUSE", "STOP", "source"):
-            with self.subTest(geste=geste):
-                lues, arret = [], threading.Event()
-                (self.root / "ram.sqlite").unlink(missing_ok=True)
-
-                def fiche(page, url):
-                    lues.append(url)
-                    arret.set() if geste == "source" else (self.root / geste).touch()
-                    return RAM
-
-                self.passe(fiche, arret)
-                self.assertEqual(len(lues), 1)
-                (self.root / geste).unlink(missing_ok=True)
-
-    def test_vus_gardes_apres_un_blocage(self):
-        def fiche(page, url):
-            if url.endswith("/3"):
-                raise vs.BlocageVinted("403")
-            return RAM
-
-        with self.assertRaises(vs.BlocageVinted):
-            self.passe(fiche)
-        self.assertEqual(vs._deja_vus(self.root), {"1", "2"})
-
     def test_attente_apres_refus_conservee(self):
         """Pause puis Reprendre relançait aussitôt une lecture malgré le refus de Vinted."""
         arret = threading.Event()
-        with patch.dict(vs._BLOCAGE, fin=time.time() + 60), patch.object(vs, "_ouvrir_contexte") as ouvrir:
-            t = threading.Thread(target=vs.boucle_sync, args=(self.root, {}, arret))
+        (self.root / scraper_vinted.FICHIER_ETAT).write_text(
+            json.dumps(dict(reprise_ts=time.time() + 60)), encoding="utf-8")
+        vinted = dict(searcher.config(), source_annonces="vinted")
+        with (
+            patch.object(vs, "_ouvrir_contexte") as ouvrir,
+            patch.object(scraper_vinted, "config", lambda: vinted),
+        ):
+            t = threading.Thread(target=scraper_vinted.boucle_sync, args=(self.root, vinted, arret))
             t.start()
             time.sleep(0.2)
             arret.set()

@@ -1,6 +1,7 @@
 """Bot Discord uniquement sur clic. Aucun import du bot historique."""
 
 import asyncio
+import importlib
 from acces_discord import connexion
 import json
 import logging
@@ -202,6 +203,7 @@ async def notify(channel, engine, x):
         await asyncio.to_thread(avis_claude.proposer, engine.root, x)
         return
     rent = (x or {}).get("rentabilite")
+    fonctionne = False
     from moteur_rentabilite import est_iphone, statut_annonce
     if not isinstance(rent, dict) and est_iphone(x or {}):
         rent = statut_annonce(x, engine.root)
@@ -213,11 +215,13 @@ async def notify(channel, engine, x):
             def proposer(self, *a, **k):
                 return True, ""
 
+        from alerte_fonctionne import a_signaler, libelle
+
         # Une baisse de prix rappelle une bonne affaire déjà vue.
-        baisse = rent.get("statut") == "confirmee" and _prix_en_baisse(engine.root, x)
+        baisse = a_signaler(rent) and _prix_en_baisse(engine.root, x)
         if deja_notifiee(engine.root, x) and not baisse:
             return
-        if rent.get("statut") != "confirmee":
+        if not a_signaler(rent):
             engine._revue_rentabilite = getattr(engine, "_revue_rentabilite", 0) + 1
             _reporter = False
             try:
@@ -258,6 +262,7 @@ async def notify(channel, engine, x):
 
                 await asyncio.to_thread(avis_claude.proposer, engine.root, x)
             return
+        fonctionne = bool(libelle(rent))  # alerte à achat manuel
         if rent.get("pepite") and engine.cfg.get("proprietaire_id"):
             texte = f"<@{engine.cfg['proprietaire_id']}> 🔥 PÉPITE (marge {rent.get('profit')} €)\n" + texte
         x["_description_vendeur"] = str(x.get("description") or "")
@@ -288,13 +293,15 @@ async def notify(channel, engine, x):
     cfg = engine.cfg
     owner = discord.Object(id=cfg["proprietaire_id"])
     # Le moteur ne sait acheter que sur Vinted : ailleurs, aucun bouton.
-    manuel = a_verifier or not est_url_vinted(x.get("url"))
+    manuel = a_verifier or fonctionne or not est_url_vinted(x.get("url"))
     view = None if manuel else Ping(engine, x)
     cap = plafond_livre_centimes(cfg) / 100
     title = discord.utils.escape_markdown(x["titre"])
     desc = discord.utils.escape_markdown(x["description"][:550])
     action = (
-        "Achat manuel — Leboncoin. Le bot n'achète rien sur ce site."
+        "Achat manuel : le bot n'achète jamais ce type d'annonce."
+        if fonctionne
+        else "Achat manuel — Leboncoin. Le bot n'achète rien sur ce site."
         if manuel
         else "Simulation sans commande"
         if simulation_active(cfg)
@@ -459,6 +466,16 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         allowed_mentions=discord.AllowedMentions.none(),
     )
     engine.client_discord = client  # pour la copie au salon des annonces
+    for nom in ("offre_vinted", "reponses_vinted", "mes_annonces"):
+        try:  # un module en panne n'arrête jamais le bot
+            importlib.import_module(nom).brancher(client, engine)
+        except Exception as exc:
+            LOG.warning("Boutons %s indisponibles (%s)", nom, type(exc).__name__)
+    for nom in ("messagerie_vinted", "mes_annonces_vinted"):
+        try:
+            importlib.import_module(nom).brancher()
+        except Exception as exc:
+            LOG.warning("Module %s indisponible (%s)", nom, type(exc).__name__)
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     while not (engine.root / "STOP").exists():
@@ -496,6 +513,22 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 await avis_claude.envoyer(client, engine.root, channel)
             except Exception as exc:
                 LOG.warning("Avis de Claude indisponibles (%s)", type(exc).__name__)
+            try:
+                import messagerie_vinted
+                import reponses_vinted
+
+                messagerie_vinted.tourner(engine)
+                await reponses_vinted.envoyer_mp(client, engine.root, channel)
+            except Exception as exc:
+                LOG.warning("Réponses Vinted indisponibles (%s)", type(exc).__name__)
+            try:
+                import mes_annonces
+                import mes_annonces_vinted
+
+                mes_annonces_vinted.tourner(engine)
+                await mes_annonces.envoyer_mp(client, engine.root, channel)
+            except Exception as exc:
+                LOG.warning("Rapport des annonces indisponible (%s)", type(exc).__name__)
         if autobuy_queue is not None:
             while True:
                 try:
@@ -546,6 +579,8 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                     raise
                 # AUTOCOP : achat 100 % automatique si une règle armée correspond.
                 if engine.autocop_actif():
+                    if (x.get("rentabilite") or {}).get("alerte"):
+                        continue  # alerte « sous le prix » : achat manuel uniquement
                     if x.get("auto_eligible"):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
                     if (

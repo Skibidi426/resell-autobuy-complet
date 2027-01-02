@@ -62,6 +62,7 @@
   <nav class="nav-groups">
     <p class="nav-label">Pilotage</p>
     <button type="button" class="nav actif" data-view="cockpit" data-key="1"><svg class="ico"><use href="#i-cockpit"/></svg><span>Cockpit live</span><em class="nav-count" id="nav-live"></em></button>
+    <button type="button" class="nav" data-view="recherche"><svg class="ico"><use href="#i-search"/></svg><span>Recherche</span></button>
     <button type="button" class="nav" data-view="journal" data-key="2"><svg class="ico"><use href="#i-journal"/></svg><span>Journal des décisions</span></button>
     <button type="button" class="nav" data-view="bilan" data-key="3"><svg class="ico"><use href="#i-moon"/></svg><span>Bilan nocturne</span></button>
     <p class="nav-label">Commerce</p>
@@ -80,6 +81,7 @@
     <button type="button" class="nav" data-view="alertes"><svg class="ico"><use href="#i-pulse"/></svg><span>Santé &amp; alertes</span><em class="nav-count bad" id="nav-alertes"></em></button>
     <button type="button" class="nav" data-view="vendeurs"><svg class="ico"><use href="#i-users"/></svg><span>Vendeurs</span></button>
     <button type="button" class="nav" data-view="negos"><svg class="ico"><use href="#i-journal"/></svg><span>Mes Négos</span></button>
+    <button type="button" class="nav" data-view="mesannonces"><svg class="ico"><use href="#i-journal"/></svg><span>Mes annonces</span></button>
   </nav>
   <div class="side-foot">
     <div class="env" id="env"><span class="dot" id="env-dot"></span><span id="env-txt">Connexion…</span></div>
@@ -106,6 +108,7 @@
 
 <!-- ============ COCKPIT ============ -->
 <section class="view" id="view-cockpit" data-title="Cockpit live">
+  <p class="gauge-note" id="cockpit-status" role="status">Chargement du cockpit…</p>
   <div class="kpis" id="kpis"></div>
   <div class="card pepites-card" id="pepites-jour">
     <div class="card-head">
@@ -224,6 +227,7 @@
               </div>
             </div>
           </div>
+          <label class="check"><input type="checkbox" id="reg-alerte-etat" checked> Alerte iPhone « Sous le prix, état à demander » (le vendeur écrit « bon état » sans dire que ça marche)</label>
           <p id="reg-limites" class="muted"></p>
           <div class="reg-toggles">
             <label class="check"><input type="checkbox" id="reg-autocop"> Autocop DDR5 activé</label>
@@ -263,16 +267,57 @@
   </div>
 </section>
 
+<!-- ============ RECHERCHE ============ -->
+<section class="view" id="view-recherche" data-title="Recherche" hidden>
+  <form id="rc-form" class="card" role="search" aria-label="Rechercher dans le CRM">
+    <div class="toolbar">
+      <label class="field grow"><span>Mots-clés</span><input type="search" id="rc-q" name="q" maxlength="500" placeholder="iPhone 13 + écran cassé + batterie à changer" autocomplete="off" aria-describedby="rc-aide"></label>
+      <label class="field"><span>Catégorie</span><select id="rc-source" name="source"><option value="">Tout le CRM</option><option value="stock">Stock (tout l’inventaire)</option><option value="atelier">Atelier et réparations</option><option value="annonce">Annonces</option><option value="pepites">Pépites</option><option value="brouillon">Brouillons de revente</option></select></label>
+    </div>
+    <p class="muted small" id="rc-aide" style="margin:8px 0 14px">Chaque article trouvé contient tous les mots-clés. Sépare-les par des espaces ou des +, et mets une expression exacte entre guillemets.</p>
+    <div class="toolbar" style="align-items:flex-end">
+      <label class="field"><span>Filtrer sur</span><select id="rc-sur" name="sur"><option value="achat">Prix d’achat / d’annonce</option><option value="vente">Prix de vente</option><option value="marge">Marge</option></select></label>
+      <label class="field"><span>Minimum (€)</span><input type="number" step="0.01" min="0" id="rc-min" name="min" inputmode="decimal" placeholder="Aucun"></label>
+      <label class="field"><span>Maximum (€)</span><input type="number" step="0.01" min="0" id="rc-max" name="max" inputmode="decimal" placeholder="Aucun"></label>
+      <label class="field"><span>Trier par</span><select id="rc-tri" name="tri"><option value="recent">Plus récents</option><option value="achat_asc">Achat : croissant</option><option value="achat_desc">Achat : décroissant</option><option value="vente_asc">Vente : croissant</option><option value="vente_desc">Vente : décroissant</option><option value="marge_asc">Marge : croissant</option><option value="marge_desc">Marge : décroissant</option></select></label>
+      <button type="submit" class="btn primary"><svg class="ico"><use href="#i-search"/></svg>Rechercher</button>
+      <button type="reset" class="btn ghost">Réinitialiser</button>
+    </div>
+    <div class="toolbar" style="margin-top:14px">
+      <label class="field"><span>Modèle</span><select id="rc-modele" data-rc-etiquette="modele"><option value="">Tous</option></select></label>
+      <label class="field"><span>Stockage</span><select id="rc-stockage" data-rc-etiquette="stockage"><option value="">Tous</option></select></label>
+    </div>
+    <fieldset class="rc-puces" id="rc-puces"><legend>Étiquettes</legend></fieldset>
+  </form>
+  <div class="card flush">
+    <div class="card-head pad"><div class="card-title"><h2>Résultats</h2><span class="muted" id="rc-status" role="status" aria-live="polite"></span></div></div>
+    <p class="muted small pad" id="rc-warning" hidden></p>
+    <div class="table-wrap"><table class="table" id="rc-table">
+      <thead><tr><th scope="col">Article</th><th scope="col">Catégorie</th><th scope="col">État et détails</th><th scope="col">Statut</th>
+        <th scope="col" class="num" id="rc-h-achat" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="achat">Achat / annonce</button></th>
+        <th scope="col" class="num" id="rc-h-vente" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="vente">Vente</button></th>
+        <th scope="col" class="num" id="rc-h-marge" aria-sort="none"><button type="button" class="btn ghost sm" data-rc-tri="marge">Marge</button></th>
+      </tr></thead><tbody></tbody>
+    </table></div>
+    <div class="toolbar pad" style="justify-content:flex-end">
+      <button type="button" class="btn ghost sm" id="rc-prev" disabled>Précédent</button>
+      <span class="muted small" id="rc-page"></span>
+      <button type="button" class="btn ghost sm" id="rc-next" disabled>Suivant</button>
+    </div>
+  </div>
+</section>
+
 <!-- ============ JOURNAL ============ -->
 <section class="view" id="view-journal" data-title="Journal des décisions" hidden>
   <div class="toolbar">
     <label class="field inline"><span>Niche</span><select id="f-niche"><option value="">Toutes</option><option value="ddr5">DDR5</option><option value="iphone">iPhone</option></select></label>
-    <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option>deal</option><option>autobuy</option><option>alerte</option><option>achete</option><option>rejete</option></select></label>
-    <label class="field inline grow"><span>Recherche</span><input id="f-q" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
+    <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option value="deal">Bonne affaire</option><option value="autobuy">Achat assisté</option><option value="alerte">Alerte</option><option value="achete">Achetée</option><option value="rejete">Écartée</option></select></label>
+    <label class="field inline grow"><span>Recherche</span><input id="f-q" type="search" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
     <label class="check"><input type="checkbox" id="f-reparer"> À réparer uniquement (téléphones)</label>
     <button type="button" class="btn" id="f-go"><svg class="ico"><use href="#i-filter"/></svg>Filtrer</button>
+    <button type="button" class="btn ghost" id="f-reset" hidden>Effacer les filtres</button>
   </div>
-  <div class="chips" id="flux-chips"></div>
+  <div class="chips"><span id="flux-resultats" class="muted small" role="status" hidden></span><div class="chips" id="flux-chips"></div></div>
   <div class="card flush"><div class="table-wrap"><table class="table" id="flux"><thead><tr><th>Heure</th><th>Annonce</th><th>Niche</th><th>Décision</th><th>Raison</th><th class="num">Prix</th><th class="num">€/Go</th><th>Score</th><th>Vendeur</th><th class="num">Détection</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
@@ -344,12 +389,13 @@
 <!-- ============ RENTABILITÉ ============ -->
 <section class="view" id="view-marges" data-title="Rentabilité" hidden>
   <div class="toolbar">
-    <div class="segmented" id="mg-periode" role="group" aria-label="Période">
+    <div class="segmented" id="mg-periode" role="group" aria-label="Période de rentabilité">
       <button type="button" data-periode="mois" class="on" aria-pressed="true">Mois</button><button type="button" data-periode="trimestre" aria-pressed="false">Trimestre</button><button type="button" data-periode="annee" aria-pressed="false">Année</button><button type="button" data-periode="tout" aria-pressed="false">Tout</button>
     </div>
     <label class="field inline"><span>Niche</span><select id="mg-niche"><option value="tous">Toutes</option><option value="iphone">iPhone</option><option value="ddr5">DDR5</option><option value="ddr4">DDR4</option></select></label>
     <span class="muted" id="mg-mention"></span>
   </div>
+  <p class="gauge-note" id="mg-status" role="status">Chargement de la rentabilité…</p>
   <div class="kpis" id="mg-kpis"></div>
   <div class="grid-2">
     <div class="card"><div class="card-head"><div class="card-title"><h2>Où part l'argent des ventes</h2></div></div><div id="mg-partage"></div></div>
@@ -365,7 +411,7 @@
 
 <!-- ============ STUDIO ============ -->
 <section class="view" id="view-revente" data-title="Studio Revente" hidden>
-  <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Brouillon local uniquement. Les photos partent de tes vrais clichés. Aucune publication Vinted automatique.</span><span class="badge neutral" id="ia-statut"></span></div>
+  <div class="notice"><svg class="ico"><use href="#i-shield"/></svg><span>Prépare ton brouillon et publie-le toi-même sur Vinted.</span><span class="badge neutral" id="ia-statut"></span></div>
   <div class="card">
     <h2>Offres Leboncoin</h2>
     <p class="muted">Suivi manuel. Aucun envoi automatique. Une proposition par vendeur sur 24 h, dix au total sur cette période.</p>
@@ -389,6 +435,57 @@
       <button type="button" class="btn" id="chatgpt-gratuit-connexion">Ouvrir ChatGPT dans Edge</button>
     </div>
   </div>
+  <div class="card" id="sc-carte">
+    <div class="card-head"><div class="card-title"><h2>Photos → annonce ChatGPT</h2><span class="muted">depuis ton téléphone, sans clé API</span></div><span class="badge neutral">brouillon local</span></div>
+    <p class="muted">Envoie les photos de l'article. Le bot les transmet à ChatGPT (profil Edge-ChatGPT, connecté une fois à la main) avec le contexte. ChatGPT renvoie le titre, la description, le prix et une photo de couverture dans le style convenu. Tu relis, tu corriges, puis tu crées un brouillon local. Rien n'est publié.</p>
+    <div class="form-grid">
+      <label class="field span-2"><span>Photos de l'article (la première sert de base à la couverture)</span><input id="sc-fichiers" type="file" accept="image/*" multiple></label>
+      <label class="field"><span>Modèle</span><input id="sc-modele" maxlength="120" placeholder="iPhone 13 128 Go"></label>
+      <label class="field"><span>Niche</span><select id="sc-niche"><option value="iphone">iphone</option><option value="ddr5">ddr5</option><option value="">autre</option></select></label>
+      <label class="field"><span>État</span><select id="sc-etat"><option value="">À préciser</option><option>Neuf</option><option>Très bon état</option><option>Bon état</option><option>Satisfaisant</option><option>Pour pièces</option></select></label>
+      <label class="field"><span>Prix d'achat (€)</span><input id="sc-achat" inputmode="decimal" placeholder="120"></label>
+      <label class="field"><span>Coût pièces (€)</span><input id="sc-pieces" inputmode="decimal" placeholder="0"></label>
+      <label class="field"><span>Marge cible (€)</span><input id="sc-marge" inputmode="decimal" placeholder="40"></label>
+      <label class="field span-2"><span>Défauts / notes</span><textarea id="sc-defauts" rows="2" maxlength="1000" placeholder="Écran cassé, batterie à changer"></textarea></label>
+    </div>
+    <div class="actions"><button type="button" class="btn primary" id="sc-envoyer">Envoyer à ChatGPT</button><span id="sc-statut" class="muted" role="status"></span></div>
+    <div id="sc-demande" hidden>
+      <div class="divider"></div>
+      <p id="sc-etat-demande" class="muted" role="status"></p>
+      <div id="sc-comparaison" class="sc-comparaison" hidden>
+        <figure class="sc-colonne">
+          <figcaption>Couverture</figcaption>
+          <div id="sc-couverture-vue" class="sc-cadre"></div>
+        </figure>
+        <figure class="sc-colonne">
+          <figcaption>Photos d'origine</figcaption>
+          <div id="sc-photos" class="sc-vignettes"></div>
+        </figure>
+      </div>
+      <div id="sc-resultat" hidden>
+        <div class="form-grid">
+          <label class="field span-2"><span>Titre</span><input id="sc-titre" maxlength="80"></label>
+          <label class="field span-2"><span>Description</span><textarea id="sc-desc" rows="8" maxlength="2000"></textarea></label>
+          <label class="field"><span>Prix (€)</span><input id="sc-prix" inputmode="decimal"></label>
+          <label class="field"><span>Couverture (si ChatGPT ne l'a pas jointe)</span><input id="sc-couverture" type="file" accept="image/*"></label>
+          <label class="field span-2"><span>Ou colle ici la réponse de ChatGPT</span><textarea id="sc-reponse" rows="3" maxlength="6000"></textarea></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" id="sc-coller">Lire la réponse collée</button>
+          <button type="button" class="btn" id="sc-sauver">Enregistrer mes modifications</button>
+          <button type="button" class="btn" id="sc-relancer">Redemander à ChatGPT</button>
+          <button type="button" class="btn primary" id="sc-brouillon">Créer le brouillon local</button>
+          <button type="button" class="btn" id="sc-valider" disabled>Valider la relecture</button>
+          <button type="button" class="btn" id="sc-report" disabled>Préparer le formulaire Vinted</button>
+        </div>
+        <p id="sc-brouillon-lien" class="muted"></p>
+        <p id="sc-relecture" class="muted" role="status"></p>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <p class="muted" id="sc-vinted"></p>
+    <div id="sc-liste" class="sc-liste"></div>
+  </div>
   <div class="grid-studio">
     <div class="card">
       <div class="card-head"><div class="card-title"><h2>Article</h2></div></div>
@@ -404,7 +501,7 @@
       </div>
       <div class="actions">
         <button type="button" class="btn primary" id="rv-generer"><svg class="ico"><use href="#i-wand"/></svg>Générer l'annonce</button>
-        <button type="button" class="btn" id="rv-sauver">Sauver le brouillon</button>
+        <button type="button" class="btn" id="rv-sauver">Enregistrer le brouillon</button>
       </div>
       <div class="divider"></div>
       <div class="form-grid">
@@ -416,13 +513,13 @@
     <div class="col">
       <div class="card listing">
         <div class="card-head"><div class="card-title"><h2>Aperçu de l'annonce</h2></div>
-          <div class="card-tools"><button type="button" class="btn ghost sm" id="rv-copy-titre"><svg class="ico"><use href="#i-copy"/></svg>Titre</button><button type="button" class="btn ghost sm" id="rv-copy-desc"><svg class="ico"><use href="#i-copy"/></svg>Description</button></div></div>
+          <div class="card-tools"><button type="button" class="btn ghost sm" id="rv-copy-titre" disabled><svg class="ico"><use href="#i-copy"/></svg>Copier le titre</button><button type="button" class="btn ghost sm" id="rv-copy-desc" disabled><svg class="ico"><use href="#i-copy"/></svg>Copier la description</button></div></div>
         <div class="listing-body">
           <div class="listing-photo"><img id="studio-apercu" alt="Photo studio" hidden><span class="listing-ph" id="studio-ph">Photo studio</span></div>
           <div class="listing-text">
             <label class="field"><span>Titre Vinted</span><input id="rv-out-titre" maxlength="80" readonly></label>
             <label class="field"><span>Description</span><textarea id="rv-out-desc" rows="9" readonly></textarea></label>
-            <p id="rv-meta" class="muted"></p>
+            <p id="rv-meta" class="muted" role="status"></p>
           </div>
         </div>
       </div>
@@ -430,7 +527,10 @@
     </div>
   </div>
   <div class="card" id="calendrier"><div class="card-head"><div class="card-title"><h2>Quand publier</h2><span class="muted" id="cp-sub"></span></div><span class="badge neutral">tu publies toi-même</span></div><div class="week" id="cp-semaine"></div><p class="gauge-note" id="cp-note"></p></div>
-  <div class="card"><div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2></div></div><div id="brouillons" class="draft-grid"></div></div>
+  <div class="card">
+    <div class="card-head"><div class="card-title"><h2>Brouillons enregistrés</h2><span id="rv-drafts-status" class="muted" role="status">Chargement des brouillons…</span></div></div>
+    <div id="brouillons" class="draft-grid"></div>
+  </div>
 </section>
 
 <!-- ============ RÉPARATION ============ -->
@@ -824,6 +924,13 @@
   <div class="kpis" id="negos-kpis"></div>
   <div class="negos-liste" id="negos-liste"></div>
 </section>
+<!-- ============ MES ANNONCES ============ -->
+<section class="view" id="view-mesannonces" data-title="Mes annonces" hidden>
+  <p class="muted">Tes annonces Vinted en vente et les conseils du bot. Rien ne change sans ton clic sur « Appliquer » dans Discord.</p>
+  <div class="kpis" id="ma-kpis"></div>
+  <div class="negos-liste" id="ma-liste"></div>
+  <div class="card" id="ma-historique" hidden><div class="card-head"><div class="card-title"><h2>Rapports précédents</h2></div></div><div id="ma-rapports"></div></div>
+</section>
 <!-- ============ VENDEURS ============ -->
 <section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>
   <div class="kpis" id="vd-kpis"></div>
@@ -1056,5 +1163,5 @@
 <script src="/static/charts.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/leboncoin_veille.js" defer></script>
-<script src="/static/grille_iphone.js"></script><script src="/static/reglages_extra.js"></script><script src="/static/rentabilite.js"></script></body>
+<script src="/static/grille_iphone.js"></script><script src="/static/reglages_extra.js"></script><script src="/static/rentabilite.js"></script><script src="/static/studio_chatgpt.js" defer></script></body>
 </html>

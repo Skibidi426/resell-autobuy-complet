@@ -14,7 +14,7 @@ def test_iphone_13_pro_20_suspect_pas_candidat():
 
 def test_cas_obligatoires_inchanges():
     r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 80}, cfg=defauts(), prix_euros=80)
-    assert r["profit"] == 59.22 and r["statut"] == "rejet"
+    assert r["profit"] == 200 - 80 - 72 - 30 - 5 and r["statut"] == "rejet"
     r = evaluer({"titre": "iPhone 12 128 Go", "description": "Fonctionne parfaitement, batterie 90%", "prix": 219}, cfg=defauts(), prix_euros=219)
     assert r["statut"] == "rejet"
     r = evaluer({"titre": "iPhone 13 128 Go ecran casse", "description": "Ecran casse", "prix": 130}, cfg=defauts(), prix_euros=130)

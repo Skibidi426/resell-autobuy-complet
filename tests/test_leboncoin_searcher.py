@@ -103,7 +103,7 @@ def ad(ident=2345678901, minutes=5, **valeurs):
 def ad_iphone(**valeurs):
     base = dict(
         subject="iPhone 13 128 Go écran cassé",
-        body="Écran cassé, sinon le téléphone fonctionne parfaitement.",
+        body="Écran cassé, sinon le téléphone fonctionne parfaitement. Batterie 90 %.",
         price=[70],
         price_cents=7000,
         url=URL_IPHONE,

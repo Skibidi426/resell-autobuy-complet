@@ -72,7 +72,7 @@ class Ecrans(unittest.TestCase):
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
-    def ouvrir(self, scenario):
+    def ouvrir(self, scenario, viewport=None):
         """Joue ``scenario(page)`` ; échoue sur toute erreur JavaScript ou alerte."""
         from playwright.sync_api import sync_playwright
 
@@ -80,7 +80,7 @@ class Ecrans(unittest.TestCase):
         with sync_playwright() as pw:
             nav = pw.chromium.launch(channel="msedge", headless=True)
             try:
-                page = nav.new_page(viewport=dict(width=1360, height=900))
+                page = nav.new_page(viewport=viewport or dict(width=1360, height=900))
                 page.set_default_timeout(15000)
                 page.on("pageerror", lambda e: erreurs.append(str(e)))
                 page.on("dialog", lambda d: (erreurs.append("alerte " + d.message), d.dismiss()))
@@ -344,16 +344,192 @@ class Ecrans(unittest.TestCase):
 
     def test_edge_argus_distingue_chargement_et_erreur(self):
         def scenario(page):
+            page.route("**/api/argus/resume*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "argus")
+            page.locator("#argus-status", has_text="Argus indisponible").wait_for()
+            self.assertIn("Argus illisible", page.inner_text("#argus"))
+            self.assertEqual(page.locator("#argus .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_argus_garde_le_tableau_apres_un_echec(self):
+        def scenario(page):
             self.vue(page, "argus")
             page.locator("#argus tbody tr", has_text="iPhone 13").wait_for()
             self.assertTrue(page.locator("#argus-status").is_hidden())
             page.route("**/api/argus/resume*", lambda route: route.fulfill(status=500, body="{}"))
-            page.click('button.nav[data-view="cockpit"]')
-            self.vue(page, "argus")
-            page.locator("#argus-status", has_text="Argus indisponible").wait_for()
-            self.assertIn("Argus illisible", page.inner_text("#argus"))
+            self.vue(page, "cockpit")
+            with page.expect_response(lambda reponse: "api/argus/resume" in reponse.url and reponse.status == 500):
+                self.vue(page, "argus")
+            page.locator("#view-argus .etat-vue", has_text="Données incomplètes").wait_for()
+            self.assertIn("iPhone 13", page.locator("#argus").inner_text())
+            self.assertNotIn("Argus indisponible", page.locator("#argus-status").inner_text())
+            self.assertNotIn("Argus illisible", page.inner_text("#argus"))
 
         self.ouvrir(scenario)
+
+    def test_edge_rentabilite_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "marges")
+            page.locator("#mg-ventes tbody tr").first.wait_for()
+            self.assertTrue(page.locator("#mg-status").is_hidden())
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            page.select_option("#mg-niche", "iphone")
+            page.locator("#mg-status", has_text="n'a pas pu être lue").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mois").inner_text().strip(), "")
+            self.assertFalse(page.locator("#mg-niches-carte").is_visible())
+            self.assertEqual(page.locator("#mg-stock-sub").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mention").inner_text().strip(), "")
+
+        self.ouvrir(scenario)
+
+    def test_edge_rentabilite_garde_les_chiffres_apres_un_echec(self):
+        def scenario(page):
+            self.vue(page, "marges")
+            page.locator("#mg-ventes tbody tr").first.wait_for()
+            avant = page.locator("#mg-kpis").inner_text()
+            self.assertTrue(avant.strip())
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "cockpit")
+            with page.expect_response(lambda reponse: "api/rentabilite/tableau" in reponse.url and reponse.status == 500):
+                self.vue(page, "marges")
+            page.locator("#view-marges .etat-vue", has_text="Données incomplètes").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text(), avant)
+            self.assertNotIn("n'a pas pu être lue", page.locator("#mg-status").inner_text())
+
+        self.ouvrir(scenario)
+
+    def test_edge_rentabilite_premier_echec_affiche_erreur(self):
+        def scenario(page):
+            page.route("**/api/rentabilite/tableau*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "marges")
+            page.locator("#mg-status", has_text="n'a pas pu être lue").wait_for()
+            self.assertEqual(page.locator("#mg-kpis").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-kpis .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_cockpit_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            page.locator("#kpis", has_text="bonne(s) affaire(s)").wait_for()
+            self.assertTrue(page.locator("#cockpit-status").is_hidden())
+            self.assertEqual(page.locator("#kpis .skeleton").count(), 0)
+            page.route("**/api/radar/pepites*", lambda route: route.fulfill(status=500, body="{}"))
+            page.click("#pepites-refresh")
+            page.locator("#pepites-liste", has_text="Pépites indisponibles").wait_for()
+
+        self.ouvrir(scenario)
+
+    def test_edge_cockpit_garde_les_chiffres_apres_un_echec(self):
+        def scenario(page):
+            page.locator("#kpis", has_text="bonne(s) affaire(s)").wait_for()
+            self.assertTrue(page.locator("#cockpit-status").is_hidden())
+            page.route("**/api/crm/overview", lambda route: route.fulfill(status=500, body="{}"))
+            with page.expect_response(lambda reponse: "api/crm/overview" in reponse.url and reponse.status == 500):
+                with page.expect_response(lambda reponse: "api/stock/audit-reparations" in reponse.url):
+                    page.click('button.nav[data-view="cockpit"]')
+            self.assertIn("bonne(s) affaire(s)", page.locator("#kpis").inner_text())
+            self.assertNotIn("Cockpit indisponible", page.locator("#cockpit-status").inner_text())
+            self.assertGreater(page.locator("#kpis").locator("*").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_cockpit_premier_echec_affiche_indisponible(self):
+        def scenario(page):
+            page.route("**/api/crm/overview", lambda route: route.fulfill(status=500, body="{}"))
+            page.reload()
+            page.locator("#cockpit-status", has_text="Cockpit indisponible").wait_for()
+            self.assertIn("Budget indisponible", page.locator("#budget").inner_text())
+            self.assertEqual(page.locator("#kpis .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_mes_annonces(self):
+        import mes_annonces
+
+        t = time.time()
+
+        def releve(prix, ts):
+            mes_annonces.ranger(self.root, [
+                dict(article="7001", titre="iPhone 14 Pro", prix_cts=prix, vues=120, favoris=9, depuis=t - 20 * JOUR, url=""),
+                dict(article="7002", titre="iPhone 12 " + PIEGE, prix_cts=19000, vues=None, favoris=None, depuis=None, url="")], ts)
+            mes_annonces.preparer(self.root, ts)
+
+        def scenario(page):
+            self.vue(page, "mesannonces")
+            page.locator("#ma-liste", has_text="désactivé").wait_for()
+            releve(42000, t - JOUR)
+            releve(42000, t)
+            self.vue(page, "cockpit")
+            self.vue(page, "mesannonces")
+            carte = page.locator("#ma-liste article", has_text="iPhone 14 Pro")
+            carte.get_by_text("À valider dans Discord").wait_for()
+            self.assertIn("20 jours", carte.inner_text())
+            self.assertIn(PIEGE, page.inner_text("#ma-liste"))  # affiché comme du texte
+            page.locator("#ma-rapports li").wait_for()
+
+        self.ouvrir(scenario)
+
+    def test_edge_telephone_390_recherche_studio_annonces_cockpit(self):
+        import mes_annonces
+
+        t = time.time()
+        mes_annonces.ranger(self.root, [
+            dict(article="7001", titre="iPhone 14 Pro 128 Go écran à changer", prix_cts=42000, vues=120, favoris=9, depuis=t - 20 * JOUR, url="")], t)
+        mes_annonces.preparer(self.root, t)
+
+        def largeur(page):
+            return page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+        def scenario(page):
+            for nom in ("cockpit", "recherche", "revente", "mesannonces"):
+                self.vue(page, nom)
+                self.assertLessEqual(largeur(page), 1, nom)
+            self.vue(page, "cockpit")
+            page.locator("#pepites-filtres").wait_for()
+            self.assertTrue(page.locator("#pepites-refresh").is_visible())
+            self.vue(page, "recherche")
+            page.locator("#rc-puces").wait_for()
+            self.assertTrue(page.locator("#rc-modele").is_visible())
+            self.assertTrue(page.locator("#rc-stockage").is_visible())
+            page.fill("#rc-q", "écran cassé")
+            page.click("#rc-form button[type=submit]")
+            ligne = page.locator("#rc-table tbody tr", has_text="écran cassé")
+            ligne.wait_for()
+            wrap = page.locator("#rc-table").locator("xpath=..")
+            self.assertLessEqual(wrap.evaluate("e => e.scrollWidth - e.clientWidth"), 1)
+            detail = ligne.locator(".rc-mobile-detail")
+            self.assertTrue(detail.is_visible())
+            self.assertIn("cassé", detail.inner_text().lower())
+            self.assertTrue(detail.locator(".badge").first.is_visible())
+            self.assertTrue(page.locator("#rc-tri").is_visible())
+            page.fill("#rc-q", "iPhone")
+            page.select_option("#rc-tri", "achat_asc")
+            page.locator("#rc-table tbody tr").first.wait_for()
+            croissant = page.locator("#rc-table tbody tr .rc-mobile-prix").all_inner_texts()
+            page.select_option("#rc-tri", "achat_desc")
+            page.wait_for_function(
+                "avant => JSON.stringify([...document.querySelectorAll('#rc-table tbody tr .rc-mobile-prix')].map(e => e.textContent)) !== JSON.stringify(avant)",
+                arg=croissant,
+            )
+            decroissant = page.locator("#rc-table tbody tr .rc-mobile-prix").all_inner_texts()
+            self.assertNotEqual(croissant, decroissant)
+            self.assertLessEqual(largeur(page), 1)
+            self.vue(page, "revente")
+            page.locator("#sc-envoyer").scroll_into_view_if_needed()
+            box = page.locator("#sc-envoyer").bounding_box()
+            self.assertIsNotNone(box)
+            self.assertLessEqual(box["x"] + box["width"], 390)
+            self.assertGreaterEqual(box["height"], 40)
+            self.vue(page, "mesannonces")
+            carte = page.locator("#ma-liste article", has_text="iPhone 14 Pro")
+            carte.wait_for()
+            cadre = carte.bounding_box()
+            self.assertLessEqual(cadre["x"] + cadre["width"], 390)
+            self.assertLessEqual(largeur(page), 1)
+
+        self.ouvrir(scenario, viewport=dict(width=390, height=844))
 
 
 if __name__ == "__main__":

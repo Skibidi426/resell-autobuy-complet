@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import pilote
 import reglages
+from alerte_fonctionne import REGLAGE_ETAT, a_signaler, est_etat_a_demander, libelle as libelle_alerte
 from fichiers import ecrire_json, lire_json
 from plateformes import (
     LEBONCOIN,
@@ -356,7 +357,10 @@ def _verdict_flux(fiche, rent):
     """Libellé visible : pépite, suspect, bonne affaire, revue ou rejeté, avec la raison."""
     statut = str((rent or {}).get("statut") or fiche.get("statut_rentabilite") or "")
     raison = str(fiche.get("motif") or fiche.get("raison_rejet") or "").strip()
-    if (rent or {}).get("pepite"):
+    if libelle_alerte(rent):
+        libelle, code = libelle_alerte(rent), rent["alerte"]
+        raison = "Achat manuel uniquement" + (" · demande si tout fonctionne" if est_etat_a_demander(rent) else "") + (" · prix suspect, demande une preuve" if rent.get("suspect") else "")
+    elif (rent or {}).get("pepite"):
         libelle, code = "Pépite", "pepite"
     elif (rent or {}).get("suspect"):
         libelle, code = "Suspect", "suspect"
@@ -447,7 +451,8 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
                 # Un seul calcul par carte : celui qui décide du verdict.
                 fiche.update(marge_estimee_eur=rent["profit"], prix_max_a_payer_eur=rent["prix_max"],
                              reparation_estimee_eur=rent["reparations"])
-            if rent.get("statut") != "confirmee":
+            fiche["achat_manuel"] = bool(libelle_alerte(rent))
+            if not a_signaler(rent):
                 fiche["admissible"] = False
                 if not fiche.get("motif"):
                     fiche["motif"] = ("Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ") + "; ".join(rent.get("motifs") or [])
@@ -524,6 +529,7 @@ def payload_reglages(root: Path, cfg: dict) -> dict:
         "source_annonces": str(cfg.get("source_annonces") or "dossier"),
         "format_ram": "tous" if fmt == "any" else fmt,
         "niches_actives": list(cfg.get("niches_actives") or ["ddr5"]),
+        REGLAGE_ETAT: cfg.get(REGLAGE_ETAT, True) is True,
         "pause": reglages.pause_active(root),
     }
 
@@ -590,6 +596,11 @@ def enregistrer_reglages_crm(root: Path, cfg: dict, data: dict) -> dict:
             if nom not in propres:
                 propres.append(nom)
         maj_reglages["niches_actives"] = propres
+
+    if REGLAGE_ETAT in data:
+        if not isinstance(data[REGLAGE_ETAT], bool):
+            raise ValueError("alerte_etat_a_demander doit être un booléen.")
+        maj_reglages[REGLAGE_ETAT] = data[REGLAGE_ETAT]
 
     if "autocop" in data and not isinstance(data["autocop"], bool):
         raise ValueError("autocop doit être un booléen.")
@@ -677,6 +688,8 @@ def _relire_annonce(root: Path, ident: int, url: str, niche: str, prix_c: int) -
         return {}, "Cette annonce ne correspond pas à celle confirmée."
     if fiche.get("motif") != "" or fiche.get("disponible") is not True:
         return {}, "Annonce écartée ou plus disponible."
+    if libelle_alerte(fiche.get("rentabilite")):
+        return {}, f"« {libelle_alerte(fiche['rentabilite'])} » : achat manuel uniquement."
     if isinstance(prix, bool) or not isinstance(prix, int) or prix <= 0:
         return {}, "Prix enregistré illisible."
     if prix > prix_c:
