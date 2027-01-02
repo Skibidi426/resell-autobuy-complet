@@ -793,6 +793,7 @@ td.nowrap { white-space: nowrap; }
 .mini strong.wrap { white-space: normal; }
 .w-min { width: 74px; }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.week > .empty { grid-column: 1 / -1; }
 .day { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); padding: 8px; min-height: 96px; min-width: 0; }
 .day.today { border-color: var(--accent); }
 .day > small { font-size: 11.5px; font-weight: 600; color: var(--muted); }

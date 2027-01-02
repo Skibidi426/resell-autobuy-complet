@@ -748,7 +748,7 @@ def generer_bilan(heures=HEURES_DEFAUT, depuis=None, root=None, cfg=None, mainte
             fichier_present=sante["fichier_present"],
         ),
         sante_session=sante["session"],
-        regles_autocop=_regles_resume(root),
+        regles_autocop=dict(_regles_resume(root), autocop=bool(cfg.get("autocop"))),
         **_recap_reparation(root, depuis_ts, cfg, maintenant),
         negos=_resume_negos(root, maintenant),
     )
