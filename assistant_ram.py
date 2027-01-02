@@ -1,5 +1,6 @@
 """Tableau local, supervision du Searcher et aide au contrôle."""
 
+import copy
 import json
 import logging
 import multiprocessing as mp
@@ -76,6 +77,37 @@ def reevaluate(data, cfg):
     return analyse(item, cfg)
 
 
+_ANALYSES = {}  # annonces déjà analysées pour l'affichage ; l'achat et sa vérification recalculent toujours tout
+_ANALYSES_MAX = 600
+_VERROU_ANALYSES = threading.Lock()
+
+
+def _reglages_lus(root, cfg):
+    """Change dès qu'un réglage utilisé par l'analyse change."""
+    marques = [json.dumps(cfg, sort_keys=True, default=str)]
+    for dossier in (Path(root), Path(__file__).resolve().parent):
+        for nom in ("rentabilite.json", "calibrage_autobuy.json"):
+            try:
+                s = (dossier / nom).stat()
+                marques.append(f"{s.st_mtime_ns}-{s.st_size}")
+            except OSError:
+                marques.append("")
+    return "|".join(marques)
+
+
+def _analyse_affichee(data, cfg, reglages):
+    """``reevaluate`` gardé en mémoire : analyser 100 iPhone prend plus de 20 s sur un petit PC."""
+    cle = (reglages, data)
+    with _VERROU_ANALYSES:  # deux pages ouvertes en même temps se partagent le travail
+        item = _ANALYSES.get(cle)
+        if item is None:
+            item = reevaluate(data, cfg)
+            while len(_ANALYSES) >= _ANALYSES_MAX:
+                del _ANALYSES[next(iter(_ANALYSES))]
+            _ANALYSES[cle] = item
+    return copy.deepcopy(item)
+
+
 def check(root, cfg, d):
     with database(root) as db:
         row = db.execute(
@@ -105,9 +137,10 @@ def history(root, before=0, cfg=None):
           FROM events a WHERE id<? ORDER BY id DESC LIMIT 100""",
             (before or 2**63 - 1,),
         ).fetchall()
+    reglages = _reglages_lus(root, cfg) if cfg else ""
     out = [
         dict(
-            reevaluate(data, cfg) if latest else json.loads(data),
+            _analyse_affichee(data, cfg, reglages) if latest and cfg else json.loads(data),
             id=i,
             ts=t,
             ms=round(ms, 2),
@@ -805,10 +838,15 @@ class Serveur(ThreadingHTTPServer):
     request_queue_size = 64
 
 
-def _precharger():
-    """Imports lents sur un PC chargé : faits avant la première page, qui n'attend que 4,5 s."""
+def _precharger(root, cfg):
+    """Imports et premières analyses, lents sur un PC chargé : faits avant la première page, qui n'attend pas longtemps."""
     import moteur_rentabilite  # noqa: F401
     import scraper_vinted  # noqa: F401
+
+    try:
+        history(root, 0, cfg)
+    except Exception:
+        logging.warning("Préchargement de l'historique impossible")
 
 
 def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None):
@@ -831,7 +869,7 @@ def serve(root, cfg, open_edge=True, ready=None, engine=None, autobuy_queue=None
         auditer_demarrage(root)
         s.worker = mp.Process(target=run, args=(root, cfg))
         s.worker.start()
-        threading.Thread(target=_precharger, daemon=True, name="prechargement").start()
+        threading.Thread(target=_precharger, args=(root, cfg), daemon=True, name="prechargement").start()
         if ready is not None:
             ready.set()
         try:

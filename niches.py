@@ -564,7 +564,8 @@ def analyser(d, cfg, ddr5=None):
     if "ddr5" in actives:
         candidats.append(ddr5 if ddr5 is not None else analyse_ddr5(d, cfg))
     iphone = None
-    if "iphone" in actives:
+    # Aucun modèle d'iPhone dans le texte : cette niche refuserait toujours, inutile de payer toute son analyse.
+    if "iphone" in actives and (not candidats or _modele_cite(d)):
         iphone = analyse_iphone(d, cfg)
         candidats.append(iphone)
     for item in candidats:
@@ -579,15 +580,20 @@ def analyser(d, cfg, ddr5=None):
     return candidats[0] if candidats else analyse_ddr5(d, cfg)
 
 
+def _modele_cite(d):
+    from searcher import clean
+
+    brut = str(d.get("titre") or "").strip() + " " + str(d.get("description") or "").strip()
+    return modele_iphone(brut) or modele_iphone(clean(brut))
+
+
 def _annonce_iphone(d):
     """iPhone 11–15 nommé, sans mention DDR5 : l'annonce relève de la niche iPhone."""
     from searcher import clean
 
-    brut = str(d.get("titre") or "") + " " + str(d.get("description") or "")
-    t = clean(brut)
-    if re.search(r"\bddr[ -]?5\b", t):
+    if re.search(r"\bddr[ -]?5\b", clean(str(d.get("titre") or "") + " " + str(d.get("description") or ""))):
         return False
-    return bool(modele_iphone(brut) or modele_iphone(t))
+    return bool(_modele_cite(d))
 
 
 REGISTRE: dict[str, dict[str, Any]] = {
