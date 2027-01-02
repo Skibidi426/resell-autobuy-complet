@@ -649,7 +649,18 @@ async function auditReparations() {
   }
 }
 
+function cockpitBlocVide(id) {
+  const box = $(id);
+  return !box || !box.childElementCount || !!box.querySelector('.skeleton');
+}
+
 async function loadCockpit() {
+  const statut = $('cockpit-status');
+  const premier = !S.prete.cockpit;
+  if (statut && premier && cockpitBlocVide('kpis')) {
+    statut.hidden = false;
+    statut.textContent = 'Chargement du cockpit…';
+  }
   const [o, sante, kan, alertes, regles, sec] = await settle([
     api('api/crm/overview'), api('api/systeme/sante'), api('api/stock/kanban'), api('api/crm/alertes'), api('api/autocop/regles'), api('api/securite/vinted')
   ], 'cockpit');
@@ -659,14 +670,34 @@ async function loadCockpit() {
     const recentes = alertes.filter(a => Date.now() / 1000 - (a.ts || 0) < 86400).length;
     $('nav-alertes').textContent = recentes ? String(recentes) : '';
   }
-  if (o) { renderKpis(o, sante); renderBudget(o); }
+  if (o) {
+    renderKpis(o, sante);
+    renderBudget(o);
+    if (statut) { statut.hidden = true; statut.textContent = ''; }
+  } else if (premier && cockpitBlocVide('kpis')) {
+    $('kpis').replaceChildren();
+    $('budget').replaceChildren(empty('Budget indisponible. Réessaie dans un instant.'));
+    if (statut) {
+      statut.hidden = false;
+      statut.textContent = 'Cockpit indisponible. Réessaie dans un instant.';
+    }
+  }
   void auditReparations();
-  renderSante(o, sante, regles);
+  if (o || sante) renderSante(o, sante, regles);
+  else if (premier && cockpitBlocVide('health')) {
+    $('health').replaceChildren(empty('Santé indisponible. Réessaie dans un instant.'));
+    $('sante').replaceChildren();
+  }
   if (kan) renderPipeline(kan, $('pipeline'));
+  else if (premier && cockpitBlocVide('pipeline')) $('pipeline').replaceChildren(empty('Pipeline indisponible. Réessaie dans un instant.'));
   if (Date.now() - S.bilanAt > 30000) {
     S.bilanAt = Date.now();
     const [bilan] = await settle([api('api/rapport/bilan?heures=12')], 'cockpit');
-    if (bilan) renderTopDeals(bilan); else S.bilanAt = 0;
+    if (bilan) renderTopDeals(bilan);
+    else {
+      S.bilanAt = 0;
+      if (cockpitBlocVide('top-deals')) $('top-deals').replaceChildren(empty('Meilleures affaires indisponibles. Réessaie dans un instant.'));
+    }
   }
 }
 
@@ -679,7 +710,7 @@ function renderKpis(o, sante) {
   const jour = o.budget_jour_cts || 0, used = o.budget_utilise_cts || 0;
   const taux = o.scanned ? o.deals / o.scanned * 100 : 0;
   $('kpis').replaceChildren(
-    tile('Annonces scannées', num(o.scanned), num(o.deals) + ' deal(s) · ' + pct(taux)),
+    tile('Annonces scannées', num(o.scanned), num(o.deals) + ' bonne(s) affaire(s) · ' + pct(taux)),
     tile('Achetés', num(o.bought), 'pièces au CRM · niches ' + ((o.niches_actives || []).join(', ') || 'ddr5')),
     tile('Budget restant', euro(o.budget_reste_cts), euro(used) + ' / ' + euro(jour) + ' engagés', { meter: jour ? used / jour : 0 }),
     tile('Vitesse de détection', ms(latMoy || null), p95 !== null ? 'p95 ' + ms(p95) + ' · ' + lat.length + ' mesures' : 'moyenne glissante', { spark: C.spark(lat.slice(-40)) }),
@@ -5383,6 +5414,10 @@ function rendrePepites() {
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
   if (!d) { liste.replaceChildren(h('li', { class: 'muted', text: 'Chargement des pépites…' })); return; }
+  if (d.erreur) {
+    liste.replaceChildren(h('li', { class: 'empty', text: 'Pépites indisponibles. Réessaie dans un instant.' }));
+    return;
+  }
   if (entete) entete.textContent = 'Cash libre pour le prochain achat : ' + formaterCentimes(d.budget_prochain_achat_cts);
   const label = $('pepites-cash-label');
   if (label) label.textContent = 'Dans mon cash libre (' + formaterCentimes(d.budget_prochain_achat_cts) + ')';
