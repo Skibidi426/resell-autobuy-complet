@@ -531,6 +531,46 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario, viewport=dict(width=390, height=844))
 
+    def test_edge_regles_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            self.vue(page, "regles")
+            page.locator("#regles-status", has_text="règle(s)").wait_for()
+            self.assertGreaterEqual(page.locator("#presets .preset").count(), 1)
+            self.assertEqual(page.locator("#regles-liste .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_regles_premier_echec_affiche_erreur(self):
+        def scenario(page):
+            page.route("**/api/autocop/regles*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "regles")
+            page.locator("#regles-status", has_text="Règles indisponibles").wait_for()
+            self.assertIn("Règles indisponibles", page.inner_text("#regles-liste"))
+            self.assertEqual(page.locator("#presets").inner_text().strip(), "")
+            self.assertEqual(page.locator("#regles-liste .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_regles_garde_la_liste_apres_un_echec(self):
+        def scenario(page):
+            self.vue(page, "regles")
+            page.locator("#regles-status", has_text="règle(s)").wait_for()
+            avant_liste = page.locator("#regles-liste").inner_text()
+            avant_presets = page.locator("#presets").inner_text()
+            self.assertTrue(avant_liste.strip())
+            self.assertTrue(avant_presets.strip())
+            page.route("**/api/autocop/regles*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "cockpit")
+            with page.expect_response(lambda reponse: "api/autocop/regles" in reponse.url and reponse.status == 500):
+                self.vue(page, "regles")
+            page.locator("#view-regles .etat-vue", has_text="Données incomplètes").wait_for()
+            self.assertEqual(page.locator("#regles-liste").inner_text(), avant_liste)
+            self.assertEqual(page.locator("#presets").inner_text(), avant_presets)
+            self.assertNotIn("Règles indisponibles", page.locator("#regles-status").inner_text())
+            self.assertNotIn("Règles indisponibles", page.inner_text("#regles-liste"))
+
+        self.ouvrir(scenario)
+
 
 if __name__ == "__main__":
     unittest.main()
