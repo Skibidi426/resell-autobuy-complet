@@ -575,7 +575,7 @@ def radar_pepites(root, cfg=None, query=None) -> dict:
     taux = _taux_urssaf(root, cfg)
     mention = mention_marge_urssaf(taux)
     couts = _couts_fournisseurs(root)
-    contexte = json.dumps([taux, couts], sort_keys=True, default=str)
+    contexte = repr((taux, couts))  # les tarifs ont des clés (modèle, pièce)
     pepites = []
     vus = set()
     for item in charger_annonces(root):

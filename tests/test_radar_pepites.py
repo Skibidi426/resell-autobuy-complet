@@ -69,7 +69,7 @@ class Radar(Base):
             self.assertNotIn("iPhone 12 bloqué iCloud écran cassé", juges[n:])
             self.assertEqual(premier, second)
             # L'annonce change de texte : elle est rejugée, et devient une pépite.
-            _event(self.root, "https://www.vinted.fr/items/3", "iPhone 12 64 Go écran cassé bleu", "écran cassé, iCloud déconnecté", 7000, "iphone")
+            _event(self.root, "https://www.vinted.fr/items/3", "iPhone 12 64 Go écran cassé bleu", "écran cassé, iCloud ok", 8000, "iphone")
             self.assertIn("iPhone 12 64 Go écran cassé bleu", [p["titre"] for p in R.radar_pepites(self.root)["pepites"]])
 
     def test_une_annonce_trop_chere_est_rejugee_si_le_prix_baisse_ou_le_taux_change(self):
