@@ -65,6 +65,9 @@ def carte(x, rent=None):
     etat = _texte_ia(x.get("etat_vinted"), 40)
     if etat:
         e.add_field(name="État Vinted", value=etat, inline=True)
+    etiquettes = _texte_ia(avis_claude.etiquettes(x), 400)
+    if etiquettes:
+        e.add_field(name="Étiquettes", value=etiquettes, inline=False)
     if _photo(x):
         e.set_image(url=_photo(x))
     return e

@@ -219,6 +219,11 @@ def construire(x, root=None, verdict=None, quand=None):
             "value": f"~{euros(profit)}",
             "inline": True,
         })
+    from avis_claude import etiquettes
+
+    ligne = etiquettes(x)
+    if ligne:
+        champs.append({"name": "🏷️ Étiquettes", "value": ligne, "inline": False})
     if grade:
         just = str((verdict or {}).get("justification") or "").strip()
         champs.append({"name": "🤖 Verdict IA (Grok)", "value": (f"**{grade}**" + (f"\n{just}" if just else ""))[:1024], "inline": False})

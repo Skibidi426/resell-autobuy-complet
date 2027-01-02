@@ -47,6 +47,13 @@ TEXTES = {  # champ du rapport : (titre affiché, longueur maximale)
 }
 
 
+def dossier_du_bot():
+    """Dossier où le bot écrit : « simulation » en alertes seules, « local » en mode réel."""
+    from searcher import ROOT, config
+
+    return ROOT / ("simulation" if config()["dry_run"] else "local")
+
+
 def _base(root):
     db = sqlite3.connect(Path(root) / FICHIER, timeout=10)
     db.row_factory = sqlite3.Row
@@ -68,6 +75,27 @@ def cle_annonce(url):
     source = source_de(url)
     ids = re.findall(r"/(\d{5,20})(?=$|[-/.?#])", str(url or ""))
     return f"{source}:{ids[-1]}" if source and ids else ""
+
+
+def _etiqueter(root, cle, annonce):
+    """Étiquettes lues dans le texte. Un échec ici n'empêche jamais l'avis."""
+    try:
+        import etiquettes_annonce
+
+        etiquettes_annonce.enregistrer(root, cle, etiquettes_annonce.lire(annonce))
+    except Exception as exc:
+        LOG.warning("Annonce non étiquetée (%s)", type(exc).__name__)
+
+
+def etiquettes(annonce):
+    """Ligne d'étiquettes pour Discord, ou une chaîne vide. N'empêche jamais une alerte de partir."""
+    try:
+        from etiquettes_annonce import resume
+
+        return resume(annonce)
+    except Exception as exc:
+        LOG.warning("Étiquettes illisibles (%s)", type(exc).__name__)
+        return ""
 
 
 def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
@@ -93,6 +121,7 @@ def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
             "VALUES(?,?,?,?,?,'attente',0,?,?)",
             (cle, prix, json.dumps(donnees, ensure_ascii=False, default=str), canal_id, message_id, ts, ts),
         )
+    _etiqueter(root, cle, donnees)
     return True
 
 
@@ -153,6 +182,10 @@ def valider(rapport, prix_cts):
             propre[cle] = _nombre(r[cle], cle, -5000 if cle == "marge_nette" else 0, 5000)
     if avis == "NÉGOCIER":
         propre["prix_cible"] = _nombre(r.get("prix_cible"), "prix_cible", 1, prix_cts / 100)
+    if r.get("etiquettes"):
+        from etiquettes_annonce import valider as valider_etiquettes
+
+        propre["etiquettes"] = valider_etiquettes(r["etiquettes"])
     return propre
 
 
@@ -167,6 +200,10 @@ def rediger(root, cle, rapport, maintenant=None):
         propre = dict(valider(rapport, ligne["prix"]), ts=ts)
         db.execute("UPDATE avis SET etat='redige', essais=0, rapport=?, maj_at=? WHERE cle=?",
                    (json.dumps(propre, ensure_ascii=False), ts, cle))
+    if propre.get("etiquettes"):
+        from etiquettes_annonce import enregistrer
+
+        enregistrer(root, cle, propre["etiquettes"], origine="claude", maintenant=ts)
     return propre
 
 
@@ -345,6 +382,13 @@ def afficher(root, annonce, telecharger=telecharger):
     photos = x.pop("photos", [])
     x["prix_demande_euros"] = x.pop("prix") / 100
     x["attend_depuis_min"] = round((time.time() - x.pop("cree_at")) / 60)
+    try:
+        from etiquettes_annonce import de
+
+        x["etiquettes"] = [{k: e[k] for k in ("etiquette", "valeur", "extrait")} for e in de(root, x["cle"])]
+    except sqlite3.Error as exc:
+        LOG.warning("Étiquettes illisibles (%s)", type(exc).__name__)
+        x["etiquettes"] = []
     return "\n".join([
         f"ANNONCE À RELIRE {x['cle']}",
         json.dumps(x, ensure_ascii=False, indent=1, default=str),
@@ -357,7 +401,7 @@ def main(argv=None, root=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="Relecture des bonnes annonces par Claude")
-    p.add_argument("--dossier", default=root or Path(__file__).resolve().parent)
+    p.add_argument("--dossier", default=root, help="par défaut, celui du bot")
     sous = p.add_subparsers(dest="action", required=True)
     a = sous.add_parser("attendre")
     a.add_argument("--minutes", type=float, default=25)
@@ -367,6 +411,7 @@ def main(argv=None, root=None):
     a.add_argument("cle")
     a.add_argument("raison")
     args = p.parse_args(argv)
+    args.dossier = args.dossier or dossier_du_bot()
     if args.action == "attendre":
         fin = time.monotonic() + args.minutes * 60
         while True:
