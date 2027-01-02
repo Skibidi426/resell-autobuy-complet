@@ -713,6 +713,10 @@ def reprendre_apres_redemarrage(root):
     """Une demande restée « en_cours » (CRM arrêté) repart en file."""
     n = 0
     with _verrou:
+        # Le fil de fond vit dans ce processus : une lecture de liste ne doit pas
+        # remettre en file une demande qu'il est encore en train de traiter.
+        if _fil is not None and _fil.is_alive():
+            return 0
         for data in _demandes_brutes(root):
             if data.get("etat") == "en_cours" and ID_OK.fullmatch(str(data.get("id") or "")):
                 _noter(data, "en_file", "Reprise après redémarrage du CRM.")

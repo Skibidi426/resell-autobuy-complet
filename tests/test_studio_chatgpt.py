@@ -212,6 +212,32 @@ class File(Base):
         self.assertEqual(SC.reprendre_apres_redemarrage(self.root), 1)
         self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "en_file")
 
+    def test_liste_pendant_traitement_ne_reprend_pas(self):
+        ident = self.demande()
+        fiche = SC._fiche(self.root, ident)
+        fiche["etat"] = "en_cours"
+        SC._sauver(self.root, fiche)
+        pret, fin = threading.Event(), threading.Event()
+
+        def bloque():
+            pret.set()
+            fin.wait(5)
+
+        fil = threading.Thread(target=bloque, daemon=True)
+        ancien = SC._fil
+        SC._fil = fil
+        fil.start()
+        self.assertTrue(pret.wait(2))
+        try:
+            self.assertEqual(SC.reprendre_apres_redemarrage(self.root), 0)
+            self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "en_cours")
+            with self.assertRaises(SC.StudioErreur):
+                SC.supprimer_demande(self.root, ident)
+        finally:
+            fin.set()
+            fil.join(2)
+            SC._fil = ancien
+
 
 class Brouillon(Base):
     def pret(self):
@@ -306,6 +332,33 @@ class RoutesCRM(Base):
         self.assertEqual(len(liste["demandes"]), 1)
         code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{d['id']}")
         self.assertEqual(code, 200)
+
+    def test_liste_pendant_traitement_garde_en_cours(self):
+        ident = self.demande()
+        fiche = SC._fiche(self.root, ident)
+        fiche["etat"] = "en_cours"
+        SC._sauver(self.root, fiche)
+        pret, fin = threading.Event(), threading.Event()
+
+        def bloque():
+            pret.set()
+            fin.wait(5)
+
+        fil = threading.Thread(target=bloque, daemon=True)
+        ancien = SC._fil
+        SC._fil = fil
+        fil.start()
+        self.assertTrue(pret.wait(2))
+        try:
+            code, liste = self.appel("GET", "/api/revente/studio-chatgpt/demandes")
+            self.assertEqual(code, 200)
+            self.assertEqual(liste["demandes"][0]["etat"], "en_cours")
+            code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{ident}")
+            self.assertEqual(code, 400)
+        finally:
+            fin.set()
+            fil.join(2)
+            SC._fil = ancien
 
     def test_origine_etrangere_refusee(self):
         code, _ = self.appel("POST", "/api/revente/studio-chatgpt/demandes", {}, origine=False)
