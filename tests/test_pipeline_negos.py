@@ -338,7 +338,7 @@ class Interface(unittest.TestCase):
         html = (RACINE / "tableau.html").read_text(encoding="utf-8")
         self.assertIn('id="view-negos"', html)
         self.assertIn('data-view="negos"', html)
-        self.assertIn("negos: loadNegos", js)
+        self.assertIn("negos: () => Promise.all([loadNegos()", js)
         bloc = js.split("Mes Négos (Boucle nuit 4)")[1].split("initAlertesFlux();")[0]
         for interdit in ("innerHTML", "onclick", "insertAdjacentHTML", "outerHTML"):
             self.assertNotIn(interdit, bloc)

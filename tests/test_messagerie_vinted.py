@@ -64,13 +64,26 @@ def test_dernier_message_de_l_acheteur():
     assert x == dict(cle="501:3", conversation="501", article="7001", titre="iPhone 13 128 Go", affiche_cts=18000,
                      texte="Alors ?", genre="message", offre_cts=None)
     x = M.lire_conversation(conversation(message(1, "Bonjour"), offre(2, "150.5")))
-    assert (x["genre"], x["offre_cts"], x["texte"]) == ("offre", 15050, "")
+    assert (x["genre"], x["offre_cts"], x["texte"]) == ("offre", 15050, "Bonjour")
+    x = M.lire_conversation(conversation(offre(1, "90"), offre(2, "150.5"), message(3, "C'est possible ?")))  # l'offre attend toujours
+    assert (x["cle"], x["genre"], x["offre_cts"], x["texte"]) == ("501:3", "offre", 15050, "C'est possible ?")
+    x = M.lire_conversation(conversation(offre(1, "150"), message(2, "Non", auteur=11), message(3, "Dommage")))
+    assert (x["genre"], x["offre_cts"], x["texte"]) == ("message", None, "Dommage")
+
+
+def test_photo_seule_signalee(tmp_path):
+    """La conversation est déjà marquée comme lue : sans ce message, l'acheteur serait oublié."""
+    x = M.lire_conversation(conversation(message(1, " ")))
+    assert x["texte"] == M.SANS_TEXTE
+    V.recevoir(tmp_path, x, maintenant=time.time() - 200)
+    V.preparer(tmp_path)
+    assert V.lire(tmp_path, 1)["proposition"]["action"] == ""  # au propriétaire d'écrire
 
 
 def test_rien_a_repondre():
     assert M.lire_conversation(conversation(message(1, "Bonjour"), message(2, "Salut", auteur=11))) is None
     assert M.lire_conversation(conversation(message(1, "Vendu ?"), cote="buyer")) is None
-    assert M.lire_conversation(conversation(message(1, " "))) is None and M.lire_conversation(conversation()) is None
+    assert M.lire_conversation(conversation()) is None
     assert M.lire_conversation(conversation(transaction=None)) is None
 
 
@@ -120,7 +133,10 @@ def passer(m, resultat, ts=MIDI, monkeypatch=None):
     async def lire(page):
         if isinstance(resultat, Exception):
             raise resultat
-        return resultat
+        for x in resultat:
+            if isinstance(x, Exception):
+                raise x
+            yield x
 
     vrai, M.lire_boite = M.lire_boite, lire
     try:
@@ -165,6 +181,18 @@ def test_structure_inconnue_previent_une_fois(tmp_path, monkeypatch):
     for _ in range(4):
         passer(m, M.Illisible("x"))
     assert len(alertes) == 1 and "je ne devine pas" in alertes[0] and not reglages.pause_active(tmp_path)
+
+
+def test_message_lu_garde_meme_si_la_suite_echoue(tmp_path, monkeypatch):
+    import vinted_searcher
+
+    alertes, m = [], moteur(tmp_path)
+    monkeypatch.setattr(vinted_searcher, "alerter_blocage", lambda texte, root=None: alertes.append(texte))
+    x = M.lire_conversation(conversation(message(3, "Dispo ?")))
+    assert passer(m, [x, M.MessagePerdu("x")]) == 1 and V.lire(tmp_path, 1)["texte"] == "Dispo ?"
+    assert len(alertes) == 1 and "pas pu lire" in alertes[0]  # dès la première fois
+    x = M.lire_conversation(conversation(message(4, "Alors ?")))
+    assert passer(m, [x, offre_vinted.Blocage("captcha")]) == 1 and offre_vinted.en_pause(tmp_path)
 
 
 def test_un_achat_passe_avant(tmp_path):
@@ -290,15 +318,34 @@ def edge():
     boucle.close()
 
 
+def boite(page, attente_ms, recus=None):
+    async def lire():
+        recus_ici = [] if recus is None else recus
+        async for x in M.lire_boite(page, attente_ms):
+            recus_ici.append(x)
+        return recus_ici
+
+    return lire()
+
+
 def test_edge_lit_trois_conversations_au_plus(edge):
     liste = dict(conversations=[dict(id=i, unread=i != 503) for i in (505, 504, 503, 502, 501)])
     routes = {M.BOITE: (200, page_boite()), API + "inbox?": (200, liste)}
     for i in range(501, 506):
         routes[f"{M.BOITE}/{i}"] = (200, page_fil(api=f"{API}conversations/{i}"))
         routes[f"{API}conversations/{i}"] = (200, conversation(message(i * 10, f"Dispo {i} ?"), ident=i))
-    recus, clics, vues = edge(lambda p: M.lire_boite(p, 4000), routes)
+    recus, clics, vues = edge(lambda p: boite(p, 4000), routes)
     assert [x["texte"] for x in recus] == ["Dispo 501 ?", "Dispo 502 ?", "Dispo 504 ?"]
     assert vues == [M.BOITE] + [f"{M.BOITE}/{i}" for i in (501, 502, 504)] and clics == 0
+
+
+def test_edge_conversation_illisible_n_arrete_pas_les_autres(edge):
+    routes = {M.BOITE: (200, page_boite()), API + "inbox?": (200, dict(conversations=[dict(id=i, unread=True) for i in (502, 501)]))}
+    for i, fil in ((501, dict(conversation=dict(id=501, transaction={}))), (502, conversation(message(9, "Dispo ?"), ident=502))):
+        routes[f"{M.BOITE}/{i}"], routes[f"{API}conversations/{i}"] = (200, page_fil(api=f"{API}conversations/{i}")), (200, fil)
+    recus = []
+    r, _, _ = edge(lambda p: boite(p, 4000, recus), routes)
+    assert isinstance(r, M.MessagePerdu) and [x["texte"] for x in recus] == ["Dispo ?"]
 
 
 @pytest.mark.parametrize("page,api,erreur", [
@@ -309,7 +356,7 @@ def test_edge_lit_trois_conversations_au_plus(edge):
     ((200, page_boite(api="/rien")), (200, {}), M.Illisible),
 ], ids=["403", "api-429", "session", "deconnecte", "api-401", "structure", "sans-donnees"])
 def test_edge_lecture_refusee(edge, page, api, erreur):
-    r, _, vues = edge(lambda p: M.lire_boite(p, 1200), {M.BOITE: page, API + "inbox?": api})
+    r, _, vues = edge(lambda p: boite(p, 1200), {M.BOITE: page, API + "inbox?": api})
     assert isinstance(r, erreur) and len(vues) == 1
 
 
@@ -452,6 +499,34 @@ def test_ecriture_impossible_ne_casse_rien(tmp_path, monkeypatch):
     assert passer(m, []) == 0
 
 
+def test_sans_compteur_pas_de_clic(tmp_path, monkeypatch):
+    """La limite du jour se note avant le clic. Si c'est impossible, rien ne part."""
+    def plein(*a):
+        raise OSError("disque plein")
+
+    pret(tmp_path)
+    monkeypatch.setattr(M, "_ecrire", plein)
+    assert "rien n'est parti" in cliquer(moteur(tmp_path, **REEL), True) and V.lire(tmp_path, 1)["etat"] == "pret"
+
+
+@pytest.mark.parametrize("fil,mot,etats", [
+    (conversation(message(2, "Dispo ?"), message(3, "Je le prends à 150 €")), "nouvelle réponse", ["perime", "nouveau"]),
+    (conversation(message(2, "Dispo ?"), message(3, "Oui", auteur=11)), "plus rien à répondre", ["perime"]),
+    (conversation(message(2, "Dispo ?"), transaction=dict(current_user_side="seller", item_id=7001, item_price="170")), "nouvelle réponse", ["nouveau"]),
+], ids=["reecrit", "deja-repondu", "prix-change"])
+def test_conversation_changee_au_moment_du_clic(tmp_path, fil, mot, etats):
+    """Rien ne part, et le nouveau message n'est pas perdu : la page vient de le marquer comme lu."""
+    pret(tmp_path)
+    m = moteur(tmp_path, **REEL)
+    texte = cliquer(m, V.Change("La conversation a changé depuis : rien n'est parti.", M.lire_conversation(fil)), avant=False)
+    assert mot in texte and M._etat(tmp_path, time.time())["envois"] == 0
+    assert [x["etat"] for x in reversed(V.resume(tmp_path))] == etats
+    if etats[-1] == "nouveau":
+        dernier = V.resume(tmp_path)[0]
+        assert dernier["proposition"] is None and V.preparer(tmp_path, time.time() + 200) == 1
+        assert dernier["affiche_cts"] == (17000 if len(etats) == 1 else 18000)
+
+
 def test_dry_run_n_envoie_jamais(tmp_path):
     pret(tmp_path)
     m = moteur(tmp_path)
@@ -464,3 +539,111 @@ def test_trente_reponses_par_jour(tmp_path):
     M._ecrire(tmp_path, dict(M._etat(tmp_path, time.time()), envois=M.ENVOIS_JOUR_MAX))
     pret(tmp_path)
     assert "maximum" in cliquer(moteur(tmp_path, **REEL), True)
+
+
+# ---------------------------------------------------------------- La chaîne complète
+
+
+class Canal:
+    def __init__(self):
+        self.envois = []
+
+    async def send(self, texte=None, **k):
+        self.envois.append(dict(k, texte=texte))
+        return NS(id=555)
+
+
+class Clic:
+    """Un clic sur un bouton du MP."""
+
+    def __init__(self, uid=891):
+        self.user, self.dits, self.guild, self.channel = NS(id=uid), [], None, None
+        self.message = NS(edit=self._rien)
+        self.response = NS(defer=self._rien, send_message=self._dire, is_done=lambda: False)
+        self.followup = NS(send=self._dire)
+
+    async def _rien(self, *a, **k):
+        pass
+
+    async def _dire(self, texte=None, content=None, **k):
+        self.dits.append(texte or content)
+
+
+@pytest.mark.parametrize("fil,html,apres,attendu", [
+    (conversation(message(2, "Dispo ?")), {}, None, "envoye"),
+    (conversation(offre(2, "175.0"), message(3, "C'est bon ?")), OFFRE, None, "envoye"),
+    (conversation(offre(2, "150.0")), CONTRE, None, "envoye"),
+    (conversation(offre(2, "175.0")), OFFRE, conversation(offre(2, "175.0"), offre(3, "120.0")), "perime"),
+], ids=["texte", "acceptation", "contre-offre", "offre-changee-avant-le-clic"])
+def test_edge_de_la_lecture_au_crm(edge, tmp_path, monkeypatch, fil, html, apres, attendu):
+    """Lecture, brouillon, MP, clic, envoi, CRM. Ni Vinted ni Discord : tout est faux sauf le code et Edge."""
+    import crm
+    from negociation_auto import lister_negociations
+    from serveur_crm import routes_get
+
+    crm.ajouter_inventaire(tmp_path, dict(niche="iphone", titre="iPhone 13 128 Go", prix_achat_cts=10000, frais_vinted_cts=500,
+                                          cout_reparation_cts=3000, statut="en_vente"))
+    monkeypatch.setattr(V, "DELAI_CLAUDE_S", -1)  # les règles répondent tout de suite
+    m, canal = moteur(tmp_path, **REEL), Canal()
+    V.brancher(NS(), m)
+    routes = {M.BOITE: (200, page_boite()), API + "inbox?": (200, dict(conversations=[dict(id=501, unread=True)])),
+              f"{M.BOITE}/501": (200, page_fil(**html)), API + "conversations/501": (200, fil)}
+    clics = [Clic(uid=123), Clic(), Clic(), Clic()]  # un intrus, un double clic, puis un clic en retard
+
+    async def chaine(page):
+        @asynccontextmanager
+        async def ouvrir(moteur_recu):
+            yield page
+
+        V._EXPEDITEUR["envoyer"] = lambda moteur_recu, x: M.envoyer(moteur_recu, x, ouvrir)
+        assert await M.passe(m, ouvrir, MIDI) == 1
+        assert await V.envoyer_mp(NS(), tmp_path, canal) == 1
+        assert await page.evaluate("window.clics") == 0 and M._etat(tmp_path, time.time())["envois"] == 0  # rien sans clic
+        envoyer = canal.envois[0]["view"].children[0]
+        await envoyer.callback(clics[0])
+        assert V.lire(tmp_path, 1)["etat"] == "attend"
+        if apres:
+            routes[API + "conversations/501"] = (200, apres)
+        await asyncio.gather(envoyer.callback(clics[1]), envoyer.callback(clics[2]))
+        await envoyer.callback(clics[3])
+
+    r, n, _ = edge(chaine, routes)
+    assert r is None, r
+    parti = int(attendu == "envoye")
+    assert n == parti and M._etat(tmp_path, time.time())["envois"] == parti and V.lire(tmp_path, 1)["etat"] == attendu
+    assert "propriétaire" in clics[0].dits[0] and sum("envoyée sur Vinted" in c.dits[0] for c in clics) == parti
+    assert sum(x["envoye"] for x in lister_negociations(tmp_path)) == parti
+    vues = []
+    assert routes_get(NS(server=NS(root=tmp_path, cfg=m.cfg), reply=vues.append), "/api/reponses-vinted")
+    assert vues[0]["active"] is True and [x["etat"] for x in vues[0]["reponses"]] == (["envoye"] if parti else ["nouveau", "perime"])
+
+
+def test_messages_visibles_dans_le_crm(tmp_path):
+    from test_crm_flux_live_reglages import _demarrer_serveur
+
+    if sys.platform != "win32":
+        pytest.skip("Edge Windows")
+    playwright = pytest.importorskip("playwright.sync_api")
+    piege = "<img src=x onerror=window.pirate=1> dispo ?"
+    srv, _ = _demarrer_serveur(tmp_path)
+    try:
+        with playwright.sync_playwright() as pw:
+            nav = pw.chromium.launch(channel="msedge", headless=True)
+            page = nav.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(60000)
+            page.goto(f"http://127.0.0.1:{srv.server_port}/#negos")
+            page.locator("#negos-liste .empty").wait_for()
+            assert page.locator("#rv-bloc").is_hidden()  # coupé et vide : rien de plus à l'écran
+            V.recevoir(tmp_path, dict(cle="501:2", conversation="501", article="7001", titre="iPhone 13", texte=piege), maintenant=time.time() - 200)
+            V.preparer(tmp_path)
+            page.reload()
+            carte = page.locator("#rv-liste article")
+            carte.wait_for()
+            texte = carte.inner_text()
+            assert piege in texte and "Bientôt dans Discord" in texte and "toujours dispo" in texte
+            assert page.evaluate("window.pirate") is None
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            nav.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()

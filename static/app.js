@@ -371,7 +371,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos, mesannonces: loadMesAnnonces, recherche: loadRecherche
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: () => Promise.all([loadNegos(), loadReponses()]), mesannonces: loadMesAnnonces, recherche: loadRecherche
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
@@ -5331,6 +5331,38 @@ async function loadNegos() {
     return;
   }
   liste.replaceChildren(...negos.map(negosCarte));
+}
+
+/* ---- Réponses aux acheteurs Vinted (lecture seule : tout se valide dans Discord) ---- */
+const RV_ETATS = {
+  nouveau: ['Réponse en préparation', 'accent'], relecture: ['Claude écrit la réponse', 'accent'], pret: ['Bientôt dans Discord', 'accent'],
+  attend: ['À valider dans Discord', 'accent'], envoi: ['Envoi en cours', 'accent'], envoye: ['Envoyée', 'ok'], simule: ['Simulée', 'neutral'],
+  incertain: ['À vérifier sur Vinted', 'warn'], refuse: ['Refusée par toi', 'neutral'], perime: ['Remplacée ou expirée', 'neutral']
+};
+
+function rvReponse(p) {
+  if (!p || !p.action) return 'À écrire dans Discord';
+  return p.action === 'accepter' ? 'Accepter ' + euro(p.cts) : p.action === 'contre_offre' ? 'Contre-offre à ' + euro(p.cts) : p.texte;
+}
+
+function rvCarte(x) {
+  const lignes = [
+    ['L’acheteur', [x.offre_cts ? 'Offre de ' + euro(x.offre_cts) : '', x.texte].filter(Boolean).join(' · ')],
+    ['Réponse', rvReponse(x.proposition)], x.resultat ? ['Résultat', x.resultat] : null
+  ].filter(Boolean).map(([nom, v]) => h('div', {}, h('dt', { text: nom }), h('dd', { text: v })));
+  return h('article', { class: 'rv-carte' },
+    h('div', { class: 'negos-tete' }, h('b', { text: x.titre || 'Annonce' }), badge(...(RV_ETATS[x.etat] || [x.etat, 'neutral'])),
+      h('span', { class: 'muted small', text: maDate(x.cree_at) })),
+    h('dl', { class: 'negos-prix' }, lignes));
+}
+
+async function loadReponses() {
+  const bloc = $('rv-bloc');
+  if (!bloc) return;
+  const r = await api('api/reponses-vinted');
+  const liste = Array.isArray(r.reponses) ? r.reponses : [];
+  bloc.hidden = !r.active && !liste.length;
+  $('rv-liste').replaceChildren(...(liste.length ? liste.map(rvCarte) : [empty('Aucun message d’acheteur pour l’instant.')]));
 }
 
 /* ---- Mes annonces en vente : rapports du gestionnaire (lecture seule) ---- */

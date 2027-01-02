@@ -1140,6 +1140,8 @@ html[data-theme=dark] #toast { background: #1F2230; border: 1px solid #2E323C; }
 /* Mes Negos (Boucle nuit 4) */
 .negos-liste { display: grid; gap: 12px; }
 .ma-conseils { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.rv-carte { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.rv-carte .negos-prix dd { font-weight: 400; }
 .negos-carte { display: flex; flex-direction: column; gap: 12px; }
 .negos-date { margin-left: auto; }
 .negos-prix { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }

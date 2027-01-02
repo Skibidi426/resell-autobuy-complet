@@ -112,7 +112,7 @@ def offres_recues(root, article, depuis=0):
     if not (Path(root) / RECUS).exists():
         return 0, None
     with closing(base_recus(root)) as db:
-        return tuple(db.execute("SELECT COUNT(*), MAX(offre_cts) FROM recus WHERE article=? AND genre='offre' AND cree_at>=?",
+        return tuple(db.execute("SELECT COUNT(DISTINCT conversation||':'||offre_cts), MAX(offre_cts) FROM recus WHERE article=? AND genre='offre' AND cree_at>=?",
                                 (str(article), depuis)).fetchone())
 
 
