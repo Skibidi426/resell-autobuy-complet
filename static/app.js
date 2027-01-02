@@ -168,6 +168,132 @@ function toast(msg, duree) {
 }
 
 /* =====================================================================
+   Recherche transversale
+   ===================================================================== */
+let rcPage = 1, rcPages = 1, rcSeq = 0, rcTimer = null;
+
+function rcPrix(cts, precision, signePrix) {
+  if (cts === null || cts === undefined) return h('span', { class: 'muted', text: '—' });
+  return h('div', {},
+    h('span', { class: signePrix ? tone(cts) : '', text: signePrix ? signe(cts) : euro(cts) }),
+    precision ? h('div', { class: 'muted small', text: precision }) : null);
+}
+
+function rcLigne(f) {
+  const article = h('div', { class: 'rc-article' },
+    f.url
+      ? h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', text: f.titre })
+      : h('b', { text: f.titre }),
+    h('div', { class: 'muted small', text: [f.modele && !f.titre.includes(f.modele) ? f.modele : '', f.plateforme].filter(Boolean).join(' · ') }),
+    h('div', { class: 'rc-mobile-prix small', text: [
+      ['Achat', f.prix_achat_cts], ['Vente', f.prix_vente_cts], ['Marge', f.marge_cts]
+    ].map(([nom, v]) => nom + ' : ' + (v === null || v === undefined ? '—' : euro(v))).join(' · ') }));
+  const details = f.details || '';
+  const etat = h('div', { class: 'rc-details' },
+    f.etat ? h('div', { text: 'État : ' + f.etat }) : null,
+    details.length > 180
+      ? h('details', {}, h('summary', { text: details.slice(0, 180) + '…' }), h('p', { text: details }))
+      : (details ? h('div', { class: 'muted', text: details }) : null));
+  if (!f.etat && !details) etat.append(h('span', { class: 'muted', text: '—' }));
+  return h('tr', {},
+    h('td', {}, article),
+    h('td', {}, h('button', { type: 'button', class: 'btn ghost sm', text: f.pepite ? 'Annonce · pépite' : f.source_libelle, on: { click: () => go(f.vue) } })),
+    h('td', {}, etat),
+    h('td', {}, f.statut ? badge(f.statut, 'neutral') : '—'),
+    h('td', { class: 'num' }, rcPrix(f.prix_achat_cts)),
+    h('td', { class: 'num' }, rcPrix(f.prix_vente_cts, f.type_vente)),
+    h('td', { class: 'num' }, rcPrix(f.marge_cts, f.type_marge, true)));
+}
+
+function rcEntetes() {
+  const tri = $('rc-tri').value;
+  for (const c of ['achat', 'vente', 'marge']) {
+    const asc = tri === c + '_asc', desc = tri === c + '_desc';
+    $('rc-h-' + c).setAttribute('aria-sort', asc ? 'ascending' : desc ? 'descending' : 'none');
+    const b = document.querySelector('[data-rc-tri="' + c + '"]');
+    const nom = { achat: 'Achat / annonce', vente: 'Vente', marge: 'Marge' }[c];
+    b.textContent = nom + (asc ? ' ↑' : desc ? ' ↓' : '');
+  }
+}
+
+async function loadRecherche() {
+  clearTimeout(rcTimer);
+  const seq = ++rcSeq;
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData($('rc-form'))) if (String(v).trim() !== '') params.set(k, String(v).trim());
+  params.set('page', String(rcPage));
+  const tbody = $('rc-table').querySelector('tbody');
+  const status = $('rc-status');
+  rcEntetes();
+  status.textContent = 'Recherche…';
+  $('rc-prev').disabled = true;
+  $('rc-next').disabled = true;
+  $('rc-table').setAttribute('aria-busy', 'true');
+  try {
+    const r = await api('api/recherche?' + params.toString());
+    if (seq !== rcSeq) return;
+    rcPage = r.page; rcPages = r.pages;
+    if (r.resultats.length) tbody.replaceChildren(...r.resultats.map(rcLigne));
+    else emptyRow(tbody, 7, 'Aucun article ne correspond à cette recherche. Retire un mot-clé ou élargis les filtres de prix.');
+    status.textContent = r.total + (r.total > 1 ? ' résultats' : ' résultat');
+    $('rc-warning').hidden = !r.avertissements.length;
+    $('rc-warning').textContent = r.avertissements.join(' ');
+    $('rc-page').textContent = 'Page ' + rcPage + ' / ' + rcPages;
+    $('rc-prev').disabled = rcPage <= 1;
+    $('rc-next').disabled = rcPage >= rcPages;
+  } catch (e) {
+    if (seq !== rcSeq) return;
+    emptyRow(tbody, 7, 'Recherche impossible : ' + raisonEchec(e));
+    status.textContent = 'Erreur';
+    $('rc-page').textContent = '';
+    $('rc-warning').hidden = true;
+  } finally {
+    if (seq === rcSeq) $('rc-table').removeAttribute('aria-busy');
+  }
+}
+
+function rcChanger(delai) {
+  rcPage = 1;
+  clearTimeout(rcTimer);
+  // Invalide toute réponse correspondant aux filtres précédents.
+  rcSeq++;
+  $('rc-table').removeAttribute('aria-busy');
+  $('rc-prev').disabled = true;
+  $('rc-next').disabled = true;
+  if (delai) rcTimer = setTimeout(loadRecherche, delai);
+  else loadRecherche();
+}
+
+$('rc-form').addEventListener('submit', e => { e.preventDefault(); rcChanger(0); });
+$('rc-form').addEventListener('input', e => {
+  if (e.target.matches('input')) rcChanger(300);
+});
+$('rc-form').addEventListener('change', e => {
+  if (!e.target.matches('select')) return;
+  if (e.target.id === 'rc-sur') {
+    for (const id of ['rc-min', 'rc-max']) {
+      if (e.target.value === 'marge') $(id).removeAttribute('min');
+      else $(id).setAttribute('min', '0');
+    }
+  }
+  rcChanger(0);
+});
+$('rc-form').addEventListener('reset', () => {
+  setTimeout(() => {
+    $('rc-min').setAttribute('min', '0');
+    $('rc-max').setAttribute('min', '0');
+    rcChanger(0);
+  }, 0);
+});
+$('rc-prev').addEventListener('click', () => { if (rcPage > 1) { rcPage--; loadRecherche(); } });
+$('rc-next').addEventListener('click', () => { if (rcPage < rcPages) { rcPage++; loadRecherche(); } });
+document.querySelectorAll('[data-rc-tri]').forEach(b => b.addEventListener('click', () => {
+  const c = b.dataset.rcTri;
+  $('rc-tri').value = $('rc-tri').value === c + '_asc' ? c + '_desc' : c + '_asc';
+  rcChanger(0);
+}));
+
+/* =====================================================================
    Navigation
    ===================================================================== */
 const navs = () => document.querySelectorAll('button.nav[data-view]');
@@ -195,7 +321,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos, recherche: loadRecherche
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
