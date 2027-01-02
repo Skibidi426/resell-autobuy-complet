@@ -18,6 +18,12 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 04:53 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | FUSIONNÉE | activation : réponse du propriétaire
+- 2027-01-02 04:53 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | FUSIONNÉE | aucun
+- 2027-01-02 04:53 (Paris) | #204, retrait de `vinted_searcher.produire_une_fois` | `chore/claude-produire-une-fois` | à ouvrir | prêt et testé en local | attend la fusion de #258
+- 2027-01-02 04:53 (Paris) | #176, filtres par étiquettes de la Recherche | `feat/claude-filtres-etiquettes` | #239 | FUSIONNÉE | aucun
+- 2027-01-02 04:53 (Paris) | #176, alerte « Fonctionne, sous le prix » | `feat/claude-fonctionne-sous-prix` | #242 | FUSIONNÉE | mise en service à la reprise du 2027-01-03
+- 2027-01-02 04:39 (Paris) | alerte « Fonctionne », remarque de revue de #242 (#176) | `fix/claude-alerte-fonctionne-suites` | #257 | CI en cours | aucun
 - 2027-01-02 04:36 (Paris) | #176, gestionnaire d'annonces : rapport, bouton « Appliquer », page CRM | `feat/claude-mes-annonces` | #248 | FUSIONNÉE, coupé par défaut | activation : réponse du propriétaire
 - 2027-01-02 04:35 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | CI en cours | aucun
 - 2027-01-02 04:24 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | CI en cours | ensuite : retrait du vieux test par Grok Bot 2
