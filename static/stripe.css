@@ -1472,5 +1472,15 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
   #rc-form .field.grow { flex: 1 1 100%; }
   #rc-form .field { flex: 1 1 calc(50% - 5px); }
   #rc-form :is(input:not([type=hidden], [type=checkbox]), select) { width: 100%; min-width: 0; }
-  .rc-article, .rc-details { min-width: 150px; }
+  .rc-article, .rc-details { min-width: 0; max-width: none; }
+  .rc-puce { min-height: 40px; }
+  /* Les prix restent sous le titre : le tableau ne défile plus de côté. */
+  #rc-table { width: 100%; min-width: 0; }
+  #rc-table th:nth-child(n+4), #rc-table td:nth-child(n+4) { display: none; }
+  #rc-table td .btn { white-space: normal; }
+  #view-cockpit .btn.sm, #view-recherche .btn, #view-revente .actions .btn, #view-mesannonces .btn { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  #rc-table th:nth-child(3), #rc-table td:nth-child(3) { display: none; }
+  .rc-mobile-prix { line-height: 1.45; }
 }
