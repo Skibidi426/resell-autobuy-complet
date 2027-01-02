@@ -309,12 +309,13 @@
 <section class="view" id="view-journal" data-title="Journal des décisions" hidden>
   <div class="toolbar">
     <label class="field inline"><span>Niche</span><select id="f-niche"><option value="">Toutes</option><option value="ddr5">DDR5</option><option value="iphone">iPhone</option></select></label>
-    <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option>deal</option><option>autobuy</option><option>alerte</option><option>achete</option><option>rejete</option></select></label>
-    <label class="field inline grow"><span>Recherche</span><input id="f-q" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
+    <label class="field inline"><span>Décision</span><select id="f-decision"><option value="">Toutes</option><option value="deal">Bonne affaire</option><option value="autobuy">Achat assisté</option><option value="alerte">Alerte</option><option value="achete">Achetée</option><option value="rejete">Écartée</option></select></label>
+    <label class="field inline grow"><span>Recherche</span><input id="f-q" type="search" placeholder="Titre, vendeur, raison…" autocomplete="off"></label>
     <label class="check"><input type="checkbox" id="f-reparer"> À réparer uniquement (téléphones)</label>
     <button type="button" class="btn" id="f-go"><svg class="ico"><use href="#i-filter"/></svg>Filtrer</button>
+    <button type="button" class="btn ghost" id="f-reset" hidden>Effacer les filtres</button>
   </div>
-  <div class="chips" id="flux-chips"></div>
+  <div class="chips"><span id="flux-resultats" class="muted small" role="status" hidden></span><div class="chips" id="flux-chips"></div></div>
   <div class="card flush"><div class="table-wrap"><table class="table" id="flux"><thead><tr><th>Heure</th><th>Annonce</th><th>Niche</th><th>Décision</th><th>Raison</th><th class="num">Prix</th><th class="num">€/Go</th><th>Score</th><th>Vendeur</th><th class="num">Détection</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 
