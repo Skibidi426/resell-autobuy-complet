@@ -261,7 +261,14 @@ def detecter_exclusions(titre: str, description: str = "") -> list[str]:
     for code, motif in _EXCLUSIONS_MOTIFS:
         if code == "icloud":
             nettoye = _ICLOUD_SAFE.sub(" ", norm)
-            if motif.search(nettoye):
+            trouves = [m.group(0) for m in motif.finditer(nettoye)]
+            if trouves and all("icloud" in x for x in trouves):
+                from analyse_claude import icloud_sain
+
+                # « iCloud déconnecté », « compte iCloud retiré » : vendeur honnête, même règle que les alertes.
+                if icloud_sain(f"{titre or ''}. {description or ''}"):
+                    continue
+            if trouves:
                 raisons.append(code)
             continue
         m = motif.search(norm)
