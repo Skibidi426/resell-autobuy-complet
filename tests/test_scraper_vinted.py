@@ -70,6 +70,65 @@ def test_couvre_la_ram_et_chaque_iphone_de_11_a_15():
     assert not any("iphone" in t for t in V.recherches(dict(CFG, niches_actives=["ddr5"])))
 
 
+def test_une_recherche_par_iphone_qui_marche_au_prix_utile():
+    marche = [t for t in V.recherches(CFG) if V.qui_marche(t)]
+    assert sorted(marche) == sorted(m.lower() for m in V.MODELES_IPHONE if m != "iPhone 12 mini")
+    assert not V.qui_marche("iphone 14 écran cassé") and not V.qui_marche("iphone écran cassé")
+    # Revente − 8 € de frais − marge du calibrage : 200 − 8 − 40.
+    assert V.bornes(CFG, "iphone 13") == (40, 152)
+    q = parse_qs(urlsplit(V.url_recherche(CFG, "iphone 13")).query)
+    assert (q["search_text"], q["price_from"], q["price_to"]) == (["iphone 13"], ["40.00"], ["152.00"])
+    # Jamais plus de 195 € port compris, et les modèles aux prix forcément suspects passent en dernier.
+    assert all(V.bornes(CFG, t)[1] + V.FRAIS_PORT <= V.PLAFOND_LIVRE for t in marche)
+    assert marche.index("iphone 14") < marche.index("iphone 12") < marche.index("iphone 15 pro max")
+
+
+def test_recherche_qui_marche_ouvre_peu_de_pages(tmp_path, monkeypatch):
+    titre = "iPhone 14 128 Go"
+    site = Site(monkeypatch, [annonce(i, "150.00", titre) for i in range(1, 9)], [annonce(20, "150.00", titre)])
+    monkeypatch.setattr(V, "choisir", lambda textes, etat, ts=None: "iphone 14")
+    bilan, _ = passe(tmp_path)
+    assert len(site.urls) == V.PAGES_MAX_MARCHE and len(site.fiches) == V.FICHES_MAX_MARCHE
+    assert bilan["reportees"] == 4
+
+
+@pytest.mark.parametrize("fiches", [0, 3, 8])
+def test_une_journee_reelle_sans_depasser_les_quotas(monkeypatch, fiches):
+    """38 recherches iPhone et la RAM : mêmes quotas, et aucune recherche oubliée."""
+    monkeypatch.setattr(V, "NUIT", NUIT)
+    textes, etat = V.recherches(CFG), V.lire_etat("/inexistant")
+    assert len(textes) >= 38
+    t = debut = datetime(2027, 1, 3, 7, tzinfo=V.FUSEAU).timestamp()
+    par_heure, passes = {}, {}
+    while t < debut + 24 * 3600:
+        attente, _ = V.attente_due(etat, t)
+        if attente:
+            t += min(attente, 60)
+            continue
+        texte = V.choisir(textes, etat, t)
+        etat["vues"][texte] = t
+        passes[texte] = passes.get(texte, 0) + 1
+        pages = 0
+        while pages < 1 + min(fiches, V.FICHES_MAX_MARCHE if V.qui_marche(texte) else V.FICHES_MAX):
+            if V.volume_atteint(etat, t):  # même contrôle que la vraie passe, avant chaque page
+                break
+            etat["pages_heure"] += 1
+            etat["pages_jour"] += 1
+            par_heure[etat["heure"]] = par_heure.get(etat["heure"], 0) + 1
+            pages += 1
+            t += 8
+        t += V.delai_passe(etat, pages, 25, t)
+    assert max(par_heure.values()) <= 60 and sum(par_heure.values()) <= 600
+    assert not any(int(h[-2:]) in NUIT for h in par_heure)
+    larges = V.frequentes(textes)
+    assert all(passes.get(x, 0) > 5 for x in larges)
+    if fiches < 8:
+        assert set(passes) == set(textes)
+    casses = [x for x in textes if x not in larges and not V.qui_marche(x)]
+    marche = [x for x in textes if V.qui_marche(x)]
+    assert sum(passes.get(x, 0) for x in casses) > sum(passes.get(x, 0) for x in marche)
+
+
 def test_page_niches_montre_les_recherches_reelles():
     cfg = dict(CFG, niches_actives=["ddr4", "ddr5", "iphone"])
     groupes = V.recherches_par_niche(cfg)
@@ -152,6 +211,16 @@ def test_recherches_larges_plus_souvent_puis_la_plus_ancienne():
     for t in larges:
         etat["vues"][t] = 5000
     assert V.choisir(textes, etat, ts=5010) == textes[0]
+
+
+def test_une_passe_sur_deux_pour_les_autres_recherches():
+    textes, etat, vues = V.recherches(CFG), dict(vues={}), []
+    larges = V.frequentes(textes)
+    for i in range(12):  # les deux larges sont toujours dues : une passe toutes les 10 minutes
+        vues.append(V.choisir(textes, etat, ts=1_800_000_000 + 600 * i))
+        etat["vues"][vues[-1]] = 1_800_000_000 + 600 * i
+    assert [v in larges for v in vues] == [True, False] * 6
+    assert len(set(vues[1::2])) == 6 and not any(V.qui_marche(v) for v in vues)
 
 
 # ---------------------------------------------------------------- Pagination, doublons, reprise
