@@ -488,7 +488,9 @@ def _controler(root, cfg, ident, version, simulation_affichee):
     if simulation_affichee and not simulation:
         raise Refus("Ce bouton était une simulation et le bot est passé en mode réel : rien n'est parti.")
     if not simulation:
-        if lire_etat(root)["reprise_ts"] > time.time():
+        from offre_vinted import en_pause
+
+        if lire_etat(root)["reprise_ts"] > time.time() or en_pause(root):
             raise Refus("Vinted nous a mis en pause : rien ne part avant la reprise.")
         if not _EXPEDITEUR:
             raise Refus("L'envoi réel n'est pas encore branché : rien n'est parti.")

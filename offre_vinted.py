@@ -111,7 +111,16 @@ def noter(root, cle, nouvel_etat, detail="", maintenant=None):
                    (nouvel_etat, str(detail)[:300], time.time() if maintenant is None else maintenant, cle))
 
 
-def _bloquer(root, raison):
+def en_pause(root, maintenant=None):
+    """Vrai pendant les 24 h qui suivent un captcha ou un blocage."""
+    if not (Path(root) / FICHIER).exists():
+        return False
+    with closing(_base(root)) as db:
+        x = db.execute("SELECT reprise_ts FROM pause").fetchone()
+    return bool(x and x[0] > (time.time() if maintenant is None else maintenant))
+
+
+def _bloquer(root, raison, quoi="Offre Vinted arrêtée"):
     """Captcha ou blocage : 24 h sans offre, bot en pause, message au propriétaire."""
     import reglages
     from vinted_searcher import alerter_blocage
@@ -119,7 +128,7 @@ def _bloquer(root, raison):
     with closing(_base(root)) as db, db:
         db.execute("INSERT OR REPLACE INTO pause VALUES(1,?)", (time.time() + PAUSE_BLOCAGE_S,))
     reglages.pauser(root)
-    alerter_blocage(f"Offre Vinted arrêtée ({raison}). Bot en pause, aucune offre pendant 24 h. Aucun contournement.", root=root)
+    alerter_blocage(f"{quoi} ({raison}). Bot en pause, aucune offre pendant 24 h. Aucun contournement.", root=root)
 
 
 # ---------------------------------------------------------------- Décision
@@ -229,7 +238,13 @@ async def deposer(page, annonce, cts, avant_envoi, attente_ms=ATTENTE_MS):
     if _centimes(fiche["prix"]) != annonce["prix"]:
         raise Refus(f"Le prix a changé : {fiche['prix']} € au lieu de {_euros(annonce['prix'])}.")
 
-    await (await _seul(page, _OUVRIR, "Le bouton « Faire une offre »")).click()
+    valider = await _preparer_montant(page, await _seul(page, _OUVRIR, "Le bouton « Faire une offre »"), cts, attente_ms)
+    return await _cliquer(page, valider, _confirmee, avant_envoi, attente_ms)
+
+
+async def _preparer_montant(page, ouvrir, cts, attente_ms):
+    """Ouvre la fenêtre de prix, écrit le montant et le relit. Renvoie le bouton d'envoi, pas encore cliqué."""
+    await ouvrir.click()
     fenetre = page.get_by_role("dialog")
     try:
         await fenetre.first.wait_for(state="visible", timeout=attente_ms)
@@ -253,26 +268,41 @@ async def deposer(page, annonce, cts, avant_envoi, attente_ms=ATTENTE_MS):
         raise Refus("Le montant du bouton n'est pas le bon : rien n'est parti.")
     if re.search(r"acheter|payer|commander", libelle, re.I):
         raise Refus("Ce bouton paierait au lieu de proposer : rien n'est parti.")
+    return valider
 
+
+async def _cliquer(page, bouton, confirme, avant_envoi, attente_ms):
+    """Le clic final. True si la page confirme, False si l'envoi est incertain."""
     avant_envoi()
     try:
-        await valider.click(timeout=attente_ms)
+        await bouton.click(timeout=attente_ms)
         fin = time.monotonic() + attente_ms / 1000
         while time.monotonic() < fin:
             await _verifier(page)
-            if await _confirmee(page):
+            if await confirme(page):
                 return True
             await asyncio.sleep(0.25)
     except Blocage:
         raise
     except Exception as exc:
-        LOG.warning("Envoi de l'offre non confirmé (%s)", type(exc).__name__)
+        LOG.warning("Envoi sur Vinted non confirmé (%s)", type(exc).__name__)
     return False
 
 
 @asynccontextmanager
 async def _page(moteur):
     """Onglet dans le Edge du projet : celui du moteur s'il est ouvert, sinon un Edge refermé ensuite."""
+    import acces_vinted
+
+    try:
+        async with acces_vinted.attendre(moteur.root), _onglet(moteur) as page:
+            yield page
+    except acces_vinted.Occupe as exc:
+        raise Refus(str(exc)) from None
+
+
+@asynccontextmanager
+async def _onglet(moteur):
     import edge_projet
 
     ouvert = getattr(moteur, "edge_ctx", None)

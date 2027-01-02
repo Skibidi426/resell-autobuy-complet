@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
+import acces_vinted
 import calibrage_autobuy
 import vinted_searcher as vs
 from fichiers import ecrire_json, lire_json
@@ -476,7 +477,11 @@ def boucle_sync(root, cfg, arret=None):
             try:
                 _tourner_compteurs(etat, time.time())
                 avant = etat["pages_jour"]
-                bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret)
+                with acces_vinted.essayer(root) as libre:  # jamais en même temps qu'une offre ou la messagerie
+                    bilan = une_passe(root, cfg, nav.ouvrir(), etat, arret) if libre else None
+                if not libre:
+                    vs._pause(root, 15, arret)
+                    continue
                 if bilan is None:
                     continue
                 if etat["vides"] >= VIDES_MAX:
