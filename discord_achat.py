@@ -460,7 +460,7 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         allowed_mentions=discord.AllowedMentions.none(),
     )
     engine.client_discord = client  # pour la copie au salon des annonces
-    for nom in ("offre_vinted", "reponses_vinted"):
+    for nom in ("offre_vinted", "reponses_vinted", "mes_annonces"):
         try:  # un module en panne n'arrête jamais le bot
             importlib.import_module(nom).brancher(client, engine)
         except Exception as exc:
@@ -516,6 +516,12 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 await reponses_vinted.envoyer_mp(client, engine.root, channel)
             except Exception as exc:
                 LOG.warning("Réponses Vinted indisponibles (%s)", type(exc).__name__)
+            try:
+                import mes_annonces
+
+                await mes_annonces.envoyer_mp(client, engine.root, channel)
+            except Exception as exc:
+                LOG.warning("Rapport des annonces indisponible (%s)", type(exc).__name__)
         if autobuy_queue is not None:
             while True:
                 try:

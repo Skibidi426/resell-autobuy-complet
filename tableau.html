@@ -81,6 +81,7 @@
     <button type="button" class="nav" data-view="alertes"><svg class="ico"><use href="#i-pulse"/></svg><span>Santé &amp; alertes</span><em class="nav-count bad" id="nav-alertes"></em></button>
     <button type="button" class="nav" data-view="vendeurs"><svg class="ico"><use href="#i-users"/></svg><span>Vendeurs</span></button>
     <button type="button" class="nav" data-view="negos"><svg class="ico"><use href="#i-journal"/></svg><span>Mes Négos</span></button>
+    <button type="button" class="nav" data-view="mesannonces"><svg class="ico"><use href="#i-journal"/></svg><span>Mes annonces</span></button>
   </nav>
   <div class="side-foot">
     <div class="env" id="env"><span class="dot" id="env-dot"></span><span id="env-txt">Connexion…</span></div>
@@ -897,6 +898,13 @@
   <p class="muted">Aucun message n’est envoyé automatiquement : copie la relance ou la réponse, puis colle-la toi-même.</p>
   <div class="kpis" id="negos-kpis"></div>
   <div class="negos-liste" id="negos-liste"></div>
+</section>
+<!-- ============ MES ANNONCES ============ -->
+<section class="view" id="view-mesannonces" data-title="Mes annonces" hidden>
+  <p class="muted">Tes annonces Vinted en vente et les conseils du bot. Rien ne change sans ton clic sur « Appliquer » dans Discord.</p>
+  <div class="kpis" id="ma-kpis"></div>
+  <div class="negos-liste" id="ma-liste"></div>
+  <div class="card" id="ma-historique" hidden><div class="card-head"><div class="card-title"><h2>Rapports précédents</h2></div></div><div id="ma-rapports"></div></div>
 </section>
 <!-- ============ VENDEURS ============ -->
 <section class="view" id="view-vendeurs" data-title="Vendeurs" hidden>

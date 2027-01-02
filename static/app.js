@@ -321,7 +321,7 @@ document.addEventListener('click', e => {
 const LOADERS = {
   cockpit: loadCockpit, journal: loadJournal, bilan: loadBilan, stock: loadStock, marges: loadMarges, revente: loadRevente,
   argus: loadArgus, reparation: loadReparation, croissance: loadCroissance, export: loadExport, regles: loadRegles, checkouts: loadCheckouts, niches: loadNiches,
-  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos, recherche: loadRecherche
+  alertes: loadSysteme, vendeurs: loadVendeurs, negos: loadNegos, mesannonces: loadMesAnnonces, recherche: loadRecherche
 };
 const LIVE_VIEWS = new Set(['cockpit', 'journal', 'checkouts', 'alertes', 'vendeurs', 'bilan']);
 /** Dit en haut d'une vue ce qui lui manque, au lieu de la laisser vide. */
@@ -5135,6 +5135,56 @@ async function loadNegos() {
     return;
   }
   liste.replaceChildren(...negos.map(negosCarte));
+}
+
+/* ---- Mes annonces en vente : rapports du gestionnaire (lecture seule) ---- */
+const MA_ETATS = {
+  attend: ['À valider dans Discord', 'accent'], envoi: ['En cours', 'accent'], fait: ['Appliqué', 'ok'], simule: ['Simulé', 'neutral'],
+  incertain: ['À vérifier sur Vinted', 'warn'], refuse: ['Rien n’a changé', 'warn'], perime: ['Périmé', 'neutral']
+};
+
+function maChangement(a) {
+  return a.genre === 'prix' ? 'Prix : ' + euro(a.avant) + ' → ' + euro(a.apres) : 'Titre : « ' + a.apres + ' »';
+}
+
+function maCarte(x, actions) {
+  const infos = [
+    ['Prix', euro(x.prix_cts)], ['En vente depuis', num(x.jours) + ' j'],
+    x.vues === null ? null : ['Vues', num(x.vues)], x.favoris === null ? null : ['Favoris', num(x.favoris)],
+    x.offres ? ['Offres reçues', num(x.offres) + ' (max ' + euro(x.meilleure_offre_cts) + ')'] : null,
+    x.similaires_cts ? ['Prix médian des similaires', euro(x.similaires_cts) + ' (' + num(x.similaires_n) + ' annonces)'] : null,
+    ['Ton minimum', x.minimum_cts === null ? 'inconnu' : euro(x.minimum_cts)]
+  ].filter(Boolean).map(([nom, v]) => h('div', {}, h('dt', { text: nom }), h('dd', { text: v })));
+  const lignes = actions.map(a => h('li', {}, h('span', { text: maChangement(a) + ' · ' + a.raison + ' ' }), badge(...(MA_ETATS[a.etat] || [a.etat, 'neutral']))))
+    .concat((x.conseils || []).map(c => h('li', { text: c })));
+  return h('article', { class: 'card negos-carte' }, h('div', { class: 'negos-tete' }, h('b', { text: x.titre })), h('dl', { class: 'negos-prix' }, infos),
+    lignes.length ? h('ul', { class: 'ma-conseils' }, lignes) : h('p', { class: 'muted small', text: 'Rien à changer.' }));
+}
+
+async function loadMesAnnonces() {
+  const liste = $('ma-liste');
+  if (!liste) return;
+  const r = await api('api/mes-annonces');
+  const [dernier, ...anciens] = Array.isArray(r.rapports) ? r.rapports : [];
+  $('ma-historique').hidden = !anciens.length;
+  if (!dernier) {
+    $('ma-kpis').replaceChildren();
+    liste.replaceChildren(h('div', { class: 'card' }, empty(r.active ? 'Pas encore de rapport. Le premier arrive au prochain passage.' : 'Le gestionnaire d’annonces est désactivé.')));
+    return;
+  }
+  const fiches = dernier.annonces, actions = dernier.actions;
+  $('ma-kpis').replaceChildren(
+    tile('En vente', num(fiches.length), 'rapport du ' + maDate(dernier.ts)),
+    tile('Prix affichés', euro(fiches.reduce((t, x) => t + x.prix_cts, 0)), 'au total'),
+    tile('À valider', num(actions.filter(a => a.etat === 'attend').length), 'dans Discord'));
+  liste.replaceChildren(...fiches.map(x => maCarte(x, actions.filter(a => a.article === x.article))));
+  $('ma-rapports').replaceChildren(h('ul', { class: 'ma-conseils' }, anciens.map(p => h('li', {
+    text: maDate(p.ts) + ' : ' + num(p.annonces.length) + ' en vente, ' + num(p.actions.filter(a => a.etat === 'fait').length) + ' appliqué(s) sur ' + num(p.actions.length) + ' conseillé(s)'
+  }))));
+}
+
+function maDate(ts) {
+  return new Date(ts * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 initAlertesFlux();
 initFluxEtReglages();
