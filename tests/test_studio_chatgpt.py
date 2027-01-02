@@ -264,12 +264,12 @@ class Brouillon(Base):
     def test_relecture_locale_puis_invalidation(self):
         ident = self.pret()
         with self.assertRaises(SC.StudioErreur):
-            SC.valider_relecture(self.root, ident)
+            SC.valider_relecture(self.root, ident, "absent")
         with patch("brouillon_vinted.lancer", side_effect=AssertionError("Vinted ne doit pas être ouvert")):
             out = SC.creer_brouillon_local(self.root, ident)
         bid = out["brouillon"]["id"]
         self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
-        relu = SC.valider_relecture(self.root, ident)
+        relu = SC.valider_relecture(self.root, ident, bid)
         self.assertTrue(relu["relu"])
         self.assertFalse(relu["publication_auto"])
         garde = lire_json(self.root / "brouillons_vinted" / bid / "annonce.json")
@@ -283,6 +283,43 @@ class Brouillon(Base):
         self.assertFalse(garde["relu_proprietaire"])
         self.assertEqual(garde["prix_conseille"], 140.0)
         self.assertFalse(garde["publie"])
+
+    def test_validation_refusee_si_brouillon_absent_ou_change(self):
+        ident = self.pret()
+        out = SC.creer_brouillon_local(self.root, ident)
+        bid = out["brouillon"]["id"]
+        (self.root / "brouillons_vinted" / bid / "annonce.json").unlink()
+        with self.assertRaises(SC.StudioErreur) as absent:
+            SC.valider_relecture(self.root, ident, bid)
+        self.assertIn("introuvable", str(absent.exception))
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+
+        ident = self.pret()
+        premier = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        second = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        self.assertNotEqual(premier, second)
+        with self.assertRaises(SC.StudioErreur) as change:
+            SC.valider_relecture(self.root, ident, premier)
+        self.assertIn("changé", str(change.exception))
+        self.assertFalse(SC.lire_demande(self.root, ident)["relu"])
+        self.assertTrue(SC.valider_relecture(self.root, ident, second)["relu"])
+
+    def test_couverture_modifiee_exige_un_nouveau_brouillon(self):
+        ident = self.pret()
+        SC.ajouter_couverture(self.root, ident, _b64(_jpeg((300, 400), (10, 20, 30))))
+        bid = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        SC.valider_relecture(self.root, ident, bid)
+        SC.ajouter_couverture(self.root, ident, _b64(_jpeg((300, 400), (200, 180, 40))))
+        fiche = SC.lire_demande(self.root, ident)
+        self.assertTrue(fiche["brouillon_perime"])
+        self.assertFalse(fiche["relu"])
+        with self.assertRaises(SC.StudioErreur) as perime:
+            SC.valider_relecture(self.root, ident, bid)
+        self.assertIn("couverture", str(perime.exception).lower())
+        nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        self.assertNotEqual(nouveau, bid)
+        self.assertFalse(SC.lire_demande(self.root, ident)["brouillon_perime"])
+        self.assertTrue(SC.valider_relecture(self.root, ident, nouveau)["relu"])
 
     def test_brouillon_refuse_sans_prix(self):
         ident = self.demande()
@@ -351,7 +388,7 @@ class RoutesCRM(Base):
         code, out = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/brouillon")
         self.assertEqual(code, 201)
         self.assertFalse(out["vinted"]["autorise"])
-        code, relu = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/valider")
+        code, relu = self.appel("POST", f"/api/revente/studio-chatgpt/demandes/{d['id']}/valider", {"brouillon_id": out["brouillon"]["id"]})
         self.assertEqual(code, 200)
         self.assertTrue(relu["demande"]["relu"])
         self.assertFalse(relu["publication_auto"])
@@ -480,6 +517,7 @@ class RoutesCRM(Base):
         js = (racine / "static" / "studio_chatgpt.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js)
         self.assertIn("/valider", js)
+        self.assertIn("brouillon_id", js)
         css = (racine / "static" / "stripe.css").read_text(encoding="utf-8")
         self.assertIn(".sc-comparaison { grid-template-columns: 1fr; }", css)
 

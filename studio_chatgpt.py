@@ -148,6 +148,7 @@ def _publique(data):
     vue["couverture"] = bool(data.get("couverture"))
     vue["relu"] = bool(data.get("relu"))
     vue["relu_le"] = data.get("relu_le") if vue["relu"] else None
+    vue["brouillon_perime"] = bool(data.get("brouillon_perime"))
     vue.pop("reponse_brute", None)
     return vue
 
@@ -794,8 +795,10 @@ def ajouter_couverture(root, ident, photo):
         if fiche.get("resultat"):
             fiche["resultat"]["couverture"] = True
         _invalider_relecture(fiche)
+        if fiche.get("brouillon_id"):
+            fiche["brouillon_perime"] = True
+            _noter(fiche, fiche.get("etat") or "pret", "Couverture modifiée. Recrée le brouillon local avant de valider.")
         sauve = _sauver(root, fiche)
-        _ecrire_relecture_brouillon(root, sauve)
         return _publique(sauve)
 
 
@@ -844,6 +847,7 @@ def creer_brouillon_local(root, ident):
         except Exception:
             pass
         fiche["brouillon_id"] = brouillon["id"]
+        fiche["brouillon_perime"] = False
         fiche["relu"] = False
         fiche["relu_le"] = None
         _noter(fiche, "brouillon", "Brouillon local créé. Rien n'a été publié : tu valides toi-même.")
@@ -882,12 +886,31 @@ def _ecrire_relecture_brouillon(root, fiche):
     ecrire_json(chemin, garde)
 
 
-def valider_relecture(root, ident):
+def _annonce_brouillon(root, bid):
+    import studio_revente
+
+    chemin = studio_revente.dossier_brouillon(root, bid) / "annonce.json"
+    if not chemin.is_file():
+        return None
+    try:
+        garde = lire_json(chemin)
+    except (OSError, ValueError, TypeError):
+        return None
+    return garde if isinstance(garde, dict) else None
+
+
+def valider_relecture(root, ident, brouillon_id=None):
     """Marque le brouillon local comme relu par le propriétaire. État local seulement."""
     with _verrou:
         fiche = _fiche(root, ident)
         if fiche.get("etat") != "brouillon" or not fiche.get("brouillon_id"):
             raise StudioErreur("Crée d'abord le brouillon local, puis valide la relecture.")
+        if fiche.get("brouillon_perime"):
+            raise StudioErreur("La couverture a changé : recrée le brouillon local avant de valider.")
+        if str(brouillon_id or "") != str(fiche.get("brouillon_id")):
+            raise StudioErreur("Le brouillon a changé, recharge la page")
+        if _annonce_brouillon(root, fiche["brouillon_id"]) is None:
+            raise StudioErreur("Brouillon local introuvable : recrée-le avant de valider.")
         res = fiche.get("resultat") or {}
         if not res.get("titre") or not res.get("description") or not res.get("prix"):
             raise StudioErreur("Titre, description et prix sont requis avant de valider.")
@@ -967,7 +990,7 @@ def route_post(chemin, data, root, cfg=None):
     if action == "couverture":
         return ajouter_couverture(root, ident, data.get("photo")), 200
     if action == "valider":
-        sortie = valider_relecture(root, ident)
+        sortie = valider_relecture(root, ident, data.get("brouillon_id"))
         return dict(demande=sortie, vinted=etat_report_vinted(root, cfg), publication_auto=False), 200
     sortie = creer_brouillon_local(root, ident)
     sortie["vinted"] = etat_report_vinted(root, cfg)

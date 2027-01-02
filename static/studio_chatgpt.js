@@ -110,11 +110,12 @@
     }
     $('sc-brouillon').disabled = !(d.etat === 'pret' || d.etat === 'brouillon');
     $('sc-brouillon-lien').textContent = d.brouillon_id ? 'Brouillon local ' + d.brouillon_id + ' (rien n\'est publié).' : '';
-    const peutValider = d.etat === 'brouillon' && !!d.brouillon_id && !d.relu;
+    const peutValider = d.etat === 'brouillon' && !!d.brouillon_id && !d.relu && !d.brouillon_perime;
     $('sc-valider').disabled = !peutValider;
     const relecture = $('sc-relecture');
     relecture.classList.toggle('sc-ok', !!d.relu);
     if (d.relu) relecture.textContent = 'Relu par toi. Le brouillon reste local, rien n\'est publié.';
+    else if (d.brouillon_perime) relecture.textContent = 'La couverture a changé. Recrée le brouillon local avant de valider.';
     else if (d.etat === 'brouillon') relecture.textContent = 'Compare la couverture et les photos, puis valide la relecture.';
     else relecture.textContent = '';
     vignettes(d);
@@ -232,8 +233,9 @@
   $('sc-valider').addEventListener('click', async () => {
     if (!courante) return;
     try {
+      const brouillonId = courante.brouillon_id;
       await appel(BASE + '/demandes/' + courante.id + '/resultat', { titre: $('sc-titre').value, description: $('sc-desc').value, prix: $('sc-prix').value });
-      const x = await appel(BASE + '/demandes/' + courante.id + '/valider', {});
+      const x = await appel(BASE + '/demandes/' + courante.id + '/valider', { brouillon_id: brouillonId });
       montrer(x.demande);
       statut('Relecture validée. Le brouillon reste local.');
       liste();
