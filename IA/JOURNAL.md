@@ -18,6 +18,11 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 02:28 (Paris) | #176, alerte « Fonctionne, sous le prix » | feat/claude-fonctionne-sous-prix | #242 | EN RELECTURE | aucun
+- 2027-01-02 02:01 (Paris) | Faux refus iCloud | fix/claude-icloud-langues | #241 | FUSIONNÉE | aucun
+- 2027-01-02 01:40 (Paris) | #185, ancienne boucle de recherche retirée | chore/claude-ancienne-boucle | #240 | FUSIONNÉE | -
+- 2027-01-02 01:36 (Paris) | #176, filtres par étiquettes et recherche accélérée | feat/claude-filtres-etiquettes | #239 | EN RELECTURE | -
+- 2027-01-02 01:00 (Paris) | #176, étiquettes des annonces : table, avis, Discord, relecture de l'existant | feat/claude-etiquettes | #237 | FUSIONNÉE | -
 - 2027-01-02 00:52 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | EN RELECTURE | À confirmer par le deuxième essai réel
 - 2027-01-02 00:52 (Paris) | #176, passage au nouveau PC : export, import, vérifications, guide | feat/claude-migration-pc | #228 | EN RELECTURE | CI verte ; à essayer sur le vrai nouveau PC
 - 2027-01-02 00:52 (Paris) | #176, 60 pages/h et 600/jour, pause de nuit, arrêt 24 h au premier blocage | fix/claude-rythme-lent | #227 | FUSIONNÉE | -
