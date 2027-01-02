@@ -70,6 +70,27 @@ def cle_annonce(url):
     return f"{source}:{ids[-1]}" if source and ids else ""
 
 
+def _etiqueter(root, cle, annonce):
+    """Étiquettes lues dans le texte. Un échec ici n'empêche jamais l'avis."""
+    try:
+        import etiquettes_annonce
+
+        etiquettes_annonce.enregistrer(root, cle, etiquettes_annonce.lire(annonce))
+    except Exception as exc:
+        LOG.warning("Annonce non étiquetée (%s)", type(exc).__name__)
+
+
+def etiquettes(annonce):
+    """Ligne d'étiquettes pour Discord, ou une chaîne vide. N'empêche jamais une alerte de partir."""
+    try:
+        from etiquettes_annonce import resume
+
+        return resume(annonce)
+    except Exception as exc:
+        LOG.warning("Étiquettes illisibles (%s)", type(exc).__name__)
+        return ""
+
+
 def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
     """Range une annonce signalée. Renvoie True si elle est à relire (nouvelle, ou prix en baisse)."""
     x = dict(annonce or {})
@@ -93,6 +114,7 @@ def proposer(root, annonce, *, canal_id=None, message_id=None, maintenant=None):
             "VALUES(?,?,?,?,?,'attente',0,?,?)",
             (cle, prix, json.dumps(donnees, ensure_ascii=False, default=str), canal_id, message_id, ts, ts),
         )
+    _etiqueter(root, cle, donnees)
     return True
 
 
@@ -153,6 +175,10 @@ def valider(rapport, prix_cts):
             propre[cle] = _nombre(r[cle], cle, -5000 if cle == "marge_nette" else 0, 5000)
     if avis == "NÉGOCIER":
         propre["prix_cible"] = _nombre(r.get("prix_cible"), "prix_cible", 1, prix_cts / 100)
+    if r.get("etiquettes"):
+        from etiquettes_annonce import valider as valider_etiquettes
+
+        propre["etiquettes"] = valider_etiquettes(r["etiquettes"])
     return propre
 
 
@@ -167,6 +193,10 @@ def rediger(root, cle, rapport, maintenant=None):
         propre = dict(valider(rapport, ligne["prix"]), ts=ts)
         db.execute("UPDATE avis SET etat='redige', essais=0, rapport=?, maj_at=? WHERE cle=?",
                    (json.dumps(propre, ensure_ascii=False), ts, cle))
+    if propre.get("etiquettes"):
+        from etiquettes_annonce import enregistrer
+
+        enregistrer(root, cle, propre["etiquettes"], origine="claude", maintenant=ts)
     return propre
 
 
@@ -345,6 +375,9 @@ def afficher(root, annonce, telecharger=telecharger):
     photos = x.pop("photos", [])
     x["prix_demande_euros"] = x.pop("prix") / 100
     x["attend_depuis_min"] = round((time.time() - x.pop("cree_at")) / 60)
+    from etiquettes_annonce import de
+
+    x["etiquettes"] = [{k: e[k] for k in ("etiquette", "valeur", "extrait")} for e in de(root, x["cle"])]
     return "\n".join([
         f"ANNONCE À RELIRE {x['cle']}",
         json.dumps(x, ensure_ascii=False, indent=1, default=str),
