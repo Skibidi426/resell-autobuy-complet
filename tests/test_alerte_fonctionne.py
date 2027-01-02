@@ -90,7 +90,7 @@ def test_iphone_12_mini_et_modeles_hors_liste_exclus():
 
 
 def test_ecran_casse_inchange():
-    r = juger(90, "Écran fissuré, tout le reste fonctionne. Batterie 88 %.", titre="iPhone 13 128 Go écran cassé")
+    r = juger(80, "Écran fissuré, tout le reste fonctionne. Batterie 88 %.", titre="iPhone 13 128 Go écran cassé")
     assert r["statut"] == "confirmee" and "alerte" not in r
 
 
