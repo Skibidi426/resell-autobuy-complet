@@ -237,7 +237,7 @@ def test_dry_run_simule_et_un_seul_clic_compte(tmp_path):
 
 
 @pytest.mark.parametrize("retour,etat,mot", [(True, "envoye", "envoyée"), (False, "incertain", "ne la renverrai pas"),
-                                            (RuntimeError(), "incertain", "avant de recommencer"), (V.Refus("Pas connecté."), "attend", "Pas connecté")])
+                                            (RuntimeError(), "incertain", "avant de recommencer"), (V.Refus("Pas connecté."), "pret", "Pas connecté")])
 def test_envoi_reel(tmp_path, retour, etat, mot):
     m = moteur(tmp_path, **REEL)
     x, envoi = mp(tmp_path, texte="Dispo ?")
@@ -260,9 +260,25 @@ def test_envoi_reel(tmp_path, retour, etat, mot):
     textes = [t for t, _ in asyncio.run(double_clic())]
     assert len(appels) == 1 and any(mot in t for t in textes) and V.lire(tmp_path, x["id"])["etat"] == etat
     assert sum(l["envoye"] for l in lister_negociations(tmp_path)) == (retour is True)
-    if etat != "attend":
-        asyncio.run(V.envoyer(m, x["id"], x["version"]))
-        assert len(appels) == 1
+    asyncio.run(V.envoyer(m, x["id"], x["version"]))
+    assert len(appels) == 1  # l'ancien bouton ne relance jamais l'envoi
+
+
+def test_rien_parti_donne_un_nouveau_message(tmp_path):
+    m = moteur(tmp_path, **REEL)
+    x, _ = mp(tmp_path, texte="Dispo ?")
+
+    async def deconnecte(moteur_recu, message):
+        raise V.Refus("Compte déconnecté.")
+
+    V._EXPEDITEUR["envoyer"] = deconnecte
+    texte, fini = asyncio.run(V.envoyer(m, x["id"], x["version"]))
+    assert "nouveau message" in texte and fini
+    canal = Canal()
+    assert asyncio.run(V.envoyer_mp(NS(), tmp_path, canal)) == 1
+    assert "Compte déconnecté" in {c.name: c.value for c in canal.envois[0]["embed"].fields}["Dernier essai"]
+    assert canal.envois[0]["view"].children[0].item.custom_id == f"rep:r:e:{x['id']}:{x['version'] + 1}"
+    assert "périmé" in asyncio.run(V.envoyer(m, x["id"], x["version"]))[0]
 
 
 def test_refus_au_moment_du_clic(tmp_path):
@@ -395,3 +411,12 @@ def test_boutons_rebranches_au_demarrage(tmp_path):
     client = discord.Client(intents=discord.Intents.none())
     V.brancher(client, moteur(tmp_path))
     assert V.Bouton in client._connection._view_store._dynamic_items.values()
+
+
+def test_fiche_abimee_n_arrete_pas_les_autres(tmp_path, monkeypatch):
+    vrai = V.proposer_regles
+    monkeypatch.setattr(V, "proposer_regles", lambda x, mini: 1 / 0 if x["cle"] == "m1" else vrai(x, mini))
+    recevoir(tmp_path, "Dispo ?")
+    recevoir(tmp_path, "Dispo ?", cle="m2", conversation="c2")
+    assert V.preparer(tmp_path, maintenant=time.time() + V.DELAI_CLAUDE_S + 1) == 2
+    assert "illisible" in V.lire(tmp_path, 1)["proposition"]["motif"] and V.lire(tmp_path, 2)["proposition"]["action"] == "texte"

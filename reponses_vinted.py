@@ -289,7 +289,7 @@ def _poser(root, x, p, etats, maintenant=None):
     ts = time.time() if maintenant is None else maintenant
     marques = ",".join("?" * len(etats))
     with closing(_base(root)) as db, db:
-        fait = db.execute(f"UPDATE recus SET proposition=?, version=version+1, essais=0, maj_at=?, "
+        fait = db.execute(f"UPDATE recus SET proposition=?, version=version+1, essais=0, resultat=NULL, maj_at=?, "
                           f"etat=CASE etat WHEN 'attend' THEN 'attend' ELSE 'pret' END WHERE id=? AND version=? AND etat IN ({marques})",
                           (json.dumps(p, ensure_ascii=False), ts, x["id"], x["version"], *etats)).rowcount
     if fait != 1:
@@ -341,19 +341,20 @@ def preparer(root, maintenant=None):
             (ts - DELAI_CLAUDE_S, ts - RELECTURE_MAX_S))]
     n = 0
     for x in lignes:
-        mini = minimum(root, x["article"], x["titre"])[0]
-        p = proposer_regles(x, mini)
         try:
+            mini = minimum(root, x["article"], x["titre"])[0]
+            p = proposer_regles(x, mini)
             if p["action"]:
                 p = valider(x, p, mini, "regles")
+        except Exception as exc:  # une fiche abîmée n'empêche ni ce MP, ni les suivants
+            LOG.warning("Proposition écartée (%s)", type(exc).__name__)
+            p = dict(action="", texte="", cts=None, origine="regles",
+                     motif=str(exc)[:200] if isinstance(exc, Refus) else "fiche illisible : à toi de répondre")
+        try:
             _poser(root, x, p, ("nouveau", "relecture"), ts)
             n += 1
-        except Refus as exc:
-            LOG.warning("Proposition écartée (%s)", exc)
-            try:
-                _poser(root, x, dict(action="", texte="", cts=None, motif=str(exc)[:200], origine="regles"), ("nouveau", "relecture"), ts)
-            except Refus:
-                pass
+        except Refus:
+            pass  # l'acheteur a réécrit, ou Claude vient de répondre
     return n
 
 
@@ -374,6 +375,8 @@ def embed(root, x):
                "contre_offre": f"Contre-offre à {_euros(p['cts'] or 0)}"}.get(p["action"], "Aucune : clique sur Modifier pour répondre.")
     nom = {"claude": "Réponse proposée par Claude", "toi": "Ta réponse"}.get(p["origine"], "Réponse proposée")
     carte.add_field(name=nom, value=propose + (f"\n-# {_texte_ia(p['motif'], 200)}" if p["motif"] else ""), inline=False)
+    if x["resultat"]:
+        carte.add_field(name="Dernier essai", value=_texte_ia(x["resultat"], 300) + " Rien n'est parti.", inline=False)
     carte.add_field(name="Ton minimum", value=_euros(mini[0]) if mini[0] is not None else
                     f"Inconnu : {mini[1]}. Clique sur Modifier et donne le numéro de l'article.", inline=False)
     return carte
@@ -428,6 +431,13 @@ def _passer(root, x, etat, resultat="", depuis="attend"):
     with closing(_base(root)) as db, db:
         return db.execute("UPDATE recus SET etat=?, resultat=?, maj_at=? WHERE id=? AND version=? AND etat=?",
                           (etat, str(resultat)[:300], time.time(), x["id"], x["version"], depuis)).rowcount == 1
+
+
+def _reproposer(root, x, raison):
+    """Rien n'est parti : nouvelle version et nouveau MP. Un second clic sur l'ancien bouton ne relance rien."""
+    with closing(_base(root)) as db, db:
+        db.execute("UPDATE recus SET etat='pret', version=version+1, essais=0, resultat=?, maj_at=? WHERE id=? AND version=? AND etat='envoi'",
+                   (str(raison)[:300], time.time(), x["id"], x["version"]))
 
 
 def refuser(root, ident, version):
@@ -504,14 +514,16 @@ async def envoyer(moteur, ident, version, simulation_affichee=False):
         etat = "envoye" if confirme else "incertain"
         texte = "Réponse envoyée sur Vinted." if confirme else "Je ne sais pas si la réponse est partie. Regarde dans tes messages Vinted. Je ne la renverrai pas."
     except Refus as exc:  # l'expéditeur garantit que rien n'est parti
-        etat, texte = "attend", str(exc)
+        await asyncio.to_thread(_reproposer, root, x, exc)
+        await asyncio.to_thread(lambda: _journal(root, x, "envoi_refuse", simulation=False, detail=str(exc)))
+        return f"{exc} Je te remets la réponse dans un nouveau message.", True
     except Exception as exc:
         LOG.warning("Réponse interrompue (%s)", type(exc).__name__)
         etat, texte = "incertain", "Problème pendant l'envoi. Regarde dans tes messages Vinted avant de recommencer."
     await asyncio.to_thread(_passer, root, x, etat, texte, "envoi")
-    await asyncio.to_thread(lambda: _journal(root, x, {"envoye": "envoye", "incertain": "envoi_incertain"}.get(etat, "envoi_refuse"),
-                                             envoye=etat == "envoye", simulation=False, detail=texte if etat != "envoye" else ""))
-    return texte, etat != "attend"
+    await asyncio.to_thread(lambda: _journal(root, x, "envoye" if etat == "envoye" else "envoi_incertain",
+                                             envoye=etat == "envoye", simulation=False, detail="" if etat == "envoye" else texte))
+    return texte, True
 
 
 async def _proprietaire(i, action):
