@@ -160,8 +160,15 @@ def test_defaut_etiquete_sort_de_la_comparaison(tmp_path):
     assert M.similaires(M.marche(tmp_path), TITRE)[1] == 4
 
 
+def test_sans_stockage_aucune_comparaison(tmp_path):
+    similaires(tmp_path, 150, 155, 160, 165, 170, titre="iPhone 13 noir")
+    assert M.similaires(M.marche(tmp_path), "iPhone 13 noir") == (None, 0)
+
+
 def test_offre_recue_au_dessus_du_minimum(tmp_path):
     stock(tmp_path)
+    V.recevoir(tmp_path, dict(cle="vieille", conversation="c0", article="7001", titre=TITRE, texte="", genre="offre", offre_cts=17000,
+                              affiche_cts=18000), maintenant=T - 40 * M.JOUR)  # avant la mise en vente : ne compte pas
     V.recevoir(tmp_path, dict(cle="o1", conversation="c1", article="7001", titre=TITRE, texte="", genre="offre", offre_cts=15000, affiche_cts=18000))
     x = rapport(tmp_path)["annonces"][0]
     assert x["offres"] == 1 and x["meilleure_offre_cts"] == 15000 and any("couvre déjà" in c for c in x["conseils"])

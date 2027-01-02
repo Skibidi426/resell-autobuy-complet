@@ -465,12 +465,11 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
             importlib.import_module(nom).brancher(client, engine)
         except Exception as exc:
             LOG.warning("Boutons %s indisponibles (%s)", nom, type(exc).__name__)
-    try:
-        import messagerie_vinted
-
-        messagerie_vinted.brancher()
-    except Exception as exc:
-        LOG.warning("Messagerie Vinted indisponible (%s)", type(exc).__name__)
+    for nom in ("messagerie_vinted", "mes_annonces_vinted"):
+        try:
+            importlib.import_module(nom).brancher()
+        except Exception as exc:
+            LOG.warning("Module %s indisponible (%s)", nom, type(exc).__name__)
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     while not (engine.root / "STOP").exists():
@@ -518,7 +517,9 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 LOG.warning("Réponses Vinted indisponibles (%s)", type(exc).__name__)
             try:
                 import mes_annonces
+                import mes_annonces_vinted
 
+                mes_annonces_vinted.tourner(engine)
                 await mes_annonces.envoyer_mp(client, engine.root, channel)
             except Exception as exc:
                 LOG.warning("Rapport des annonces indisponible (%s)", type(exc).__name__)
