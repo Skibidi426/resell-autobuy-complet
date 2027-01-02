@@ -18,6 +18,11 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 12:39 (Paris) | Répétition des avis de Claude | docs/claude-rejeu-avis | #281 | PR ouverte, CI en cours | aucun
+- 2027-01-02 12:32 (Paris) | Offres aux vendeurs, de l'avis au CRM | feat/claude-offres-crm | #280 | PR ouverte, CI en cours | aucun
+- 2027-01-02 10:37 (Paris) | Gestionnaire d'annonces rejoué de bout en bout | `fix/claude-annonces-bout-en-bout` | #279 | FUSIONNÉE | activation : réponse du propriétaire
+- 2027-01-02 10:29 (Paris) | Chaîne de négociation rejouée de bout en bout | `feat/claude-nego-bout-en-bout` | #278 | FUSIONNÉE | aucun
+- 2027-01-02 10:08 (Paris) | Test instable de l'arrêt du chercheur | `fix/claude-test-arret-chercheur` | #277 | FUSIONNÉE | aucun
 - 2027-01-02 09:49 (Paris) | #176, rejeu de l'historique sur master `b45926b` : 12 alertes confirmées ; revente des iPhone 11 / 11 Pro / 11 Pro Max 128 Go tirée du bonus de stockage de la calibration, aucun prix à remplir | aucune | aucune | TERMINÉ | aucun
 - 2027-01-02 09:08 (Paris) | Alerte iPhone « Sous le prix, état à demander » | `feat/claude-alerte-etat-a-demander` | #275 | FUSIONNÉE | aucun
 - 2027-01-02 08:10 (Paris) | Prix : calibration seule source | `fix/claude-prix-calibration` | #274 | FUSIONNÉE | aucun
