@@ -1,3 +1,6 @@
+import pytest
+
+from analyse_claude import pas_un_telephone
 from niches import analyse_iphone
 
 CFG = dict(niches_actives=["iphone"], plafond_euros=500, dry_run=True)
@@ -58,3 +61,14 @@ def test_ecran_seul_et_vr_exclus():
     for titre in ("Iphone 14 Pro Max Display Reparatur 80€!!", "VR model:Q-VR8"):
         got = item(titre, titre, "80.00")
         assert got["motif"], titre
+
+
+@pytest.mark.parametrize("texte,accessoire", [
+    ("Tout est fonctionnel, vendu avec 3 coque la boîte du téléphone et un chargeur", False),  # « coque » finit par « que »
+    ("Très bon état, il ne manque que la boîte", False),
+    ("Je vends que la boîte", True),
+    ("Attention, uniquement la boîte", True),
+    ("Il y a juste le châssis", True),
+])
+def test_boite_dans_la_description(texte, accessoire):
+    assert pas_un_telephone("iPhone 12 mini 64 Go", texte) is accessoire

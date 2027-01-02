@@ -534,7 +534,7 @@ SERVICE_REPARATION = _c(
     r"\b(?:display|screen|[ée]cran|iphone)\s+reparatur\b",
 )
 PAS_UN_TELEPHONE_TEXTE = _c(
-    r"bo[iî]te (vide|seule)|(?:uniquement|seulement|juste|que) (?:la |le |les |l')?(?:bo[iî]te|ch[âa]ssis|coque|accessoires?|emballage)\b|\bbo[iî]te[^.,;!\n]{0,20}?(?:uniquement|seulement)",
+    r"bo[iî]te (vide|seule)|(?<!manque )\b(?:uniquement|seulement|juste|que) (?:la |le |les |l')?(?:bo[iî]te|ch[âa]ssis|coque|accessoires?|emballage)\b|\bbo[iî]te[^.,;!\n]{0,20}?(?:uniquement|seulement)",
     r"(vendu|vends)\s+sans\s+(le\s+)?t[ée]l[ée]phone|pas de t[ée]l[ée]phone|t[ée]l[ée]phone non (inclus|fourni)",
     r"^\W*(?:(?:bonjour|salut|hello|bjr)\W+)?(?:je )?vends? (?:un |mon |le )?(?:ch[âa]ss?i{1,2}s?|coque|funda|cover|case|chargeur|c[âa]ble|verre tremp[ée]|support)\b",
     r"empty box|box only|only (the )?box|solo (la )?scatola|nur (die )?(ovp|verpackung)|"
