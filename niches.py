@@ -518,14 +518,18 @@ def analyse_iphone(d, cfg):
     except Exception:
         pass
     try:
+        from alerte_fonctionne import REGLAGE_ETAT, est_etat_a_demander
         from moteur_rentabilite import evaluer as _evaluer_rent
         prix_e = (item.get("prix") or 0) / 100.0
         rent = _evaluer_rent(
-            {"titre": titre, "description": description, "prix": prix_e, "url": item.get("url")},
+            {"titre": titre, "description": description, "prix": prix_e, "url": item.get("url"),
+             REGLAGE_ETAT: not isinstance(cfg, dict) or cfg.get(REGLAGE_ETAT, True) is True},
             root=cfg.get("_root") if isinstance(cfg, dict) else None,
             prix_euros=prix_e,
         )
         item["rentabilite"] = rent
+        if est_etat_a_demander(rent) and item["motif"].startswith("Description à vérifier : "):
+            item["motif"] = ""  # alerte à part, achat manuel : la question est posée dans le message
         item["statut_rentabilite"] = rent.get("statut")
         st_rent = rent.get("statut")
         if st_rent == "confirmee":

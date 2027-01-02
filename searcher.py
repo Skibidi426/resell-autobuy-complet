@@ -1010,6 +1010,7 @@ def cfg_live(cfg):
         "max_autocops_par_jour",
         "requetes_pepites",
         "leboncoin_actif",
+        "alerte_etat_a_demander",
     ):
         if cle in live:
             fusion[cle] = live[cle]

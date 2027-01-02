@@ -215,7 +215,7 @@ async def notify(channel, engine, x):
             def proposer(self, *a, **k):
                 return True, ""
 
-        from alerte_fonctionne import a_signaler, est_fonctionne
+        from alerte_fonctionne import a_signaler, libelle
 
         # Une baisse de prix rappelle une bonne affaire déjà vue.
         baisse = a_signaler(rent) and _prix_en_baisse(engine.root, x)
@@ -262,7 +262,7 @@ async def notify(channel, engine, x):
 
                 await asyncio.to_thread(avis_claude.proposer, engine.root, x)
             return
-        fonctionne = est_fonctionne(rent)
+        fonctionne = bool(libelle(rent))  # alerte à achat manuel
         if rent.get("pepite") and engine.cfg.get("proprietaire_id"):
             texte = f"<@{engine.cfg['proprietaire_id']}> 🔥 PÉPITE (marge {rent.get('profit')} €)\n" + texte
         x["_description_vendeur"] = str(x.get("description") or "")
@@ -580,7 +580,7 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 # AUTOCOP : achat 100 % automatique si une règle armée correspond.
                 if engine.autocop_actif():
                     if (x.get("rentabilite") or {}).get("alerte"):
-                        continue  # « Fonctionne, sous le prix » : achat manuel uniquement
+                        continue  # alerte « sous le prix » : achat manuel uniquement
                     if x.get("auto_eligible"):
                         x = dict(x["auto_eligible"], id=x["id"], ts=x["ts"])
                     if (

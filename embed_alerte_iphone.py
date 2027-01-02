@@ -9,6 +9,7 @@ from datetime import datetime
 
 VERT = 0x2ECC71
 BLEU = 0x3498DB  # téléphone qui marche, à ne pas confondre avec une affaire à réparer
+ORANGE = 0xE67E22  # état à demander au vendeur avant tout achat
 PIED = "Vérifie avant d'acheter : Localiser désactivé · Face ID · IMEI. Marge = estimation."
 
 PANNES = {
@@ -126,15 +127,16 @@ def construire(x, root=None, verdict=None, quand=None):
         except Exception:
             seuil = 70.0
         pepite = profit >= seuil
-    from alerte_fonctionne import est_fonctionne
+    from alerte_fonctionne import est_etat_a_demander, libelle
 
-    fonctionne = est_fonctionne(rent)
+    fonctionne = bool(libelle(rent))  # les deux alertes « sous le prix », achat manuel
+    a_demander = est_etat_a_demander(rent)
     grade = (verdict or {}).get("grade") if isinstance(verdict, dict) and not (verdict or {}).get("erreur") else None
     if grade in ("pépite", "pépite 100%"):
         pepite = True
 
     nom = f"{modele}{f' {int(stockage)} Go' if stockage else ''}"
-    tete = "✅ FONCTIONNE, SOUS LE PRIX" if fonctionne else "🔥 PÉPITE" if pepite else "💸 BONNE AFFAIRE"
+    tete = "❓ SOUS LE PRIX, ÉTAT À DEMANDER" if a_demander else "✅ FONCTIONNE, SOUS LE PRIX" if fonctionne else "🔥 PÉPITE" if pepite else "💸 BONNE AFFAIRE"
     marque = "Leboncoin " if plateforme == "leboncoin" else ""
     titre = f"{tete} {marque}{nom}" + (f" · {euros(prix)}" if prix is not None else "")
 
@@ -152,7 +154,9 @@ def construire(x, root=None, verdict=None, quand=None):
         lignes.append("🟣 **Vinted**")
     elif source_chatgpt:
         lignes.append("🤖 **ChatGPT × Leboncoin · Manuel**")
-    if fonctionne:
+    if a_demander:
+        lignes.append("❓ **Le vendeur ne dit pas si tout fonctionne : demande-lui avant d'acheter · Achat manuel uniquement**")
+    elif fonctionne:
         lignes.append("📱 **Rien à réparer d'après le vendeur · Achat manuel uniquement**")
     if url.startswith("http"):
         lignes.append(f"🔗 {url}")
@@ -263,7 +267,7 @@ def construire(x, root=None, verdict=None, quand=None):
         "title": titre[:256],
         "url": url if url.startswith("http") else None,
         "description": "\n".join(lignes)[:4000],
-        "color": BLEU if fonctionne else VERT,
+        "color": ORANGE if a_demander else BLEU if fonctionne else VERT,
         "fields": champs,
         "image": _photo(x),
         "footer": f"{pied} • {quand.strftime('%d/%m/%Y %H:%M')}",

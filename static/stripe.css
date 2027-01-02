@@ -1259,7 +1259,7 @@ html[data-theme=dark] .mt-chiffres > div { background: rgba(255, 255, 255, .06);
 .flux-verdict strong { color: inherit; }
 .flux-verdict-pepite, .flux-verdict-bonne { background: var(--ok-bg); color: var(--ok-tx); }
 .flux-verdict-fonctionne { background: var(--info-bg); color: var(--info-tx); }
-.flux-verdict-suspect { background: var(--warn-bg); color: var(--warn-tx); }
+.flux-verdict-suspect, .flux-verdict-etat_a_demander { background: var(--warn-bg); color: var(--warn-tx); }
 .flux-verdict-rejet { background: var(--bad-bg); color: var(--bad-tx); }
 .flux-description { white-space: pre-wrap; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); max-height: 9em; overflow: auto; overflow-wrap: anywhere; }
 .flux-actions a.btn { text-decoration: none; }
