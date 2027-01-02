@@ -354,6 +354,7 @@ class Ecrans(unittest.TestCase):
             self.assertEqual(page.locator("#mg-mois").inner_text().strip(), "")
             self.assertFalse(page.locator("#mg-niches-carte").is_visible())
             self.assertEqual(page.locator("#mg-stock-sub").inner_text().strip(), "")
+            self.assertEqual(page.locator("#mg-mention").inner_text().strip(), "")
 
         self.ouvrir(scenario)
 

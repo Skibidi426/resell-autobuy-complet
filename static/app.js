@@ -1113,6 +1113,7 @@ async function loadMarges() {
     $('mg-niches').querySelector('tbody').replaceChildren();
     $('mg-ventes-sub').textContent = '';
     $('mg-ventes').querySelector('tbody').replaceChildren();
+    $('mg-mention').textContent = '';
     if (statut) {
       statut.hidden = false;
       statut.textContent = 'Rentabilité indisponible. Réessaie dans un instant.';
