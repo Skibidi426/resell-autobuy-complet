@@ -18,6 +18,8 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 14:48 (Paris) | Répétition finale de la relance sur 4a62b1c, hors ligne | aucune | #176 | PRÊT pour dimanche 07:00 | Discord et recherche à vérifier au lancement
+- 2027-01-02 14:29 (Paris) | Outil de surveillance de la relance (suivi_relance.py) | feat/claude-suivi-relance | #286 | FUSIONNÉE | aucun
 - 2027-01-02 13:11 (Paris) | Offres aux vendeurs dans le CRM, et répétition des avis de Claude | feat/claude-offres-crm, docs/claude-rejeu-avis | #280, #281 | FUSIONNÉE | activation des offres : réponse du propriétaire
 - 2027-01-02 12:47 (Paris) | Délai des tests Node porté à 60 s | fix/claude-delai-node | #284 | FUSIONNÉE | aucun
 - 2027-01-02 12:46 (Paris) | Budget des photos pour l'avis de Claude | feat/claude-photos-avis | #283 | FUSIONNÉE | feu vert de Grok après 24 h stables
