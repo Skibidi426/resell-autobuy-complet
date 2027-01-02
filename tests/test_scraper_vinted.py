@@ -208,6 +208,14 @@ def test_fiche_trop_lente_reessayee_puis_abandonnee(tmp_path, monkeypatch):
     assert V.lire_etat(tmp_path)["fiches_ratees"] == {}
 
 
+def test_fiche_trop_lente_la_suivante_est_deposee(tmp_path, monkeypatch):
+    """Même passe : la première fiche expire, la deuxième part quand même."""
+    site = Site(monkeypatch, [annonce(1), annonce(2)])
+    site.pannes["1"] = TimeoutError("Timeout 30000ms")
+    assert passe(tmp_path)[0]["depots"] == 1
+    assert site.fiches == ["1", "2"]
+
+
 def test_erreur_au_milieu_rien_n_est_perdu(tmp_path, monkeypatch):
     site = Site(monkeypatch, [annonce(1), annonce(2), annonce(3)])
     site.pannes["2"] = RuntimeError("Edge fermé")
