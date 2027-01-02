@@ -52,6 +52,7 @@ def _base(root):
     db.row_factory = sqlite3.Row
     db.execute("CREATE TABLE IF NOT EXISTS releves(article TEXT, ts REAL, titre TEXT, prix_cts INTEGER, vues INTEGER, favoris INTEGER, "
                "depuis REAL, url TEXT, PRIMARY KEY(article, ts))")
+    db.execute("CREATE TABLE IF NOT EXISTS passages(ts REAL PRIMARY KEY)")
     db.execute("CREATE TABLE IF NOT EXISTS rapports(id INTEGER PRIMARY KEY, ts REAL, contenu TEXT, etat TEXT, essais INTEGER DEFAULT 0, "
                "message_id INTEGER, maj_at REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, rapport INTEGER, article TEXT, titre TEXT, genre TEXT, avant TEXT, "
@@ -67,7 +68,11 @@ def _entier(v, maxi=10_000_000):
 
 
 def ranger(root, annonces, maintenant=None):
-    """Enregistre un relevé des annonces en vente. Renvoie le nombre d'annonces gardées."""
+    """Enregistre un relevé des annonces en vente. Renvoie le nombre d'annonces gardées.
+
+    Un relevé vide compte : tout est vendu ou retiré. Un relevé dont aucune ligne n'est lisible ne compte pas.
+    """
+    annonces = list(annonces)
     ts = time.time() if maintenant is None else maintenant
     lignes = []
     for a in annonces:
@@ -77,9 +82,13 @@ def ranger(root, annonces, maintenant=None):
         depuis = a.get("depuis")
         lignes.append((article, ts, str(a["titre"])[:200], prix, _entier(a.get("vues")), _entier(a.get("favoris")),
                        float(depuis) if isinstance(depuis, (int, float)) and 0 < depuis <= ts else None, str(a.get("url") or "")[:300]))
+    if annonces and not lignes:
+        return 0
     with closing(_base(root)) as db, db:
+        db.execute("INSERT OR REPLACE INTO passages VALUES(?)", (ts,))
         db.executemany("INSERT OR REPLACE INTO releves VALUES(?,?,?,?,?,?,?,?)", lignes)
-        db.execute("DELETE FROM releves WHERE ts<?", (ts - 120 * JOUR,))
+        for table in ("releves", "passages"):
+            db.execute(f"DELETE FROM {table} WHERE ts<?", (ts - 120 * JOUR,))
     return len(lignes)
 
 
@@ -88,7 +97,7 @@ def en_vente(root):
     if not (Path(root) / FICHIER).exists():
         return []
     with closing(_base(root)) as db:
-        derniers = [dict(r) for r in db.execute("SELECT * FROM releves WHERE ts=(SELECT MAX(ts) FROM releves) ORDER BY article")]
+        derniers = [dict(r) for r in db.execute("SELECT * FROM releves WHERE ts=(SELECT MAX(ts) FROM passages) ORDER BY article")]
         for a in derniers:
             a["premier_ts"] = db.execute("SELECT MIN(ts) FROM releves WHERE article=?", (a["article"],)).fetchone()[0]
             a["prix_change_ts"] = db.execute("SELECT MIN(ts) FROM releves WHERE article=? AND ts>COALESCE((SELECT MAX(ts) FROM releves "
@@ -206,19 +215,26 @@ def analyser(root, a, vus, maintenant=None):
 
 
 def preparer(root, maintenant=None):
-    """Nouveau rapport à partir du dernier relevé. Les boutons des rapports précédents ne marchent plus."""
+    """Nouveau rapport à partir du dernier relevé. Les boutons des rapports précédents ne marchent plus.
+
+    Plus rien en vente : un seul rapport vide, visible dans le CRM, sans message privé.
+    """
     ts = time.time() if maintenant is None else maintenant
     annonces = en_vente(root)
-    if not annonces:
+    if not annonces and not any(r["annonces"] for r in rapports(root, 1)):
         return None
-    vus = marche(root, ts)
-    fiches = sorted((analyser(root, a, vus, ts) for a in annonces), key=lambda x: -x["priorite"])
+    vus = marche(root, ts) if annonces else {}
+    fiches, places = sorted((analyser(root, a, vus, ts) for a in annonces), key=lambda x: -x["priorite"]), ACTIONS_MAX
+    for x in fiches:  # jamais un conseil de modification sans son bouton
+        x["actions"] = x["actions"][:places]
+        places -= len(x["actions"])
     with closing(_base(root)) as db, db:
         db.execute("UPDATE actions SET etat='perime', maj_at=? WHERE etat='attend'", (ts,))
         db.execute("UPDATE rapports SET etat='perime', maj_at=? WHERE etat='pret'", (ts,))
-        ident = db.execute("INSERT INTO rapports(ts,contenu,etat,maj_at) VALUES(?,?,'pret',?)", (ts, json.dumps(fiches, ensure_ascii=False), ts)).lastrowid
+        ident = db.execute("INSERT INTO rapports(ts,contenu,etat,maj_at) VALUES(?,?,?,?)",
+                           (ts, json.dumps(fiches, ensure_ascii=False), "pret" if fiches else "vide", ts)).lastrowid
         actions = [(ident, x["article"], x["titre"], c["genre"], str(c["avant"]), str(c["apres"]), c["raison"], ts, ts)
-                   for x in fiches for c in x["actions"]][:ACTIONS_MAX]
+                   for x in fiches for c in x["actions"]]
         db.executemany("INSERT INTO actions(rapport,article,titre,genre,avant,apres,raison,etat,cree_at,maj_at) VALUES(?,?,?,?,?,?,?,'attend',?,?)", actions)
     return ident
 
@@ -396,7 +412,11 @@ class Bouton(discord.ui.DynamicItem[discord.ui.Button], template=r"ann:(?P<mode>
             return
         await i.response.defer(ephemeral=True, thinking=True)
         moteur = _BOT.get("moteur")
-        texte = await appliquer(moteur, self.ident, self.simulation)
+        try:
+            texte = await appliquer(moteur, self.ident, self.simulation)
+        except Exception as exc:
+            LOG.warning("Bouton Appliquer en panne (%s)", type(exc).__name__)
+            texte = "Problème pendant la modification. Vérifie ton annonce sur Vinted. Je ne recommence pas."
         try:
             r = next((r for r in await asyncio.to_thread(rapports, moteur.root, 50) if any(a["id"] == self.ident for a in r["actions"])), None)
             if r and i.message is not None:

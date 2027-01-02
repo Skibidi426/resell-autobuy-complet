@@ -5167,8 +5167,8 @@ async function loadMesAnnonces() {
   const r = await api('api/mes-annonces');
   const [dernier, ...anciens] = Array.isArray(r.rapports) ? r.rapports : [];
   $('ma-historique').hidden = !anciens.length;
+  $('ma-kpis').hidden = !dernier;
   if (!dernier) {
-    $('ma-kpis').replaceChildren();
     liste.replaceChildren(h('div', { class: 'card' }, empty(r.active ? 'Pas encore de rapport. Le premier arrive au prochain passage.' : 'Le gestionnaire d’annonces est désactivé.')));
     return;
   }
@@ -5177,7 +5177,8 @@ async function loadMesAnnonces() {
     tile('En vente', num(fiches.length), 'rapport du ' + maDate(dernier.ts)),
     tile('Prix affichés', euro(fiches.reduce((t, x) => t + x.prix_cts, 0)), 'au total'),
     tile('À valider', num(actions.filter(a => a.etat === 'attend').length), 'dans Discord'));
-  liste.replaceChildren(...fiches.map(x => maCarte(x, actions.filter(a => a.article === x.article))));
+  if (fiches.length) liste.replaceChildren(...fiches.map(x => maCarte(x, actions.filter(a => a.article === x.article))));
+  else liste.replaceChildren(h('div', { class: 'card' }, empty('Plus aucune annonce en vente au dernier passage.')));
   $('ma-rapports').replaceChildren(h('ul', { class: 'ma-conseils' }, anciens.map(p => h('li', {
     text: maDate(p.ts) + ' : ' + num(p.annonces.length) + ' en vente, ' + num(p.actions.filter(a => a.etat === 'fait').length) + ' appliqué(s) sur ' + num(p.actions.length) + ' conseillé(s)'
   }))));

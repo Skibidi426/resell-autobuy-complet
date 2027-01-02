@@ -311,3 +311,41 @@ def test_historique_dans_le_crm(tmp_path):
     reponses = []
     assert routes_get(NS(server=NS(root=tmp_path, cfg={}), reply=reponses.append), "/api/mes-annonces")
     assert reponses[0]["active"] is False and reponses[0]["rapports"][0]["annonces"][0]["titre"] == TITRE
+
+
+def test_releve_vide_puis_plus_rien_en_vente(tmp_path):
+    m = moteur(tmp_path)
+    stock(tmp_path)
+    rapport(tmp_path)
+    assert M.ranger(tmp_path, [annonce(article="abc")], T + 5) == 0 and len(M.en_vente(tmp_path)) == 1  # lecture ratée : on garde
+    assert M.ranger(tmp_path, [], T + 10) == 0 and M.en_vente(tmp_path) == []
+    assert M.preparer(tmp_path, T + 10) and M.preparer(tmp_path, T + 11) is None
+    dernier, ancien = M.rapports(tmp_path)
+    assert dernier["annonces"] == [] and dernier["etat"] == "vide" and len(ancien["annonces"]) == 1
+    assert envoyer(tmp_path).envois == [] and "périmé" in cliquer(m, 1, True)
+
+
+def test_jamais_de_conseil_sans_bouton(tmp_path):
+    for n in range(M.ACTIONS_MAX + 3):
+        ident = crm.ajouter_inventaire(tmp_path, dict(niche="iphone", titre=TITRE, prix_achat_cts=10000, statut="en_vente"))["id"]
+        V.lier(tmp_path, str(7000 + n), ident)
+    r = rapport(tmp_path, *[annonce(article=str(7000 + n)) for n in range(M.ACTIONS_MAX + 3)])
+    assert sum(len(x["actions"]) for x in r["annonces"]) == len(r["actions"]) == M.ACTIONS_MAX
+
+
+def test_panne_pendant_le_clic(tmp_path, monkeypatch):
+    moteur(tmp_path)
+    textes = []
+
+    async def rien(*a, **k):
+        textes.extend(a)
+        return True
+
+    async def panne(*a):
+        raise OSError("base verrouillée, secret")
+
+    monkeypatch.setattr(M, "appliquer", panne)
+    monkeypatch.setattr(M, "garde_interaction", rien)
+    bouton = M.Bouton(1, True)
+    asyncio.run(bouton.callback(NS(response=NS(defer=rien), followup=NS(send=rien), message=None, user=NS(id=OWNER))))
+    assert any("Je ne recommence pas" in str(t) for t in textes) and "secret" not in str(textes)
