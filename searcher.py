@@ -1016,11 +1016,54 @@ def cfg_live(cfg):
     return fusion
 
 
+def faut_noter_sante(en_pause, pause_signalee, pause_echec, maintenant, dernier_battement):
+    """Dit s'il faut écrire la santé maintenant.
+
+    La première écriture de pause part tout de suite. Si elle échoue, le nouvel
+    essai attend 5 s, comme le battement hors pause. La reprise écrit « ok » tout de suite.
+    """
+    if pause_signalee and not en_pause:
+        return True
+    if en_pause and not pause_signalee:
+        return (not pause_echec) or (maintenant - dernier_battement >= 5.0)
+    if not en_pause:
+        return maintenant - dernier_battement >= 5.0
+    return False
+
+
+def noter_battement(root, live, pause_signalee):
+    """Écrit la santé du searcher. Pendant une pause : une fois au début, puis plus rien.
+
+    Renvoie vrai si la pause est déjà signalée, pour ne pas réécrire à chaque tour.
+    À la reprise, le battement « ok » repart tout de suite.
+    """
+    en_pause = (Path(root) / "PAUSE").exists()
+    if en_pause and pause_signalee:
+        return True
+    try:
+        import crm
+
+        ecrit = crm.noter_sante(
+            root,
+            "searcher",
+            statut="pause" if en_pause else "ok",
+            detail=str(live.get("source_annonces", "dossier")),
+        )
+    except Exception:
+        return False
+    if not ecrit:
+        return False
+    return en_pause
+
+
 def run(root, cfg):
     root = Path(root)
     logging.basicConfig(filename=root / "erreurs.log", **JOURNAL)
     live = cfg
     dernier_battement = 0.0
+    dernier_watchdog = 0.0
+    pause_signalee = False
+    pause_echec = False
     while not (root / "STOP").exists():
         try:
             live = cfg_live(live)
@@ -1035,26 +1078,24 @@ def run(root, cfg):
                 logging.exception("Import Leboncoin (dossier Codex) interrompu")
             # Battement de santé borné : inutile d'écrire SQLite + JSON 10 fois
             # par seconde quand rien ne change (Windows lent / accès disque).
+            # En pause, une seule écriture au début, une autre à la reprise.
             maintenant = time.monotonic()
-            if maintenant - dernier_battement >= 5.0:
-                try:
-                    import crm
-
-                    crm.noter_sante(
-                        root,
-                        "searcher",
-                        statut="pause" if (root / "PAUSE").exists() else "ok",
-                        detail=str(live.get("source_annonces", "dossier")),
-                    )
-                except Exception:
-                    pass
+            en_pause = (root / "PAUSE").exists()
+            if faut_noter_sante(en_pause, pause_signalee, pause_echec, maintenant, dernier_battement):
+                pause_signalee = noter_battement(root, live, pause_signalee and en_pause)
+                pause_echec = en_pause and not pause_signalee
+                dernier_battement = maintenant
+            if not en_pause:
+                pause_echec = False
+            # Le watchdog reste relancé toutes les 5 s, y compris pendant une pause.
+            if maintenant - dernier_watchdog >= 5.0:
                 try:
                     from watchdog_resell import demarrer
 
                     demarrer(root, live)
                 except Exception:
                     pass
-                dernier_battement = maintenant
+                dernier_watchdog = maintenant
         except (sqlite3.Error, OSError):
             logging.exception("Lecture du dossier interrompue")
         time.sleep(live.get("intervalle_ms", cfg["intervalle_ms"]) / 1000)
