@@ -86,6 +86,7 @@ _NEUTRE = re.compile("|".join((
     r"\b(?:remboursement|retour)s?(?: \w+){0,3} (?:probleme|panne)\b", r"\bpas d[e'] ?(?:echange|retour|remise|negociation)s?\b",
     # « il ne rame pas, ne bug pas, ne chauffe pas »
     r"\b(?:ne |n')?(?:(?:se |s')?(?:rame|bugg?u?e?|beugu?e?|lagg?u?e?|chauffe|surchauffe|plante|freeze?|crash?e?|redemarre|clignote|gresille|decolle)) (?:pas|jamais)(?: (?:du tout|tout seul))?\b",
+    r"\bcomme (?:vous |on |tu )?(?:pouvez |peut |peux )?(?:le |la |les )?(?:voir|constat\w+) (?:sur|dans) (?:les |la )?(?:photos?|images?)\b",
     r"\b(?:il |elle )?(?:ne )?manque (?:rien|pas)\b", r"\bpas (?:un|une) seule? (?:probleme|rayure|defaut|fissure|panne)\b",
     r"\b(?:jamais|pas) (?:ete )?(?:pris|tombee?s?|passee?s?|en contact|sejourne\w*)(?: \w+){0,3} (?:l' ?)?eau\b", r"\bni repris ni echange\b", r"\bpaiement (?:securise|par|via|sur) (?:par |via |sur )?vinted\b",
 )))
@@ -101,7 +102,7 @@ _COUPE = re.compile(rf"[.!?;,\n()\[\]]+|(?<= )[-–—•/|]+(?= )|\b(?P<sauf>{_
 _MOTS_NEG = _ou(
     "pas", "aucune?s?", "sans", "jamais", "ni", "zero", "0", "non", "nulle?", "rien",
     "no", "not", "never", "without", "none", "nessun[oa]?", "mai", "senza", "niente", "sin", "ningun[oa]?", "nunca", "geen", "nooit", "zonder", "niet",
-    "kein(?:e|en|er|erlei)?", "nie", "ohne", "nicht", "nenhuma?", "sem", "nao", "frei von", "vrij van",
+    "kein(?:e|en|er|erlei)?", "nie", "ohne", "nicht", "nenhuma?", "sem", "nao", "frei von", "vrij van", "priv[oaie] di", "libre de", "livre de", "free of",
 )
 _NEG = re.compile(r"\b" + _MOTS_NEG + r"\b")
 # Seule réponse admise après le mot : « rayures : aucune ». « Défaut pas gênant » reste un défaut.
@@ -115,7 +116,7 @@ _LIEN = re.compile(r"^(?:\s|'|" + _MOTS_NEG + r"\b|" + _ou(
     "the", "any", "a", "of", "on", "been", "or", "major", "other", "di", "il", "lo", "alcun\\w*", "stat[oa]", "o", "e", "el", "ha", "sido", "und", "oder", "en", "van", "von", "der", "die", "das", "einen?",
     "ecran", "batterie", "camera", "dos", "vitre", "face", "id", "reseau", "wifi", "bluetooth", "charge", "son", "micro", "boutons?", "chassis", "coque", "fonctionnement", "utilisation", "barrettes?", "ram", "memoire",
     # « keinerlei Mängel oder Beschädigungen », « geen barsten of diepe beschadigingen ».
-    "mangeln?", "macken", "kratzern?", "gebrauchsspuren", "gebruikssporen", "barsten", "krassen", "sonstigen?", "gro(?:ss|ß)en?", "tiefen?", "diepe", "grote", "sichtbaren?", "zichtbare",
+    "mangeln?", "macken", "kratzern?", "gebrauchsspuren", "gebruikssporen", "barsten", "krassen", "risse", "surface", "sonstigen?", "gro(?:ss|ß)en?", "tiefen?", "diepe", "grote", "sichtbaren?", "zichtbare",
 ) + r"\b)*$")
 
 
@@ -140,9 +141,9 @@ def _nie(morceau, debut, fin):
 
 # --- 3. Vocabulaire ----------------------------------------------------------
 _ORGANES = {
-    "ecran_casse": ("ecran", "vitre(?! arriere| du dos)", "dalle", "lcd", "oled", "tactile", "affichage", "display", "screen", "schermo", "vetro(?! posteriore)",
+    "ecran_casse": ("ecran(?! arriere)", "vitre(?! arriere| du dos)", "dalle", "lcd", "oled", "tactile", "affichage", "display", "screen", "schermo(?! posteriore)", "vetro(?! (?:posteriore|(?:di )?dietro))",
                     "pantalla", "scherm", "bildschirm", "ecra", "pixels?", "retro ?eclairage", "luminosite", "face avant", "facade", "bords?"),
-    "dos_casse": ("dos", "arriere", "face arriere", "vitre arriere", "vitre du dos", "back ?(?:glass|cover)?", "vetro posteriore", "scocca", "trasera", "achterkant",
+    "dos_casse": ("dos", "arriere", "face arriere", "vitre arriere", "vitre du dos", "back ?(?:glass|cover)?", "ecran arriere", "schermo posteriore", "vetro (?:posteriore|(?:di )?dietro)", "scocca", "trasera", "achterkant",
                   "achterglas", "ruckseite", "chassis?", "cadre", "contour", "tranche"),
     "camera_hs": ("camera", "cameras", "photos?(?= (?:floue?s?|sombres?))", "objectif", "lentille", "flash", "facetime", "zoom", "auto ?focus", "mise au point",
                   "stabilisateur", "capteur photo", "fotocamera", "camara", "kamera", "lens"),
@@ -237,6 +238,10 @@ _VENTE_PIECE = re.compile(
 )
 
 
+_ETAT_VITRE = re.compile(r"(?:la )?vitre(?: avant| arriere| du dos)?(?: et (?:la )?(?:face|vitre|dos)(?: avant| arriere)?)?"
+                         r" (?:est |a ete |toujours |jamais |en |tres |legerement |completement |un peu )*(?:proteg\w*|fissure\w*|casse\w*|fele\w*|raye\w*|intacte?s?|impecc\w*|nickel|parfait\w*|(?:bon|excellent) etat|sans rayures?|a changer)\b")
+
+
 def _carte_saine(morceau, titre, texte):
     return bool(_CARTE_SAINE.fullmatch(morceau.strip(" :-*")) and "carte mere" not in normaliser(titre)
                 and _AUTRE_PARTIE.search(texte) and not _VENTE_PIECE.search(texte))
@@ -276,8 +281,9 @@ _ETAT_ORGANE = _ou("noire?s?", "floue?s?", "mort", "faibles?", "usee?s?", "lente
                     "bouge\\w*", "souleve\\w*", "croix rouge", "mediocre\\w*", "limite\\w*", "reparee?s?", "flou", "bruits?", "gratte\\w*", "saute\\w*", "poco", "piegee?s?",
                     "troubles?", "poussieres?", "points?", "voile\\w*", "buee", "jeu", "trace(?= dans)", "non(?=\\s*$)", "rouge", "fragile\\w*", "aleas", "difficile\\w*")
 _DOUTE = tuple((nom, re.compile(motif)) for nom, motif in (
-    ("rayures ou chocs", r"\b(?:rayures?|raye(?:e|es)?|chocs?|impacts?|coups?|bosses?|graffi\w*|kratzer|krassen|scratch\w*|arana\w*)\b"),
+    ("rayures ou chocs", r"\b(?:rayures?|raye(?:e|es)?|chocs?|impacts?|coups?|bosses?|graffi\w*|kratzer|krassen|krasjes?|scratch\w*|arana\w*)\b"),
     ("pièce déjà changée", r"\b(?:ecran|vitre|camera|face id|connecteur|carte mere)(?: \w+){0,4} (?:changee?s?|remplacee?s?|reparee?s?|refaite?s?)\b(?! (?:chez|par) apple)"),
+    ("pièce déjà changée", r"\b(?:pantalla|cristal|schermo|vetro|display|bildschirm|screen|scherm|ecra)(?: \w+){0,4} (?:cambiad\w*|sostituit\w*|replaced|getauscht|ausgetauscht|gewechselt|erneuert|vervangen|trocad\w*|substituid\w*)\b"),
     ("à lire", r"\b(?:voir|regarde[zr]|lire|lisez|cf) (?:les |la |bien |attentivement |toute )*(?:photos?|description|annonce|images?|details?)\b"),
     ("positif nié", r"\bpas (?:tres |trop |si |vraiment |super |le |la |totalement |entierement |completement |toujours )*(?:top|terrible|bon\w*|parfait\w*|nickel|super|propres?|genial\w*|intact\w*|excellent\w*|impeccables?|d'origine|original\w*|100)\b"),
     ("sans garantie", r"\b(?:pas de|sans(?: aucune?)?|aucune|plus de) garantie\b"),
@@ -286,7 +292,7 @@ _DOUTE = tuple((nom, re.compile(motif)) for nom, motif in (
 ))
 # « (voir photos) » tout seul : à regarder, mais pas un doute si le vendeur dit que tout fonctionne.
 _VOIR_PHOTOS = re.compile(r"(?:voir|regarde[zr]|cf) (?:les |bien |toutes )*(?:photos?|images?)")
-_MICRO_RAYURES = re.compile(r"\b(?:micro|legeres?|petites?|fines?|quelques|infimes?|tres)[ -]?(?:legeres? |petites? |micro[ -]?)?(?:rayures?|traces?|marques?)\b")
+_MICRO_RAYURES = re.compile(r"\b(?:micro|legeres?|petite?s?|fines?|quelques|infimes?|tres)[ -]?(?:legeres? |petites? |micro[ -]?)?(?:rayures?|traces?|marques?)\b")
 # Preuve que ça marche. « Bon état » seul parle de l'aspect : ce n'est pas une preuve.
 _PREUVES = re.compile(
     r"\b(?:fonctionn(?:e|el|elle|els|elles|ent|ant|ait|aient)|fonctionnement|marche(?:nt)?|teste(?:e|es)?|operationnel\w*|stables?|parfait etat|etat parfait|jamais (?:utilise\w*|servi\w*|ouvert\w*)|sous (?:blister|garantie|scelle)|reconditionne\w*|"
@@ -308,6 +314,17 @@ _SAIN = re.compile(
     r"livre\w*|sous garantie|sante|capacite|health|salute|salud|capaciteit|\d+ ?(?:mah|mpx?|megapixels?|pouces?|hz|k|w)|oled|retina|teste\w*|debloque\w*|tient (?:bien|toute|tres bien|la journee)|"
     r"jamais (?:ete )?(?:change|repare|ouvert|demonte|remplace|touche|casse|tombe)\w*|(?:change|remplace)e?s? (?:chez|par) apple)\b|\d ?%"
     r"|(?<!non )(?<!no )(?<!poco )(?<!mal )\b(?:operativ[oaie]|integr[oaie]|cuidad[oa]s?|unbeschadigt|onbeschadigd|intakt)\b")
+# Une protection posée sur l'écran n'est pas l'écran : sa phrase ne dit rien de la dalle.
+_PROTECTION = re.compile(
+    r"\b(?:\d+ )?(?:screen ?protectors?|protector(?:es)? (?:de |para )?(?:la )?pantallas?|cristal(?:es)? templados?|vetr[oi] (?:protettiv[oi]|temperat[oi])(?: (?:per|sull?o?|dello) (?:lo |il )?(?:schermo|display))?"
+    r"|pellicol[ae] protettiv[ae](?: (?:per|sull?o?|dello) (?:lo |il )?(?:schermo|display))?|(?:display|bildschirm)?(?:panzer)?schutz(?:folien?|glas(?:er)?)|panzer(?:glas\w*|schutz\w*)"
+    r"|beschermglas|beschermcover|screen ?protected|(?:vitres?|ecran|film|verre) (?:de protection|protect(?:eur|rice)s?|trempee?s?)|protege[ -]ecrans?|peliculas? (?:de )?(?:vidro|protetoras?|protecao))"
+    r"(?: (?:op|auf|sur|en|on|no|sul|sullo)(?: (?:het|dem|la|the|l'))? ?(?:scherm|display|ecran|pantalla|screen|schermo|ecra))?\b")
+# « Schermo immacolato », « kratzerfrei », « sin arañazos » : écran sain, sauf si une négation précède.
+_SAIN_LANGUES = re.compile(
+    r"(?<!non )(?<!non in )(?<!no )(?<!not )(?<!not in )(?<!nicht )(?<!nicht in )(?<!niet )(?<!niet in )(?<!nao )(?<!poco )\b(?:"
+    r"immacolat\w*|impecc?ab[il]\w*|impecavel|ottim[oaie]|excelente|excellent|heile?|kratzerfrei|krasvrij|makellos\w*|tadellos\w*|unversehrt\w*|gepflegt\w*|gaaf|mooie|intact[oa]s?|intatt[oa]|flawless|pristine|geschutzt"
+    r"|(?:senza|sin|sem|zonder|ohne|without|no|keine?|keinerlei|geen|nessun\w*|ningun\w*|nenhum\w*)(?: \w+)? (?:graffi\w*|rigatur\w*|aranazos?|rasgunos?|riscos?|krassen|krasjes|kratzern?|scratches|marks?))\b")
 _COURANTS = frozenset("""
     a ai as au aux avec ce ces cet cette ca c ci d dans de des du elle elles en est et eu entre fait il ils j je l la le les leur leurs lui ma mais me mes moi mon n ne nos notre nous on ont ou par pas pour qu que qui s sa se ses si son sont
     sous sur t ta te tes toi ton tu un une vos votre vous y tout tous toute toutes tres bien plus aussi donc car comme encore meme sinon avant apres iphone telephone phone apple smartphone appareil modele portable mobile pro max mini vends vend
@@ -355,9 +372,9 @@ def _incomprise(morceau):
 
 def _incompris(morceau, organes):
     """Phrase sur une pièce, sans rien de positif, avec au moins un mot que l'on ne connaît pas."""
-    if not organes or _SAIN.search(morceau) or _RX_MAUVAIS.search(morceau) or _RX_ENUM_NOMS.search(morceau):
+    if not organes or _SAIN.search(morceau) or _SAIN_LANGUES.search(morceau) or _RX_MAUVAIS.search(morceau) or _RX_ENUM_NOMS.search(morceau):
         return False  # positif, ou panne déjà niée par le vendeur
-    reste = morceau
+    reste = _MICRO_RAYURES.sub(" ", morceau)
     for cle in organes:
         for motif in (_RX_ORGANES["iphone"].get(cle), _RX_ORGANES["ddr5"].get(cle)):
             reste = motif.sub(" ", reste) if motif else reste
@@ -402,7 +419,8 @@ _RX_PIECE_RAM = re.compile(r"\b(?:puces?|pins?|broches?|contacts?|connecteurs?|p
 
 
 def _organes_cites(morceau, niche):
-    return [cle for cle, motif in _RX_ORGANES[niche].items() if motif.search(morceau)]
+    sans = _PROTECTION.sub(" ", morceau) if niche == "iphone" else morceau
+    return [cle for cle, motif in _RX_ORGANES[niche].items() if motif.search(sans)]
 
 
 def _premier(motif, morceau, annulable=True):
@@ -473,13 +491,16 @@ def _lire(titre, description, niche, filet=True):
         for nom, motif in propres:
             if nom == "ce n'est pas le téléphone" and _carte_saine(morceau, titre, texte):
                 continue
+            if nom == "ce n'est pas le téléphone" and morceau not in du_titre and _ETAT_VITRE.match(morceau):
+                continue
             if _premier(motif, morceau):
                 noter(refus, nom, morceau)
         if _premier(_RX_MAUVAIS, morceau):
             noter(refus, "panne ou dégât", morceau, inconnu)
         if organe and _premier(_RX_ETAT_ORGANE, morceau) and not _MICRO_RAYURES.search(morceau):
             noter(refus, "panne ou dégât", morceau, organe)
-        if sauf and organe and len(refus) == avant:
+        # « Aucun problème à part des petites rayures sur l'écran » : usure, pas une panne.
+        if sauf and organe and len(refus) == avant and not _MICRO_RAYURES.search(morceau):
             noter(refus, "exception annoncée", morceau, organe)
         if _premier(_ARNAQUES, morceau):
             noter(refus, "paiement ou contact hors Vinted", morceau)

@@ -38,3 +38,40 @@ def test_vrai_defaut_ou_silence_garde(texte):
 
 def test_voir_photos_reste_signale():
     assert "voir photos" in lire(TITRE, "Tout fonctionne parfaitement, voir photos.")["a_lire"]
+
+
+@pytest.mark.parametrize("texte", [
+    # Annonces réelles du rejeu : l'écran est sain ou protégé, il était pourtant compté comme cassé.
+    "Funziona perfettamente. Schermo immacolato.", "Funciona perfectamente, pantalla sin arañazos.",
+    "Funciona tudo, ecrã sem riscos.", "Funziona tutto, schermo in ottime condizioni.",
+    "Funktioniert einwandfrei. Das Display war durchgehend mit einem Panzerglas geschützt.",
+    "Funktioniert einwandfrei. Display ist kratzerfrei.", "Funktioniert. Keinerlei Risse am Bildschirm.",
+    "Everything works. 3 screen protectors included.", "Funciona. Incluye protectores de pantalla y algunas fundas.",
+    "Werkt perfect, er zit al een screenprotector op het scherm.", "Aucun problème à part des petits rayures sur l'écran en haut.",
+    "Il fonctionne bien. Vitre toujours protégée (on peut voir les contours de la vitre protectrice).",
+])
+def test_ecran_sain_ou_protege_pas_compte_casse(texte):
+    r = lire(TITRE, texte)
+    assert "ecran_casse" not in r["defauts"] and r["verdict"] != "refus"
+
+
+@pytest.mark.parametrize("texte", [
+    "Funziona, schermo non in ottime condizioni.", "Funktioniert, Display hat einen Riss unter dem Panzerglas.",
+    "Fonctionne. À part une fissure sur l'écran.", "Fonctionne, petites rayures et écran fissuré.",
+    "Works, screen is cracked under the screen protector.", "Funciona, pantalla rota con cristal templado.",
+    "Vitre avant fissurée, le téléphone fonctionne.",
+])
+def test_ecran_abime_toujours_vu(texte):
+    assert "ecran_casse" in lire(TITRE, texte)["defauts"]
+
+
+def test_ecran_deja_change_reste_un_doute():
+    for texte in ("Funciona, pantalla recién cambiada.", "Funktioniert. Display wurde bei Apple getauscht.",
+                  "Works. Both the screen and the battery were replaced.", "Funziona, display sostituito."):
+        r = lire(TITRE, texte)
+        assert r["verdict"] == "doute" and "ecran_casse" not in r["defauts"]
+
+
+def test_dos_dit_avec_le_mot_ecran_et_vitre_vendue_seule():
+    assert lire(TITRE, "Funziona. Schermo posteriore rotto.")["defauts"] == ["dos_casse"]
+    assert lire("Vitre avant iPhone 13 neuve", "Neuve, jamais utilisée")["verdict"] == "refus"
