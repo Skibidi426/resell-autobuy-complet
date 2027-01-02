@@ -18,6 +18,12 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 03:46 (Paris) | gestionnaire d'annonces, rapport et page CRM (#176) | `feat/claude-mes-annonces` | #248 | CI en cours, coupé par défaut | suite : lecture et modification sur Vinted
+- 2027-01-02 03:46 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | FUSIONNÉE | À confirmer par le deuxième essai réel
+- 2027-01-02 03:29 (Paris) | assistant de réponse, lecture et envoi (#176) | `feat/claude-messagerie-vinted` | #247 | FUSIONNÉE | activation : réponse du propriétaire et vrais libellés
+- 2027-01-02 02:57 (Paris) | #176, assistant de réponse : propositions et boutons | feat/claude-assistant-reponses | #246 | FUSIONNÉE | Activation : réponse du propriétaire et feu vert de Grok
+- 2027-01-02 02:48 (Paris) | #176, lecture des annonces étrangères | fix/claude-lecture-etrangers | #245 | EN RELECTURE | aucun
+- 2027-01-02 02:38 (Paris) | #176, bouton « Envoyer l'offre » coupé par défaut | feat/claude-bouton-offre | #244 | FUSIONNÉE | Activation : feu vert de Grok et vérification des vrais boutons
 - 2027-01-02 02:28 (Paris) | #176, alerte « Fonctionne, sous le prix » | feat/claude-fonctionne-sous-prix | #242 | EN RELECTURE | aucun
 - 2027-01-02 02:01 (Paris) | Faux refus iCloud | fix/claude-icloud-langues | #241 | FUSIONNÉE | aucun
 - 2027-01-02 01:40 (Paris) | #185, ancienne boucle de recherche retirée | chore/claude-ancienne-boucle | #240 | FUSIONNÉE | -
