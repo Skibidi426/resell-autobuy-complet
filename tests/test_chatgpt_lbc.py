@@ -208,7 +208,7 @@ def test_borne_exacte_en_octets_et_markdown_numerote():
 
 
 def test_import_mixe_verdict_moteur_et_achat_manuel(tmp_path, cfg):
-    lot = [_annonce(price_cents=7000, decision_regle="autobuy"), _annonce(),
+    lot = [_annonce(price_cents=3300, decision_regle="autobuy"), _annonce(),
            _annonce(url=URL + "2", price_cents=15000), _annonce(url="https://example.org/1")]
     bilan = lbc.importer_depuis_texte(tmp_path, cfg, json.dumps(lot))
     assert json.loads(json.dumps(bilan, allow_nan=False)) == bilan
@@ -216,8 +216,8 @@ def test_import_mixe_verdict_moteur_et_achat_manuel(tmp_path, cfg):
     assert bilan["nouvelles"] == 2 and bilan["baisses"] == bilan["mises_a_jour"] == 0
     assert bilan["rejets"] == len(bilan["erreurs"]) == 1 and bilan["rentables"] == 1
     assert bilan["details"][0] == {
-        "id": "2900000001", "titre": "iPhone 13 128 Go", "url": URL, "prix_eur": 70.0,
-        "resultat": "nouvelle", "statut": "confirmee", "marge_nette": 90.6, "pepite": True,
+        "id": "2900000001", "titre": "iPhone 13 128 Go", "url": URL, "prix_eur": 33.0,
+        "resultat": "nouvelle", "statut": "confirmee", "marge_nette": 90.0, "pepite": True,
     }
     assert bilan["details"][1]["statut"] == "rejet"
     rentable, rejet = _events(tmp_path)
@@ -236,9 +236,9 @@ def test_reimport_silencieux_et_baisse_realerte_seulement_si_amelioration(tmp_pa
     assert importer(8000)["nouvelles"] == 1
     assert importer(8000)["mises_a_jour"] == 1
     assert importer(7500)["baisses"] == 1
-    assert importer(7000)["details"][0]["pepite"] is True
+    assert importer(3300)["details"][0]["pepite"] is True
     events = _events(tmp_path)
-    assert [e["prix"] for e in events] == [8000, 8000, 7500, 7000, 7000]
+    assert [e["prix"] for e in events] == [8000, 8000, 7500, 3300, 3300]
     assert [bool(e.get("import_sans_alerte")) for e in events] == [False, True, True, True, False]
     assert events[-1]["maj_alerte"] and events[-2]["maj_silencieuse"]
 
@@ -252,7 +252,7 @@ def test_revue_silencieuse_et_rejet_individuel(tmp_path, cfg, monkeypatch):
         return traiter(root, config, ev)
 
     monkeypatch.setattr(import_lbc, "traiter_annonce", simuler_rejet)
-    lot = [_annonce(), _annonce(url=URL + "2", title="iPhone 13 256 Go")]
+    lot = [_annonce(), _annonce(url=URL + "2", title="iPhone écran cassé 128 Go")]
     bilan = lbc.importer_depuis_texte(tmp_path, cfg, json.dumps(lot))
     assert bilan["rejets"] == 1 and bilan["nouvelles"] == 1 and bilan["rentables"] == 0
     assert bilan["details"][0]["statut"] == "revue" and bilan["details"][0]["marge_nette"] is None
@@ -262,10 +262,10 @@ def test_revue_silencieuse_et_rejet_individuel(tmp_path, cfg, monkeypatch):
 def test_prompt_reel_et_grille_personnalisee(tmp_path):
     base = lbc.generer_prompt_veille_chatgpt()
     assert base["modeles_couverts"] == moteur.defauts()["modeles_suivis"]
-    assert base["marge_min_eur"] == 60
-    for extrait in ("Leboncoin", "60 €", "manuel", "price_cents", "```json", "annonces",
-                    "iPhone 13 128 Go | 200 | 34.4 | 21.38 | 100 | 79",
-                    "iPhone 12 128 Go | 155 | inconnu | 20.05 | — | —"):
+    assert base["marge_min_eur"] == 40
+    for extrait in ("Leboncoin", "40 €", "manuel", "price_cents", "```json", "annonces",
+                    "iPhone 13 128 Go | 200.0 | 72.0 | 30.0 | 80 | 40",
+                    "iPhone 12 128 Go | 145.0 | 64.0 | 28.0 | 33 | —"):
         assert extrait in base["prompt"]
 
     moteur.sauver(tmp_path, {"modeles_suivis": ["iPhone 13"], "profit_min": 70,
@@ -274,7 +274,7 @@ def test_prompt_reel_et_grille_personnalisee(tmp_path):
                              "frais_protection_pct": 10, "seuil_batterie_pct": 90})
     perso = lbc.generer_prompt_veille_chatgpt({"_root": tmp_path})
     assert perso["modeles_couverts"] == ["iPhone 13"] and perso["marge_min_eur"] == 70
-    assert "iPhone 13 128 Go | 230 | 40.0 | 22.0 | 104 | 84" in perso["prompt"]
+    assert "iPhone 13 128 Go | 200.0 | 72.0 | 30.0 | 48 | 20" in perso["prompt"]
     assert "90 %" in perso["prompt"] and "iPhone 14" not in perso["prompt"]
 
 
@@ -323,6 +323,6 @@ def test_statut_inbox_et_evenements_uniques_en_lecture_seule(tmp_path, cfg):
     assert dernieres[1]["prix_eur"] == 100.5 and dernieres[1]["statut"] == "revue"
     assert dernieres[0] == {
         "url": URL, "titre": "iPhone 13 128 Go", "prix": 8000, "prix_eur": 80.0,
-        "statut": "confirmee", "marge_nette": 80.6, "pepite": False,
+        "statut": "confirmee", "marge_nette": 43.0, "pepite": False,
         "source_collecte": "chatgpt_lbc", "ts": dernieres[0]["ts"],
     }

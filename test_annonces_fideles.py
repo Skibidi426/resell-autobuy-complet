@@ -218,8 +218,10 @@ class RoutesPhoto(unittest.TestCase):
                 self.assertIn("défaut signalé", meta)
                 self.assertEqual(page.input_value("#rv-out-titre"),
                                  "iPhone 13 128 Go · Bon état · testé · envoi rapide")
-                page.wait_for_selector("#brouillons article")
-                self.assertIn("2 photo(s)", page.inner_text("#brouillons article"))
+                carte = page.locator("#brouillons article")
+                # Le tableau rafraîchit la liste après l'enregistrement : le badge photo peut arriver ensuite.
+                carte.get_by_text("2 photo(s)").wait_for()
+                self.assertIn("2 photo(s)", carte.inner_text())
             finally:
                 edge.close()
 

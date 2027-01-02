@@ -134,15 +134,15 @@ def test_ecran_n_envoie_que_les_champs_modifies(crm_isole, monkeypatch):
             assert envois == []
             page.select_option("#reg-dry-run", "true")
 
-            # Rentabilité : un prix vidé reste inconnu (jamais 0), le calcul s'affiche en clair.
+            # Rentabilité : les prix de la calibration se lisent sans se modifier, le calcul s'affiche en clair.
             page.click("[data-go=regles]")
-            page.fill("[data-rev='iPhone 14|128']", "")
+            assert page.is_disabled("[data-rev='iPhone 14|128']") and page.is_disabled("[data-piece='iPhone 14|ecran']")
             page.fill("[data-k=frais_port]", "6.5")
             page.click("#rent-save")
             page.get_by_text("Rentabilité enregistrée").wait_for()
             garde = json.loads((root / "rentabilite.json").read_text(encoding="utf-8"))
-            assert garde["revente"]["iPhone 14|128"] is None and garde["frais_port"] == 6.5
-            page.locator("#rent-hist td", has_text="Revente iPhone 14 128 Go").wait_for()
+            assert garde["revente"] == {} and garde["frais_port"] == 6.5
+            page.locator("#rent-hist td", has_text="Port (€)").wait_for()
             page.fill("#rent-sim-titre", "iPhone 13 128 Go écran cassé")
             page.fill("#rent-sim-prix", "60")
             page.click("#rent-sim")

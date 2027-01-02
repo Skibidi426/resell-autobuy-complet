@@ -4,37 +4,26 @@ Partage par les chercheurs Vinted et Leboncoin (via niches.analyse_iphone),
 le CRM et Discord. Reference de prix editable, historique des changements.
 """
 import json
+import logging
 import math
 import time
 from pathlib import Path
 
+import calibrage_autobuy as calibrage
+import couts_reparation
 from classification_annonce import classifier
 
 FICHIER = "rentabilite.json"
 HISTORIQUE = "rentabilite_historique.jsonl"
 
-# revente, ecran OLED, batterie. None = cout inconnu, jamais invente.
-REFERENCE = {
-    # iPhone 11 : revente rapide de calibrage_autobuy, pièces de couts_reparation.
-    "iPhone 11": (100, 45.0, 25.0),
-    "iPhone 11 Pro": (130, 78.0, 30.0),
-    "iPhone 11 Pro Max": (150, 92.0, 32.0),
-    "iPhone 12": (155, None, 20.05),
-    "iPhone 12 Pro": (160, None, 20.05),
-    "iPhone 12 Pro Max": (220, 50.22, 24.96),
-    "iPhone 13 Mini": (180, None, 20.05),
-    "iPhone 13": (200, 34.40, 21.38),
-    "iPhone 13 Pro": (250, 38.69, 22.15),
-    "iPhone 13 Pro Max": (300, 85.99, 26.15),
-    "iPhone 14": (250, 42.73, 22.15),
-    "iPhone 14 Plus": (290, 51.23, 24.09),
-    "iPhone 14 Pro": (320, 57.29, 26.43),
-    "iPhone 14 Pro Max": (380, 55.68, 28.30),
-    "iPhone 15": (350, 41.12, 26.74),
-    "iPhone 15 Plus": (370, 40.51, 28.35),
-    "iPhone 15 Pro": (450, 79.99, 29.86),
-    "iPhone 15 Pro Max": (520, 59.72, 31.02),
-}
+# Aucun prix écrit ici : revente, marge et prix max viennent de calibrage_autobuy, pièces de couts_reparation.
+MODELES_SUIVIS = [
+    "iPhone 11", "iPhone 11 Pro", "iPhone 11 Pro Max",
+    "iPhone 12", "iPhone 12 Pro", "iPhone 12 Pro Max",
+    "iPhone 13 Mini", "iPhone 13", "iPhone 13 Pro", "iPhone 13 Pro Max",
+    "iPhone 14", "iPhone 14 Plus", "iPhone 14 Pro", "iPhone 14 Pro Max",
+    "iPhone 15", "iPhone 15 Plus", "iPhone 15 Pro", "iPhone 15 Pro Max",
+]
 CAPACITE_REF = {"iPhone 11": 64, "iPhone 11 Pro": 64, "iPhone 11 Pro Max": 64, "iPhone 15 Pro Max": 256}
 
 ANCIENS_MODELES_SUIVIS = [
@@ -51,7 +40,6 @@ ANCIENS_MODELES_SUIVIS = [
     "iPhone 14 Pro",
     "iPhone 14 Pro Max",
 ]
-MODELES_SUIVIS = list(REFERENCE)
 RETIRE = "iPhone 12 Mini"  # demande du propriétaire : jamais analysé, même dans d'anciens réglages
 
 RECHERCHES_IPHONE_DEFAUT = [
@@ -80,15 +68,24 @@ PANNE_PIECE = {
 }
 
 
-def defauts():
+def _calibrage(root=None):
+    """Calibrage du dossier, ou None s'il est illisible : l'annonce part alors en revue, sans prix inventé."""
+    try:
+        return calibrage.charger(root)
+    except calibrage.CalibrageInvalide:
+        return None
+
+
+def defauts(root=None):
+    cal = _calibrage(root) or calibrage.DEFAUTS_JSON
     revente = {}
     pieces = {}
-    for modele, (rev, ecran, batt) in REFERENCE.items():
+    for modele in MODELES_SUIVIS:
         cap = CAPACITE_REF.get(modele, 128)
-        revente[f"{modele}|{cap}"] = rev
+        revente[f"{modele}|{cap}"] = calibrage.revente_iphone(modele, cap, cal)
         pieces[modele] = {
-            "ecran": ecran,
-            "batterie": batt,
+            "ecran": couts_reparation.prix_piece(modele, "ecran_casse"),
+            "batterie": couts_reparation.prix_piece(modele, "batterie_faible"),
             "face_id": None,
             "camera": None,
             "vitre_arriere": None,
@@ -101,7 +98,7 @@ def defauts():
         "modeles_suivis": list(MODELES_SUIVIS),
         "perimetre": "11-15",
         "recherches_iphone": [dict(r) for r in RECHERCHES_IPHONE_DEFAUT],
-        "profit_min": 60.0,
+        "profit_min": calibrage.marge_cible("", cal),
         "seuil_pepite": 90.0,
         "seuil_batterie_pct": 85,
         "fraction_prix_suspect": 0.60,
@@ -132,13 +129,22 @@ def _chemin(root):
     return Path(root) / FICHIER
 
 
+def _hors_calibrage(section, valeurs):
+    """Retire d'un réglage enregistré ou reçu les prix que seul le calibrage fixe : revente, écran et batterie."""
+    if section == "revente":
+        return {cle: v for cle, v in valeurs.items() if str(cle).split("|")[0] not in MODELES_SUIVIS}
+    return {m: {p: v for p, v in (pieces or {}).items() if m not in MODELES_SUIVIS or p not in ("ecran", "batterie")}
+            for m, pieces in valeurs.items()}
+
+
 def charger(root):
-    base = defauts()
+    base = defauts(root)
     chemin = _chemin(root)
     if chemin.exists():
         data = json.loads(chemin.read_text(encoding="utf-8"))
         for k, v in data.items():
             if k in ("revente", "pieces") and isinstance(v, dict):
+                v = _hors_calibrage(k, v)
                 base[k].update(v) if k == "revente" else _fusion_pieces(base[k], v)
             else:
                 base[k] = v
@@ -150,6 +156,7 @@ def charger(root):
         r for r in base["recherches_iphone"] or []
         if not (isinstance(r, dict) and RETIRE.lower() in str(r.get("requete") or "").lower())
     ]
+    base["modeles_calibres"] = list(MODELES_SUIVIS)  # prix affichés dans le CRM, mais pas modifiables
     return base
 
 
@@ -162,9 +169,10 @@ def sauver(root, data, auteur="crm"):
     actuel = charger(root)
     nouveau = json.loads(json.dumps(actuel))
     for k, v in (data or {}).items():
-        if k not in actuel:
+        if k not in actuel or k == "modeles_calibres":
             continue
         if k in ("revente", "pieces") and isinstance(v, dict):
+            v = _hors_calibrage(k, v)
             if k == "revente":
                 nouveau[k].update(v)
             else:
@@ -173,7 +181,9 @@ def sauver(root, data, auteur="crm"):
             nouveau[k] = v
     _valider(nouveau)
     root = Path(root)
-    _chemin(root).write_text(json.dumps(nouveau, ensure_ascii=False, indent=2), encoding="utf-8")
+    fichier = {k: _hors_calibrage(k, v) if k in ("revente", "pieces") else v
+               for k, v in nouveau.items() if k != "modeles_calibres"}
+    _chemin(root).write_text(json.dumps(fichier, ensure_ascii=False, indent=2), encoding="utf-8")
     changements = []
     for section in ("revente",):
         for cle, val in nouveau[section].items():
@@ -287,16 +297,12 @@ def _adapter_classification(c):
     return c
 
 def profit_minimum(modele, cfg, root=None):
-    """Marge du calibrage pour les iPhone 11, sauf si le propriétaire exige plus que le réglage d'origine."""
+    """Marge du calibrage pour ce modèle, sauf si le propriétaire exige plus que le réglage d'origine."""
     general = float(cfg["profit_min"])
-    if not str(modele or "").startswith("iPhone 11") or general > defauts()["profit_min"]:
+    cal = _calibrage(root)
+    if cal is None or general > calibrage.marge_cible("", cal):
         return general
-    import calibrage_autobuy
-
-    try:
-        return min(general, calibrage_autobuy.marge_cible(modele, calibrage_autobuy.charger(root)))
-    except calibrage_autobuy.CalibrageInvalide:
-        return general
+    return min(general, calibrage.marge_cible(modele, cal))
 
 
 def evaluer(annonce, root=None, cfg=None, prix_euros=None):
@@ -354,13 +360,25 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     if "ecran" not in pannes_vues:
         res["statut"] = "rejet"
         res["motifs"] = ["pas un écran cassé"]
+        import alerte_fonctionne
+
+        # Téléphone qui marche, sous le prix : alerte à part. Le statut reste « rejet », donc jamais d'achat auto.
+        try:
+            alerte_fonctionne.juger(annonce, res, cfg, root)
+        except Exception as exc:  # cette alerte en plus ne doit jamais empêcher de juger l'annonce
+            logging.getLogger(__name__).warning("Alerte « Fonctionne » non calculée (%s)", type(exc).__name__)
         return res
     autres = [p for p in pannes_vues if p not in ("ecran", "batterie")]
     if autres:
         res["statut"] = "rejet"
         res["motifs"] = ["défaut autre que l'écran cassé : " + ", ".join(autres)]
         return res
-    if not modele or modele not in REFERENCE:
+    cal = _calibrage(root)
+    if cal is None:
+        res["statut"] = "revue"
+        res["motifs"] = revue + ["calibrage illisible : aucun prix calcule"]
+        return res
+    if not modele or modele not in MODELES_SUIVIS:
         revue.append("prix de revente non documente")
         res["statut"] = "revue"
         res["motifs"] = revue
@@ -369,6 +387,8 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     stockage = c["stockage_go"] or CAPACITE_REF.get(modele, 128)
     cle = f"{modele}|{stockage}"
     revente = (cfg.get("revente") or {}).get(cle)
+    if cle not in (cfg.get("revente") or {}) and c["stockage_go"] is not None:
+        revente = calibrage.revente_iphone(modele, stockage, cal)
     if revente is None:
         # Capacite de reference seulement si la capacite n'est pas annoncee.
         if c["stockage_go"] is None:
@@ -396,6 +416,8 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     # Batterie inconnue ou sous 85 % : coût batterie ajouté. >= 85 % : pas de remplacement.
     if (pct_n is None or pct_n < seuil_batt) and "batterie" not in c["pannes"]:
         c["pannes"] = list(c["pannes"]) + ["batterie"]
+    connues = {"ecran": "ecran_casse", "batterie": "batterie_faible"}
+    plafond = calibrage.prix_max_iphone(modele, [connues[p] for p in c["pannes"] if p in connues], stockage, cal)
     for panne in c["pannes"]:
         piece = PANNE_PIECE.get(panne, panne)
         cout = cout_piece_unitaire(cfg, modele, piece)
@@ -416,18 +438,19 @@ def evaluer(annonce, root=None, cfg=None, prix_euros=None):
     investissement = prix + reparations + frais
     roi = round(100.0 * profit / investissement, 1) if investissement > 0 else None
     minimum = profit_minimum(modele, cfg, root)
-    prix_max = math.floor(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - minimum)
+    # Un prix réglé dans le CRM peut rendre le moteur plus strict, jamais plus large que le calibrage.
+    prix_max = max(0, math.floor(min(revente - reparations - frais_totaux(cfg, 0) - reserve - charges - minimum, plafond)))
     res.update(frais=frais, charges=charges, profit=profit, roi=roi, prix_max=prix_max, investissement=round(investissement, 2))
 
-    if modele in ("iPhone 12", "iPhone 12 Pro", "iPhone 13 Mini"):
-        if "coût écran inconnu" not in revue:
-            revue.append("coût écran inconnu")
     if revue:
         res["statut"] = "revue"
         res["motifs"] = revue
     elif profit < minimum:
         res["statut"] = "rejet"
         res["motifs"] = [f"profit {profit:.2f} € sous le minimum {minimum:.0f} €"]
+    elif prix > plafond:
+        res["statut"] = "rejet"
+        res["motifs"] = [f"prix {prix:.0f} € au-dessus du maximum calibré {plafond:.0f} €"]
     elif cfg.get("roi_min") is not None and (roi is None or roi < float(cfg["roi_min"])):
         res["statut"] = "rejet"
         res["motifs"] = ["ROI sous le minimum"]
@@ -567,7 +590,8 @@ def annoter_affichage(rows, root=None):
         copie["rentabilite"] = rent
         copie["statut_rentabilite"] = rent.get("statut")
         if rent.get("statut") != "confirmee" and not str(copie.get("motif") or "").strip():
-            prefixe = "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : "
+            prefixe = ("" if rent.get("alerte") else
+                       "Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ")
             copie["motif"] = prefixe + "; ".join(rent.get("motifs") or [])
         sortie.append(copie)
     return sortie

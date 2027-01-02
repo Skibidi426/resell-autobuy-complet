@@ -157,11 +157,11 @@ def _journal_chemin(root: Any = None) -> Path:
     return _assurer(root) / JOURNAL_NEGO
 
 
-def journaliser(root: Any, ligne: dict[str, Any]) -> dict[str, Any]:
-    """Ajoute une ligne au journal local. N'envoie rien."""
+def journaliser(root: Any, ligne: dict[str, Any], *, envoye: bool = False) -> dict[str, Any]:
+    """Ajoute une ligne au journal local. N'envoie rien ; ``envoye`` dit si l'offre est partie ailleurs."""
     payload = dict(ligne)
     payload.setdefault("horodatage", time.time())
-    payload["envoye"] = False
+    payload["envoye"] = envoye is True
     chemin = _journal_chemin(root)
     with chemin.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(payload, ensure_ascii=False) + "\n")

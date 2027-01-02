@@ -95,3 +95,20 @@ def test_modele_ou_capacite_absents():
     assert classifier("iPhone 13", "")["revue_manuelle"]
     assert classifier("iPhone 12 Plus 256GB", "")["modele"] is None
     assert classifier("iPhone 13-Pro-Max 256GB", "")["modele"] == "iPhone 13 Pro Max"
+
+
+@pytest.mark.parametrize("desc", [
+    "Écran cassé, sinon tout fonctionne. Batterie 88 %", "Écran à changer, sinon tout fonctionne. Batterie 88 %",
+    "Tout fonctionne sauf l'écran qui est fissuré. Batterie 88 %", "Écran cassé mais tout fonctionne, Face ID ok. Batterie 76 %",
+])
+def test_ecran_casse_et_tout_fonctionne_ne_se_contredisent_pas(desc):
+    a = classifier("iPhone 13 128 Go", desc)
+    assert "ecran_casse" in a["pannes"] and not a["contradictions"] and not a["revue_manuelle"]
+
+
+@pytest.mark.parametrize("desc", [
+    "Écran cassé, aucun défaut", "Caméra HS, tout fonctionne", "Tactile HS, tout fonctionne", "Écran et Face ID HS, tout fonctionne",
+])
+def test_vraies_contradictions_gardees(desc):
+    a = classifier("iPhone 13 128 Go", desc)
+    assert "etat general" in a["contradictions"] and a["revue_manuelle"]

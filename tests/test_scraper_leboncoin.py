@@ -139,7 +139,7 @@ def test_parsing_fixture_html_filtre_score_crm_et_embed(tmp_path):
 
     # 5 rejetées hors cible (13 mini, 14 Plus, 12 Pro, 15 Pro, coque)
     assert bilan["filtrees_hors_cible"] == 5
-    # 3 retenues pour évaluation : iPhone 13 (90€), iPhone 13 Pro Max (130€), iPhone 14 Pro bloqué iCloud (110€)
+    # 3 retenues pour évaluation : iPhone 13 (75€), iPhone 13 Pro Max (120€), iPhone 14 Pro bloqué iCloud (110€)
     assert bilan["nouvelles"] == 3
     # iPhone 14 Pro bloqué iCloud est rejeté par le filtre anti-piège
     assert bilan["rejets_antipiege"] >= 1

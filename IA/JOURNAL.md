@@ -18,6 +18,41 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 09:49 (Paris) | #176, rejeu de l'historique sur master `b45926b` : 12 alertes confirmées ; revente des iPhone 11 / 11 Pro / 11 Pro Max 128 Go tirée du bonus de stockage de la calibration, aucun prix à remplir | aucune | aucune | TERMINÉ | aucun
+- 2027-01-02 09:08 (Paris) | Alerte iPhone « Sous le prix, état à demander » | `feat/claude-alerte-etat-a-demander` | #275 | FUSIONNÉE | aucun
+- 2027-01-02 08:10 (Paris) | Prix : calibration seule source | `fix/claude-prix-calibration` | #274 | FUSIONNÉE | aucun
+- 2027-01-02 07:52 (Paris) | Rejeu de l'historique : rapport | `docs/claude-backtest-20270102` | #273 | FUSIONNÉE | aucun
+- 2027-01-02 07:47 (Paris) | Rejeu : écran cassé et tout fonctionne | `fix/claude-tout-fonctionne-ecran` | #272 | FUSIONNÉE | aucun
+- 2027-01-02 07:46 (Paris) | Rejeu : écran sain lu comme cassé | `fix/claude-ecran-sain-langues` | #271 | FUSIONNÉE | aucun
+- 2027-01-02 07:46 (Paris) | Rejeu : dégâts en mots collés | `fix/claude-dommage-mots-composes` | #270 | FUSIONNÉE | aucun
+- 2027-01-02 05:56 (Paris) | #176, répétition de la reprise et test export/import (#228) sur copies privées : OK | aucune | aucune | TERMINÉ | aucun
+- 2027-01-02 05:51 (Paris) | #176, recherches d'iPhone qui marchent et rotation des recherches | `feat/claude-recherches-iphone-marche` | #268 | FUSIONNÉE | aucun
+- 2027-01-02 05:46 (Paris) | #176, CRM trop lent avec la niche iPhone, trouvé en répétant la reprise | `fix/claude-etat-rapide` | #267 | FUSIONNÉE | aucun
+- 2027-01-02 05:15 (Paris) | #204, retrait de `vinted_searcher.produire_une_fois` | `chore/claude-produire-une-fois` | #265 | FUSIONNÉE | aucun
+- 2027-01-02 04:59 (Paris) | alerte « Fonctionne », remarque de revue de #242 (#176) | `fix/claude-alerte-fonctionne-suites` | #257 | FUSIONNÉE | aucun
+- 2027-01-02 04:59 (Paris) | #176, lecture des annonces étrangères | `fix/claude-lecture-etrangers` | #245 | FUSIONNÉE | aucun
+- 2027-01-02 04:53 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | FUSIONNÉE | activation : réponse du propriétaire
+- 2027-01-02 04:53 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | FUSIONNÉE | aucun
+- 2027-01-02 04:53 (Paris) | #204, retrait de `vinted_searcher.produire_une_fois` | `chore/claude-produire-une-fois` | à ouvrir | prêt et testé en local | attend la fusion de #258
+- 2027-01-02 04:53 (Paris) | #176, filtres par étiquettes de la Recherche | `feat/claude-filtres-etiquettes` | #239 | FUSIONNÉE | aucun
+- 2027-01-02 04:53 (Paris) | #176, alerte « Fonctionne, sous le prix » | `feat/claude-fonctionne-sous-prix` | #242 | FUSIONNÉE | mise en service à la reprise du 2027-01-03
+- 2027-01-02 04:39 (Paris) | alerte « Fonctionne », remarque de revue de #242 (#176) | `fix/claude-alerte-fonctionne-suites` | #257 | CI en cours | aucun
+- 2027-01-02 04:36 (Paris) | #176, gestionnaire d'annonces : rapport, bouton « Appliquer », page CRM | `feat/claude-mes-annonces` | #248 | FUSIONNÉE, coupé par défaut | activation : réponse du propriétaire
+- 2027-01-02 04:35 (Paris) | gestionnaire d'annonces, remarques de revue de #253 (#176) | `fix/claude-annonces-suites` | #255 | CI en cours | aucun
+- 2027-01-02 04:24 (Paris) | #204, test équivalent pour la fiche trop lente | `test/claude-fiche-lente` | #254 | CI en cours | ensuite : retrait du vieux test par Grok Bot 2
+- 2027-01-02 04:22 (Paris) | gestionnaire d'annonces, lecture et modification (#176) | `feat/claude-mes-annonces-vinted` | #253 | FUSIONNÉE | activation : réponse du propriétaire et vrais libellés
+- 2027-01-02 03:49 (Paris) | messagerie Vinted, remarques de revue de #247 (#176) | `fix/claude-messagerie-suites` | #250 | FUSIONNÉE | aucun
+- 2027-01-02 03:46 (Paris) | gestionnaire d'annonces, rapport et page CRM (#176) | `feat/claude-mes-annonces` | #248 | CI en cours, coupé par défaut | suite : lecture et modification sur Vinted
+- 2027-01-02 03:46 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | FUSIONNÉE | À confirmer par le deuxième essai réel
+- 2027-01-02 03:29 (Paris) | assistant de réponse, lecture et envoi (#176) | `feat/claude-messagerie-vinted` | #247 | FUSIONNÉE | activation : réponse du propriétaire et vrais libellés
+- 2027-01-02 02:57 (Paris) | #176, assistant de réponse : propositions et boutons | feat/claude-assistant-reponses | #246 | FUSIONNÉE | Activation : réponse du propriétaire et feu vert de Grok
+- 2027-01-02 02:48 (Paris) | #176, lecture des annonces étrangères | fix/claude-lecture-etrangers | #245 | EN RELECTURE | aucun
+- 2027-01-02 02:38 (Paris) | #176, bouton « Envoyer l'offre » coupé par défaut | feat/claude-bouton-offre | #244 | FUSIONNÉE | Activation : feu vert de Grok et vérification des vrais boutons
+- 2027-01-02 02:28 (Paris) | #176, alerte « Fonctionne, sous le prix » | feat/claude-fonctionne-sous-prix | #242 | EN RELECTURE | aucun
+- 2027-01-02 02:01 (Paris) | Faux refus iCloud | fix/claude-icloud-langues | #241 | FUSIONNÉE | aucun
+- 2027-01-02 01:40 (Paris) | #185, ancienne boucle de recherche retirée | chore/claude-ancienne-boucle | #240 | FUSIONNÉE | -
+- 2027-01-02 01:36 (Paris) | #176, filtres par étiquettes et recherche accélérée | feat/claude-filtres-etiquettes | #239 | EN RELECTURE | -
+- 2027-01-02 01:00 (Paris) | #176, étiquettes des annonces : table, avis, Discord, relecture de l'existant | feat/claude-etiquettes | #237 | FUSIONNÉE | -
 - 2027-01-02 00:52 (Paris) | #176, état écrit directement dans la balise | fix/claude-etat-direct | #229 | EN RELECTURE | À confirmer par le deuxième essai réel
 - 2027-01-02 00:52 (Paris) | #176, passage au nouveau PC : export, import, vérifications, guide | feat/claude-migration-pc | #228 | EN RELECTURE | CI verte ; à essayer sur le vrai nouveau PC
 - 2027-01-02 00:52 (Paris) | #176, 60 pages/h et 600/jour, pause de nuit, arrêt 24 h au premier blocage | fix/claude-rythme-lent | #227 | FUSIONNÉE | -
@@ -82,9 +117,12 @@ Format :
 - 2027-01-01 01:02 (Paris) | Messager de Grok Bot et veille des consignes | feat/claude-journal-messager | à ouvrir | BLOQUÉ | Consignes lues (b71efd6). T-A non commencée : feu vert de Grok Bot attendu. Écriture dans l'app Grok Bot bloquée par un appel d'interface resté en suspens, aucun message envoyé. Veille du dépôt toutes les 2 minutes.
 
 ## Codex
+- 2027-01-01 23:53 (Paris) | Studio Revente : états de la liste des brouillons et commandes de copie | feat/codex-crm-studio | à ouvrir | EN RELECTURE | CI à vérifier
 - 2027-01-01 23:46 (Paris) | Validation isolée Leboncoin #178 : fixture de 8 annonces, import valide archivé, rejet tracé, heartbeat préservé après relance du CRM de test, six suites pytest vertes | docs/codex-validation-veille-lbc | à ouvrir | TERMINÉ | Essai réel en attente du feu vert de Grok Bot
 - 2027-01-01 23:27 (Paris) | CRM Croissance : test Edge aligné sur le message de projection et le graphique masqué | feat/codex-crm-croissance | #220 | EN RELECTURE | CI Edge à vérifier
 - 2027-01-01 22:45 (Paris) | CRM Croissance : périodes et états de projection | feat/codex-crm-croissance | à ouvrir | EN RELECTURE | CI à vérifier
+- 2027-01-01 22:37 (Paris) | #168, présentation du Journal des décisions | feat/codex-crm-journal | à ouvrir | EN RELECTURE | Syntaxe JavaScript et diff vérifiés. Contrôles de navigation confiés à la CI.
+- 2027-01-01 22:33 (Paris) | #168, présentation du Journal des décisions | feat/codex-crm-journal | à ouvrir | EN COURS | Libellés, comptage accessible et remise à zéro des filtres. Route et logique d’achat intactes.
 - 2027-01-01 19:44 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN RELECTURE | Deux délais dépassés avant les nouvelles assertions sous Windows local. Validation confiée à la CI.
 - 2027-01-01 19:24 (Paris) | #193, fiabiliser les assertions de liens du test Edge de la veille | fix/codex-veille-test-liens | à ouvrir | EN COURS | La bannière CI rend un lien GitHub que le test comptait comme un lien de fiche.
 - 2027-01-01 18:34 (Paris) | #169, lot iPhone lecture du CRM | feat/codex-iphone-lecture | à ouvrir | EN RELECTURE | Deux tests ciblés verts sous Windows. Compilation du simulateur et tests Swift prévus sur la CI macOS. Aucun service en cours touché.

@@ -37,6 +37,7 @@
     el('div', { className: 'card-head' }, el('div', { className: 'card-title' }, el('h2', { textContent: titre }), sousTitre ? el('span', { className: 'muted', textContent: sousTitre }) : null)), ...corps);
   const champ = (nom, saisie, large) => el('label', { className: 'field' + (large ? ' span-3' : '') }, el('span', { textContent: nom }), saisie);
   const nombre = (dataset, valeur, nom) => el('input', { type: 'number', min: '0', step: 'any', value: valeur ?? '', dataset, attrs: nom ? { 'aria-label': nom } : {} });
+  const nombreOuFixe = (fixe, dataset, v, nom) => Object.assign(nombre(dataset, v, nom), fixe ? { disabled: true, title: 'Prix de la calibration, le même partout' } : {});
   const tableau = (titres, lignes) => el('div', { className: 'table-wrap' }, el('table', { className: 'table' },
     el('thead', {}, el('tr', {}, ...titres.map(t => el('th', { textContent: t, attrs: { scope: 'col' } })))), el('tbody', {}, ...lignes)));
 
@@ -65,16 +66,17 @@
       ...SEUILS.map(([k, nom]) => { const i = nombre({ k }, d[k]); i.required = !FACULTATIFS.has(k); return champ(nom, i); }),
       champ('Qualité minimale des pièces', el('input', { type: 'text', maxLength: 40, value: d.qualite_piece_min ?? '', dataset: { texte: 'qualite_piece_min' } })),
       el('label', { className: 'check span-3' }, el('input', { type: 'checkbox', id: 'rent-frais', checked: !!d.frais_actifs }), ' Compter les frais Vinted (protection et port)'));
+    const calibre = new Set(d.modeles_calibres || []);
     const modele = nom => el('th', { textContent: nom, attrs: { scope: 'row' } });
     prix.replaceChildren(
-      el('div', { className: 'card flush' }, el('div', { className: 'card-head pad' }, el('div', { className: 'card-title' }, el('h2', { textContent: 'Prix de revente' }))),
+      el('div', { className: 'card flush' }, el('div', { className: 'card-head pad' }, el('div', { className: 'card-title' }, el('h2', { textContent: 'Prix de revente' }), el('span', { className: 'muted', textContent: 'grisé = fixé par la calibration' }))),
         tableau(['Modèle', 'Capacité', 'Revente (€)'], Object.keys(d.revente).sort(tri).map(cle => {
           const [nom, go] = cle.split('|');
-          return el('tr', {}, modele(nom), el('td', { className: 'dim', textContent: go ? go + ' Go' : '—' }), el('td', {}, nombre({ rev: cle }, d.revente[cle], `Revente ${nom} ${go || ''} Go`)));
+          return el('tr', {}, modele(nom), el('td', { className: 'dim', textContent: go ? go + ' Go' : '—' }), el('td', {}, nombreOuFixe(calibre.has(nom), { rev: cle }, d.revente[cle], `Revente ${nom} ${go || ''} Go`)));
         }))),
-      el('div', { className: 'card flush' }, el('div', { className: 'card-head pad' }, el('div', { className: 'card-title' }, el('h2', { textContent: 'Coût des pièces' }), el('span', { className: 'muted', textContent: 'vide = coût inconnu, à vérifier à la main' }))),
+      el('div', { className: 'card flush' }, el('div', { className: 'card-head pad' }, el('div', { className: 'card-title' }, el('h2', { textContent: 'Coût des pièces' }), el('span', { className: 'muted', textContent: 'grisé = fixé par la calibration' }))),
         tableau(['Modèle', 'Écran (€)', 'Batterie (€)'], Object.keys(d.pieces).sort(tri).map(m => el('tr', {}, modele(m),
-          ...[['ecran', 'Écran'], ['batterie', 'Batterie']].map(([p, nom]) => el('td', {}, nombre({ piece: m + '|' + p }, d.pieces[m][p], `${nom} ${m}`))))))));
+          ...[['ecran', 'Écran'], ['batterie', 'Batterie']].map(([p, nom]) => el('td', {}, nombreOuFixe(calibre.has(m), { piece: m + '|' + p }, d.pieces[m][p], `${nom} ${m}`))))))));
     save.disabled = false;
   }
   const valeur = i => (i.value.trim() === '' ? null : Number(i.value));
@@ -83,8 +85,8 @@
     const body = { revente: {}, pieces: {}, frais_actifs: $('rent-frais').checked };
     form.querySelectorAll('[data-k]').forEach(i => { body[i.dataset.k] = valeur(i); });
     form.querySelectorAll('[data-texte]').forEach(i => { body[i.dataset.texte] = i.value.trim(); });
-    form.querySelectorAll('[data-rev]').forEach(i => { body.revente[i.dataset.rev] = valeur(i); });
-    form.querySelectorAll('[data-piece]').forEach(i => { const [m, p] = i.dataset.piece.split('|'); (body.pieces[m] ??= {})[p] = valeur(i); });
+    form.querySelectorAll('[data-rev]:enabled').forEach(i => { body.revente[i.dataset.rev] = valeur(i); });
+    form.querySelectorAll('[data-piece]:enabled').forEach(i => { const [m, p] = i.dataset.piece.split('|'); (body.pieces[m] ??= {})[p] = valeur(i); });
     avecBouton(save, msg, 'Enregistrement…', async () => { rendre(await appel('rentabilite', body)); chargerHistorique(); return 'Rentabilité enregistrée'; });
   });
 
