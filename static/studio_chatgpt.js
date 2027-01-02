@@ -115,7 +115,7 @@
     const relecture = $('sc-relecture');
     relecture.classList.toggle('sc-ok', !!d.relu);
     if (d.relu) relecture.textContent = 'Relu par toi. Le brouillon reste local, rien n\'est publié.';
-    else if (d.brouillon_perime) relecture.textContent = 'La couverture a changé. Recrée le brouillon local avant de valider.';
+    else if (d.brouillon_perime) relecture.textContent = 'Les photos ont changé. Recrée le brouillon local avant de valider.';
     else if (d.etat === 'brouillon') relecture.textContent = 'Compare la couverture et les photos, puis valide la relecture.';
     else relecture.textContent = '';
     vignettes(d);

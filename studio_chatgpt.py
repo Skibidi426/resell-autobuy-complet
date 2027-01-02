@@ -159,6 +159,14 @@ def _invalider_relecture(fiche):
     fiche["relu_le"] = None
 
 
+def _perimer_brouillon(fiche, message):
+    """Les photos copiées dans le brouillon ne suivent pas la fiche : il faut le recréer."""
+    _invalider_relecture(fiche)
+    if fiche.get("brouillon_id"):
+        fiche["brouillon_perime"] = True
+        _noter(fiche, fiche.get("etat") or "pret", message)
+
+
 # ---------------------------------------------------------------- demandes
 
 
@@ -240,6 +248,8 @@ def ajouter_photo(root, ident, photo):
         photos.append(nom)
         fiche["photos"] = photos
         fiche["message"] = f"{len(photos)} photo(s). La première sert de base à la couverture."
+        if fiche.get("brouillon_id"):
+            _perimer_brouillon(fiche, "Photos modifiées. Recrée le brouillon local avant de valider.")
         return _publique(_sauver(root, fiche))
 
 
@@ -794,10 +804,7 @@ def ajouter_couverture(root, ident, photo):
         fiche["couverture"] = "couverture.jpg"
         if fiche.get("resultat"):
             fiche["resultat"]["couverture"] = True
-        _invalider_relecture(fiche)
-        if fiche.get("brouillon_id"):
-            fiche["brouillon_perime"] = True
-            _noter(fiche, fiche.get("etat") or "pret", "Couverture modifiée. Recrée le brouillon local avant de valider.")
+        _perimer_brouillon(fiche, "Couverture modifiée. Recrée le brouillon local avant de valider.")
         sauve = _sauver(root, fiche)
         return _publique(sauve)
 
@@ -906,7 +913,7 @@ def valider_relecture(root, ident, brouillon_id=None):
         if fiche.get("etat") != "brouillon" or not fiche.get("brouillon_id"):
             raise StudioErreur("Crée d'abord le brouillon local, puis valide la relecture.")
         if fiche.get("brouillon_perime"):
-            raise StudioErreur("La couverture a changé : recrée le brouillon local avant de valider.")
+            raise StudioErreur("Les photos du brouillon ont changé : recrée-le avant de valider.")
         if str(brouillon_id or "") != str(fiche.get("brouillon_id")):
             raise StudioErreur("Le brouillon a changé, recharge la page")
         if _annonce_brouillon(root, fiche["brouillon_id"]) is None:

@@ -315,10 +315,25 @@ class Brouillon(Base):
         self.assertFalse(fiche["relu"])
         with self.assertRaises(SC.StudioErreur) as perime:
             SC.valider_relecture(self.root, ident, bid)
-        self.assertIn("couverture", str(perime.exception).lower())
+        self.assertIn("photos", str(perime.exception).lower())
         nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
         self.assertNotEqual(nouveau, bid)
         self.assertFalse(SC.lire_demande(self.root, ident)["brouillon_perime"])
+        self.assertTrue(SC.valider_relecture(self.root, ident, nouveau)["relu"])
+
+    def test_photo_ajoutee_exige_un_nouveau_brouillon(self):
+        ident = self.pret()
+        bid = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        SC.valider_relecture(self.root, ident, bid)
+        SC.ajouter_photo(self.root, ident, _b64(_jpeg((320, 400), (80, 40, 20))))
+        fiche = SC.lire_demande(self.root, ident)
+        self.assertTrue(fiche["brouillon_perime"])
+        self.assertFalse(fiche["relu"])
+        with self.assertRaises(SC.StudioErreur):
+            SC.valider_relecture(self.root, ident, bid)
+        nouveau = SC.creer_brouillon_local(self.root, ident)["brouillon"]["id"]
+        garde = lire_json(self.root / "brouillons_vinted" / nouveau / "annonce.json")
+        self.assertEqual(len(garde["photos"]), 3)  # 2 photos d'origine + la photo ajoutée
         self.assertTrue(SC.valider_relecture(self.root, ident, nouveau)["relu"])
 
     def test_brouillon_refuse_sans_prix(self):
