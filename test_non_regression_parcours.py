@@ -131,42 +131,11 @@ class Memoire(unittest.TestCase):
         ids = [str(9_000_000_000 + n) for n in range(4000)]
         (self.root / "vinted_vus.json").write_text(json.dumps(ids), encoding="utf-8")
         with patch.object(vs, "lire_json", wraps=vs.lire_json) as lire:
-            self.assertEqual(vs._deja_vus(self.root), set(ids))
             debut = time.perf_counter()
             for n in range(96):
                 self.assertFalse(vs.doit_revoir(self.root, ids[n], "5.00"))
             self.assertLess(time.perf_counter() - debut, 5)
         self.assertEqual(lire.call_count, 1)
-
-    def test_passe_rapide_avec_beaucoup_d_annonces_vues(self):
-        with database(self.root) as db:
-            db.executemany("INSERT INTO vinted_vus VALUES(?,?,?)",
-                           [(str(n), 100, 0.0) for n in range(1, 4001)])
-        with patch.object(vs, "lire_catalogue_page", lambda *a, **k: []):
-            debut = time.perf_counter()
-            vs.produire_une_fois(self.root, {}, None)
-        self.assertLess(time.perf_counter() - debut, 1)
-
-    def test_prix_de_fiche_different_du_catalogue(self):
-        """Une fiche plus chère que le catalogue passait pour une baisse à chaque passe."""
-        catalogue = [dict(id="7", url="https://www.vinted.fr/items/7", titre="t",
-                          prix="38.00", description="")]
-        fiches = []
-
-        def fiche(page, url):
-            fiches.append(url)
-            return dict(titre="RAM DDR5 16 Go", description="ok", prix="40.00", disponible=True)
-
-        with (
-            patch.object(vs, "lire_catalogue_page", lambda *a, **k: catalogue),
-            patch.object(vs, "lire_fiche_page", fiche),
-        ):
-            for _ in range(3):
-                vs.produire_une_fois(self.root, dict(intervalle_recherche_s=0), None)
-            self.assertEqual(len(fiches), 1)
-            catalogue[0]["prix"] = "35.00"
-            vs.produire_une_fois(self.root, dict(intervalle_recherche_s=0), None)
-        self.assertEqual(len(fiches), 2)
 
 
 if __name__ == "__main__":

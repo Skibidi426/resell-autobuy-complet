@@ -31,7 +31,6 @@ BACKOFF_BASE_S = 30
 BACKOFF_MAX_S = 900
 FICHIER_ALERTES = "alertes_vinted.jsonl"
 _ALERTE = {"cb": None, "root": None}
-_ROTATION = {"i": 0}
 FICHIER_ACCUSES = "alertes_discord.sqlite"
 RE_ID_LIEN = re.compile(r"/items/([1-9][0-9]{0,17})")
 RE_PRIX = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€")
@@ -496,13 +495,6 @@ def requetes_catalogue(cfg):
                 propres.append(texte)
         return propres
     return propres[:16]
-
-
-def prochaine_requete(cfg):
-    qs = requetes_catalogue(cfg)
-    i = _ROTATION["i"] % len(qs)
-    _ROTATION["i"] = i + 1
-    return qs[i]
 
 
 def _bornes_recherche_iphone(cfg, texte):
@@ -1285,13 +1277,6 @@ def intervalle_effectif(cfg, maintenant=None, jitter=True):
     return max(5.0, min(600.0, cible))
 
 
-def _deja_vus(root):
-    _migrer_vus_json(root)
-    with database(root) as db:
-        rows = db.execute("SELECT id FROM vinted_vus").fetchall()
-    return {str(r[0]) for r in rows}
-
-
 def _pause(root, secondes, arret=None):
     """Attend. Renvoie False dès que STOP, PAUSE ou un changement de source arrive."""
     fin = time.time() + max(0.0, float(secondes))
@@ -1470,114 +1455,6 @@ def lire_fiche_page(page, url):
         if etat:
             fiche["etat_vinted"] = etat
     return fiche
-
-
-def produire_une_fois(root, cfg, page, vus=None, query=None, arret=None, *, bilan=None):
-    """Une passe catalogue → fiches → JSON. Renvoie le nombre de dépôts."""
-    vus = _deja_vus(root) if vus is None else vus
-    if bilan is not None:
-        bilan.clear()
-    depos = 0
-    connus = 0
-    catalogue = lire_catalogue_page(page, cfg, query=query or prochaine_requete(cfg))
-    pause = float(cfg.get("intervalle_recherche_s", 25))
-    for item in catalogue:
-        if _doit_arreter(root, arret):
-            break
-        ident = str(item["id"])
-        prix_cat = item.get("prix") or ""
-        if ident in vus and not doit_revoir(root, ident, prix_cat):
-            connus += 1
-            continue
-        if not doit_revoir(root, ident, prix_cat) and ident not in vus:
-            # SQLite a déjà l'ID (redémarrage) sans baisse de prix.
-            connus += 1
-            vus.add(ident)
-            continue
-        if catalogue_junk(item.get("titre"), item.get("texte") or item.get("description")):
-            vus.add(ident)
-            try:
-                marquer_vu(root, ident, cents(prix_cat) if prix_cat else None)
-            except (TypeError, ValueError):
-                marquer_vu(root, ident, None)
-            continue
-        vu_avant, ancien_prix = prix_vu(root, ident)
-        fiche = None
-        if item.get("titre") and item.get("prix") and item.get("description"):
-            fiche = item
-        else:
-            if not _pause(root, min(pause, 8), arret):
-                break
-            try:
-                fiche = lire_fiche_page(page, item["url"])
-            except Exception as exc:
-                if _est_timeout_playwright(exc):
-                    log.warning("Timeout lecture fiche %s (30 s), annonce ignorée pour cette passe", ident)
-                    continue
-                raise
-        prix_connu = None
-        try:
-            # Le prix du catalogue d'abord : c'est lui que doit_revoir compare.
-            if prix_cat:
-                prix_connu = cents(prix_cat)
-            elif fiche and fiche.get("prix"):
-                prix_connu = cents(_prix_texte(fiche.get("prix")))
-        except (TypeError, ValueError):
-            prix_connu = None
-        if not fiche or fiche.get("disparue"):
-            vus.add(ident)
-            marquer_vu(root, ident, prix_connu)
-            continue
-        if isinstance(fiche, dict) and not (fiche.get("photos") or fiche.get("photo_urls")):
-            photos_cat = item.get("photos") or item.get("photo_urls") or []
-            if photos_cat:
-                fiche = dict(fiche, photos=list(photos_cat), photo_urls=list(photos_cat))
-        try:
-            payload = fiche_vers_json(item["url"], fiche)
-        except (ValueError, TypeError):
-            vus.add(ident)
-            marquer_vu(root, ident, prix_connu)
-            continue
-        if vu_avant and ancien_prix and prix_connu and prix_connu < int(ancien_prix):
-            pct = baisse_pct(ancien_prix, prix_connu)
-            payload["baisse_pct"] = pct
-            log.info(
-                "Baisse de prix %s : %s → %s (−%.2f%%)",
-                ident,
-                ancien_prix,
-                prix_connu,
-                pct,
-            )
-        ecrire_annonce(root, payload)
-        if depos % 5 == 0:
-            # Une passe peut dépasser les trois minutes du seuil de santé.
-            try:
-                import crm
-                crm.noter_sante(root, "edge_recherche", statut="ok", detail="Catalogue en cours")
-            except Exception:
-                log.warning("Signal de recherche indisponible")
-        vus.add(ident)
-        marquer_vu(root, ident, prix_connu)
-        depos += 1
-    else:
-        # Un arrêt au milieu du catalogue ne constitue pas une passe complète.
-        if bilan is not None:
-            bilan.update(catalogue=len(catalogue), connus=connus, depots=depos)
-    try:
-        import crm
-
-        crm.noter_sante(
-            root, "searcher", statut="ok", detail=f"passe {depos} dépôt(s)",
-        )
-    except Exception:
-        pass
-    try:
-        from watchdog_resell import noter_scan
-
-        noter_scan(root, cfg, source="edge_recherche")
-    except Exception:
-        pass
-    return depos
 
 
 def _doit_arreter(root, arret=None):
