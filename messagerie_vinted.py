@@ -19,6 +19,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import offre_vinted
 import reponses_vinted
 from fichiers import ecrire_json, lire_json
 from offre_vinted import ATTENTE_MS, Blocage, _bloquer, _cliquer, _humain, _page, _preparer_montant, _seul, _verifier, en_pause
@@ -35,6 +36,7 @@ ECHECS_MAX = 2  # structure illisible deux fois de suite : on prévient, une seu
 _TACHE = {}
 
 
+OUVRIR = "(du nouveau : ouvre la conversation sur Vinted)"
 SANS_TEXTE = "(photo ou message sans texte : ouvre la conversation sur Vinted)"
 
 
@@ -106,6 +108,32 @@ def non_lues(donnees):
     return [_ident(c["id"]) for c in reversed(liste) if c["unread"]]
 
 
+def _information(c, t):
+    """Conversation où tu achètes, ou message de Vinted : rien à répondre ici, mais tu dois le savoir.
+
+    Vinted vient de la marquer comme lue. Ce qui n'est pas reconnu n'est pas deviné : on dit seulement d'aller voir.
+    """
+    autre = c.get("opposite_user") if isinstance(c.get("opposite_user"), dict) else {}
+    vendeur, lus = _ident(autre.get("id")), []
+    messages = [m for m in c.get("messages") or [] if isinstance(m, dict)] if isinstance(c.get("messages"), list) else []
+    for m in messages:
+        corps = m.get("entity") if isinstance(m.get("entity"), dict) else {}
+        ident = _ident(m.get("id") or corps.get("id"))
+        if ident:
+            lus.append((int(ident), m.get("entity_type"), corps))
+    texte, cts = [], None
+    for _, genre, corps in sorted(lus, key=lambda x: x[0], reverse=True):
+        if not vendeur or _ident(corps.get("user_id")) != vendeur or genre not in ("message", "offer_request_message"):
+            break
+        texte.insert(0, str(corps.get("body") or "").strip())
+        if genre == "offer_request_message" and cts is None:
+            cts = _cts(corps.get("price"))
+    numero = max(x[0] for x in lus) if lus else f"n{len(messages)}"
+    return dict(cle=f"{_ident(c['id'])}:{numero}", conversation=_ident(c["id"]), article=_ident(t.get("item_id")),
+                titre=str(t.get("item_title") or "Message Vinted")[:200], affiche_cts=_cts(t.get("item_price")),
+                texte=" ".join(x for x in texte if x) or OUVRIR, genre="info", offre_cts=cts)
+
+
 def lire_conversation(donnees):
     """Ce que l'acheteur a écrit depuis ta dernière réponse, prêt pour ``reponses_vinted.recevoir``, ou None.
 
@@ -115,12 +143,10 @@ def lire_conversation(donnees):
     if not isinstance(c, dict) or not _ident(c.get("id")):
         raise Illisible("conversation")
     t, autre, messages = c.get("transaction"), c.get("opposite_user"), c.get("messages")
-    if not isinstance(t, dict):
-        return None  # message de Vinted ou discussion sans article
+    if not isinstance(t, dict) or t.get("current_user_side") == "buyer":
+        return _information(c, t if isinstance(t, dict) else {})
     if t.get("current_user_side") not in ("seller", "buyer") or not isinstance(autre, dict) or not _ident(autre.get("id")) or not isinstance(messages, list):
         raise Illisible("conversation")
-    if t["current_user_side"] == "buyer":
-        return None
     lus = []
     for m in messages:
         corps = m.get("entity") if isinstance(m, dict) else None
@@ -222,7 +248,8 @@ async def passe(moteur, ouvrir=None, maintenant=None):
         _ecrire(root, e)  # avant d'ouvrir : une passe ratée compte aussi
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
             async for x in lire_boite(page):
-                n += await asyncio.to_thread(reponses_vinted.recevoir, root, x)
+                ranger = offre_vinted.recevoir if x["genre"] == "info" else reponses_vinted.recevoir
+                n += await asyncio.to_thread(ranger, root, x)
         e["echecs"] = 0
     except Blocage as exc:
         await asyncio.to_thread(_bloquer, root, str(exc), "Messagerie Vinted arrêtée")
@@ -274,6 +301,8 @@ async def repondre(page, x, avant_envoi, attente_ms=ATTENTE_MS):
         actuel = await _conversation(page, x["conversation"], attente_ms)
     except Illisible:
         raise Refus("La conversation n'est pas lisible : rien n'est parti.") from None
+    if actuel and actuel["genre"] == "info":
+        actuel = None  # ce n'est plus une vente : rien à répondre
     if actuel is None or actuel["cle"] != x["cle"] or any(actuel[c] != x.get(c) for c in ("offre_cts", "affiche_cts")):
         raise Change("La conversation a changé depuis : rien n'est parti.", actuel)
     if re.split(r"[?#]", page.url)[0].rstrip("/") != f"{BOITE}/{x['conversation']}":

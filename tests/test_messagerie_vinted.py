@@ -82,9 +82,17 @@ def test_photo_seule_signalee(tmp_path):
 
 def test_rien_a_repondre():
     assert M.lire_conversation(conversation(message(1, "Bonjour"), message(2, "Salut", auteur=11))) is None
-    assert M.lire_conversation(conversation(message(1, "Vendu ?"), cote="buyer")) is None
     assert M.lire_conversation(conversation()) is None
-    assert M.lire_conversation(conversation(transaction=None)) is None
+
+
+def test_conversation_ou_tu_achetes():
+    """Rien à répondre ici, mais Vinted l'a marquée comme lue : le propriétaire doit le savoir."""
+    x = M.lire_conversation(conversation(offre(1, "80", auteur=11), message(2, "Non"), offre(3, "85.0"), cote="buyer"))
+    assert (x["genre"], x["cle"], x["article"], x["texte"], x["offre_cts"]) == ("info", "501:3", "7001", "Non", 8500)
+    for fil in (conversation(message(1, "Bonjour", auteur=11), cote="buyer"), conversation(transaction=None), conversation(cote="buyer"),
+                conversation(dict(id=4, entity_type="inconnu", entity=None), cote="buyer"), conversation(cote="buyer", messages=None)):
+        x = M.lire_conversation(fil)
+        assert (x["genre"], x["texte"], x["offre_cts"]) == ("info", M.OUVRIR, None)
 
 
 @pytest.mark.parametrize("abime", [
@@ -618,6 +626,62 @@ def test_edge_de_la_lecture_au_crm(edge, tmp_path, monkeypatch, fil, html, apres
     assert vues[0]["active"] is True and [x["etat"] for x in vues[0]["reponses"]] == (["envoye"] if parti else ["nouveau", "perime"])
 
 
+@pytest.mark.parametrize("a_l_envoi,etat", [("dire('Ton offre a été envoyée')", "envoyee"), ("", "incertaine")], ids=["envoyee", "incertaine"])
+def test_edge_de_l_avis_negocier_au_crm(edge, tmp_path, monkeypatch, a_l_envoi, etat):
+    """Avis NÉGOCIER, carte Discord, clic, offre sur la page, réponse du vendeur, MP, CRM. Tout est faux sauf le code et Edge."""
+    import avis_claude
+    from negociation_auto import lister_negociations
+    from serveur_crm import routes_get
+
+    monkeypatch.setattr(offre_vinted, "_BOT", {})
+    monkeypatch.setattr(offre_vinted, "ATTENTE_MS", 1500)
+    monkeypatch.setattr(offre_vinted.deposer, "__defaults__", (1500,))
+    url, cle = "https://www.vinted.fr/items/5000201-iphone-13", "vinted:5000201"
+    avis_claude.proposer(tmp_path, dict(url=url, titre="iPhone 13 128 Go", description="Écran fissuré.", prix=9500, niche="iphone"))
+    avis_claude.prendre(tmp_path)
+    avis_claude.rediger(tmp_path, cle, dict(avis="NÉGOCIER", note=7, justification="Trop cher.", modele="iPhone 13", etat="Conforme", prix_cible=80))
+    m, canal = moteur(tmp_path, niches_actives=["iphone"], offre_vinted_active=True, **REEL), Canal()
+    offre_vinted.brancher(NS(), m)
+    produit = {"@type": "Product", "name": "iPhone 13 128 Go", "description": "Écran fissuré.",
+               "offers": {"price": "95.00", "availability": "https://schema.org/InStock"}}
+    annonce = page_fil(api="/rien", zone=f'<script type="application/ld+json">{json.dumps(produit)}</script>', fenetre='<input id="p"><button onclick="partir()">Proposer</button>',
+                       boutons='<button>Acheter</button><button onclick="$(\'d\').hidden=false">Faire une offre</button>', envoi="$('d').hidden=true;" + a_l_envoi)
+    fil = conversation(offre(1, "80.0", auteur=11), message(2, "Je peux faire 85"), offre(3, "85.0"), cote="buyer")
+    fil["conversation"]["transaction"]["item_id"] = 5000201
+    routes = {url: (200, annonce), M.BOITE: (200, page_boite()), API + "inbox?": (200, dict(conversations=[dict(id=501, unread=True)])),
+              f"{M.BOITE}/501": (200, page_fil()), API + "conversations/501": (200, fil)}
+    clics, envoyees = [Clic(uid=123), Clic(), Clic(), Clic()], []  # un intrus, un double clic, puis un clic en retard
+
+    async def chaine(page):
+        @asynccontextmanager
+        async def ouvrir(moteur_recu):
+            yield page
+
+        monkeypatch.setattr(offre_vinted, "_page", ouvrir)
+        assert await avis_claude.envoyer(NS(), tmp_path, canal) == 1
+        assert page.url == "about:blank" and offre_vinted.resume(tmp_path) == []  # rien sans clic
+        (bouton,) = canal.envois[0]["view"].children
+        await bouton.callback(clics[0])
+        assert page.url == "about:blank" and offre_vinted.resume(tmp_path) == []
+        await asyncio.gather(bouton.callback(clics[1]), bouton.callback(clics[2]))
+        await bouton.callback(clics[3])
+        envoyees.append(await page.evaluate("window.clics"))
+        assert await M.passe(m, ouvrir, MIDI) == 1
+        assert await offre_vinted.envoyer_mp(tmp_path, canal) == 1
+
+    r, n, _ = edge(chaine, routes)
+    assert r is None, r
+    assert envoyees == [1] and n == 0  # une seule offre, et rien d'envoyé dans la conversation
+    assert "propriétaire" in clics[0].dits[0] and sum("envoyée au vendeur" in c.dits[0] for c in clics) == int(etat == "envoyee")
+    assert sum(x["envoye"] for x in lister_negociations(tmp_path)) == int(etat == "envoyee")
+    assert "ton offre" in canal.envois[1]["embed"].title and V.resume(tmp_path) == []
+    vues = []
+    assert routes_get(NS(server=NS(root=tmp_path, cfg=m.cfg), reply=vues.append), "/api/offres-vinted")
+    (x,) = vues[0]["offres"]
+    assert vues[0]["active"] is True and (x["etat"], x["cts"], x["titre"], x["url"]) == (etat, 8000, "iPhone 13 128 Go", url)
+    assert (x["reponse"]["texte"], x["reponse"]["cts"]) == ("Je peux faire 85", 8500)
+
+
 def test_messages_visibles_dans_le_crm(tmp_path):
     from test_crm_flux_live_reglages import _demarrer_serveur
 
@@ -633,7 +697,10 @@ def test_messages_visibles_dans_le_crm(tmp_path):
             page.set_default_timeout(60000)
             page.goto(f"http://127.0.0.1:{srv.server_port}/#negos")
             page.locator("#negos-liste .empty").wait_for()
-            assert page.locator("#rv-bloc").is_hidden()  # coupé et vide : rien de plus à l'écran
+            assert page.locator("#rv-bloc").is_hidden() and page.locator("#of-bloc").is_hidden()  # coupé et vide : rien de plus à l'écran
+            offre_vinted.reserver(tmp_path, "vinted:5000201", 8000)
+            offre_vinted.noter(tmp_path, "vinted:5000201", "envoyee")
+            offre_vinted.recevoir(tmp_path, dict(cle="502:3", article="5000201", titre="iPhone 13", texte=piege, offre_cts=8500))
             V.recevoir(tmp_path, dict(cle="501:2", conversation="501", article="7001", titre="iPhone 13", texte=piege), maintenant=time.time() - 200)
             V.preparer(tmp_path)
             page.reload()
@@ -641,6 +708,10 @@ def test_messages_visibles_dans_le_crm(tmp_path):
             carte.wait_for()
             texte = carte.inner_text()
             assert piege in texte and "Bientôt dans Discord" in texte and "toujours dispo" in texte
+            vendue = page.locator("#of-liste article")
+            vendue.wait_for()
+            texte = vendue.inner_text()
+            assert piege in texte and "Envoyée" in texte and "80" in texte and "Propose 85" in texte
             assert page.evaluate("window.pirate") is None
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             nav.close()

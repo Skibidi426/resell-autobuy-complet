@@ -124,11 +124,65 @@ def test_bouton_joint_a_l_avis_discord(tmp_path):
 def test_dry_run_simule_meme_apres_un_clic(tmp_path):
     avis(tmp_path)
     texte, fini, appels = cliquer(moteur(tmp_path))
-    assert appels == [] and fini and "Rien n'est parti" in texte and O.etat(tmp_path, CLE) is None
+    assert appels == [] and fini and "Rien n'est parti" in texte and O.etat(tmp_path, CLE) == ("simulee", 8000)
     (ligne,) = lister_negociations(tmp_path)
     assert ligne["simulation"] is True and ligne["envoye"] is False and ligne["offre"] == 80
     # dry_run = false ne suffit pas : il faut aussi l'autorisation de la plateforme.
     assert cliquer(moteur(tmp_path, dry_run=False, autorisation_plateforme=False))[2] == []
+
+
+def test_une_simulation_ne_bloque_ni_n_efface_rien(tmp_path):
+    avis(tmp_path)
+    for n in range(O.OFFRES_JOUR_MAX + 1):
+        O._noter_simulation(tmp_path, f"vinted:600000{n}", 1000)
+    cliquer(moteur(tmp_path))
+    assert cliquer(moteur(tmp_path, **REEL))[2] == [8000]  # le quota et la place de l'annonce sont libres
+    O._noter_simulation(tmp_path, CLE, 7000)
+    assert O.etat(tmp_path, CLE) == ("envoyee", 8000)
+
+
+def test_offre_coupee_par_un_arret_a_verifier(tmp_path):
+    avis(tmp_path)
+    O.reserver(tmp_path, CLE, 8000)
+    m = moteur(tmp_path, **REEL)
+    O.brancher(NS(), m)
+    assert O.etat(tmp_path, CLE) == ("incertaine", 8000) and "arrêté" in O.resume(tmp_path)[0]["detail"]
+    assert cliquer(m)[2] == []
+
+
+def test_reponse_d_avant_l_offre_ignoree(tmp_path):
+    avis(tmp_path)
+    x = dict(cle="501:1", article="5000201", titre="iPhone 13", texte="Ferme", offre_cts=None)
+    assert O.recevoir(tmp_path, x, maintenant=time.time() - 60) and not O.recevoir(tmp_path, x)
+    cliquer(moteur(tmp_path, **REEL))
+    assert O.resume(tmp_path)[0]["reponse"] is None
+    O.recevoir(tmp_path, dict(x, cle="501:2", texte="85 et c'est bon", offre_cts=8500))
+    r = O.resume(tmp_path)[0]
+    assert (r["reponse"]["texte"], r["reponse"]["cts"], r["titre"], r["url"]) == ("85 et c'est bon", 8500, "iPhone 13 128 Go", URL)
+
+
+def test_mp_du_vendeur_reessaye_puis_envoye_une_fois(tmp_path):
+    envois, panne = [], [True]
+
+    class Canal:
+        async def send(self, **k):
+            if panne:
+                raise RuntimeError("Discord coupé")
+            assert k["allowed_mentions"].everyone is False
+            envois.append(k["embed"])
+
+    avis(tmp_path)
+    cliquer(moteur(tmp_path, **REEL))
+    O.recevoir(tmp_path, dict(cle="501:2", article="5000201", titre="iPhone 13", texte="85 ? https://exemple.fr/x", offre_cts=8500))
+    O.recevoir(tmp_path, dict(cle="502:1", article="", titre="Message Vinted", texte="Colis livré", offre_cts=None))
+    assert asyncio.run(O.envoyer_mp(tmp_path, Canal())) == 0
+    panne.clear()
+    assert asyncio.run(O.envoyer_mp(tmp_path, Canal())) == 0  # on attend avant de réessayer
+    with O.closing(O._base(tmp_path)) as db, db:
+        db.execute("UPDATE nouvelles SET maj_at=0")
+    assert asyncio.run(O.envoyer_mp(tmp_path, Canal())) == 2 and asyncio.run(O.envoyer_mp(tmp_path, Canal())) == 0
+    assert "ton offre" in envois[0].title and "ton offre" not in envois[1].title
+    assert "exemple.fr" not in str(envois[0].to_dict()) and "85 €" in str(envois[0].to_dict())
 
 
 def test_une_seule_offre_par_annonce(tmp_path):

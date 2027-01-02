@@ -783,6 +783,12 @@ def _routes_get(handler, chemin):
         reponse = rechercher(racine, handler._qs(), cache_s=20)
         handler.reply(dict(reponse, etiquettes_en_cours=completer_en_fond(racine)))
         return True
+    if chemin == "/api/offres-vinted":
+        import offre_vinted
+        import reponses_vinted
+
+        handler.reply(dict(active=offre_vinted.active(handler.server.cfg), lecture=reponses_vinted.active(handler.server.cfg), offres=offre_vinted.resume(racine)))
+        return True
     if chemin == "/api/reponses-vinted":
         import reponses_vinted
 

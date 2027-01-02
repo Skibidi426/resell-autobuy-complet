@@ -5356,7 +5356,35 @@ function rvCarte(x) {
     h('dl', { class: 'negos-prix' }, lignes));
 }
 
-function loadNegosEtReponses() { return Promise.all([loadNegos(), loadReponses()]); }
+const OF_ETATS = {
+  en_cours: ['Envoi en cours', 'accent'], envoyee: ['Envoyée', 'ok'], incertaine: ['À vérifier sur Vinted', 'warn'],
+  annulee: ['Pas partie', 'neutral'], simulee: ['Simulée', 'neutral']
+};
+
+function ofCarte(x, lecture) {
+  const r = x.reponse, url = urlVinted(x.url);
+  const lignes = [
+    ['Ton offre', euro(x.cts)],
+    r ? ['Réponse du vendeur', [r.cts ? 'Propose ' + euro(r.cts) : '', r.texte, maDate(r.cree_at)].filter(Boolean).join(' · ')]
+      : x.etat === 'envoyee' ? ['Réponse du vendeur', lecture ? 'Rien de nouveau pour l’instant' : 'Le bot ne lit pas tes messages : regarde sur Vinted'] : null,
+    x.detail && x.etat !== 'envoyee' ? ['Résultat', x.detail] : null
+  ].filter(Boolean).map(([nom, v]) => h('div', {}, h('dt', { text: nom }), h('dd', { text: v })));
+  return h('article', { class: 'rv-carte' },
+    h('div', { class: 'negos-tete' }, url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: x.titre }) : h('b', { text: x.titre }),
+      badge(...(OF_ETATS[x.etat] || [x.etat, 'neutral'])), h('span', { class: 'muted small', text: maDate(x.maj_at) })),
+    h('dl', { class: 'negos-prix' }, lignes));
+}
+
+async function loadOffres() {
+  const bloc = $('of-bloc');
+  if (!bloc) return;
+  const r = await api('api/offres-vinted');
+  const liste = Array.isArray(r.offres) ? r.offres : [];
+  bloc.hidden = !r.active && !liste.length;
+  $('of-liste').replaceChildren(...(liste.length ? liste.map(x => ofCarte(x, r.lecture === true)) : [empty('Aucune offre pour l’instant.')]));
+}
+
+function loadNegosEtReponses() { return Promise.all([loadNegos(), loadOffres(), loadReponses()]); }
 
 async function loadReponses() {
   const bloc = $('rv-bloc');
