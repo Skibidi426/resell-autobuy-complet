@@ -25,10 +25,23 @@ def _racine(tmp_path, config=CONFIG, historique=True, stop=False):
 def test_tout_conforme(tmp_path, capsys):
     assert V.main(["--root", str(_racine(tmp_path))]) == 0
     sortie = capsys.readouterr().out
-    assert sortie.count("OK  ") == 7
+    assert sortie.count("OK  ") == 8
     assert "STOP : absent" in sortie
     assert "autopilote : désarmé" in sortie
     assert "Bilan : OK" in sortie
+
+
+def test_photos_coupees_et_budget(tmp_path, capsys):
+    racine = _racine(tmp_path)
+    assert V.main(["--root", str(racine)]) == 0
+    assert "OK  photos : coupées ; budget 4 par annonce, 40/h, 200/jour" in capsys.readouterr().out
+    (racine / "reglages.json").write_text('{"avis_photos_active": true}', encoding="utf-8")
+    assert V.main(["--root", str(racine)]) == 1
+    assert "KO  photos : activées" in capsys.readouterr().out
+    (racine / "reglages.json").unlink()
+    (racine / "photos_vinted.py").write_text("PHOTOS_ANNONCE_MAX = 4\nPHOTOS_HEURE_MAX = 400\nPHOTOS_JOUR_MAX = 200\n", encoding="utf-8")
+    assert V.main(["--root", str(racine)]) == 1
+    assert "KO  photos : attendues" in capsys.readouterr().out
 
 
 def test_stop_present_reste_ok(tmp_path, capsys):

@@ -34,6 +34,7 @@ CLES = (
     "mes_annonces_active",
     "alerte_etat_a_demander",
     "mes_annonces_heures",
+    "avis_photos_active",
 )
 MONTANTS = ("plafond_euros", "plafond_livre_euros", "budget_jour")
 FORMATS = {"any", "dimm", "sodimm"}
@@ -148,9 +149,9 @@ def valider(mises_a_jour):
         if type(v) is not bool:
             raise ValueError("dry_run doit être vrai ou faux")
         out["dry_run"] = v
-    # Bouton « Envoyer l'offre », assistant de réponse et gestionnaire d'annonces Vinted. Absent = coupé.
+    # Bouton « Envoyer l'offre », assistant de réponse, gestionnaire d'annonces et photos pour l'avis de Claude. Absent = coupé.
     # Alerte iPhone « Sous le prix, état à demander » : absent = active.
-    for cle in ("offre_vinted_active", "reponses_vinted_active", "mes_annonces_active", "alerte_etat_a_demander"):
+    for cle in ("offre_vinted_active", "reponses_vinted_active", "mes_annonces_active", "avis_photos_active", "alerte_etat_a_demander"):
         if cle in mises_a_jour:
             if type(mises_a_jour[cle]) is not bool:
                 raise ValueError(f"{cle} doit être vrai ou faux")
