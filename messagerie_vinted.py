@@ -22,7 +22,7 @@ from pathlib import Path
 import reponses_vinted
 from fichiers import ecrire_json, lire_json
 from offre_vinted import ATTENTE_MS, Blocage, _bloquer, _cliquer, _humain, _page, _preparer_montant, _seul, _verifier, en_pause
-from reponses_vinted import Refus
+from reponses_vinted import Change, Refus
 
 LOG = logging.getLogger(__name__)
 FICHIER = "messagerie_vinted.json"
@@ -35,8 +35,15 @@ ECHECS_MAX = 2  # structure illisible deux fois de suite : on prévient, une seu
 _TACHE = {}
 
 
+SANS_TEXTE = "(photo ou message sans texte : ouvre la conversation sur Vinted)"
+
+
 class Illisible(Exception):
     """La page ne ressemble pas à ce qu'on attend : rien n'est enregistré."""
+
+
+class MessagePerdu(Illisible):
+    """Une conversation ouverte, donc marquée comme lue, mais illisible : on ne la reverra pas."""
 
 
 # ---------------------------------------------------------------- Cadence
@@ -100,7 +107,10 @@ def non_lues(donnees):
 
 
 def lire_conversation(donnees):
-    """Dernier message de l'acheteur, prêt pour ``reponses_vinted.recevoir``. None s'il n'y a rien à répondre."""
+    """Ce que l'acheteur a écrit depuis ta dernière réponse, prêt pour ``reponses_vinted.recevoir``, ou None.
+
+    Une offre suivie d'un « c'est possible ? » reste une offre : on y répond avec les boutons de l'offre.
+    """
     c = donnees.get("conversation") if isinstance(donnees, dict) else None
     if not isinstance(c, dict) or not _ident(c.get("id")):
         raise Illisible("conversation")
@@ -120,17 +130,22 @@ def lire_conversation(donnees):
             lus.append((int(_ident(m.get("id") or corps.get("id"))), m["entity_type"], corps))
     if not lus:
         return None
-    ident, genre, corps = max(lus, key=lambda x: x[0])
-    if _ident(corps["user_id"]) != _ident(autre["id"]):
+    suite = []
+    for x in sorted(lus, key=lambda x: x[0], reverse=True):
+        if _ident(x[2]["user_id"]) != _ident(autre["id"]):
+            break
+        suite.insert(0, x)
+    if not suite:
         return None  # le propriétaire a déjà répondu
-    x = dict(cle=f"{_ident(c['id'])}:{ident}", conversation=_ident(c["id"]), article=_ident(t.get("item_id")), titre=str(t.get("item_title") or "")[:200],
-             affiche_cts=_cts(t.get("item_price")), texte=str(corps.get("body") or ""), genre="message", offre_cts=None)
-    if genre == "offer_request_message":
-        x.update(genre="offre", offre_cts=_cts(corps.get("price")))
+    offres = [corps for _, genre, corps in suite if genre == "offer_request_message"]
+    textes = [str(corps.get("body") or "").strip() for _, genre, corps in suite if genre == "message"]
+    texte = " ".join(t for t in textes if t) or (SANS_TEXTE if textes else "")
+    x = dict(cle=f"{_ident(c['id'])}:{suite[-1][0]}", conversation=_ident(c["id"]), article=_ident(t.get("item_id")), titre=str(t.get("item_title") or "")[:200],
+             affiche_cts=_cts(t.get("item_price")), texte=texte, genre="message", offre_cts=None)
+    if offres:
+        x.update(genre="offre", offre_cts=_cts(offres[-1].get("price")))
         if not x["offre_cts"]:
             raise Illisible("montant de l'offre")
-    elif not x["texte"].strip():
-        return None  # photo seule
     return x
 
 
@@ -173,15 +188,24 @@ async def _conversation(page, ident, attente_ms):
 
 
 async def lire_boite(page, attente_ms=ATTENTE_MS):
-    """Nouveaux messages d'acheteurs. Ouvre la liste, puis trois conversations au plus."""
+    """Nouveaux messages d'acheteurs, un par un. Ouvre la liste, puis trois conversations au plus.
+
+    Chaque conversation ouverte est marquée comme lue chez Vinted : on rend son message tout de suite,
+    pour qu'un problème sur la suivante ne le fasse pas perdre.
+    """
     a_lire = non_lues(await _charger(page, BOITE, r"^https://www\.vinted\.fr/api/v2/inbox(?:\?|$)", attente_ms))
-    recus = []
+    perdu = None
     for ident in a_lire[:CONVERSATIONS_MAX]:
         await _humain()
-        x = await _conversation(page, ident, attente_ms)
+        try:
+            x = await _conversation(page, ident, attente_ms)
+        except Illisible as exc:
+            perdu = exc
+            continue
         if x:
-            recus.append(x)
-    return recus
+            yield x
+    if perdu:
+        raise MessagePerdu(str(perdu))
 
 
 async def passe(moteur, ouvrir=None, maintenant=None):
@@ -193,19 +217,21 @@ async def passe(moteur, ouvrir=None, maintenant=None):
         return 0  # un achat passe avant
     e = _etat(root, ts)
     e.update(passes=e["passes"] + 1, prochaine_ts=ts + random.uniform(*INTERVALLE_S))
-    alerte = ""
+    alerte, n = "", 0
     try:
         _ecrire(root, e)  # avant d'ouvrir : une passe ratée compte aussi
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
-            recus = await lire_boite(page)
+            async for x in lire_boite(page):
+                n += await asyncio.to_thread(reponses_vinted.recevoir, root, x)
         e["echecs"] = 0
-        return sum([await asyncio.to_thread(reponses_vinted.recevoir, root, x) for x in recus])
     except Blocage as exc:
         await asyncio.to_thread(_bloquer, root, str(exc), "Messagerie Vinted arrêtée")
     except Exception as exc:
         LOG.warning("Messagerie Vinted non lue (%s)", type(exc).__name__)
         e["echecs"] += 1
-        if e["echecs"] == ECHECS_MAX:
+        if isinstance(exc, MessagePerdu):
+            alerte = "Un acheteur t'a écrit et je n'ai pas pu lire son message."
+        elif e["echecs"] == ECHECS_MAX:
             alerte = str(exc) if not isinstance(exc, Illisible) else "La page a changé, je ne devine pas."
     finally:
         try:
@@ -214,7 +240,7 @@ async def passe(moteur, ouvrir=None, maintenant=None):
                 await asyncio.to_thread(alerter_blocage, f"Je n'arrive pas à lire tes messages Vinted. {alerte[:200]} Regarde-les toi-même.", root)
         except Exception as exc:
             LOG.warning("Passage dans la messagerie mal terminé (%s)", type(exc).__name__)
-    return 0
+    return n
 
 
 def tourner(moteur):
@@ -249,7 +275,7 @@ async def repondre(page, x, avant_envoi, attente_ms=ATTENTE_MS):
     except Illisible:
         raise Refus("La conversation n'est pas lisible : rien n'est parti.") from None
     if actuel is None or actuel["cle"] != x["cle"] or any(actuel[c] != x.get(c) for c in ("offre_cts", "affiche_cts")):
-        raise Refus("La conversation a changé depuis : rien n'est parti.")
+        raise Change("La conversation a changé depuis : rien n'est parti.", actuel)
     if re.split(r"[?#]", page.url)[0].rstrip("/") != f"{BOITE}/{x['conversation']}":
         raise Refus("La page ouverte n'est pas cette conversation : rien n'est parti.")
 
@@ -309,10 +335,10 @@ async def envoyer(moteur, x, ouvrir=None):
         raise Refus(f"{ENVOIS_JOUR_MAX} réponses déjà envoyées aujourd'hui : c'est le maximum.")
 
     def avant_envoi():
-        parti.append(True)
         frais = _etat(root, time.time())
         frais["envois"] += 1
-        _ecrire(root, frais)
+        _ecrire(root, frais)  # compté avant le clic ; si l'écriture échoue, on ne clique pas
+        parti.append(True)
 
     try:
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
@@ -321,6 +347,8 @@ async def envoyer(moteur, x, ouvrir=None):
     except Exception as exc:
         if isinstance(exc, Blocage):
             await asyncio.to_thread(_bloquer, root, str(exc), "Réponse Vinted arrêtée")
+        if isinstance(exc, Change) and not parti:
+            raise
         if parti:
             LOG.warning("Réponse Vinted incertaine (%s)", type(exc).__name__)
             return False

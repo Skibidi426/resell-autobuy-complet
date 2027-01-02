@@ -36,7 +36,7 @@ ACTIONS = ("texte", "contre_offre", "accepter")
 DELAI_CLAUDE_S = 90         # laissé à Claude pour prendre le message ; ensuite les règles répondent
 RELECTURE_MAX_S = 10 * 60   # Claude a pris le message sans répondre
 AGE_MAX_S = 7 * 24 * 3600
-ESSAIS_MAX = 3
+ENVOI_MAX_S = 15 * 60       # au-delà, le programme s'est arrêté pendant l'envoi
 TEXTE_MAX = 500
 OUVERTS = ("nouveau", "relecture", "pret", "attend")
 _BOT = {}  # moteur en service, posé par brancher()
@@ -45,6 +45,14 @@ _EXPEDITEUR = {}  # fonction d'envoi réel ; vide tant que la messagerie n'est p
 
 class Refus(Exception):
     """Rien n'est parti. Le message dit pourquoi."""
+
+
+class Change(Refus):
+    """La conversation a bougé depuis la proposition. ``actuel`` : ce qu'il faut traiter maintenant, ou None."""
+
+    def __init__(self, texte, actuel=None):
+        super().__init__(texte)
+        self.actuel = actuel
 
 
 def active(cfg):
@@ -217,10 +225,10 @@ def proposer_regles(x, mini):
             return rendre("texte", f"Salut ! Un peu bas pour moi, je peux te le faire à {_euros(cts)}. Colis envoyé le lendemain.",
                           cts, "offre un peu basse")
         return rendre("texte", "Salut ! Merci pour ton offre, mais là c'est trop bas pour moi.", motif="offre trop basse")
-    if _ENVOI.search(norme):
-        return rendre("texte", "Salut ! J'envoie le colis le lendemain de la commande.", motif="question sur l'envoi")
     if _DISPO.search(norme):
         return rendre("texte", "Salut ! Oui, toujours dispo. J'envoie le lendemain de la commande.", motif="question sur la disponibilité")
+    if _ENVOI.search(norme):
+        return rendre("texte", "Salut ! J'envoie le colis le lendemain de la commande.", motif="question sur l'envoi")
     return rendre("", motif="question sur l'article : à toi de répondre, je n'invente rien")
 
 
@@ -285,6 +293,28 @@ def recevoir(root, e, maintenant=None):
         x = _ligne(db.execute("SELECT * FROM recus WHERE cle=?", (str(e["cle"]),)).fetchone())
     _journal(root, x, "recu")
     return True
+
+
+def _reprendre(root, x, actuel):
+    """La conversation a changé au moment de l'envoi. Ouverte, elle n'est plus « non lue » : c'est ici ou jamais."""
+    if actuel and actuel["cle"] == x["cle"]:  # même message, mais l'offre ou ton prix affiché a changé
+        with closing(_base(root)) as db, db:
+            return db.execute("UPDATE recus SET etat='nouveau', version=version+1, proposition=NULL, genre=?, texte=?, offre_cts=?, affiche_cts=?, "
+                              "maj_at=? WHERE id=? AND version=? AND etat='envoi'",
+                              (actuel["genre"], " ".join(actuel["texte"].split())[:2000], actuel["offre_cts"], actuel["affiche_cts"],
+                               time.time(), x["id"], x["version"])).rowcount == 1
+    _passer(root, x, "perime", "La conversation a changé avant l'envoi.", "envoi")
+    return bool(actuel) and recevoir(root, actuel)
+
+
+def resume(root, limite=50):
+    """Messages reçus et suite donnée, du plus récent au plus ancien, pour le CRM."""
+    if not (Path(root) / FICHIER).exists():
+        return []
+    with closing(_base(root)) as db:
+        lignes = [_ligne(x) for x in db.execute("SELECT * FROM recus ORDER BY id DESC LIMIT ?", (max(1, min(int(limite), 200)),))]
+    return [dict({c: x[c] for c in ("id", "titre", "genre", "texte", "offre_cts", "affiche_cts", "etat", "proposition", "resultat", "cree_at", "maj_at")})
+            for x in lignes]
 
 
 def lire(root, ident):
@@ -367,6 +397,20 @@ def preparer(root, maintenant=None):
     return n
 
 
+def _interrompus(root, maintenant=None):
+    """Envois coupés par un arrêt du programme : peut-être partis, donc jamais refaits."""
+    ts = time.time() if maintenant is None else maintenant
+    if not (Path(root) / FICHIER).exists():
+        return []
+    with closing(_base(root)) as db:
+        lignes = [_ligne(x) for x in db.execute("SELECT * FROM recus WHERE etat='envoi' AND maj_at<?", (ts - ENVOI_MAX_S,))]
+    texte = "Le programme s'est arrêté pendant l'envoi."
+    coupes = [x for x in lignes if _passer(root, x, "incertain", texte, "envoi")]
+    for x in coupes:
+        _journal(root, x, "envoi_incertain", simulation=False, detail=texte)
+    return coupes
+
+
 # ---------------------------------------------------------------- Discord
 
 
@@ -407,8 +451,17 @@ async def envoyer_mp(client, root, canal):
     await asyncio.to_thread(preparer, root)
     if not (Path(root) / FICHIER).exists():
         return 0
+    for x in await asyncio.to_thread(_interrompus, root):
+        from style_discord import _texte_ia
+
+        try:
+            await canal.send(f"Le bot s'est arrêté pendant l'envoi de ta réponse pour « {_texte_ia(x['titre'], 100)} ». "
+                             "Regarde dans tes messages Vinted si elle est partie. Je ne la renverrai pas.",
+                             allowed_mentions=discord.AllowedMentions.none())
+        except Exception as exc:
+            LOG.warning("Envoi interrompu non signalé (%s)", type(exc).__name__)
     with closing(_base(root)) as db:
-        prets = [_ligne(x) for x in db.execute("SELECT * FROM recus WHERE etat='pret' AND maj_at<=?-300*essais ORDER BY id LIMIT 3", (time.time(),))]
+        prets = [_ligne(x) for x in db.execute("SELECT * FROM recus WHERE etat='pret' AND maj_at<=?-MIN(300*essais,3600) ORDER BY id LIMIT 3", (time.time(),))]
     n = 0
     for x in prets:
         try:
@@ -416,8 +469,8 @@ async def envoyer_mp(client, root, canal):
                                  allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
             LOG.warning("Message d'acheteur non signalé (%s)", type(exc).__name__)
-            sql, args = ("UPDATE recus SET essais=essais+1, maj_at=?, etat=CASE WHEN essais+1>=? THEN 'perime' ELSE etat END "
-                         "WHERE id=? AND etat='pret'"), (time.time(), ESSAIS_MAX, x["id"])
+            # Discord en panne : on réessaie, de plus en plus rarement. Un acheteur ne se perd pas en silence.
+            sql, args = "UPDATE recus SET essais=essais+1, maj_at=? WHERE id=? AND etat='pret'", (time.time(), x["id"])
         else:
             n += 1
             sql, args = "UPDATE recus SET etat='attend', message_id=?, maj_at=? WHERE id=? AND etat='pret'", (getattr(m, "id", None), time.time(), x["id"])
@@ -524,6 +577,10 @@ async def envoyer(moteur, ident, version, simulation_affichee=False):
         confirme = await _EXPEDITEUR["envoyer"](moteur, x)
         etat = "envoye" if confirme else "incertain"
         texte = "Réponse envoyée sur Vinted." if confirme else "Je ne sais pas si la réponse est partie. Regarde dans tes messages Vinted. Je ne la renverrai pas."
+    except Change as exc:
+        nouveau = await asyncio.to_thread(_reprendre, root, x, exc.actuel)
+        await asyncio.to_thread(lambda: _journal(root, x, "conversation_changee", simulation=False, detail=str(exc)))
+        return f"{exc} " + ("Je te prépare une nouvelle réponse." if nouveau else "Il n'y a plus rien à répondre."), True
     except Refus as exc:  # l'expéditeur garantit que rien n'est parti
         await asyncio.to_thread(_reproposer, root, x, exc)
         await asyncio.to_thread(lambda: _journal(root, x, "envoi_refuse", simulation=False, detail=str(exc)))
