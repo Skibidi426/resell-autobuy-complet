@@ -1161,7 +1161,11 @@ def payload_classement(root, query=None, cfg=None) -> dict:
         n = LIMITE_OPPORTUNITES_DEFAUT
     n = max(1, min(n, LIMITE_OPPORTUNITES_MAX))
     try:
-        annonces = charger_annonces_recentes(root, limite=max(n, 80))
+        from hors_cible import est_hors_cible
+
+        # Lecture plus large : les accessoires et le hors sujet sont retirés avant la coupe.
+        recentes = charger_annonces_recentes(root, limite=500)
+        annonces = [a for a in recentes if not est_hors_cible(a)][: max(n, 80)]
     except Exception:
         annonces = []
     try:

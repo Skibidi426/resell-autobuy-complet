@@ -16,6 +16,7 @@ import pilote
 import reglages
 from alerte_fonctionne import REGLAGE_ETAT, a_signaler, est_etat_a_demander, libelle as libelle_alerte
 from fichiers import ecrire_json, lire_json
+from hors_cible import est_accessoire, est_hors_cible
 from plateformes import (
     LEBONCOIN,
     VINTED,
@@ -353,6 +354,17 @@ def _tresorerie_flux(root, annonces):
 
 
 
+def _retirer_chiffres_telephone(fiche):
+    """Une coque n'a ni panne, ni marge de téléphone : la carte n'affiche que le rejet."""
+    raison = "accessoire" if est_accessoire(fiche) else "prix trop bas pour un téléphone"
+    diag = dict(
+        est_pepite_reparation=False, exclu_reparation=True, raisons_exclusion_libelles=[raison], pannes_libelles=[],
+        cout_pieces_estime_cts=0, cout_total_estime_cts=0, marge_nette_estimee_cts=0, score_confiance=0,
+    )
+    fiche.update(diag, diagnostic_reparation=diag, marge_estimee_eur=None, prix_max_a_payer_eur=None,
+                 reparation_estimee_eur=None, defauts=[])
+
+
 def _verdict_flux(fiche, rent):
     """Libellé visible : pépite, suspect, bonne affaire, revue ou rejeté, avec la raison."""
     statut = str((rent or {}).get("statut") or fiche.get("statut_rentabilite") or "")
@@ -456,6 +468,8 @@ def payload_flux_annonces(root: Path, cfg: dict, query: dict | None = None) -> d
                 fiche["admissible"] = False
                 if not fiche.get("motif"):
                     fiche["motif"] = ("Revue manuelle : " if rent.get("statut") == "revue" else "Rejet rentabilite : ") + "; ".join(rent.get("motifs") or [])
+                if est_hors_cible(data) or est_accessoire(fiche):
+                    _retirer_chiffres_telephone(fiche)
         if admissibles_seuls and not fiche["admissible"]:
             continue
         annonces.append(fiche)

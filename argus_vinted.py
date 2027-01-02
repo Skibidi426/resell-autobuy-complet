@@ -352,9 +352,10 @@ def simuler_backtest(root, regles, limite=500):
 def _observations_flux(root, maintenant=None):
     """Prix vus par le chercheur depuis 30 jours, prêts pour la cote.
 
-    Une annonce relevée plusieurs fois compte une fois. Les lots et les
-    téléphones en panne sont écartés : ils tireraient la médiane vers le bas.
+    Une annonce relevée plusieurs fois compte une fois. Les lots, les accessoires
+    et les téléphones en panne sont écartés : ils tireraient la médiane vers le bas.
     """
+    from hors_cible import est_hors_cible
     from radar_tendances import capacite_ddr5, nb_pieces_lot
 
     debut = (time.time() if maintenant is None else float(maintenant)) - JOURS_COTE * 86400
@@ -364,7 +365,7 @@ def _observations_flux(root, maintenant=None):
         if not ligne.get("prix_cts") or (ligne.get("ts") or 0) < debut or (url and url in vus):
             continue
         vus.add(url)
-        if nb_pieces_lot(dict(titre=titre)) > 1:
+        if nb_pieces_lot(dict(titre=titre)) > 1 or est_hors_cible(ligne):
             continue
         modele = detecter_modele(titre)
         if modele:

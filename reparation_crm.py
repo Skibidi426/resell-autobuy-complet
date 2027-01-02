@@ -1695,7 +1695,15 @@ def collecter_opportunites(root, cfg=None, query=None):
     flux = _charger_flux(root) if filtres["source"] in ("tout", "annonces") else []
     # Les annonces n'ont pas de diagnostic d'atelier. On vérifie leur type une
     # seule fois, en gardant la priorité des événements sur le journal du flux.
-    annonces = [item for item in [*events, *flux] if est_telephone(item)]
+    from hors_cible import est_accessoire, est_hors_cible
+
+    def _a_sa_place(item):
+        # Un téléphone pour pièces peut être très bon marché : seul l'accessoire est alors retiré.
+        if est_accessoire(item):
+            return False
+        return not est_hors_cible(item) or bool(_signaux_donneur(filtre_iphone.normaliser(_texte_item(item))))
+
+    annonces = [item for item in [*events, *flux] if est_telephone(item) and _a_sa_place(item)]
     stock_eligible = [item for item in inventaire if est_telephone(item)]
     _prechauffer_analyses([
         item for item in [*stock_eligible, *annonces]

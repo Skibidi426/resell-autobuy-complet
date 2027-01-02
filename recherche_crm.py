@@ -212,6 +212,8 @@ def _fichier(chemin: Path, avertissements: list):
 
 
 def charger(root) -> tuple[list[dict], list[str]]:
+    from hors_cible import est_hors_cible
+
     root = Path(root)
     avertissements: list[str] = []
     data: dict[tuple[str, str], list[dict]] = {}
@@ -356,6 +358,8 @@ def charger(root) -> tuple[list[dict], list[str]]:
             or diag.get("est_pepite_reparation")
             or "pepite" in normaliser(_premier(d.get("score_affaire"), d.get("score"), ""))
         )
+        if pepite and not d.get("_pepite") and est_hors_cible({**d, "prix_cts": achat}):
+            pepite = False
         statut = _premier(d.get("decision"), d.get("decision_regle"), d.get("statut"), d.get("status"), "enregistre")
         if d.get("disponible") in (False, 0, "false", "0"):
             statut = "indisponible"
