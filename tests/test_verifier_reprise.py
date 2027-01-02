@@ -52,3 +52,48 @@ def test_lecture_seule(tmp_path):
     apres = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert avant == apres
     assert not (root / "reglages.json").exists()
+
+
+QUOTAS = """\
+PAGES_HEURE_MAX = 60
+PAGES_JOUR_MAX = 600
+NUIT = (23, 0, 1, 2, 3, 4, 5, 6)
+"""
+
+
+def test_quotas_lus_dans_le_dossier_verifie(tmp_path, capsys):
+    root = _racine(tmp_path)
+    (root / "scraper_vinted.py").write_text(
+        "PAGES_HEURE_MAX = 12\nPAGES_JOUR_MAX = 600\nNUIT = (23, 0, 1, 2, 3, 4, 5, 6)\n",
+        encoding="utf-8",
+    )
+    assert V.main(["--root", str(root)]) == 1
+    assert "KO  quotas" in capsys.readouterr().out
+
+
+def test_quotas_tolerent_les_espaces(tmp_path, capsys):
+    root = _racine(tmp_path)
+    (root / "scraper_vinted.py").write_text(
+        "PAGES_HEURE_MAX  =  60  # plafond\n"
+        "PAGES_JOUR_MAX=600\n"
+        "NUIT = ( 23, 0, 1, 2, 3, 4, 5, 6 )\n",
+        encoding="utf-8",
+    )
+    assert V.main(["--root", str(root)]) == 0
+    assert "OK  quotas" in capsys.readouterr().out
+
+
+def test_quotas_fichier_illisible(tmp_path, capsys):
+    root = _racine(tmp_path)
+    (root / "scraper_vinted.py").mkdir()
+    assert V.main(["--root", str(root)]) == 1
+    sortie = capsys.readouterr().out
+    assert "KO  quotas : scraper_vinted.py illisible" in sortie
+    assert "Bilan : KO" in sortie
+
+
+def test_autocop_absent_reste_ko(tmp_path, capsys):
+    root = _racine(tmp_path, config='dry_run = true\nniches_actives = ["ddr5", "iphone"]\n')
+    (root / "scraper_vinted.py").write_text(QUOTAS, encoding="utf-8")
+    assert V.main(["--root", str(root)]) == 1
+    assert "KO  autocop" in capsys.readouterr().out

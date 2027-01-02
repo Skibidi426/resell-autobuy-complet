@@ -6,6 +6,7 @@ Affiche OK ou KO pour chaque point, puis le bilan.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -15,6 +16,10 @@ from reglages import fusionner
 ROOT = Path(__file__).resolve().parent
 NICHES_ATTENDUES = {"ddr5", "iphone"}
 HISTORIQUE = ("crm.sqlite", "ram.sqlite")
+# Lus dans le fichier, pas dans le module : un test peut vider NUIT en mémoire.
+QUOTA_HEURE = re.compile(r"PAGES_HEURE_MAX\s*=\s*60\b")
+QUOTA_JOUR = re.compile(r"PAGES_JOUR_MAX\s*=\s*600\b")
+QUOTA_NUIT = re.compile(r"NUIT\s*=\s*\(\s*23\s*,\s*0\s*,\s*1\s*,\s*2\s*,\s*3\s*,\s*4\s*,\s*5\s*,\s*6\s*\)")
 
 
 def _ligne(ok, nom, detail):
@@ -29,6 +34,24 @@ def lire_config(root):
     brut = tomllib.loads(chemin.read_text("utf-8-sig"))
     overlay = Path(root) / "reglages.json"
     return fusionner(brut, fichier=overlay) if overlay.is_file() else brut
+
+
+def _fichier_quotas(root):
+    local = Path(root) / "scraper_vinted.py"
+    return local if local.exists() else ROOT / "scraper_vinted.py"
+
+
+def _verifier_quotas(root):
+    try:
+        source = _fichier_quotas(root).read_text(encoding="utf-8")
+    except OSError:
+        return _ligne(False, "quotas", "scraper_vinted.py illisible")
+    ok = bool(QUOTA_HEURE.search(source) and QUOTA_JOUR.search(source) and QUOTA_NUIT.search(source))
+    return _ligne(
+        ok,
+        "quotas",
+        "60/h, 600/jour, pause de nuit 23 h–7 h" if ok else "attendus 60/h, 600/jour et pause de nuit",
+    )
 
 
 def verifier(root):
@@ -50,18 +73,7 @@ def verifier(root):
         ", ".join(sorted(niches)) if niches else "aucune",
     ))
 
-    # Lus dans le fichier, pas dans le module : un test peut vider NUIT en mémoire.
-    source = (ROOT / "scraper_vinted.py").read_text(encoding="utf-8")
-    heure_ok = "PAGES_HEURE_MAX = 60" in source
-    jour_ok = "PAGES_JOUR_MAX = 600" in source
-    nuit_ok = "NUIT = (23, 0, 1, 2, 3, 4, 5, 6)" in source
-    resultats.append(_ligne(
-        heure_ok and jour_ok and nuit_ok,
-        "quotas",
-        "60/h, 600/jour, pause de nuit 23 h–7 h"
-        if heure_ok and jour_ok and nuit_ok
-        else "attendus 60/h, 600/jour et pause de nuit",
-    ))
+    resultats.append(_verifier_quotas(root))
 
     dossier = root / "simulation"
     presents = [nom for nom in HISTORIQUE if (dossier / nom).is_file()]
