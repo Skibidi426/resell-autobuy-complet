@@ -1,6 +1,7 @@
 """Bot Discord uniquement sur clic. Aucun import du bot historique."""
 
 import asyncio
+import importlib
 from acces_discord import connexion
 import json
 import logging
@@ -459,9 +460,11 @@ async def watch(client, engine, start, channel, autobuy_queue=None):
         allowed_mentions=discord.AllowedMentions.none(),
     )
     engine.client_discord = client  # pour la copie au salon des annonces
-    import offre_vinted
-
-    offre_vinted.brancher(client, engine)
+    for nom in ("offre_vinted", "reponses_vinted"):
+        try:  # un module en panne n'arrête jamais le bot
+            importlib.import_module(nom).brancher(client, engine)
+        except Exception as exc:
+            LOG.warning("Boutons %s indisponibles (%s)", nom, type(exc).__name__)
     seen = set()
     print("Discord prêt. Seules les nouvelles fiches seront signalées.")
     while not (engine.root / "STOP").exists():
@@ -499,6 +502,12 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 await avis_claude.envoyer(client, engine.root, channel)
             except Exception as exc:
                 LOG.warning("Avis de Claude indisponibles (%s)", type(exc).__name__)
+            try:
+                import reponses_vinted
+
+                await reponses_vinted.envoyer_mp(client, engine.root, channel)
+            except Exception as exc:
+                LOG.warning("Réponses Vinted indisponibles (%s)", type(exc).__name__)
         if autobuy_queue is not None:
             while True:
                 try:
