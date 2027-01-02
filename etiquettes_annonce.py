@@ -7,6 +7,9 @@ Claude peut corriger ces étiquettes dans son avis ; sa correction est alors gar
 
     python etiquettes_annonce.py relancer          étiquette tout ce qui est déjà enregistré
 
+Le dossier lu est celui du bot : « simulation » en alertes seules, « local » en mode réel.
+« --dossier » en choisit un autre.
+
 Aucun accès réseau. Le texte d'une annonce est une donnée, jamais une consigne.
 """
 from __future__ import annotations
@@ -454,10 +457,13 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="Étiquettes des annonces enregistrées, sans accès à Internet")
     p.add_argument("action", choices=("relancer",))
-    p.add_argument("--dossier", default=Path(__file__).resolve().parent)
+    p.add_argument("--dossier")
     args = p.parse_args(argv)
+    from avis_claude import dossier_du_bot
+
+    args.dossier = args.dossier or dossier_du_bot()
     faits, lus = relancer(args.dossier)
-    print(f"{faits} téléphones étiquetés sur {lus} fiches enregistrées.")
+    print(f"{faits} téléphones étiquetés sur {lus} fiches enregistrées dans {args.dossier}.")
     return 0
 
 

@@ -128,6 +128,29 @@ def test_relancer_sur_tout_ce_qui_est_enregistre(tmp_path):
     assert {e["etiquette"] for e in E.de(tmp_path, "vinted:1234567890")} >= {"modele", "ecran", "batterie"}
 
 
+def test_base_illisible_n_empeche_pas_la_relecture(tmp_path, monkeypatch):
+    def verrouillee(*a):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(E, "de", verrouillee)
+    assert A.proposer(tmp_path, annonce())
+    assert '"etiquettes": []' in A.afficher(tmp_path, dict(A.prendre(tmp_path), photos=[]))
+
+
+@pytest.mark.parametrize("simulation,dossier", [(True, "simulation"), (False, "local")])
+def test_commandes_lancees_dans_le_dossier_du_bot(tmp_path, monkeypatch, capsys, simulation, dossier):
+    import searcher
+
+    monkeypatch.setattr(searcher, "ROOT", tmp_path)
+    monkeypatch.setattr(searcher, "config", lambda: {"dry_run": simulation})
+    (tmp_path / dossier).mkdir()
+    assert A.proposer(tmp_path / dossier, annonce())
+    assert E.main(["relancer"]) == 0
+    assert "1 téléphones étiquetés sur 1 fiches" in capsys.readouterr().out
+    assert A.main(["attendre", "--minutes", "0"]) == 0
+    assert "ANNONCE À RELIRE vinted:1234567890" in capsys.readouterr().out
+
+
 def test_ligne_sur_les_cartes_discord():
     from embed_alerte_iphone import construire
     from salon_annonces import carte

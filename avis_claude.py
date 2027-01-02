@@ -47,6 +47,13 @@ TEXTES = {  # champ du rapport : (titre affiché, longueur maximale)
 }
 
 
+def dossier_du_bot():
+    """Dossier où le bot écrit : « simulation » en alertes seules, « local » en mode réel."""
+    from searcher import ROOT, config
+
+    return ROOT / ("simulation" if config()["dry_run"] else "local")
+
+
 def _base(root):
     db = sqlite3.connect(Path(root) / FICHIER, timeout=10)
     db.row_factory = sqlite3.Row
@@ -375,9 +382,13 @@ def afficher(root, annonce, telecharger=telecharger):
     photos = x.pop("photos", [])
     x["prix_demande_euros"] = x.pop("prix") / 100
     x["attend_depuis_min"] = round((time.time() - x.pop("cree_at")) / 60)
-    from etiquettes_annonce import de
+    try:
+        from etiquettes_annonce import de
 
-    x["etiquettes"] = [{k: e[k] for k in ("etiquette", "valeur", "extrait")} for e in de(root, x["cle"])]
+        x["etiquettes"] = [{k: e[k] for k in ("etiquette", "valeur", "extrait")} for e in de(root, x["cle"])]
+    except sqlite3.Error as exc:
+        LOG.warning("Étiquettes illisibles (%s)", type(exc).__name__)
+        x["etiquettes"] = []
     return "\n".join([
         f"ANNONCE À RELIRE {x['cle']}",
         json.dumps(x, ensure_ascii=False, indent=1, default=str),
@@ -390,7 +401,7 @@ def main(argv=None, root=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="Relecture des bonnes annonces par Claude")
-    p.add_argument("--dossier", default=root or Path(__file__).resolve().parent)
+    p.add_argument("--dossier", default=root, help="par défaut, celui du bot")
     sous = p.add_subparsers(dest="action", required=True)
     a = sous.add_parser("attendre")
     a.add_argument("--minutes", type=float, default=25)
@@ -400,6 +411,7 @@ def main(argv=None, root=None):
     a.add_argument("cle")
     a.add_argument("raison")
     args = p.parse_args(argv)
+    args.dossier = args.dossier or dossier_du_bot()
     if args.action == "attendre":
         fin = time.monotonic() + args.minutes * 60
         while True:
