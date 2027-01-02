@@ -342,6 +342,32 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_argus_distingue_chargement_et_erreur(self):
+        def scenario(page):
+            page.route("**/api/argus/resume*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "argus")
+            page.locator("#argus-status", has_text="Argus indisponible").wait_for()
+            self.assertIn("Argus illisible", page.inner_text("#argus"))
+            self.assertEqual(page.locator("#argus .skeleton").count(), 0)
+
+        self.ouvrir(scenario)
+
+    def test_edge_argus_garde_le_tableau_apres_un_echec(self):
+        def scenario(page):
+            self.vue(page, "argus")
+            page.locator("#argus tbody tr", has_text="iPhone 13").wait_for()
+            self.assertTrue(page.locator("#argus-status").is_hidden())
+            page.route("**/api/argus/resume*", lambda route: route.fulfill(status=500, body="{}"))
+            self.vue(page, "cockpit")
+            with page.expect_response(lambda reponse: "api/argus/resume" in reponse.url and reponse.status == 500):
+                self.vue(page, "argus")
+            page.locator("#view-argus .etat-vue", has_text="Données incomplètes").wait_for()
+            self.assertIn("iPhone 13", page.locator("#argus").inner_text())
+            self.assertNotIn("Argus indisponible", page.locator("#argus-status").inner_text())
+            self.assertNotIn("Argus illisible", page.inner_text("#argus"))
+
+        self.ouvrir(scenario)
+
     def test_edge_rentabilite_distingue_chargement_et_erreur(self):
         def scenario(page):
             self.vue(page, "marges")

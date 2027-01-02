@@ -660,6 +660,7 @@
 
 <!-- ============ ARGUS ============ -->
 <section class="view" id="view-argus" data-title="Argus &amp; réparation" hidden>
+  <p class="gauge-note" id="argus-status" role="status">Chargement de l’argus…</p>
   <div class="card flush"><div class="card-head pad"><div class="card-title"><h2>Argus Vinted dynamique</h2><span class="muted">médiane, ventes rapides (p25) et prix max conseillé</span></div></div><div id="argus"></div></div>
   <div class="grid-2 grid-calc">
     <div class="card">
@@ -685,7 +686,7 @@
   <div class="card flush">
     <div class="card-head pad">
       <div class="card-title"><h2>Capacité de réparation immédiate</h2><span class="muted" id="pc-cap-sub">téléphones réparables sans recommander, par défaut</span></div>
-      <div class="segmented" id="pc-filtre" role="group" aria-label="Modèles affichés"><button type="button" data-f="stock" class="on">En stock</button><button type="button" data-f="tous">Tous les modèles</button></div>
+      <div class="segmented" id="pc-filtre" role="group" aria-label="Modèles affichés"><button type="button" data-f="stock" class="on" aria-pressed="true">En stock</button><button type="button" data-f="tous" aria-pressed="false">Tous les modèles</button></div>
     </div>
     <div class="table-wrap"><table class="table cap-table" id="pc-capacite"><thead></thead><tbody></tbody></table></div>
   </div>
