@@ -140,7 +140,9 @@ def classifier(titre, description, attributs=None, seuil_batterie=82):
         pannes.add("autre_panne")
     if batterie is not None and batterie < int(seuil_batterie):
         pannes.add("batterie_faible")
-    if re.search(r"\b(?:aucun defaut|tout fonctionne|no defects)\b", texte) and pannes:
+    # « Écran cassé, sinon tout fonctionne » n'est pas une contradiction : la casse est dite, le reste marche.
+    if pannes and (re.search(r"\b(?:aucun defaut|no defects)\b", texte)
+                   or (re.search(r"\btout fonctionne\b", texte) and pannes - {"ecran_casse", "batterie_faible"})):
         conflits.append("etat general")
     etat = attrs.get("etat_cosmetique") or attrs.get("etat")
     if not etat:
