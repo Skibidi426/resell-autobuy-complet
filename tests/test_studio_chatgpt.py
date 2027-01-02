@@ -333,9 +333,37 @@ class RoutesCRM(Base):
         code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{d['id']}")
         self.assertEqual(code, 200)
 
+    def test_file_vide_puis_nouvelle_demande_relance_le_fil(self):
+        pilote = FauxPilote([SC.ReponseChatGPT('{"titre": "iPhone 13", "description": "Bon état", "prix": "180"}')])
+        ancien = SC._pilote_factory
+        ancien_dormir = SC._dormir
+        SC._pilote_factory = lambda: pilote
+        SC._dormir = lambda _s: None
+        try:
+            self.assertTrue(SC.demarrer_travailleur(self.root))
+            fil = SC._fil
+            self.assertIsNotNone(fil)
+            fil.join(3)
+            self.assertFalse(fil.is_alive())
+            self.assertIsNone(SC._fil)
+            ident = self.demande()
+            SC.mettre_en_file(self.root, ident)
+            self.assertIsNotNone(SC._fil)
+            for _ in range(50):
+                if SC.lire_demande(self.root, ident)["etat"] == "pret":
+                    break
+                threading.Event().wait(0.1)
+            self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "pret")
+            self.assertEqual(len(pilote.appels), 1)
+        finally:
+            SC._pilote_factory = ancien
+            SC._dormir = ancien_dormir
+            fil = SC._fil
+            if fil is not None:
+                fil.join(3)
+
     def test_pilote_bloque_un_seul_traitement(self):
         ident = self.demande()
-        SC.mettre_en_file(self.root, ident)
         entre, bloque = threading.Event(), threading.Event()
 
         class PiloteBloque:
@@ -350,7 +378,10 @@ class RoutesCRM(Base):
 
         pilote = PiloteBloque()
         ancien = SC._pilote_factory
+        ancien_dormir = SC._dormir
         SC._pilote_factory = lambda: pilote
+        SC._dormir = lambda _s: None
+        SC.mettre_en_file(self.root, ident)
         try:
             self.assertTrue(SC.demarrer_travailleur(self.root))
             self.assertTrue(entre.wait(3))
@@ -369,6 +400,7 @@ class RoutesCRM(Base):
         finally:
             bloque.set()
             SC._pilote_factory = ancien
+            SC._dormir = ancien_dormir
             fil = SC._fil
             if fil is not None:
                 fil.join(3)
