@@ -18,6 +18,9 @@ Format :
 - 2027-01-01 21:42 (Paris) | #198, en-tête Atelier : compter aussi les téléphones en vente | cursor/atelier-en-vente-198-4995 | #207 | FUSIONNÉE | -
 
 ## Claude Code
+- 2027-01-02 13:11 (Paris) | Offres aux vendeurs dans le CRM, et répétition des avis de Claude | feat/claude-offres-crm, docs/claude-rejeu-avis | #280, #281 | FUSIONNÉE | activation des offres : réponse du propriétaire
+- 2027-01-02 12:47 (Paris) | Délai des tests Node porté à 60 s | fix/claude-delai-node | #284 | FUSIONNÉE | aucun
+- 2027-01-02 12:46 (Paris) | Budget des photos pour l'avis de Claude | feat/claude-photos-avis | #283 | FUSIONNÉE | feu vert de Grok après 24 h stables
 - 2027-01-02 12:39 (Paris) | Répétition des avis de Claude | docs/claude-rejeu-avis | #281 | PR ouverte, CI en cours | aucun
 - 2027-01-02 12:32 (Paris) | Offres aux vendeurs, de l'avis au CRM | feat/claude-offres-crm | #280 | PR ouverte, CI en cours | aucun
 - 2027-01-02 10:37 (Paris) | Gestionnaire d'annonces rejoué de bout en bout | `fix/claude-annonces-bout-en-bout` | #279 | FUSIONNÉE | activation : réponse du propriétaire
