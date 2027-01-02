@@ -84,31 +84,24 @@ def test_quota_illisible(tmp_path):
     assert "Quota illisible." in alertes
     assert not bilan
 
-@pytest.mark.parametrize("catalogue", [[], [{"id": "42", "prix": "20"}]])
-def test_derniere_passe(tmp_path, monkeypatch, catalogue):
+
+@pytest.mark.parametrize("nombre", [0, 1])
+def test_derniere_passe(tmp_path, monkeypatch, nombre):
+    """Les volumes affichés viennent bien du bilan de la recherche en service."""
     import crm
+    import scraper_vinted
     import vinted_searcher as vs
     from etat_services import dernier_catalogue
+    from searcher import config
 
-    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: catalogue)
-    monkeypatch.setattr(vs, "doit_revoir", lambda *a: False)
-    bilan = {}
-    assert vs.produire_une_fois(tmp_path, {}, None, vus={"42"}, query="ddr5", bilan=bilan) == 0
+    connue = dict(id="42", url="https://www.vinted.fr/items/42", titre="Barrette RAM DDR5 16 Go", prix="20.00", description="")
+    vs.marquer_vu(tmp_path, "42", 2000)
+    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [connue][:nombre])
+    bilan = scraper_vinted.une_passe(tmp_path, dict(config(), niches_actives=["ddr5"]), None, scraper_vinted.lire_etat(tmp_path))
     crm.noter_sante(tmp_path, "edge_recherche", extra=bilan)
     crm.noter_sante(tmp_path, "searcher", detail="ingest")
     composants = crm.lire_sante(tmp_path)
-    assert composants["edge_recherche"]["extra"] == dict(
-        catalogue=len(catalogue), connus=len(catalogue), depots=0
-    )
-    assert f"déjà connues sans baisse {len(catalogue)}" in dernier_catalogue(dict(composants=composants))
+    assert {c: composants["edge_recherche"]["extra"][c] for c in ("catalogue", "connus", "depots")} == dict(
+        catalogue=nombre, connus=nombre, depots=0)
+    assert f"déjà connues sans baisse {nombre}" in dernier_catalogue(dict(composants=composants))
     assert "indisponibles" in dernier_catalogue({})
-
-
-def test_passe_interrompue_sans_anciens_volumes(tmp_path, monkeypatch):
-    import vinted_searcher as vs
-
-    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [{"id": "42"}])
-    monkeypatch.setattr(vs, "_doit_arreter", lambda *a: True)
-    bilan = dict(catalogue=10, connus=10, depots=0)
-    assert vs.produire_une_fois(tmp_path, {}, None, vus=set(), query="ddr5", bilan=bilan) == 0
-    assert not bilan

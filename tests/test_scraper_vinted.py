@@ -189,6 +189,17 @@ def test_baisse_de_prix_rouvre_la_fiche(tmp_path, monkeypatch):
     assert deposees(tmp_path)[-1]["baisse_pct"] == 20
 
 
+def test_fiche_plus_chere_que_le_catalogue_n_est_pas_une_baisse(tmp_path, monkeypatch):
+    catalogue = [annonce(1, prix="38.00")]  # la fiche, elle, affiche 45 €
+    site = Site(monkeypatch, catalogue)
+    for _ in range(3):
+        passe(tmp_path)
+    assert site.fiches == ["1"]
+    catalogue[0]["prix"] = "35.00"
+    passe(tmp_path)
+    assert site.fiches == ["1", "1"]
+
+
 def test_trop_de_nouveautes_le_reste_au_passage_suivant(tmp_path, monkeypatch):
     site = Site(monkeypatch, [annonce(i) for i in range(1, V.FICHES_MAX + 4)])
     bilan, _ = passe(tmp_path)
@@ -237,10 +248,12 @@ def test_fiche_toujours_en_erreur_ne_bloque_pas_les_suivantes(tmp_path, monkeypa
     assert site.fiches == ["1"] * V.ESSAIS_FICHE_MAX + ["2"]
 
 
-def test_arret_au_milieu(tmp_path, monkeypatch):
+@pytest.mark.parametrize("geste", ["source", "STOP", "PAUSE"])
+def test_arret_au_milieu(tmp_path, monkeypatch, geste):
     site = Site(monkeypatch, [annonce(1), annonce(2)])
     arret, lire = threading.Event(), site.fiche
-    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: (arret.set(), lire(p, u))[1])
+    arreter = arret.set if geste == "source" else (tmp_path / geste).touch
+    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: (arreter(), lire(p, u))[1])
     etat = V.lire_etat(tmp_path)
     assert V.une_passe(tmp_path, CFG, None, etat, arret) is None
     assert site.fiches == ["1"]
@@ -431,15 +444,6 @@ def test_annonce_retiree_et_vrai_blocage(statut, etat, html, bloque):
             vs.lire_fiche_page(page, "https://www.vinted.fr/items/1")
     else:
         assert vs.lire_fiche_page(page, "https://www.vinted.fr/items/1") == {"disparue": True}
-
-
-def test_ancien_producteur_reconnait_une_annonce_retiree(tmp_path, monkeypatch):
-    monkeypatch.setattr(vs, "lire_catalogue_page", lambda *a, **k: [annonce(1)])
-    monkeypatch.setattr(vs, "lire_fiche_page", lambda p, u: {"disparue": True})
-    monkeypatch.setattr(vs, "fiche_vers_json", lambda *a: pytest.fail("fiche retirée convertie"))
-    monkeypatch.setattr(vs, "_pause", lambda *a, **k: True)
-    assert vs.produire_une_fois(tmp_path, CFG, object(), query="iphone 13") == 0
-    assert vs.prix_vu(tmp_path, "1")[0]
 
 
 def test_toutes_les_fiches_illisibles_rien_n_est_abandonne(tmp_path, monkeypatch, boucle):
