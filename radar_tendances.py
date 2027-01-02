@@ -334,7 +334,7 @@ def charger_observations_crm(root, limite=5000):
             try:
                 data = db.execute(
                     # Tendances Vinted uniquement : prix Leboncoin exclus.
-                    """SELECT niche, titre, prix_cts, go, vendeur, url, ts
+                    """SELECT niche, titre, prix_cts, go, vendeur, url, ts, raison
                        FROM flux_annonces
                        WHERE coalesce(url,'') NOT LIKE 'https://www.leboncoin.fr/%'
                        ORDER BY id DESC LIMIT ?""",
@@ -534,8 +534,12 @@ def analyser_tendances(annonces=None, root=None, maintenant=None, limite_crm=500
         brutes = charger_observations_crm(root, limite=limite_crm) if root is not None else []
     else:
         brutes = list(annonces)
+    from hors_cible import est_hors_cible
+
     observations = []
     for brut in brutes:
+        if est_hors_cible(brut):  # une coque à 5 € ferait passer tout téléphone pour cher
+            continue
         obs = normaliser_annonce(brut, maintenant=maintenant)
         if obs:
             observations.append(obs)

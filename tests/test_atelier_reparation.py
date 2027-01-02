@@ -432,7 +432,7 @@ class Annonce(Base):
         prudente, marche = cotes["cote_prudente_cts"], cotes["cote_marche_cts"]
         self.assertEqual(self.annonce(ident)["prix_conseille_cts"], prudente)
         milieu = (prudente + marche) // 2
-        for vu, attendu in ((milieu, milieu), (1000, prudente), (marche * 2, marche)):
+        for vu, attendu in ((milieu, milieu), (3000, prudente), (marche * 2, marche)):
             self.sql("DELETE FROM flux_annonces")
             for i in range(5):
                 crm.noter_flux(self.root, dict(titre="iPhone 12 128 Go", prix=vu, niche="iphone", url=f"https://www.vinted.fr/items/{i}"))
