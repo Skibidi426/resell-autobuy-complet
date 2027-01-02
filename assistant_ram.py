@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         d = {}
         if self.command != "DELETE":
             size = int(self.headers.get("Content-Length", "0"))
-            limite = 8_000_000 if chemin in ("/api/revente/photo", "/api/revente/studio-chatgpt/photo") or (chemin.startswith("/api/revente/studio-chatgpt/") and chemin.endswith("/couverture")) else 65536
+            limite = 12_000_000 if chemin.startswith("/api/revente/studio-chatgpt/") and chemin.endswith("/couverture") else 8_000_000 if chemin in ("/api/revente/photo", "/api/revente/studio-chatgpt/photo") else 65536
             if not 0 < size <= limite:
                 return self.reply({}, 413)
             d = json.loads(self.rfile.read(size))

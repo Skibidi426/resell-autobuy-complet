@@ -680,8 +680,11 @@ def _boucle(root):
         while True:
             with _verrou:
                 ident = _prochaine(root)
-            if ident is None:
-                return
+                if ident is None:
+                    # Même verrou que mettre_en_file : une demande arrivée ici
+                    # voit le fil déjà arrêté et peut en démarrer un autre.
+                    _fil = None
+                    return
             traiter_une(root)
             try:
                 fiche = _fiche(root, ident)
@@ -693,7 +696,8 @@ def _boucle(root):
                 _dormir(float(_alea(8.0, 20.0)))
     finally:
         with _verrou:
-            _fil = None
+            if _fil is threading.current_thread():
+                _fil = None
 
 
 def demarrer_travailleur(root):

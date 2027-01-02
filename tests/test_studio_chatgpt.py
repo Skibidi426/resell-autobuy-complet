@@ -333,6 +333,46 @@ class RoutesCRM(Base):
         code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{d['id']}")
         self.assertEqual(code, 200)
 
+    def test_pilote_bloque_un_seul_traitement(self):
+        ident = self.demande()
+        SC.mettre_en_file(self.root, ident)
+        entre, bloque = threading.Event(), threading.Event()
+
+        class PiloteBloque:
+            def __init__(self):
+                self.appels = 0
+
+            def demander(self, message, photos, delai=None):
+                self.appels += 1
+                entre.set()
+                bloque.wait(5)
+                return SC.ReponseChatGPT('{"titre": "iPhone 13", "description": "Bon état", "prix": "180"}')
+
+        pilote = PiloteBloque()
+        ancien = SC._pilote_factory
+        SC._pilote_factory = lambda: pilote
+        try:
+            self.assertTrue(SC.demarrer_travailleur(self.root))
+            self.assertTrue(entre.wait(3))
+            code, liste = self.appel("GET", "/api/revente/studio-chatgpt/demandes")
+            self.assertEqual(code, 200)
+            self.assertEqual(liste["demandes"][0]["etat"], "en_cours")
+            code, _ = self.appel("DELETE", f"/api/revente/studio-chatgpt/demandes/{ident}")
+            self.assertEqual(code, 400)
+            bloque.set()
+            for _ in range(50):
+                if SC.lire_demande(self.root, ident)["etat"] == "pret":
+                    break
+                threading.Event().wait(0.1)
+            self.assertEqual(SC.lire_demande(self.root, ident)["etat"], "pret")
+            self.assertEqual(pilote.appels, 1)
+        finally:
+            bloque.set()
+            SC._pilote_factory = ancien
+            fil = SC._fil
+            if fil is not None:
+                fil.join(3)
+
     def test_liste_pendant_traitement_garde_en_cours(self):
         ident = self.demande()
         fiche = SC._fiche(self.root, ident)
