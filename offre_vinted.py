@@ -66,6 +66,8 @@ def _base(root):
     db = sqlite3.connect(Path(root) / FICHIER, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("CREATE TABLE IF NOT EXISTS offres(cle TEXT PRIMARY KEY, cts INTEGER, etat TEXT, jour TEXT, detail TEXT, maj_at REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS nouvelles(cle TEXT PRIMARY KEY, annonce TEXT, titre TEXT, texte TEXT, cts INTEGER, cree_at REAL, "
+               "signale INTEGER DEFAULT 0, essais INTEGER DEFAULT 0, maj_at REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), reprise_ts REAL)")
     return db
 
@@ -109,6 +111,44 @@ def noter(root, cle, nouvel_etat, detail="", maintenant=None):
     with closing(_base(root)) as db, db:
         db.execute("UPDATE offres SET etat=?, detail=?, maj_at=? WHERE cle=?",
                    (nouvel_etat, str(detail)[:300], time.time() if maintenant is None else maintenant, cle))
+
+
+def _noter_simulation(root, cle, cts):
+    """Visible dans le CRM. Ne prend pas la place de l'annonce et n'efface jamais une vraie offre."""
+    ts = time.time()
+    with closing(_base(root)) as db, db:
+        db.execute(f"INSERT INTO offres VALUES(?,?,'simulee',?,'',?) ON CONFLICT(cle) DO UPDATE SET cts=excluded.cts, etat=excluded.etat, "
+                   f"jour=excluded.jour, detail='', maj_at=excluded.maj_at WHERE offres.etat NOT IN ({','.join('?' * len(COMPTEES))})",
+                   (cle, cts, _jour(ts), ts, *COMPTEES))
+
+
+def recevoir(root, x, maintenant=None):
+    """Range ce que la messagerie a lu dans une conversation où tu achètes. Renvoie True si c'est nouveau."""
+    ts = time.time() if maintenant is None else maintenant
+    with closing(_base(root)) as db, db:
+        return db.execute("INSERT OR IGNORE INTO nouvelles(cle,annonce,titre,texte,cts,cree_at,maj_at) VALUES(?,?,?,?,?,?,?)",
+                          (x["cle"], f"vinted:{x['article']}" if x["article"] else "", x["titre"], " ".join(x["texte"].split())[:2000],
+                           x["offre_cts"], ts, ts)).rowcount == 1
+
+
+def resume(root, limite=50):
+    """Offres faites aux vendeurs, de la plus récente à la plus ancienne, avec la dernière réponse lue. Pour le CRM."""
+    if not (Path(root) / FICHIER).exists():
+        return []
+    with closing(_base(root)) as db:
+        offres = [dict(x) for x in db.execute("SELECT cle, cts, etat, detail, maj_at FROM offres ORDER BY maj_at DESC LIMIT ?",
+                                              (max(1, min(int(limite), 200)),))]
+        for x in offres:
+            r = db.execute("SELECT texte, cts, cree_at FROM nouvelles WHERE annonce=? AND cree_at>=? ORDER BY cree_at DESC LIMIT 1",
+                           (x["cle"], x["maj_at"])).fetchone()
+            x["reponse"] = dict(r) if r and x["etat"] in COMPTEES else None
+    fiches = {}
+    if (Path(root) / avis_claude.FICHIER).exists():
+        with closing(avis_claude._base(root)) as db:
+            for x in offres:
+                ligne = db.execute("SELECT donnees FROM avis WHERE cle=?", (x["cle"],)).fetchone()
+                fiches[x["cle"]] = json.loads(ligne["donnees"]) if ligne else {}
+    return [dict(x, titre=str(fiches.get(x["cle"], {}).get("titre") or "Annonce Vinted"), url=fiches.get(x["cle"], {}).get("url") or "") for x in offres]
 
 
 def en_pause(root, maintenant=None):
@@ -351,6 +391,7 @@ async def envoyer(moteur, cle, cts, simulation_affichee=False, ouvrir=None):
                 raise Refus("Ce bouton était une simulation et le bot est passé en mode réel : rien n'est parti.")
             if simulation:
                 texte = f"Simulation : j'aurais envoyé une offre de {_euros(cts)}. Rien n'est parti sur Vinted."
+                await asyncio.to_thread(_noter_simulation, root, cle, cts)
                 await asyncio.to_thread(_journal, root, x, cts, texte, True, False)
                 return texte, True
             if getattr(moteur, "pending", None) or (getattr(moteur, "lock", None) and moteur.lock.locked()):
@@ -424,9 +465,43 @@ class Bouton(discord.ui.DynamicItem[discord.ui.Button], template=r"offre:(?P<mod
         await i.followup.send(texte, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
+async def envoyer_mp(root, canal):
+    """Prévient le propriétaire de ce que la messagerie a lu. Ouvrir la conversation l'a marquée comme lue chez Vinted."""
+    from style_discord import _embed, _texte_ia
+
+    if canal is None or not (Path(root) / FICHIER).exists():
+        return 0
+    with closing(_base(root)) as db:
+        lignes = [dict(x) for x in db.execute("SELECT *, EXISTS(SELECT 1 FROM offres o WHERE o.cle=annonce AND o.maj_at<=cree_at "
+                                              f"AND o.etat IN ({','.join('?' * len(COMPTEES))})) AS offre FROM nouvelles WHERE signale=0 AND cree_at>? "
+                                              "AND maj_at<=?-MIN(300*essais,3600) ORDER BY cree_at LIMIT 3", (*COMPTEES, time.time() - 7 * 86400, time.time()))]
+    n = 0
+    for x in lignes:
+        try:
+            carte = _embed("REJET_INFO", "Du nouveau sur ton offre" if x["offre"] else "Nouveau message sur Vinted",
+                           f"**{_texte_ia(x['titre'], 200)}**", footer_extra="Réponds toi-même dans tes messages Vinted")
+            carte.add_field(name="Message", value=_texte_ia(x["texte"], 900) or "(texte masqué : ouvre la conversation sur Vinted)", inline=False)
+            if x["cts"]:
+                carte.add_field(name="Prix proposé par le vendeur", value=_euros(x["cts"]), inline=False)
+            await canal.send(embed=carte, allowed_mentions=discord.AllowedMentions.none())
+        except Exception as exc:
+            LOG.warning("Réponse du vendeur non signalée (%s)", type(exc).__name__)
+            sql = "UPDATE nouvelles SET essais=essais+1, maj_at=? WHERE cle=?"
+        else:
+            n += 1
+            sql = "UPDATE nouvelles SET signale=1, maj_at=? WHERE cle=?"
+        with closing(_base(root)) as db, db:
+            db.execute(sql, (time.time(), x["cle"]))
+    return n
+
+
 def brancher(client, moteur):
     """Au démarrage du bot : les boutons déjà affichés dans Discord remarchent."""
     _BOT["moteur"] = moteur
+    if (Path(getattr(moteur, "root", "")) / FICHIER).exists():
+        with closing(_base(moteur.root)) as db, db:  # une offre coupée par un arrêt n'est jamais refaite
+            db.execute("UPDATE offres SET etat='incertaine', detail=? WHERE etat='en_cours'",
+                       ("Le programme s'est arrêté pendant l'offre. Vérifie dans tes messages Vinted.",))
     ajouter = getattr(client, "add_dynamic_items", None)
     if callable(ajouter):
         ajouter(Bouton)

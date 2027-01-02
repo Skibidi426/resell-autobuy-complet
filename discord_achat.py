@@ -515,10 +515,12 @@ async def _veiller(client, engine, start, channel, autobuy_queue, seen):
                 LOG.warning("Avis de Claude indisponibles (%s)", type(exc).__name__)
             try:
                 import messagerie_vinted
+                import offre_vinted
                 import reponses_vinted
 
                 messagerie_vinted.tourner(engine)
                 await reponses_vinted.envoyer_mp(client, engine.root, channel)
+                await offre_vinted.envoyer_mp(engine.root, channel)
             except Exception as exc:
                 LOG.warning("Réponses Vinted indisponibles (%s)", type(exc).__name__)
             try:
