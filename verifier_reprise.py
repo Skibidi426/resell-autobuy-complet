@@ -6,6 +6,7 @@ Affiche OK ou KO pour chaque point, puis le bilan.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -54,6 +55,53 @@ def _verifier_quotas(root):
     )
 
 
+def _verifier_historique(root):
+    dossier = Path(root) / "simulation"
+    manquants = []
+    for nom in HISTORIQUE:
+        chemin = dossier / nom
+        try:
+            vide = (not chemin.is_file()) or chemin.stat().st_size <= 0
+        except OSError:
+            vide = True
+        if vide:
+            manquants.append(nom)
+    if not manquants:
+        return _ligne(True, "historique", "crm.sqlite et ram.sqlite présents")
+    if len(manquants) == 1:
+        detail = manquants[0] + " absent ou vide"
+    else:
+        detail = " et ".join(manquants) + " absents ou vides"
+    return _ligne(False, "historique", detail)
+
+
+def _verifier_stop(root):
+    root = Path(root)
+    lieux = []
+    if (root / "STOP").exists():
+        lieux.append("racine")
+    if (root / "simulation" / "STOP").exists():
+        lieux.append("simulation")
+    if (root / "local" / "STOP").exists():
+        lieux.append("local")
+    return _ligne(True, "STOP", "présent : " + ", ".join(lieux) if lieux else "absent")
+
+
+def _verifier_autopilote(root):
+    root = Path(root)
+    for dossier in ("simulation", "local"):
+        chemin = root / dossier / "autopilote.json"
+        if not chemin.exists():
+            continue
+        try:
+            etat = json.loads(chemin.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return _ligne(False, "autopilote", "illisible")
+        if isinstance(etat, dict) and etat.get("arme") is True and etat.get("confirme") is True:
+            return _ligne(False, "autopilote", "armé dans " + dossier)
+    return _ligne(True, "autopilote", "désarmé")
+
+
 def verifier(root):
     root = Path(root)
     resultats = []
@@ -75,14 +123,9 @@ def verifier(root):
 
     resultats.append(_verifier_quotas(root))
 
-    dossier = root / "simulation"
-    presents = [nom for nom in HISTORIQUE if (dossier / nom).is_file()]
-    if not presents and dossier.is_dir():
-        presents = [p.name for p in dossier.iterdir() if p.is_file()]
-    resultats.append(_ligne(bool(presents), "historique", "présent dans simulation/" if presents else "absent de simulation/"))
-
-    stop = (root / "STOP").exists() or (dossier / "STOP").exists()
-    resultats.append(_ligne(True, "STOP", "présent" if stop else "absent"))
+    resultats.append(_verifier_historique(root))
+    resultats.append(_verifier_stop(root))
+    resultats.append(_verifier_autopilote(root))
     return resultats
 
 
