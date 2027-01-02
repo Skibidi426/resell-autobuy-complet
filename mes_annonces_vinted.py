@@ -30,6 +30,7 @@ SITE = "https://www.vinted.fr"
 HEURES = (9, 14, 20)
 RETARD_MAX_H = 2   # un passage manqué n'est pas rattrapé plus tard
 PAGES_MAX = 3      # une soixantaine d'annonces
+REDESCENDRE_S = 2.0
 MODIFS_JOUR_MAX = 10
 ECHECS_MAX = 2
 _TACHE = {}
@@ -132,13 +133,30 @@ async def _membre(page, attente_ms):
 
 
 async def _page_suivante(page, motif, attente_ms):
-    """Descend en bas du profil et rend la page d'annonces chargée, ou None."""
+    """Descend en bas du profil et rend la page d'annonces chargée, ou None.
+
+    Sur un PC lent, la page peut ignorer un défilement fait trop tôt : on remonte et on redescend.
+    """
+    recues = []
+
+    def garder(r):
+        if re.search(motif, r.url):
+            recues.append(r)
+
+    page.on("response", garder)
     try:
-        async with page.expect_response(re.compile(motif), timeout=attente_ms) as attendue:
+        fin = time.monotonic() + attente_ms / 1000
+        while not recues and time.monotonic() < fin:
             await page.mouse.wheel(0, -600)  # déjà en bas, la page ne verrait aucun mouvement
             await asyncio.sleep(0.3)
             await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-        reponse = await attendue.value
+            encore = min(fin, time.monotonic() + REDESCENDRE_S)
+            while not recues and time.monotonic() < encore:
+                await asyncio.sleep(0.1)
+        if not recues:
+            await _verifier(page)
+            return None
+        reponse = recues[0]
         if reponse.status in (403, 429):
             raise Blocage("vérification ou blocage demandé par Vinted")
         return json.loads(await reponse.text()) if reponse.status == 200 else None
@@ -147,6 +165,8 @@ async def _page_suivante(page, motif, attente_ms):
     except Exception:
         await _verifier(page)
         return None
+    finally:
+        page.remove_listener("response", garder)
 
 
 async def lire_annonces(page, membre="", attente_ms=ATTENTE_MS):
@@ -188,6 +208,8 @@ async def passe(moteur, ouvrir=None, maintenant=None):
             except Refus as exc:
                 raise Suspendu from exc
             e["membre"], annonces, complet = await lire_annonces(page, _ident(e.get("membre")))
+        if not annonces and not complet:
+            raise Illisible("annonces en vente")  # lecture partielle : rien ne dit que tout est vendu
         e["echecs"] = 0
         gardees = await asyncio.to_thread(mes_annonces.ranger, root, annonces, ts)
         if gardees or not annonces:  # plus rien en vente : le rapport le dit aussi
@@ -241,7 +263,7 @@ async def modifier(page, a, avant_envoi, attente_ms=ATTENTE_MS):
     await _humain()
     await _verifier(page, reponse)
     if not await session_connectee(page):
-        raise Refus("Le compte Vinted n'est pas connecté dans le Edge du projet. Connecte-toi, puis réessaie.")
+        raise mes_annonces.PlusTard("Le compte Vinted n'est pas connecté dans le Edge du projet. Connecte-toi, puis reclique.")
 
     def adresse():
         return re.split(r"[?#]", page.url)[0].rstrip("/")
@@ -290,27 +312,28 @@ async def modifier(page, a, avant_envoi, attente_ms=ATTENTE_MS):
 async def appliquer(moteur, a, ouvrir=None):
     """Appelé par ``mes_annonces`` après le clic du propriétaire, jamais en ``dry_run``.
 
-    Lève Refus si rien n'a changé ; renvoie False dès qu'un doute existe.
+    Lève Refus si rien n'a changé, PlusTard si l'annonce n'a même pas été ouverte ; renvoie False dès qu'un doute existe.
     """
     from achat import permitted
 
-    root, parti = moteur.root, []
+    root, parti, ouverte = moteur.root, [], []
     if not permitted(moteur.cfg):
         raise Refus("Le bot est en simulation : rien n'a changé.")
     if getattr(moteur, "pending", None) or moteur.lock.locked():
-        raise Refus("Edge est déjà occupé. Réessaie dans une minute.")
+        raise mes_annonces.PlusTard("Edge est déjà occupé. Reclique dans une minute.")
     if _etat(root, time.time())["modifs"] >= MODIFS_JOUR_MAX:
         raise Refus(f"{MODIFS_JOUR_MAX} modifications déjà faites aujourd'hui : c'est le maximum.")
 
     def avant_envoi():
-        parti.append(True)
         frais = _etat(root, time.time())
         frais["modifs"] += 1
-        _ecrire(root, frais)
+        _ecrire(root, frais)  # compté avant le clic ; si l'écriture échoue, on ne clique pas
+        parti.append(True)
 
     try:
         async with moteur.lock, (ouvrir or _page)(moteur) as page:
             await asyncio.to_thread(_encore_permis, root)
+            ouverte.append(True)
             return await modifier(page, a, avant_envoi)
     except Exception as exc:
         if isinstance(exc, Blocage):
@@ -319,7 +342,9 @@ async def appliquer(moteur, a, ouvrir=None):
         if parti:
             LOG.warning("Modification incertaine (%s)", type(exc).__name__)
             return False
-        raise Refus(str(exc) if str(exc) and type(exc).__module__ in ("offre_vinted", "reponses_vinted")
+        if isinstance(exc, mes_annonces.PlusTard):
+            raise
+        raise (Refus if ouverte else mes_annonces.PlusTard)(str(exc) if str(exc) and type(exc).__module__ in ("offre_vinted", "reponses_vinted")
                     else f"Modification interrompue ({type(exc).__name__}) : rien n'a changé.") from None
 
 
