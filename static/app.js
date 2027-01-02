@@ -649,9 +649,15 @@ async function auditReparations() {
   }
 }
 
+function cockpitBlocVide(id) {
+  const box = $(id);
+  return !box || !box.childElementCount;
+}
+
 async function loadCockpit() {
   const statut = $('cockpit-status');
-  if (statut && !S.prete.cockpit) {
+  const premier = !S.prete.cockpit;
+  if (statut && premier && cockpitBlocVide('kpis')) {
     statut.hidden = false;
     statut.textContent = 'Chargement du cockpit…';
   }
@@ -668,7 +674,7 @@ async function loadCockpit() {
     renderKpis(o, sante);
     renderBudget(o);
     if (statut) { statut.hidden = true; statut.textContent = ''; }
-  } else {
+  } else if (premier && cockpitBlocVide('kpis')) {
     $('kpis').replaceChildren();
     $('budget').replaceChildren(empty('Budget indisponible. Réessaie dans un instant.'));
     if (statut) {
@@ -678,19 +684,19 @@ async function loadCockpit() {
   }
   void auditReparations();
   if (o || sante) renderSante(o, sante, regles);
-  else {
+  else if (premier && cockpitBlocVide('health')) {
     $('health').replaceChildren(empty('Santé indisponible. Réessaie dans un instant.'));
     $('sante').replaceChildren();
   }
   if (kan) renderPipeline(kan, $('pipeline'));
-  else $('pipeline').replaceChildren(empty('Pipeline indisponible. Réessaie dans un instant.'));
+  else if (premier && cockpitBlocVide('pipeline')) $('pipeline').replaceChildren(empty('Pipeline indisponible. Réessaie dans un instant.'));
   if (Date.now() - S.bilanAt > 30000) {
     S.bilanAt = Date.now();
     const [bilan] = await settle([api('api/rapport/bilan?heures=12')], 'cockpit');
     if (bilan) renderTopDeals(bilan);
     else {
       S.bilanAt = 0;
-      $('top-deals').replaceChildren(empty('Meilleures affaires indisponibles. Réessaie dans un instant.'));
+      if (cockpitBlocVide('top-deals')) $('top-deals').replaceChildren(empty('Meilleures affaires indisponibles. Réessaie dans un instant.'));
     }
   }
 }

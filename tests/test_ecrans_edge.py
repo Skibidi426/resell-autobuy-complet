@@ -353,6 +353,20 @@ class Ecrans(unittest.TestCase):
 
         self.ouvrir(scenario)
 
+    def test_edge_cockpit_garde_les_chiffres_apres_un_echec(self):
+        def scenario(page):
+            page.locator("#kpis", has_text="bonne(s) affaire(s)").wait_for()
+            self.assertTrue(page.locator("#cockpit-status").is_hidden())
+            page.route("**/api/crm/overview", lambda route: route.fulfill(status=500, body="{}"))
+            with page.expect_response(lambda reponse: "api/crm/overview" in reponse.url and reponse.status == 500):
+                with page.expect_response(lambda reponse: "api/stock/audit-reparations" in reponse.url):
+                    page.click('button.nav[data-view="cockpit"]')
+            self.assertIn("bonne(s) affaire(s)", page.locator("#kpis").inner_text())
+            self.assertNotIn("Cockpit indisponible", page.locator("#cockpit-status").inner_text())
+            self.assertGreater(page.locator("#kpis").locator("*").count(), 0)
+
+        self.ouvrir(scenario)
+
     def test_edge_mes_annonces(self):
         import mes_annonces
 
