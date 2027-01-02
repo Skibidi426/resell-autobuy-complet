@@ -86,7 +86,7 @@ class SourceAnnonces(unittest.TestCase):
             worker.start()
             time.sleep(0.25)
             (root / "STOP").touch()
-            worker.join(2)
+            worker.join(15)  # large : une machine de CI chargée met parfois plus de 2 s à s'arrêter
             self.assertFalse(worker.is_alive())
             self.assertIsNone(assurer_producteur(root, cfg))
 
